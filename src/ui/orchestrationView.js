@@ -16,9 +16,9 @@ import { h, icon, render, announce, kindChip } from "./dom.js";
 import { state, usableModels, currentChatModelId } from "../state.js";
 import { findModel, modelLabel } from "../lib/providers/index.js";
 import { agentModelChoices, agentModelId, teamAgents, managerAgent } from "../lib/personas.js";
-import { moveItem, costLine } from "../lib/discussion.js";
+import { moveItem, costLine, estimateTurnsCost } from "../lib/discussion.js";
 import { estimateTokens, priceFor } from "../lib/pricing.js";
-import { MAX_STEPS, statusLine, stepEvent, estimatePlanCost, planGoalTokens } from "../lib/orchestrator.js";
+import { MAX_STEPS, statusLine, stepEvent, estimatePlanCost, planGoalTokens, agentTitle } from "../lib/orchestrator.js";
 import { renderMarkdown } from "./markdown.js";
 import { thinkingPanel } from "./thinking.js";
 import { newId } from "../lib/chats.js";
@@ -31,18 +31,28 @@ export const agentName = (id) => state.personas.find((p) => p.id === id)?.name ?
  * else the chat's model, else the first model that can answer. Null if none can.
  */
 export function managerModelFor() {
+  return managerModelInfo().modelId;
+}
+
+/**
+ * The Manager's model, and whether it's a fallback (the Manager has no
+ * usable model of its own, so this chat's model, or the first one, is used).
+ * The Team card says "(using this chat's model)" when `fallback` is true.
+ * @returns {{modelId: string|null, fallback: boolean}}
+ */
+export function managerModelInfo() {
   const usable = usableModels();
   const own = agentModelId(managerAgent(state.personas), usable);
-  if (own) return own;
+  if (own) return { modelId: own, fallback: false };
   const chatModel = currentChatModelId();
-  return usable.some((m) => m.id === chatModel) ? chatModel : (usable[0]?.id ?? null);
+  return { modelId: usable.some((m) => m.id === chatModel) ? chatModel : (usable[0]?.id ?? null), fallback: true };
 }
 
 /** Is this model local (free, on this PC)? */
 const isLocal = (id) => findModel(id)?.kind === "local";
 
 /** The cost estimate for a plan, using today's prices. */
-export function planEstimate(steps, goalTokens, managerModelId) {
+export function planEstimate(steps, goalTokens, managerModelId, before = []) {
   return estimatePlanCost({
     steps,
     goalTokens,
@@ -50,7 +60,14 @@ export function planEstimate(steps, goalTokens, managerModelId) {
     instructionTokens: (agentId) => estimateTokens(state.personas.find((p) => p.id === agentId)?.instructions ?? ""),
     priceOf: (id) => priceFor(id, state.settings.priceOverrides),
     isLocal,
+    stepLabel: (s) => agentTitle(agentName(s.agentId)),
+    before, // calls before the steps (the Reviewer's check), each {label, modelId, inputTokens, outputTokens}
   });
+}
+
+/** The estimate for calls that aren't steps (the Manager's planning call, the Reviewer), using today's prices. */
+export function callsEstimate(turns) {
+  return estimateTurnsCost(turns, { priceOf: (id) => priceFor(id, state.settings.priceOverrides), isLocal });
 }
 
 /** The cost sentence for a plan ("Estimated cost: about $0.002 for 3 AI calls..."). */
@@ -224,6 +241,7 @@ export function toMessageSteps(steps) {
     agentName: agentName(s.agentId),
     modelId: s.modelId,
     task: (s.task ?? "").trim(),
+    ...(s.focus ? { focus: s.focus } : {}),
     ...(s.reason ? { reason: s.reason } : {}),
     status: "waiting",
   }));
@@ -235,7 +253,7 @@ export function toMessageSteps(steps) {
 const openFolds = new Set();
 
 /** The small icon at the start of a status row. */
-function statusIcon(status) {
+export function statusIcon(status) {
   if (status === "running") return h("span", { class: "orch-spinner", "aria-hidden": "true" });
   if (status === "done") return icon("check", "orch-ok");
   if (status === "failed") return icon("alert", "orch-bad");
@@ -305,7 +323,7 @@ export function statusRows(msg, { onRetry } = {}) {
 }
 
 /** How a saved step is shown when nothing is running: "running" was cut off; "waiting" in a stopped run never started. */
-function shownStatus(stepStatus, runStatus) {
+export function shownStatus(stepStatus, runStatus) {
   if (stepStatus === "running") return "stopped";
   if (stepStatus === "waiting" && runStatus === "stopped") return "skipped";
   return stepStatus;

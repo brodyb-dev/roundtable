@@ -26,3 +26,444 @@
     transition: none;
   }
 }
+
+/* ---------- Team tab: canvas + right dock ---------- */
+.team-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  align-items: start;
+  min-height: 100%;
+}
+.team-canvas {
+  min-width: 0;
+  max-width: 900px;
+  width: 100%;
+  margin: 0 auto;
+  padding: var(--s5) var(--s5) var(--s6);
+  display: grid;
+  align-content: start;
+  gap: var(--s4);
+}
+.team-canvas.drop-over {
+  outline: 2px dashed var(--accent);
+  outline-offset: -8px;
+}
+.team-head {
+  display: grid;
+  gap: var(--s2);
+}
+.team-title {
+  display: grid;
+  justify-items: center;
+}
+.team-title p {
+  margin: 0;
+}
+.team-head-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.team-dock-btn .icon {
+  width: 16px;
+  height: 16px;
+}
+.team-note {
+  margin: 0;
+  text-align: center;
+}
+.team-runs {
+  display: grid;
+  gap: var(--s4);
+}
+.team-run {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+}
+.team-older > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 40px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.team-older > summary::-webkit-details-marker {
+  display: none;
+}
+.team-older > summary > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-older[open] > summary {
+  margin-bottom: var(--s3);
+}
+.team-older[open] .orch-chevron {
+  transform: none;
+}
+
+/* Task & Manager card */
+.team-task {
+  margin-bottom: 0;
+}
+.team-task > .setting-title .chip {
+  margin-left: auto;
+}
+.team-goal {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 500 var(--t-md) var(--font);
+}
+.team-manager,
+.team-pulled {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.team-label {
+  min-width: 5.5em;
+  color: var(--muted);
+  font: 500 var(--t-sm) var(--font);
+}
+.team-manager-pick {
+  width: auto;
+  max-width: 260px;
+  margin-left: auto;
+}
+.team-model {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.team-pulled-chip {
+  gap: 2px;
+  padding-right: 2px;
+}
+.team-pulled-chip .icon-btn {
+  min-width: 24px;
+  min-height: 24px;
+}
+.team-plan {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.team-step {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+}
+.team-step.selected {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+.team-step.drop-over {
+  border-style: dashed;
+  border-color: var(--accent);
+}
+.team-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.team-step-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 32px;
+  padding: 0 var(--s2) 0 0;
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text);
+  font: 600 var(--t-base) var(--font);
+  cursor: pointer;
+}
+.team-step-pick:hover,
+.team-step-pick[aria-pressed="true"] {
+  color: var(--accent);
+}
+.team-step-pick:focus-visible {
+  box-shadow: var(--focus);
+}
+.team-step-task {
+  margin: 0;
+}
+.focus-badge {
+  max-width: 100%;
+  white-space: normal;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Cost analysis bar */
+.team-cost {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3);
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+.team-cost-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.team-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  margin-left: auto;
+}
+.team-cost-rows {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: var(--t-sm) var(--font);
+}
+.team-cost-rows li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+  color: var(--muted);
+}
+.team-cost-price {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.team-cost-rows .team-cost-total {
+  margin-top: var(--s1);
+  padding-top: var(--s1);
+  border-top: 1px solid var(--divider);
+  color: var(--text);
+  font-weight: 600;
+}
+.team-cost .field-help {
+  margin: 0;
+}
+/* Badges: words and a border, never color alone. Warning = amber from the chart palette. */
+.badge-paid {
+  color: var(--series-4);
+  border-color: var(--series-4);
+}
+.badge-plan {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.badge-free {
+  color: var(--text);
+}
+
+/* Agent lanes */
+.team-lanes {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.team-lane {
+  margin-bottom: 0;
+  gap: var(--s1);
+}
+.team-lane-head {
+  color: var(--text);
+  font: var(--t-sm) var(--font);
+}
+.team-lane-head .icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.team-lane[data-status="waiting"] .team-lane-head,
+.team-lane[data-status="skipped"] .team-lane-head {
+  color: var(--muted);
+}
+.team-lane-output summary {
+  color: var(--muted);
+  font: var(--t-sm) var(--font);
+}
+.team-handoff {
+  margin-top: var(--s3);
+  padding-top: var(--s2);
+  border-top: 1px dashed var(--divider);
+  font: var(--t-sm) var(--font);
+}
+.team-handoff-text {
+  margin: var(--s1) 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font: var(--t-xs) var(--mono);
+}
+.team-final {
+  margin-bottom: 0;
+}
+.team-final .answer-actions {
+  opacity: 1;
+}
+
+/* The dock */
+.team-dock {
+  position: sticky;
+  top: 0;
+  max-height: 100%;
+  min-height: 100%;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: var(--s2);
+  padding: var(--s4) var(--s3);
+  border-left: 1px solid var(--divider);
+  background: var(--surface);
+}
+.dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dock-head h2 {
+  font: 600 var(--t-md) var(--font);
+}
+.dock-hint {
+  margin: 0;
+  font: var(--t-xs) var(--font);
+}
+.dock-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dock-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--s2);
+  width: 100%;
+  padding: var(--s2);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.dock-item:hover {
+  background: var(--hover);
+}
+.dock-item:focus-visible {
+  box-shadow: var(--focus);
+}
+.dock-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: 500 var(--t-sm) var(--font);
+}
+.dock-price {
+  flex-basis: 100%;
+  padding-left: calc(8px + var(--s2)); /* lines up under the name, past the status dot */
+  font: var(--t-xs) var(--font);
+}
+.dock-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--faint);
+}
+.dock-dot.ok {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.dock-agent {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s2);
+  border-radius: var(--r-sm);
+  cursor: grab;
+}
+.dock-agent:hover {
+  background: var(--hover);
+}
+.dock-agent-text {
+  display: grid;
+  font: var(--t-xs) var(--font);
+}
+.dock-pull {
+  justify-self: start;
+  min-height: 28px;
+  font: 500 var(--t-xs) var(--font);
+}
+.dock-pull .icon {
+  width: 14px;
+  height: 14px;
+}
+.dock-connect {
+  display: grid;
+  gap: var(--s1);
+}
+
+/* Wide windows: the dock can be closed (remembered in settings.teamDockOpen). */
+@media (min-width: 1100px) {
+  .team-layout.dock-closed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .team-layout.dock-closed .team-dock {
+    display: none;
+  }
+}
+/* Narrow windows: the dock is a drawer from the right, opened by "Models & agents". */
+@media (max-width: 1099px) {
+  .team-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .team-dock {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(320px, 90vw);
+    min-height: 0;
+    max-height: none;
+    z-index: 30;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.4);
+    transform: translateX(100%);
+    visibility: hidden; /* also keeps its buttons out of the Tab order while closed */
+    transition:
+      transform var(--dur) var(--ease),
+      visibility var(--dur);
+  }
+  .team-layout.drawer-open .team-dock {
+    transform: none;
+    visibility: visible;
+  }
+}
+@media (max-width: 560px) {
+  .team-canvas {
+    padding: var(--s3);
+  }
+  .team-manager-pick {
+    margin-left: 0;
+    max-width: 100%;
+  }
+}

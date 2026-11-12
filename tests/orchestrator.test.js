@@ -11,6 +11,10 @@ import {
   estimatePlanningCost,
   needsConfirm,
   planGoalTokens,
+  costBadges,
+  planningTurn,
+  shorten,
+  FOCUS_MAX,
   managerPrompt,
   stepPrompt,
   finalPrompt,
@@ -20,7 +24,7 @@ import {
   PLAN_TOKENS,
 } from "../src/lib/orchestrator.js";
 import { costLine, estimateDiscussionCost } from "../src/lib/discussion.js";
-import { upgradeTeamDefaults, ensureManager, teamAgents, managerAgent, DEFAULT_PERSONAS, TEAM_PRESETS } from "../src/lib/personas.js";
+import { upgradeTeamDefaults, ensureManager, teamAgents, managerAgent, DEFAULT_PERSONAS, TEAM_PRESETS, addPresetsOnce, PRESETS_0995 } from "../src/lib/personas.js";
 import { mentionTargets, parseMentions } from "../src/lib/mentions.js";
 import { recordUsage, loadUsage, summarize, perModel } from "../src/lib/costs.js";
 import { usageToCsv, USED_IN } from "../src/lib/usageExport.js";
@@ -257,7 +261,7 @@ test("new installs get the Manager and the team presets, with one Manager", () =
   const ids = DEFAULT_PERSONAS.map((p) => p.id);
   for (const id of ["manager", "researcher", "reviewer", "career-coach"]) assert.ok(ids.includes(id), id);
   assert.equal(DEFAULT_PERSONAS.find((p) => p.id === "researcher").name, "Research Agent");
-  assert.deepEqual(teamAgents(DEFAULT_PERSONAS).map((p) => p.id), ["researcher", "reviewer", "career-coach"]);
+  assert.deepEqual(teamAgents(DEFAULT_PERSONAS).map((p) => p.id), ["researcher", "reviewer", "career-coach", "code-gis-architect"]);
   assert.equal(managerAgent(DEFAULT_PERSONAS).id, "manager");
 });
 
@@ -369,4 +373,75 @@ test("planGoalTokens counts attached files, so the plan card's cost includes the
   const plain = estimatePlanCost({ steps, goalTokens: planGoalTokens("Summarize this"), managerModelId: "ollama:qwen3:8b", priceOf, isLocal });
   const withFile = estimatePlanCost({ steps, goalTokens: planGoalTokens("Summarize this", files), managerModelId: "ollama:qwen3:8b", priceOf, isLocal });
   assert.ok(withFile.costUsd > plain.costUsd);
+});
+
+// ---------- v0.99.5: Focus, pulled-in agents, the per-call cost breakdown ----------
+
+test("parsePlan keeps the Manager's Focus (cut to 80 characters), else the agent's description", () => {
+  const withDesc = [...agents, { id: "arch", name: "Code & GIS Architect", description: "Designs spatial pipelines" }];
+  const long = "x".repeat(200);
+  const plan = parsePlan(
+    JSON.stringify({ steps: [
+      { agent: "researcher", model: "ollama:qwen3:8b", task: "Find", focus: "Spatial data pipeline & ArcPy edge cases" },
+      { agent: "arch", model: "ollama:qwen3:8b", task: "Design" },
+      { agent: "reviewer", model: "ollama:qwen3:8b", task: "Check", focus: long },
+      { agent: "coach", model: "ollama:qwen3:8b", task: "Help" },
+    ] }),
+    withDesc,
+    usableIds,
+  );
+  assert.equal(plan.steps[0].focus, "Spatial data pipeline & ArcPy edge cases");
+  assert.equal(plan.steps[1].focus, "Designs spatial pipelines");
+  assert.equal(plan.steps[2].focus.length, FOCUS_MAX);
+  assert.ok(plan.steps[2].focus.endsWith("..."));
+  assert.equal("focus" in plan.steps[3], false); // no Focus and no description: no badge
+  assert.equal(shorten("  a   b  ", 80), "a b");
+});
+
+test("managerPrompt: pulled-in agents get a 'You must include' line, and the reply asks for a focus", () => {
+  const team = [{ id: "researcher", name: "Research Agent" }, { id: "code-gis-architect", name: "Code & GIS Architect" }];
+  const p = managerPrompt("Build a pipeline", team, [], { mustInclude: [team[1]] });
+  assert.match(p, /You must include these agents, each in at least one step: "code-gis-architect" \(Code & GIS Architect\)\./);
+  assert.match(p, /"focus"/);
+  assert.doesNotMatch(managerPrompt("Build a pipeline", team, []), /You must include/);
+});
+
+test("estimatePlanCost lists every call: planning, steps and the Manager's final answer, with types", () => {
+  const steps = [
+    { agentId: "researcher", modelId: "api:deepseek/deepseek-v4.1-flash" },
+    { agentId: "reviewer", modelId: "sub:claude-code" },
+    { agentId: "coach", modelId: "api:mystery/model" },
+  ];
+  const e = estimatePlanCost({
+    steps,
+    goalTokens: 100,
+    managerModelId: "ollama:qwen3:8b",
+    priceOf,
+    isLocal,
+    stepLabel: (s) => nameOf(s.agentId),
+    before: [planningTurn(500, "ollama:qwen3:8b")],
+  });
+  assert.deepEqual(e.calls.map((c) => [c.label, c.type]), [
+    ["Manager plan", "local"],
+    ["Research Agent", "priced"],
+    ["Reviewer Agent", "plan"],
+    ["Career Coach", "unknown"],
+    ["Manager final", "local"],
+  ]);
+  near(e.calls[1].costUsd, e.costUsd); // the only priced call is the whole priced total
+  assert.equal(e.calls[3].costUsd, null);
+  assert.deepEqual(costBadges(e), ["paid", "plan"]);
+  const local = estimatePlanCost({ steps: [{ agentId: "researcher", modelId: "ollama:qwen3:8b" }], goalTokens: 1, managerModelId: "ollama:qwen3:8b", priceOf, isLocal });
+  assert.deepEqual(costBadges(local), ["free"]);
+  assert.deepEqual(costBadges(estimatePlanCost({ steps: [{ agentId: "x", modelId: "sub:claude-code" }], goalTokens: 1, managerModelId: "ollama:qwen3:8b", priceOf, isLocal })), ["plan"]);
+});
+
+test("the v0.99.5 preset is added once by id, without touching other agents", () => {
+  assert.equal(PRESETS_0995[0].id, "code-gis-architect");
+  const mine = [{ id: "editor", name: "My editor", instructions: "x" }];
+  const up = addPresetsOnce(mine, PRESETS_0995);
+  assert.deepEqual(up.map((p) => p.id), ["editor", "code-gis-architect"]);
+  assert.equal(up[0].name, "My editor");
+  assert.deepEqual(addPresetsOnce(up, PRESETS_0995), up); // already there: nothing added
+  assert.ok(DEFAULT_PERSONAS.some((p) => p.id === "code-gis-architect"));
 });

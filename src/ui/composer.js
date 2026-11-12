@@ -5,10 +5,11 @@
 // Pictures (paperclip, drag-and-drop, or Ctrl+V) wait as thumbnails above the box until sent.
 // Text files (.txt, .md, .csv, and code or data files like .json or .py) wait there as file cards.
 // Picking an agent that has its own model (Settings > Agents) also switches the chat to that model.
-// "Team (Manager plans it)" (Chat only) sends the message to the Agent desk instead: the Manager plans first.
+// "Team (Manager plans it)" (Chat only) jumps to the Team tab, keeping what you typed.
+// In the Team tab every message is a Team task: the Manager plans first.
 
 import { h, icon, render, announce } from "./dom.js";
-import { state, on, activeChat, currentChatModelId, saveChats, usableModels, saveSettings } from "../state.js";
+import { state, on, activeChat, currentChatModelId, saveChats, usableModels, saveSettings, setMode } from "../state.js";
 import { mentionTargets, mentionAtCursor, mentionMenu, parseMentions } from "../lib/mentions.js";
 import { sortFiles, pictureSrc, filesBlock, looksBinary, fileKind, documentTextCheck, MAX_IMAGES, ACCEPT_ATTRIBUTE } from "../lib/files.js";
 import { extractDocumentText } from "../lib/documents.js";
@@ -344,6 +345,13 @@ function autoGrow() {
 }
 
 async function onPersonaChange() {
+  if (personaSelect.value === TEAM_ID) {
+    // Team runs live in the Team tab. The text in the box stays (it's the same message box).
+    setMode("team");
+    announce("Team tab. Your text is still in the message box.");
+    textarea.focus();
+    return;
+  }
   const id = personaSelect.value || null;
   state.draftPersonaId = id;
   const chat = state.mode === "chat" ? activeChat() : null;
@@ -367,25 +375,28 @@ async function onPersonaChange() {
 /** The persona chosen in the composer. */
 export function currentPersonaId() {
   const chat = state.mode === "chat" ? activeChat() : null;
-  return chat ? chat.personaId : state.draftPersonaId;
+  const id = chat ? chat.personaId : state.draftPersonaId;
+  return id === TEAM_ID ? null : id; // v0.99 saved "team" here; Team now has its own tab
 }
 
 /** Redraw the parts that depend on state. */
 function refresh() {
   const isChat = state.mode === "chat";
+  const team = state.mode === "team"; // the Team tab: every message is a Team task
   form.classList.toggle("wide", state.mode !== "chat");
-  wrap.hidden = !["chat", "compare", "blind"].includes(state.mode);
+  wrap.hidden = !["chat", "compare", "blind", "team"].includes(state.mode);
 
-  // Model button: chat only (Compare/Blind choose models per column).
+  // Model button: chat only (Compare/Blind choose models per column; Team shows the Manager's model in its card).
   modelBtn.hidden = !isChat;
+  personaSelect.hidden = team;
   // The keyboard hint is only needed before the first message.
-  hintLine.hidden = Boolean(isChat && activeChat()?.messages?.length);
-  toLabel.textContent = isChat ? "Sending to" : "Agent";
+  hintLine.hidden = Boolean((isChat && activeChat()?.messages?.length) || team);
+  toLabel.textContent = isChat ? "Sending to" : team ? "Team task" : "Agent";
   form.classList.toggle("wide-box", !isChat);
+  textarea.placeholder = team ? "Describe the task for the team..." : "Message... (type @ to pick an AI or agent)";
 
   // "@claude ... @deepseek ...": say where each part will go before sending.
   const routed = isChat ? parseMentions(textarea.value, targets()) : null;
-  const team = isChat && currentPersonaId() === TEAM_ID;
   routeEl.hidden = !routed && !team;
   planCheckLabel.hidden = !team;
   if (team) {
@@ -406,12 +417,12 @@ function refresh() {
   render(modelBtn, h("span", {}, model ? model.label : "Choose a model"), icon("chevron"));
   modelBtn.setAttribute("aria-label", `Model: ${model ? model.label : "none chosen"}. Change model`);
 
-  // Persona dropdown. "Team" is offered in Chat only (Compare and Blind test pick models per column).
+  // Persona dropdown. "Team" is offered in Chat only; picking it opens the Team tab.
   const personaId = currentPersonaId();
-  const known = (isChat && personaId === TEAM_ID) || state.personas.some((p) => p.id === personaId);
+  const known = state.personas.some((p) => p.id === personaId);
   render(
     personaSelect,
-    isChat ? h("option", { value: TEAM_ID, selected: personaId === TEAM_ID }, "Team (Manager plans it)") : null,
+    isChat ? h("option", { value: TEAM_ID }, "Team (Manager plans it)") : null,
     h("option", { value: "", selected: !known }, "No agent"),
     state.personas.map((p) => h("option", { value: p.id, selected: p.id === personaId }, p.name)),
   );
