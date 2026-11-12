@@ -182,6 +182,7 @@ async function planInto(chat, msg) {
     liveId = null;
     setStreaming(false);
   }
+  emit("costs"); // the planning call is in the Usage log now; the ticker updates
   if (result.stats) msg.planStats = result.stats;
   msg.managerModelId = result.managerModelId ?? msg.managerModelId;
   msg.modelId = msg.managerModelId;
@@ -282,6 +283,7 @@ export async function runPlan(chat, msg) {
         announce(statusLine({ type: "step-done", step, stats: step.stats }, modelLabel, agentName));
       } catch (err) {
         stream?.fail();
+        emit("costs"); // a stopped paid step still records an estimated cost
         step.output = partial || undefined;
         step.thinking = thinking || undefined;
         if (err.code === "ABORTED") {
@@ -323,6 +325,7 @@ export async function runPlan(chat, msg) {
       });
       stream?.finish(result.text);
       Object.assign(msg, { content: result.text, finalStats: statsOf(result), finalStatus: "done", status: "done" });
+      emit("costs"); // the ticker shows the new spend right away
       announce("Team answer finished");
     } catch (err) {
       stream?.fail();
