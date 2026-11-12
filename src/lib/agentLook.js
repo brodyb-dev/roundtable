@@ -93,3 +93,61 @@ export function contrastRatio(a, b) {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi + 0.05) / (lo + 0.05);
 }
+
+// ---------------- The Team board's layout (no screen code, so it's tested) ----------------
+
+/**
+ * Where each step's card goes on the board, and the arrows between them.
+ * Cards snake like the mockup: row 1 left to right, row 2 right to left, and so on.
+ * Arrows ("edges"):
+ *   - Manager -> first step ("handoff")
+ *   - each step -> the next one: "handoff", or "review" when the next step checks earlier work
+ *   - a checking step -> the step it checks: "feedback" (`used` once that step was sent back and revised)
+ * @param {{id: string, checks?: string, revisedAfterReview?: boolean}[]} steps  in run order
+ * @param {number} columns  1 or 2
+ * @returns {{cells: {id: string, row: number, col: number}[], rows: number, edges: {from: string, to: string, kind: "handoff"|"review"|"feedback", used?: boolean}[]}}
+ */
+export function boardLayout(steps, columns = 2) {
+  const cols = Math.max(1, Math.floor(columns));
+  const cells = steps.map((s, i) => {
+    const row = Math.floor(i / cols);
+    const along = i % cols;
+    // Even rows (0, 2...) go left to right; odd rows come back right to left.
+    return { id: s.id, row, col: row % 2 === 0 ? along : cols - 1 - along };
+  });
+  const edges = [];
+  if (steps.length) edges.push({ from: "manager", to: steps[0].id, kind: "handoff" });
+  steps.forEach((s, i) => {
+    if (i > 0) edges.push({ from: steps[i - 1].id, to: s.id, kind: s.checks ? "review" : "handoff" });
+  });
+  steps.forEach((s, i) => {
+    const target = steps.slice(0, i).find((t) => t.id === s.checks); // only earlier steps can be checked
+    if (target) edges.push({ from: s.id, to: target.id, kind: "feedback", used: Boolean(target.revisedAfterReview) });
+  });
+  return { cells, rows: cells.length ? Math.max(...cells.map((c) => c.row)) + 1 : 0, edges };
+}
+
+/**
+ * The words a card says about its arrows (the arrows themselves are decoration
+ * for screen readers): "Gets work from Manager · Hands off to Reviewer Agent · Checks Research Agent".
+ * @param {string} stepId
+ * @param {ReturnType<typeof boardLayout>["edges"]} edges
+ * @param {(id: string) => string} nameOf  a step id (or "manager") to a name
+ */
+export function linkWords(stepId, edges, nameOf) {
+  const parts = [];
+  const from = edges.find((e) => e.to === stepId && e.kind !== "feedback");
+  if (from) parts.push(`Gets work from ${nameOf(from.from)}`);
+  const to = edges.find((e) => e.from === stepId && e.kind !== "feedback");
+  parts.push(to ? `Hands off to ${nameOf(to.to)}` : "Hands off to the Manager");
+  const checks = edges.find((e) => e.from === stepId && e.kind === "feedback");
+  if (checks) parts.push(`Checks ${nameOf(checks.to)}`);
+  const checkedBy = edges.find((e) => e.to === stepId && e.kind === "feedback");
+  if (checkedBy) parts.push(`Checked by ${nameOf(checkedBy.from)}`);
+  return parts.join(" · ");
+}
+
+/** The board's columns for its width: 2 from 760 px, else 1. */
+export function boardColumns(width) {
+  return width >= 760 ? 2 : 1;
+}

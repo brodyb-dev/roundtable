@@ -22,6 +22,8 @@
   --danger-tint: rgba(255, 138, 128, 0.12);
   /* "Paid AI" warnings (Team tab): always with an icon and words. 6.9:1 on --raised. */
   --warn: #e0a030;
+  /* Done / Agreed chips on the Team board (with words, never color alone). 8.9:1 on --raised. */
+  --ok: #4ade80;
 
   /* chart series, fixed order (dataviz reference palette, dark steps; checked on --surface) */
   --series-1: #3987e5;
@@ -83,6 +85,7 @@
   --danger: #b3261e;
   --danger-tint: rgba(179, 38, 30, 0.1);
   --warn: #8a5a00; /* 5.9:1 on white, 5.2:1 on --raised */
+  --ok: #166534; /* 7.1:1 on white, 6.3:1 on --raised */
   --series-1: #2a78d6;
   --series-2: #eb6834;
   --series-3: #1baf7a;
