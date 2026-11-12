@@ -11,7 +11,7 @@
 // Like the rest of Settings, switches and model choices save right away; the
 // text fields have their own Save button.
 
-import { h, icon, render, toggle, announce } from "./dom.js";
+import { h, icon, toggle, announce } from "./dom.js";
 import { state, saveSettings, savePersonas, usableModels, activeChat } from "../state.js";
 import { modelLabel, findModel } from "../lib/providers/index.js";
 import { agentModelChoices, managerAgent, teamAgents } from "../lib/personas.js";

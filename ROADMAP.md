@@ -114,18 +114,23 @@ Owner requests to add before 1.0. **All built on 2026-11-11** (tests and build p
   - Fallback that always works: Roundtable's own count of questions and tokens sent to each plan this week (it already logs usage), clearly labeled "sent from Roundtable only".
 
   - Done: Claude Code's own `rate_limit_event` (when it includes a percentage) shows in the model picker and Usage > Your plans; other apps say "not available" and show Roundtable's own 7-day count. Nothing is sent just to check.
-## v0.98 – Optimize and full code review
-Starts only after every v0.95 item is built (owner request 2026-11-08). No new features in this phase.
-- [ ] **Optimize:** startup time, memory (target: under 1 GB before any model loads), sidebar and long-chat rendering, storage size, bundle size. Measure before and after; record the numbers here.
-  - 2026-11-11, v0.98.0 release exe, no model loaded: **189 MB private / 380 MB working set** (baseline 2026-11-08: about 170 MB private). The PDF and Word readers (about 2 MB) load only when such a file is attached. No other optimization was done yet.
-- [x] **Clean up the code:** unused imports and the old discussion bar / review-row code and CSS removed (2026-11-11). `chatView.js` is now about 1,000 lines; splitting it is left for later.
-- [ ] **Full review with the agent team:** (2026-11-11: the owner asked to finish without agents, so only Claude's own review pass was done; run the team review before 1.0 if you want it) `reviewer` on all of `src/`, `src-tauri/` and `tests/` (correctness, security, privacy, the "never spend tokens automatically" rule); `ux-designer` on every screen at desktop and narrow widths, plus keyboard and screen-reader checks (WCAG 2.2); `software-engineer` fixes what they find, then `reviewer` checks again.
-- [x] Tests and build pass (225 JS tests, 9 Rust tests on 2026-11-11); new tests for Trash/saved comparisons, PDF/Word rules, recommended models, models folder and plan limits.
-- [x] Bump the version, rebuild the Windows installer, and update `docs/TESTING-CHECKLIST.md` to cover every v0.95 feature, ready for the device tests. (0.98.0: `Roundtable_0.98.0_x64-setup.exe` 4.24 MiB and `Roundtable_0.98.0_x64_en-US.msi` 5.86 MiB in `src-tauri/target/release/bundle/`; checklist sections 4 and 4b.)
+## v0.99 – Agent desk
+A Manager agent plans which agents and AI models handle a goal; you see the plan and its cost, press Run, and watch the steps (backlog D1). The v0.98 "Optimize and full code review" phase was dropped at the owner's request (2026-11-12); its finished items are under "Done early".
+Built 2026-11-12; each item waits on the `reviewer` pass and the owner's test (`docs/TESTING-CHECKLIST.md` section 4c).
+- [ ] **Team mode:** "Team (Manager plans it)" in the message box's agent list (Chat only). The Manager's model is shown before sending; Send makes exactly one planning call.
+- [ ] **Plan card:** each step's agent, model, task and the Manager's reason, with ↑ ↓, Remove and Add step (1–5 steps), plus the cost estimate. Nothing runs until **Run plan**. An unreadable plan offers **Try again** or **Write the plan myself**.
+- [ ] **Setting "Show the Manager's plan before running"** (Settings > Agents, on by default). Off: free plans start right away; a plan that may cost money still asks once with the estimate.
+- [ ] **Status rows:** one line per agent ("Manager is calling DeepSeek V4.1 Flash to be the Research Agent..."), a spinner while it works, then a check mark, time, tokens and cost. Click a row to read that agent's raw answer. The Manager's final answer appears below, with the whole team's totals in the footer.
+- [ ] **Stop and errors:** Stop keeps the current agent's partial text and marks the rest "skipped"; a failed step shows a plain-English error and **Retry step**.
+- [ ] **Agents page** (Settings > Agents, also the new **Agents** link above History): one card per agent with an Active switch, its model and its instructions. New presets: Manager (always active, can't be deleted), Research Agent (the old Researcher, renamed only if untouched), Reviewer Agent and Career Coach. Added once for existing users.
+- [ ] **Preview a plan** on the Agents page: type a goal, press **Preview plan** (one Manager call; its model and cost are shown first), check the plan, then **Run Workflow** in a new chat or the open one.
+- [ ] **Usage:** every planning, agent and final call goes through the same `send()` as Chat and Compare and is logged ("Agent desk (Manager)" / "Agent desk (agent step)" in the CSV); one Team run counts as one question.
+- [ ] **Saved and exported:** a Team answer reopens with its status rows; exports list each agent's work under the final answer; later questions get only the final answer.
+- [x] Tests and build pass (248 JS tests on 2026-11-12, including 23 new ones in `tests/orchestrator.test.js`).
 
 ## v1.0 – Share it
-The owner's device tests come **last**, after everything above is built, optimized and reviewed.
-- [ ] Windows installer (.exe), no Python/Node needed (built in v0.9; rebuilt at the end of v0.98)
+The owner's device tests come **last**, after everything above is built and reviewed.
+- [ ] Windows installer (.exe), no Python/Node needed (built in v0.9; rebuild it for v0.99)
 - [ ] macOS build: Tauri builds Mac apps only on a Mac, so either build on the MacBook (`npm run tauri build`) or add a GitHub Actions macOS build. Check the Windows-only code paths first (`#[cfg(windows)]` in lib.rs, file paths, the Start Ollama button, Ctrl vs Cmd shortcuts).
 - [ ] README screenshots/GIF, three-step install (three-step install written in v0.9)
 - [ ] **Final step: owner hands-on test on two machines** (owner request 2026-11-08). Don't call 1.0 done until Brody has checked both:
@@ -142,6 +147,9 @@ The owner's device tests come **last**, after everything above is built, optimiz
 - [x] Keyboard shortcuts, collapsible sidebar
 - [x] Usage page (spend per model and per day)
 - [ ] "Connect" buttons for Claude and DeepSeek (built; **needs owner test** with a real key)
+- [x] **Clean up the code** (from the dropped v0.98 phase): unused imports and the old discussion bar / review-row code and CSS removed (2026-11-11). `chatView.js` is about 1,000 lines; splitting it is left for later.
+- [x] Tests and build pass for v0.98 (225 JS tests, 9 Rust tests on 2026-11-11); new tests for Trash/saved comparisons, PDF/Word rules, recommended models, models folder and plan limits.
+- [x] Version 0.98.0 installer built and `docs/TESTING-CHECKLIST.md` updated for every v0.95 feature (`Roundtable_0.98.0_x64-setup.exe` 4.24 MiB and `Roundtable_0.98.0_x64_en-US.msi` 5.86 MiB; checklist sections 4 and 4b).
 
 ## Someday
 - Drag a PDF into chat

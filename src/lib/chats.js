@@ -3,7 +3,10 @@
 // A chat looks like:
 //   { id, title, createdAt, updatedAt, modelId, personaId,
 //     messages: [{ id, role: "user"|"assistant", content, images?, files?, modelId?, stats?, flagged?, at }] }
-// `content` is always text. On your messages only:
+// `content` is always text. A Team answer (kind: "orchestration", see
+// ui/orchestrationView.js) keeps the Manager's final answer in `content` too,
+// so only that is sent back to the AI with later questions; its steps aren't.
+// On your messages only:
 //   `images`: attached pictures, [{ name, mediaType, file }] (desktop app: the
 //             picture is a file, see pictureStore.js) or [{ name, mediaType, data }]
 //             (browser preview and older chats: base64 kept inside the message).
@@ -99,11 +102,32 @@ export function firstVisibleIndex(count, showAll, limit = VISIBLE_MESSAGES) {
   return showAll || count <= limit ? 0 : count - limit;
 }
 
+/**
+ * A Team (Agent desk) answer as lines of text: the Manager's final answer
+ * first, then what each agent wrote. Markdown headings, or plain "Title:" lines.
+ */
+export function teamAnswerLines(m, labelOf = (id) => id, { markdown = true } = {}) {
+  const head = (level, text) => (markdown ? `${"#".repeat(level)} ${text}` : `${text}:`);
+  const lines = [head(2, `Team (Manager on ${labelOf(m.managerModelId ?? m.modelId)})`), "", m.content?.trim() || "(No final answer: the run didn't finish.)", ""];
+  const done = (m.steps ?? []).filter((s) => s.output?.trim());
+  if (done.length) {
+    lines.push(head(3, "What each agent did"), "");
+    done.forEach((s, i) => {
+      lines.push(head(4, `${i + 1}. ${s.agentName ?? s.agentId} (${labelOf(s.modelId)})`), "", markdown ? `_Task: ${s.task}_` : `Task: ${s.task}`, "", s.output.trim(), "");
+    });
+  }
+  return lines;
+}
+
 /** A chat as a Markdown document. `labelOf(modelId)` turns ids into names. */
 export function chatToMarkdown(chat, labelOf = (id) => id) {
   const lines = [`# ${chat.title}`, "", `_Exported from Roundtable on ${new Date().toLocaleDateString()}_`, ""];
   for (const m of chat.messages) {
     if (m.error) continue;
+    if (m.kind === "orchestration") {
+      lines.push(...teamAnswerLines(m, labelOf));
+      continue;
+    }
     lines.push(m.role === "user" ? "## You" : `## ${labelOf(m.modelId)}`, "", messageText(m).trim(), "");
   }
   return lines.join("\n");
@@ -114,6 +138,10 @@ export function chatToText(chat, labelOf = (id) => id) {
   const lines = [chat.title, "=".repeat(Math.min(chat.title.length, 60)), ""];
   for (const m of chat.messages) {
     if (m.error) continue;
+    if (m.kind === "orchestration") {
+      lines.push(...teamAnswerLines(m, labelOf, { markdown: false }));
+      continue;
+    }
     lines.push(`${m.role === "user" ? "You" : labelOf(m.modelId)}:`, messageText(m).trim(), "");
   }
   return lines.join("\r\n"); // Windows line endings so Notepad shows them right

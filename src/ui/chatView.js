@@ -54,7 +54,7 @@ import { storePictures } from "../lib/pictureStore.js";
 import { TEAM_ID } from "../lib/orchestrator.js";
 import { teamAgents, managerAgent } from "../lib/personas.js";
 import { orchestrationBody } from "./orchestrationView.js";
-import { initOrchestration, startTeam, teamActions } from "./orchestrationRun.js";
+import { initOrchestration, startTeam, teamActions, isLiveTeamMessage } from "./orchestrationRun.js";
 
 import { STARTERS, pickStarters } from "../lib/starters.js";
 
@@ -261,7 +261,7 @@ function answerHead(modelId, agentId, msg = {}) {
 
 /** A saved answer with its footer and actions. */
 function answerBlock(chat, msg, isLast) {
-  if (msg.kind === "orchestration") return teamBlock(chat, msg, isLast).el;
+  if (msg.kind === "orchestration") return teamBlock(chat, msg, isLast, isLiveTeamMessage(msg.id)).el;
   const body = h("div", { class: "md" });
   // renderMarkdown escapes the text first, so this is safe.
   body.innerHTML = renderMarkdown(msg.content);
