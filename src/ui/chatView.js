@@ -284,7 +284,7 @@ function answerBlock(chat, msg, isLast) {
  *          outputs: where each step's live text goes; answerEl: where the final answer goes
  */
 function teamBlock(chat, msg, isLast, live = false) {
-  const { body, outputs, answerEl } = orchestrationBody(msg, teamActions(chat), live);
+  const { body, outputs, answerEl } = orchestrationBody(msg, teamActions(chat), live, questionFor(chat, msg));
   const el = h(
     "article",
     { class: `answer team-answer${isLast ? " last" : ""}`, "data-msg-id": msg.id, "aria-label": "Team answer, led by the Manager" },

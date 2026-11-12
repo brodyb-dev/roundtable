@@ -18,7 +18,7 @@ import { findModel, modelLabel } from "../lib/providers/index.js";
 import { agentModelChoices, agentModelId, teamAgents, managerAgent } from "../lib/personas.js";
 import { moveItem, costLine } from "../lib/discussion.js";
 import { estimateTokens, priceFor } from "../lib/pricing.js";
-import { MAX_STEPS, statusLine, stepEvent, estimatePlanCost } from "../lib/orchestrator.js";
+import { MAX_STEPS, statusLine, stepEvent, estimatePlanCost, planGoalTokens } from "../lib/orchestrator.js";
 import { renderMarkdown } from "./markdown.js";
 import { thinkingPanel } from "./thinking.js";
 import { newId } from "../lib/chats.js";
@@ -304,6 +304,13 @@ export function statusRows(msg, { onRetry } = {}) {
   return { list, outputs };
 }
 
+/** How a saved step is shown when nothing is running: "running" was cut off; "waiting" in a stopped run never started. */
+function shownStatus(stepStatus, runStatus) {
+  if (stepStatus === "running") return "stopped";
+  if (stepStatus === "waiting" && runStatus === "stopped") return "skipped";
+  return stepStatus;
+}
+
 /** "Manager (Qwen3 8B) is planning..." with a spinner. */
 export function planningRow(managerModelId) {
   return h(
@@ -322,13 +329,14 @@ export function planningRow(managerModelId) {
  * @param {(msg) => void} actions.replan    "Try again" after an unreadable plan
  * @param {(msg) => void} actions.writeOwn  "Write the plan myself"
  * @param {boolean} [live]  true while this message is the one being run right now
+ * @param {{files?: object[]}} [question]  the question it answers: its files go to every step, so they count in the cost
  * @returns {{body: HTMLElement, outputs: (HTMLElement|null)[], answerEl: HTMLElement}}
  */
-export function orchestrationBody(msg, actions, live = false) {
+export function orchestrationBody(msg, actions, live = false, question = null) {
   const answerEl = h("div", { class: "md orch-answer" });
   // renderMarkdown escapes the text first, so this is safe.
   if (msg.content) answerEl.innerHTML = renderMarkdown(msg.content);
-  const goalTokens = estimateTokens(msg.goal ?? "");
+  const goalTokens = planGoalTokens(msg.goal, question?.files); // the same count the "Run the plan?" check uses
   // A plan or run that was cut off (the app closed mid-way) is shown as cancelled or stopped.
   const cutOff = { planning: "cancelled", running: "stopped" }[msg.status];
   const status = !live && cutOff ? cutOff : msg.status;
@@ -364,12 +372,21 @@ export function orchestrationBody(msg, actions, live = false) {
     };
   }
   const canRetry = status === "failed" && !live;
-  // Not running right now: a step or final answer left "running" was cut off, so show it as stopped.
-  const shown = live
-    ? msg
-    : { ...msg, steps: msg.steps.map((s) => (s.status === "running" ? { ...s, status: "stopped" } : s)), finalStatus: msg.finalStatus === "running" ? "stopped" : msg.finalStatus };
+  // Not running right now: a step or final answer left "running" was cut off, so show it as
+  // stopped, and in a stopped run the steps that never started as skipped.
+  const shown = live ? msg : { ...msg, steps: msg.steps.map((s) => ({ ...s, status: shownStatus(s.status, status) })), finalStatus: msg.finalStatus === "running" ? "stopped" : msg.finalStatus };
   const { list, outputs } = statusRows(shown, { onRetry: canRetry ? () => actions.run(msg) : undefined });
   const retryFinal =
     canRetry && msg.finalStatus === "failed" ? h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: () => actions.run(msg) }, "Retry final answer")) : null;
-  return { body: h("div", { class: "orch" }, list, retryFinal, answerEl), outputs, answerEl };
+  // A stopped run (Stop, or the app closed mid-run) can carry on: finished steps are kept.
+  const carryOn =
+    status === "stopped" && !live
+      ? h(
+          "div",
+          { class: "row-actions orch-continue" },
+          cutOff ? h("span", { class: "faint" }, "This run was cut off before it finished.") : null,
+          h("button", { type: "button", class: "btn", onclick: () => actions.run(msg) }, "Continue the run"),
+        )
+      : null;
+  return { body: h("div", { class: "orch" }, list, retryFinal, carryOn, answerEl), outputs, answerEl };
 }

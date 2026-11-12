@@ -16,6 +16,8 @@
 
 import { formatStats } from "./format.js";
 import { estimateTurnsCost } from "./discussion.js";
+import { estimateTokens } from "./pricing.js";
+import { filesBlock } from "./files.js";
 
 /** The value of the "Team (Manager plans it)" choice in the message box's agent list. */
 export const TEAM_ID = "team";
@@ -283,11 +285,23 @@ export function estimatePlanningCost({ promptTokens, managerModelId, priceOf, is
 }
 
 /**
- * Does this estimate mean money may be spent? True for paid models and for
- * models with an unknown price. Plans ("your plan") and local models don't cost money.
+ * Must the person confirm before this plan runs, even with "Show the Manager's
+ * plan before running" turned off? Yes unless EVERY call runs on this PC:
+ * paid models cost money, unknown prices might, and subscription plans
+ * ("your plan") use up the plan's limits (owner decision, v0.99).
  */
-export function costsMoney(estimate) {
-  return estimate.pricedTurns > 0 || estimate.unknownIds.length > 0;
+export function needsConfirm(estimate) {
+  return !estimate.allLocal;
+}
+
+/**
+ * Tokens in a goal plus the text of its attached files: every step is sent
+ * both, so the plan card and the "Run the plan?" check both use this.
+ * @param {string} goal
+ * @param {{name: string, text: string}[]} [files]
+ */
+export function planGoalTokens(goal, files = []) {
+  return estimateTokens([goal ?? "", filesBlock(files)].join("\n\n"));
 }
 
 /**

@@ -12,7 +12,7 @@ import { openPopover, confirmDialog, closePopover, trapFocus } from "./focus.js"
 import { focusComposer, clearComposerAttachments } from "./composer.js";
 import { openAddAi } from "./addAi.js";
 import { openComparison } from "./compareView.js";
-import { showBanner } from "./banner.js";
+import { showBanner, showMessage } from "./banner.js";
 import { infoDialog } from "./focus.js";
 import { liveItems, trashedItems, isCompare, purgeDate, comparisonToMarkdown, allToMarkdown, TRASH_DAYS } from "../lib/items.js";
 
@@ -228,8 +228,18 @@ function chatRow(chat) {
   return row;
 }
 
+/** While an answer or a Team run is being written, the open chat must stay loaded (its messages are still being added). */
+function busy() {
+  if (!state.streaming) return false;
+  showMessage("Wait for the answer to finish, or press Stop.");
+  return true;
+}
+
 export async function openChat(id) {
-  if (state.streaming && state.mode === "chat") return; // finish (or Stop) the current answer first
+  // Going back to the chat that's being written is fine; any other chat must wait,
+  // in every mode, because switching would unload the running chat's messages.
+  if (state.streaming && id === state.activeChatId) return setMode("chat");
+  if (busy()) return;
   if (id !== state.activeChatId) clearComposerAttachments(); // pictures and files meant for the other chat
   await openChatById(id); // loads this chat's messages, drops the others from memory
   state.draftModelId = null;
@@ -238,6 +248,7 @@ export async function openChat(id) {
 }
 
 export function newChat() {
+  if (busy()) return;
   clearComposerAttachments(); // a new chat starts with an empty message box
   state.activeChatId = null;
   setMode("chat");

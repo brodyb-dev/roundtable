@@ -8,7 +8,7 @@
 // "Team (Manager plans it)" (Chat only) sends the message to the Agent desk instead: the Manager plans first.
 
 import { h, icon, render, announce } from "./dom.js";
-import { state, on, activeChat, currentChatModelId, saveChats, usableModels } from "../state.js";
+import { state, on, activeChat, currentChatModelId, saveChats, usableModels, saveSettings } from "../state.js";
 import { mentionTargets, mentionAtCursor, mentionMenu, parseMentions } from "../lib/mentions.js";
 import { sortFiles, pictureSrc, filesBlock, looksBinary, fileKind, documentTextCheck, MAX_IMAGES, ACCEPT_ATTRIBUTE } from "../lib/files.js";
 import { extractDocumentText } from "../lib/documents.js";
@@ -36,6 +36,7 @@ const SYMBOL_HELP = [
 let hintLine; // the "Press Enter to send" line
 let textarea, sendBtn, modelBtn, personaSelect, helpBtn, promptsBtn, attachBtn, fileInput, toRow, toLabel, routeEl, hint, form, wrap;
 let attachRow; // the thumbnails and file cards waiting to be sent
+let planCheck, planCheckLabel; // Team mode: "Show the plan first" (the same setting as in Settings > Agents)
 let pending = []; // pictures waiting to be sent: [{ name, mediaType, data }]
 let pendingFiles = []; // text files waiting to be sent: [{ name, text }]
 let adding = 0; // pictures still being shrunk (Send waits for them)
@@ -86,7 +87,11 @@ export function initComposer(container, onSend) {
 
   toLabel = h("span", { class: "to-label" }, "Sending to");
   routeEl = h("span", { class: "route-note", hidden: true });
-  toRow = h("div", { class: "composer-to" }, toLabel, modelBtn, personaSelect, routeEl);
+  // Made once (not on every redraw), so keyboard focus stays on it after a click.
+  planCheck = h("input", { type: "checkbox" });
+  planCheck.addEventListener("change", () => saveSettings({ showTeamPlan: planCheck.checked }));
+  planCheckLabel = h("label", { class: "model-check plan-check", hidden: true, title: "Same as Settings > Agents > Show the Manager's plan before running" }, planCheck, h("span", {}, "Show the plan first"));
+  toRow = h("div", { class: "composer-to" }, toLabel, modelBtn, personaSelect, routeEl, planCheckLabel);
   attachRow = h("ul", { class: "attach-row", "aria-label": "Files and pictures to send", hidden: true });
   form = h("form", { class: "composer", "aria-label": "Message box" }, attachBtn, promptsBtn, helpBtn, textarea, sendBtn, fileInput);
   hintLine = h(
@@ -382,10 +387,15 @@ function refresh() {
   const routed = isChat ? parseMentions(textarea.value, targets()) : null;
   const team = isChat && currentPersonaId() === TEAM_ID;
   routeEl.hidden = !routed && !team;
+  planCheckLabel.hidden = !team;
   if (team) {
-    // Say which model plans before anything is sent (the planning call is one normal question).
+    // Say which model plans before anything is sent (the planning call is one normal question),
+    // and what happens after it, which depends on "Show the plan first".
+    const showPlan = state.settings.showTeamPlan !== false;
+    planCheck.checked = showPlan;
+    const next = showPlan ? "you check the plan before it runs" : "plans that use only AIs on this PC run right away; others ask first";
     const planner = managerModelFor();
-    routeEl.textContent = planner ? `→ The Manager plans on ${findModel(planner)?.label ?? planner}; you check the plan before it runs` : "→ No AI model is ready for the Manager yet";
+    routeEl.textContent = planner ? `→ The Manager plans on ${findModel(planner)?.label ?? planner}; ${next}` : "→ No AI model is ready for the Manager yet";
   } else if (routed) {
     const name = (id) => findModel(id ?? currentChatModelId())?.label ?? "this chat's AI";
     const agent = (id) => (id ? ` as ${state.personas.find((p) => p.id === id)?.name}` : "");
