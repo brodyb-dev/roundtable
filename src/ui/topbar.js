@@ -1,31 +1,24 @@
-// topbar.js – mode switch (Chat | Compare | Blind test), private badge, monthly cost.
+// topbar.js – mode switch (Chat | Compare | Blind test | Team), private badge, and the
+// ticker that cycles this month's spend per AI (lines from lib/ticker.js).
 
 import { h, icon, renderKeepingFocus } from "./dom.js";
 import { state, on, setMode } from "../state.js";
 import { openPopover } from "./focus.js";
-import { thisMonthTotal, formatUsd } from "../lib/costs.js";
-import { planUsage, loadPlanUsage } from "../lib/providers/index.js";
+import { loadUsage, filterPeriod, perModel, summarize } from "../lib/costs.js";
+import { planUsage, loadPlanUsage, modelLabel, findModel } from "../lib/providers/index.js";
+import { isLocalModel } from "../lib/pricing.js";
+import { tickerLines, reducedMotionLines, TICKER_MS } from "../lib/ticker.js";
 import { brandColorForTool } from "../lib/brand.js";
 
 let headerEl;
 let tickerItems = [];
 let tickerIndex = 0;
-let costBtn = null;
+let costBtn = null; // made once, so hovering or focusing it isn't lost when the bar redraws
+let tickerText = null; // the part of the button that fades between lines
+let paused = false; // the mouse is over the ticker, or it has keyboard focus
 
-/** Pure: what the top-right ticker cycles through. Only says what Roundtable knows for sure. */
-export function tickerLines({ models, apiKeys, monthTotal, usage }) {
-  const lines = [];
-  for (const m of models.filter((x) => x.subscription && !x.disabled)) {
-    const pct = usage[m.tool]?.pct;
-    if (typeof pct === "number") {
-      const win = (usage[m.tool].window ?? "").replace("_", "-");
-      lines.push({ pct, name: m.service, color: brandColorForTool(m.tool), text: `${pct}%`, label: `${m.service} plan: ${pct}% of your ${win || "current"} limit used` });
-    } else lines.push({ text: `${m.service} · ${m.plan}` });
-  }
-  if (Object.values(apiKeys).some((k) => k?.trim())) lines.push({ text: `API keys · ${formatUsd(monthTotal)} this month` });
-  if (models.some((x) => x.kind === "local")) lines.push({ text: "Local AI · always free" });
-  return lines.length ? lines : [{ text: `This month: ${formatUsd(monthTotal)}` }];
-}
+/** Does the computer ask for less motion? Then the ticker shows only the total and never moves. */
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** A tiny ring filled to `pct` percent (a meter, like a pie that's that full). */
 function planRing(pct, color) {
@@ -52,22 +45,40 @@ function planRing(pct, color) {
   return svg;
 }
 
-function showTicker() {
+/** Draw the current ticker line (no animation). */
+function drawTickerLine() {
   if (!costBtn) return;
   const item = tickerItems[tickerIndex % tickerItems.length];
-  costBtn.replaceChildren(
+  tickerText.replaceChildren(
     ...(typeof item.pct === "number" ? [h("span", { class: "plan-name" }, item.name), planRing(item.pct, item.color), item.text] : [item.text]),
   );
   costBtn.title = item.label ?? item.text;
+  // Screen readers get every line at once; a live region would chatter every few seconds.
   costBtn.setAttribute("aria-label", `${tickerItems.map((i) => i.label ?? i.text).join(". ")}. Open usage details`);
 }
 
-// Move to the next line every 6 seconds, unless the computer asks for less motion.
-setInterval(() => {
-  if (tickerItems.length < 2 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+/**
+ * Move to the next line with a short fade and a 4 px slide.
+ * NEW CONCEPT – a CSS "class swap" animation: adding .ticker-out lets CSS fade
+ * the old line up and out; then the new line starts at .ticker-in (below,
+ * invisible) and removing that class lets CSS slide it into place.
+ */
+function nextTickerLine() {
   tickerIndex++;
-  showTicker();
-}, 6000);
+  tickerText.classList.add("ticker-out");
+  setTimeout(() => {
+    tickerText.classList.replace("ticker-out", "ticker-in");
+    drawTickerLine();
+    // Wait one frame so the browser draws the "in" position before sliding back to rest.
+    requestAnimationFrame(() => requestAnimationFrame(() => tickerText.classList.remove("ticker-in")));
+  }, 180);
+}
+
+// Every 3.5 s, unless paused (hover or focus), there's only one line, or less motion is asked for.
+setInterval(() => {
+  if (paused || tickerItems.length < 2 || reducedMotion() || !tickerText) return;
+  nextTickerLine();
+}, TICKER_MS);
 
 const MODES = [
   { id: "chat", label: "Chat", keys: "Control+1" },
@@ -77,19 +88,32 @@ const MODES = [
 
 export function initTopbar(header) {
   headerEl = header;
+  // The ticker button: opens the Usage page (per-model and per-day details).
+  tickerText = h("span", { class: "ticker-text" });
+  costBtn = h("button", { type: "button", class: "cost-btn" }, tickerText);
+  costBtn.addEventListener("click", () => setMode("usage"));
+  costBtn.addEventListener("mouseenter", () => (paused = true));
+  costBtn.addEventListener("mouseleave", () => (paused = false));
+  costBtn.addEventListener("focusin", () => (paused = true));
+  costBtn.addEventListener("focusout", () => (paused = false));
   loadPlanUsage().then(renderTopbar); // the % shown before this session's first answer
   for (const event of ["mode", "settings", "costs", "models"]) on(event, renderTopbar);
   renderTopbar();
 }
 
 export async function renderTopbar() {
-  const total = await thisMonthTotal();
-  tickerItems = tickerLines({ models: state.models, apiKeys: state.apiKeys, monthTotal: total, usage: planUsage });
-
-  // Opens the Usage page (per-model and per-day details).
-  costBtn = h("button", { type: "button", class: "cost-btn" });
-  costBtn.addEventListener("click", () => setMode("usage"));
-  showTicker();
+  const events = filterPeriod(await loadUsage(), "month");
+  const lines = tickerLines({
+    monthRows: perModel(events),
+    models: state.models,
+    usage: planUsage,
+    monthTotal: summarize(events).totalUsd,
+    labelOf: modelLabel,
+    isLocal: (id) => isLocalModel(id) || findModel(id)?.kind === "local",
+    colorOf: brandColorForTool,
+  });
+  tickerItems = reducedMotion() ? reducedMotionLines(lines) : lines;
+  drawTickerLine();
 
   const badge = state.settings.privateMode
     ? h("button", { type: "button", class: "private-badge", "aria-haspopup": "dialog" }, icon("lock"), "Private: on this PC only")
