@@ -81,12 +81,12 @@ export function costBar(estimate, { title = "Estimated cost analysis" } = {}) {
  * Says "(using this chat's model)" when the Manager has no model of its own.
  * @param {{onChange?: () => void}} [opts]  called after the Manager's model is saved
  */
-export function managerRow({ onChange } = {}) {
+export function managerRow({ onChange, disabled = false } = {}) {
   const manager = managerAgent(state.personas);
   const { modelId, fallback } = managerModelInfo();
   const select = h(
     "select",
-    { class: "input team-manager-pick", "aria-label": "The Manager's model" },
+    { class: "input team-manager-pick", "aria-label": "The Manager's model", disabled, title: disabled ? "Wait for the Reviewer to finish checking the plan" : null },
     h("option", { value: "" }, "This chat's model"),
     usableModels().map((m) => h("option", { value: m.id, selected: !fallback && m.id === modelId }, m.label)),
   );
@@ -197,7 +197,8 @@ export function taskCard(msg, opts) {
   const planned = msg.status === "planned";
   const parts = [];
 
-  if (planned && (editing || msg.steps.some((s) => !s.task?.trim()))) {
+  // While the Reviewer checks (busy), the plan is shown read-only, even if it was open for editing.
+  if (planned && !busy && (editing || msg.steps.some((s) => !s.task?.trim()))) {
     // Edit mode: the v0.99 plan card (agent and model dropdowns, ↑ ↓, Remove, Add step).
     const done = h("button", { type: "button", class: "btn" }, "Done editing");
     done.addEventListener("click", () => {
@@ -236,6 +237,7 @@ export function taskCard(msg, opts) {
               type: "button",
               class: "btn",
               title: "One more Manager call, using the agents in this plan",
+              "data-focus-key": `replan-${msg.id}`,
               onclick: () => {
                 msg.pulledAgentIds = [...new Set(msg.steps.map((s) => s.agentId))];
                 actions.replan(msg);
@@ -255,7 +257,7 @@ export function taskCard(msg, opts) {
       h(
         "div",
         { class: "row-actions" },
-        h("button", { type: "button", class: "btn btn-primary", onclick: () => actions.replan(msg) }, `Try again (${replanCost ?? "one Manager call"})`),
+        h("button", { type: "button", class: "btn btn-primary", "data-focus-key": `try-again-${msg.id}`, onclick: () => actions.replan(msg) }, `Try again (${replanCost ?? "one Manager call"})`),
         h("button", { type: "button", class: "btn", onclick: () => actions.writeOwn(msg) }, "Write the plan myself"),
       ),
     );
@@ -268,7 +270,7 @@ export function taskCard(msg, opts) {
     { class: "sub-card team-task", "aria-label": "Task and Manager" },
     h("div", { class: "setting-title" }, icon("people"), "Task & Manager", h("span", { class: "chip" }, statusWord(msg.status))),
     h("p", { class: "team-goal" }, msg.goal || "(no text)"),
-    planned ? managerRow({ onChange: onManagerChange }) : h("div", { class: "team-manager" }, h("span", { class: "team-label" }, "Manager"), modelBadge(msg.managerModelId)),
+    planned ? managerRow({ onChange: onManagerChange, disabled: busy }) : h("div", { class: "team-manager" }, h("span", { class: "team-label" }, "Manager"), modelBadge(msg.managerModelId)),
     parts,
   );
 }
@@ -338,7 +340,7 @@ export function lanes(msg, { live = false, onRetry, retryCost } = {}) {
         h("div", { class: "orch-line team-lane-head" }, statusIcon(step.status), h("span", { class: "orch-text" }, text)),
         focusBadge(step.focus),
         step.status === "waiting" || step.status === "skipped" ? null : details,
-        step.status === "failed" && onRetry ? h("div", {}, h("button", { type: "button", class: "btn orch-retry", onclick: onRetry }, retryCost ? `Retry step (${retryCost})` : "Retry step")) : null,
+        step.status === "failed" && onRetry ? h("div", {}, h("button", { type: "button", class: "btn orch-retry", onclick: onRetry, "data-focus-key": `retry-step-${step.id}` }, retryCost ? `Retry step (${retryCost})` : "Retry step")) : null,
       );
     }),
   );
@@ -368,7 +370,7 @@ export function finalCard(msg, { live = false, footer = null, onRetry, retryCost
       { class: "sub-card team-final", "aria-label": "Final answer" },
       h("div", { class: "orch-line team-lane-head" }, statusIcon(status), h("span", { class: "orch-text" }, statusLine({ type, modelId: msg.managerModelId, stats: msg.finalStats, error: msg.finalError }, modelLabel, agentName))),
       answerEl,
-      status === "failed" && onRetry ? h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: onRetry }, retryCost ? `Retry final answer (${retryCost})` : "Retry final answer")) : null,
+      status === "failed" && onRetry ? h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: onRetry, "data-focus-key": `retry-final-${msg.id}` }, retryCost ? `Retry final answer (${retryCost})` : "Retry final answer")) : null,
       footer,
     ),
     answerEl,
@@ -410,7 +412,7 @@ export function reviewCard(msg, actions, live, { checkCost, usesManagerModel = f
   const fallback = usesManagerModel && review.modelId === msg.managerModelId ? ", using the Manager's model" : "";
   const who = `${agentTitle(agentName(review.reviewerAgentId ?? "reviewer"))}${review.modelId ? ` (${modelLabel(review.modelId)}${fallback})` : ""}`;
   const status = !live && review.status === "checking" ? "stopped" : review.status;
-  const tryAgain = h("button", { type: "button", class: "btn", onclick: () => actions.recheck(msg) }, checkCost ? `Check again (${checkCost})` : "Check again");
+  const tryAgain = h("button", { type: "button", class: "btn", onclick: () => actions.recheck(msg), "data-focus-key": `check-again-${msg.id}` }, checkCost ? `Check again (${checkCost})` : "Check again");
   const box = (cls, ...children) => h("div", { class: `team-review ${cls}`, role: "group", "aria-label": "Reviewer sign-off" }, ...children);
 
   if (status === "checking") return box("", h("div", { class: "orch-line" }, h("span", { class: "orch-spinner", "aria-hidden": "true" }), h("span", {}, `${who} is checking the plan...`)));

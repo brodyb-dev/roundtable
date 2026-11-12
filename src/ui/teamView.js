@@ -101,17 +101,24 @@ function waitingPlan() {
 }
 
 /**
- * Redraw, then put keyboard focus back on the matching control (same
- * aria-label, or the same text), the way selectStep does for step buttons.
- * Without this, a redraw after a click drops keyboard users at the top of the page.
+ * A control's stable name for finding it again after a redraw: its
+ * data-focus-key (buttons whose text has a price that may change), else its
+ * aria-label, else its text.
+ */
+const focusKey = (el) => el.dataset.focusKey ?? el.getAttribute("aria-label") ?? el.textContent;
+
+/**
+ * Redraw, then put keyboard focus back on the matching control, the way
+ * selectStep does for step buttons. Without this, a redraw after a click
+ * drops keyboard users at the top of the page.
  */
 function keepingFocus(draw) {
   const active = document.activeElement;
   const inView = active && active !== document.body && viewEl.contains(active);
-  const key = inView ? (active.getAttribute("aria-label") ?? active.textContent) : null;
+  const key = inView ? focusKey(active) : null;
   draw();
   if (!key || active.isConnected) return; // nothing to restore, or the same element is still there
-  [...viewEl.querySelectorAll("button, select, input, textarea")].find((c) => (c.getAttribute("aria-label") ?? c.textContent) === key)?.focus();
+  [...viewEl.querySelectorAll("button, select, input, textarea")].find((c) => focusKey(c) === key)?.focus();
 }
 
 /** Draw the whole tab. A run that's being written right now isn't redrawn (it updates itself). */
@@ -183,6 +190,7 @@ function drawRun(chat, msg, _isLast, live) {
   // The Reviewer's sign-off decides which button runs the plan.
   const review = msg.review;
   const checking = live && review?.status === "checking";
+  if (checking) editing.delete(msg.id); // a Reviewer check closes edit mode (the plan is read-only until it's done)
   let extraButtons = [];
   if (review?.status === "agreed" && !review.choice) {
     extraButtons = [h("button", { type: "button", class: "btn btn-primary", onclick: () => actions.run(msg) }, "Approve & run")];
@@ -212,7 +220,7 @@ function drawRun(chat, msg, _isLast, live) {
     },
     // Re-plan uses the plan's agents; Try again (after a failed plan) the ones pulled in before Send.
     replanCost: planningCost(msg.goal, msg.steps.length ? msg.steps.map((s) => s.agentId) : (msg.pulledAgentIds ?? [])),
-    reviewCard: msg.status === "planned" || review?.choice ? reviewCard(msg, actions, live, { checkCost: reviewCost(msg, question), usesManagerModel: reviewerUsesManagerModel() }) : null,
+    reviewCard: msg.status === "planned" || review?.choice ? reviewCard(msg, actions, live, { checkCost: reviewCost(msg), usesManagerModel: reviewerUsesManagerModel() }) : null,
     extraButtons,
     busy: checking,
   });
@@ -227,7 +235,7 @@ function drawRun(chat, msg, _isLast, live) {
         "div",
         { class: "row-actions orch-continue" },
         msg.status === "running" ? h("span", { class: "faint" }, "This run was cut off before it finished.") : null,
-        h("button", { type: "button", class: "btn", onclick: () => actions.run(msg) }, `Continue the run (${leftCost})`),
+        h("button", { type: "button", class: "btn", "data-focus-key": `continue-${msg.id}`, onclick: () => actions.run(msg) }, `Continue the run (${leftCost})`),
       )
     : null;
   const ended = ["done", "stopped", "failed"].includes(msg.status) && msg.steps.length && (msg.content || msg.stats);
@@ -256,10 +264,11 @@ function planningCost(goal, pulledIds = []) {
 }
 
 /** What "Check again" costs: one Reviewer call on this plan. */
-function reviewCost(msg, question) {
+function reviewCost(msg) {
   const reviewer = reviewerAgent();
   if (!reviewer) return "no Reviewer picked";
-  return shortCost(callsEstimate([reviewTurn(planGoalTokens(msg.goal, question?.files), reviewerModelFor(msg.managerModelId), estimateTokens(reviewer.instructions ?? ""))]));
+  // The Reviewer gets the goal and the plan, not the attached files, so files aren't counted.
+  return shortCost(callsEstimate([reviewTurn(planGoalTokens(msg.goal), reviewerModelFor(msg.managerModelId), estimateTokens(reviewer.instructions ?? ""))]));
 }
 
 /** What Retry / Continue costs: every step that isn't finished, then the Manager's final answer. */
@@ -286,7 +295,7 @@ function planningEstimate(goal, pulledIds = [], { withReview = false } = {}) {
   const turns = [planningTurn(estimateTokens(prompt) + estimateTokens(manager?.instructions ?? ""), managerModelId)];
   const reviewer = reviewerAgent();
   if (withReview && state.settings.teamReviewCheck && reviewer) {
-    turns.push(reviewTurn(estimateTokens(goal || ""), reviewerModelFor(managerModelId), estimateTokens(reviewer.instructions ?? "")));
+    turns.push(reviewTurn(planGoalTokens(goal), reviewerModelFor(managerModelId), estimateTokens(reviewer.instructions ?? ""))); // same count as reviewCost
   }
   return callsEstimate(turns);
 }
