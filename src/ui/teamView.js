@@ -22,6 +22,8 @@ import { managerPrompt, planningTurn, MAX_STEPS, STEP_TOKENS, shorten, FOCUS_MAX
 import { managerModelFor, callsEstimate, planEstimate, planningRow, agentName } from "./orchestrationView.js";
 import { initOrchestration, startTeam, teamActions, isLiveTeamMessage, reviewerAgent, reviewerModelFor, reviewerUsesManagerModel } from "./orchestrationRun.js";
 import { taskCard, lanes, finalCard, costBar, managerRow, runSummary, dropTarget, reviewCard } from "./teamCards.js";
+import { teamBoard } from "./teamBoard.js";
+import { formatCost } from "../lib/format.js";
 import { reviewTurn } from "../lib/planReview.js";
 import { setSendGuard } from "./composer.js";
 import { dockContents } from "./teamDock.js";
@@ -39,6 +41,7 @@ let viewEl, layoutEl, canvasEl, headEl, noteEl, runsEl, draftEl, dockEl, scrolle
 const draft = { pulledAgentIds: [], selectedStepId: null };
 const editing = new Set(); // Team messages whose plan is open for editing
 let drawerOpen = false; // narrow windows: the dock is a drawer
+let lastLayout = "board"; // what renderRuns drew last ("board" or "list")
 
 /** Narrower than 1100 px: the dock folds into a "Models & agents" button and a drawer. */
 const narrow = () => window.matchMedia("(max-width: 1099px)").matches;
@@ -76,7 +79,12 @@ export function initTeamView(container, pillParent) {
       toggleDock();
     }
   });
-  window.addEventListener("resize", applyDock);
+  window.addEventListener("resize", () => {
+    applyDock();
+    // Crossing 520 px switches between the Board and the List (not during a run: it redraws itself).
+    const layout = currentLayout();
+    if (state.mode === "team" && layout !== lastLayout && !teamIsLive()) renderTeam();
+  });
 
   // The runner draws its live run into this tab.
   initOrchestration({ readingEl: runsEl, scroller, renderChat: renderTeam, drawTeamBlock: drawRun });
@@ -86,7 +94,8 @@ export function initTeamView(container, pillParent) {
   const redraw = () => state.mode === "team" && renderTeam();
   for (const event of ["activeChat", "personas", "models", "settings"]) on(event, redraw);
   // When a plan is cancelled or a run ends, the runner redraws only that run; the "New task" card comes back here.
-  for (const event of ["chats", "streaming"]) on(event, () => state.mode === "team" && renderDraft());
+  // The header's cost pill follows too (a finished run shows what it cost).
+  for (const event of ["chats", "streaming"]) on(event, () => state.mode === "team" && keepingFocus(() => (renderHead(), drawDraft())));
   // The cost before Send grows with the text in the message box.
   let timer;
   document.addEventListener("input", (e) => {
@@ -144,11 +153,38 @@ function renderHead() {
     icon("people"),
     "Models & agents",
   );
+  // Board | List: the Board (cards and arrows) is the default; List shows lanes.
+  const layout = state.settings.teamLayout === "list" ? "list" : "board";
+  const layoutToggle = h(
+    "div",
+    { class: "segmented", role: "group", "aria-label": "Show the team as" },
+    ["board", "list"].map((id) =>
+      h(
+        "button",
+        {
+          type: "button",
+          "aria-pressed": String(layout === id),
+          "data-focus-key": `layout-${id}`,
+          onclick: () => {
+            if (layout === id) return;
+            saveSettings({ teamLayout: id }); // redraws through "settings"
+            announce(teamIsLive() ? `${id === "board" ? "Board" : "List"} view from the next step` : `${id === "board" ? "Board" : "List"} view`);
+          },
+        },
+        id === "board" ? "Board" : "List",
+      ),
+    ),
+  );
   render(
     headEl,
-    h("div", { class: "team-title" }, h("h1", { class: "page-title" }, "Team"), chat ? h("p", { class: "faint" }, chat.title) : null),
+    h(
+      "div",
+      { class: "team-headline" },
+      h("div", { class: "team-title" }, h("h1", { class: "page-title" }, "Manager & Agents Workflow"), chat ? h("p", { class: "faint" }, chat.title) : null),
+      h("span", { class: "chip team-cost-pill" }, headerCost(chat)),
+    ),
     h("p", { class: "page-intro muted" }, "Give the Manager a task. It plans which agents and AI models do the work; you see the plan and its cost, then run it."),
-    h("div", { class: "team-head-actions" }, dockBtn),
+    h("div", { class: "team-head-actions" }, layoutToggle, dockBtn),
   );
   // A v0.99 chat may also hold regular answers; they're shown in Chat.
   const regular = chat?.messages?.filter((m) => m.role === "assistant" && m.kind !== "orchestration").length ?? 0;
@@ -161,6 +197,7 @@ function renderHead() {
 }
 
 function renderRuns(chat) {
+  lastLayout = currentLayout();
   const runs = chat?.messages?.filter((m) => m.kind === "orchestration") ?? [];
   render(
     runsEl,
@@ -170,6 +207,41 @@ function renderRuns(chat) {
       return h("details", { class: "team-older" }, h("summary", {}, icon("chevron", "orch-chevron"), h("span", {}, runSummary(msg)), h("span", { class: "btn-text" }, "Open")), drawRun(chat, msg, false, false).el);
     }),
   );
+}
+
+/** Is a Team run (or plan) in the open chat being written right now? */
+function teamIsLive() {
+  return Boolean(teamChat()?.messages?.some((m) => isLiveTeamMessage(m.id)));
+}
+
+/** Board or List for drawing now: the setting, but List when the canvas is narrower than 520 px. */
+function currentLayout() {
+  if (state.settings.teamLayout === "list") return "list";
+  const width = canvasEl?.clientWidth ?? 0;
+  return width && width < 520 ? "list" : "board";
+}
+
+/** What a run costs, for the cost pills: the estimate while it's planned or running, else what it cost. */
+function runCostText(msg, question) {
+  if (msg.status === "planned" || msg.status === "running" || msg.status === "planning") {
+    return `Estimated cost ${remainingCost(msg, question)}`;
+  }
+  return msg.stats ? `Cost: ${formatCost(msg.stats.costUsd)}` : "Cost: nothing yet";
+}
+
+/** The header's cost pill: the latest run's cost, or the cost of Send when there's no run yet. */
+function headerCost(chat) {
+  const run = chat?.messages?.findLast((m) => m.kind === "orchestration");
+  if (run) return runCostText(run, questionOf(chat, run));
+  const estimate = planningEstimate(document.getElementById("composer-input")?.value ?? "", draft.pulledAgentIds, { withReview: true });
+  return estimate ? `Estimated cost ${shortCost(estimate)}` : "Estimated cost: no AI ready";
+}
+
+/** The plan-gate Reviewer's verdict as a chip for the Manager node (only when that check ran). */
+function verdictChip(review) {
+  if (!review) return null;
+  const chip = { checking: ["Reviewer: checking", "chip-blue"], agreed: ["Reviewer: agreed", "chip-green"], disagreed: ["Reviewer: suggested changes", "chip-amber"] }[review.status] ?? ["Reviewer: no answer", "chip-red"];
+  return h("span", { class: `chip board-chip ${chip[1]}` }, chip[0]);
 }
 
 /**
@@ -188,6 +260,8 @@ function drawRun(chat, msg, _isLast, live) {
     },
   };
   const question = questionOf(chat, msg);
+  // The Board shows any run with steps (planned or run); a failed or cancelled plan has none.
+  const useBoard = currentLayout() === "board" && msg.steps.length > 0;
   // The Reviewer's sign-off decides which button runs the plan.
   const review = msg.review;
   const checking = live && review?.status === "checking";
@@ -224,13 +298,34 @@ function drawRun(chat, msg, _isLast, live) {
     reviewCard: msg.status === "planned" || review?.choice ? reviewCard(msg, actions, live, { checkCost: reviewCost(msg), usesManagerModel: reviewerUsesManagerModel() }) : null,
     extraButtons,
     busy: checking,
+    showPlanList: !useBoard, // the Board's cards show the steps
   });
 
   const started = ["running", "done", "stopped", "failed"].includes(msg.status) && msg.steps.length;
   const stopped = !live && (msg.status === "stopped" || msg.status === "running");
   // Retry and Continue run everything that isn't finished: show what that costs first.
   const leftCost = !live && (stopped || msg.status === "failed") ? remainingCost(msg, question) : undefined;
-  const { list, outputs } = started ? lanes(msg, { live, onRetry: !live && msg.status === "failed" ? () => actions.run(msg) : undefined, retryCost: leftCost }) : { list: null, outputs: [] };
+  const onRetry = !live && msg.status === "failed" ? () => actions.run(msg) : undefined;
+  let list = null;
+  let outputs = [];
+  let onStepText;
+  if (useBoard) {
+    // Board: the Manager node, a card per step and the arrows.
+    const board = teamBoard(msg, {
+      live,
+      costText: runCostText(msg, question),
+      verdictChip: verdictChip(review),
+      selectedStepId: draft.selectedStepId,
+      onSelect: selectStep,
+      onDropModel: assignModel,
+      onRetry,
+      retryCost: leftCost,
+      onTooNarrow: () => !teamIsLive() && renderTeam(), // narrower than 520 px: redraw as the List
+    });
+    ({ el: list, outputs, onStepText } = board);
+  } else if (started) {
+    ({ list, outputs } = lanes(msg, { live, onRetry, retryCost: leftCost }));
+  }
   const carryOn = stopped
     ? h(
         "div",
@@ -250,7 +345,7 @@ function drawRun(chat, msg, _isLast, live) {
     carryOn,
     final.el,
   );
-  return { el, outputs, answerEl: final.answerEl };
+  return { el, outputs, answerEl: final.answerEl, onStepText };
 }
 
 // ---------------- New task card (before Send) ----------------

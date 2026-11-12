@@ -190,9 +190,10 @@ export function dropTarget(el, type, onDrop) {
  * @param {HTMLElement|null} [opts.reviewCard]  the Reviewer's sign-off
  * @param {HTMLElement[]} [opts.extraButtons]  shown instead of "Run team", e.g. "Approve & run"
  * @param {boolean} [opts.busy]  a call is running for this plan (the Reviewer's check): no buttons yet
+ * @param {boolean} [opts.showPlanList]  false on the Board, where the cards show the steps
  */
 export function taskCard(msg, opts) {
-  const { actions, question, editing, selectedStepId, onSelect, onDropModel, onEdit, onManagerChange, replanCost, reviewCard = null, extraButtons = [], busy = false } = opts;
+  const { actions, question, editing, selectedStepId, onSelect, onDropModel, onEdit, onManagerChange, replanCost, reviewCard = null, extraButtons = [], busy = false, showPlanList = true } = opts;
   const goalTokens = planGoalTokens(msg.goal, question?.files);
   const planned = msg.status === "planned";
   const parts = [];
@@ -218,7 +219,7 @@ export function taskCard(msg, opts) {
     );
   } else if (msg.steps.length) {
     if (msg.notes?.length && planned) parts.push(h("ul", { class: "faint orch-notes" }, msg.notes.map((n) => h("li", {}, n))));
-    parts.push(planList(msg.steps, { selectedStepId: planned ? selectedStepId : null, onSelect: planned ? onSelect : null, onDropModel: planned ? onDropModel : null }));
+    if (showPlanList) parts.push(planList(msg.steps, { selectedStepId: planned ? selectedStepId : null, onSelect: planned ? onSelect : null, onDropModel: planned ? onDropModel : null }));
   }
 
   if (reviewCard) parts.push(reviewCard);

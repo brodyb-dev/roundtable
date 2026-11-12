@@ -677,3 +677,245 @@
 .dock-panel[hidden] {
   display: none;
 }
+
+/* ---------- v0.99.6: the Team board ---------- */
+.team-headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.team-headline .team-title {
+  justify-items: start;
+}
+.team-headline .page-title {
+  text-align: left;
+}
+.team-cost-pill,
+.board-cost {
+  padding: var(--s1) var(--s3);
+  font: 500 var(--t-sm) var(--font);
+  font-variant-numeric: tabular-nums;
+}
+.team-head-actions {
+  align-items: center;
+  gap: var(--s2);
+  justify-content: space-between;
+}
+
+/* Status chips: blue = active, amber = awaiting or revising, green = agreed or done, red = failed.
+   Always with words; the tint behind them keeps text at 4.5:1 or more. */
+.board-chip {
+  font: 600 var(--t-xs) var(--font);
+}
+.chip-blue {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+.chip-amber {
+  color: var(--warn);
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+.chip-green {
+  color: var(--ok);
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+.chip-red {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: var(--danger-tint);
+}
+.chip-muted {
+  color: var(--muted);
+}
+
+.team-board {
+  position: relative; /* the arrows' SVG is placed over the board */
+  display: grid;
+  justify-items: center;
+  gap: 64px; /* room for the Manager's curved arrow */
+  padding: var(--s3) 0 var(--s4);
+}
+.board-arrows {
+  position: absolute;
+  inset: 0;
+  pointer-events: none; /* clicks go through to the cards */
+  overflow: visible;
+}
+.board-manager {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  max-width: 560px;
+  padding: var(--s4) var(--s5);
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-lg);
+  background: var(--raised);
+  font: var(--t-md) var(--font);
+}
+.board-manager-name b {
+  font-weight: 600;
+}
+.board-icon {
+  width: 24px;
+  height: 24px;
+}
+.board-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 72px; /* room for the side-to-side arrows */
+  row-gap: 64px; /* room for the down arrows */
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.team-board[data-columns="1"] .board-grid {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 48px;
+}
+.board-card {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  align-content: start;
+  gap: var(--s2);
+  min-width: 0;
+  padding: var(--s3) var(--s4);
+  border: 2px solid var(--agent);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.team-board .board-card[data-status="waiting"],
+.team-board .board-card[data-status="skipped"] {
+  border-style: dashed;
+}
+/* Active: a soft glow in the agent's color. */
+.board-card[data-status="running"],
+.board-card[data-status="revising"] {
+  box-shadow:
+    0 0 0 1px var(--agent),
+    0 0 18px color-mix(in srgb, var(--agent) 45%, transparent);
+  animation: board-glow 2.4s ease-in-out infinite;
+}
+@keyframes board-glow {
+  50% {
+    box-shadow:
+      0 0 0 1px var(--agent),
+      0 0 28px color-mix(in srgb, var(--agent) 60%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-card[data-status="running"],
+  .board-card[data-status="revising"] {
+    animation: none;
+  }
+}
+.board-card.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.board-card.drop-over {
+  outline: 2px dashed var(--accent);
+  outline-offset: 3px;
+}
+.board-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+.board-pick {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+}
+.board-pick:disabled {
+  cursor: default;
+  color: var(--text);
+}
+.board-model {
+  font-weight: 400;
+}
+.board-toggle .icon {
+  transition: transform var(--dur) var(--ease);
+}
+.board-toggle[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+.board-card-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  font: var(--t-sm) var(--font);
+}
+.board-activity {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.board-links,
+.board-revised {
+  margin: 0;
+  font: var(--t-xs) var(--font);
+}
+.board-revised {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--ok);
+}
+.board-revised .icon {
+  width: 14px;
+  height: 14px;
+}
+.board-drawer {
+  max-height: 360px;
+  overflow-y: auto;
+  padding-top: var(--s2);
+  border-top: 1px solid var(--divider);
+  font: var(--t-sm) var(--font);
+}
+.board-drawer[hidden] {
+  display: none;
+}
+
+/* Arrows: handoffs in the giving agent's color; review and feedback amber and dashed.
+   Both reach 3:1 against the page in both themes (--warn and the accents are checked). */
+.board-arrow path {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.board-arrow.agent-accent path {
+  stroke: var(--agent);
+}
+.arrow-review path,
+.arrow-feedback path {
+  stroke: var(--warn);
+}
+.arrow-review .arrow-line,
+.arrow-feedback .arrow-line {
+  stroke-dasharray: 6 6;
+}
+/* A feedback loop that was used turns solid. */
+.arrow-feedback.used .arrow-line {
+  stroke-dasharray: none;
+}

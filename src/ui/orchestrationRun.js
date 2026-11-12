@@ -388,6 +388,7 @@ export async function runPlan(chat, msg) {
           onToken: (t) => {
             partial += t;
             stream?.push(t);
+            block?.onStepText?.(i, partial); // the Board's one-line activity
           },
           onThinking: (t) => (thinking += t),
           signal: controller.signal,

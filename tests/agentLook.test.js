@@ -1,7 +1,7 @@
 // Tests for agent looks (v0.99.6): icons, accent colors and their contrast.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio } from "../src/lib/agentLook.js";
+import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio, boardLayout, linkWords, boardColumns } from "../src/lib/agentLook.js";
 
 test("8 icons and 6 colors, with unique ids", () => {
   assert.deepEqual(AGENT_ICONS.map((i) => i.id), ["king", "knight", "mage", "scout", "advisor", "guardian", "scribe", "cartographer"]);
@@ -43,4 +43,48 @@ test("every accent reaches 3:1 (borders and arrows, WCAG 1.4.11) on every card b
   }
   // Gemini's slate (#475569) was the one that failed on dark, so it was lightened.
   assert.ok(contrastRatio("#475569", "#171a21") < 3);
+});
+
+// ---------- The board's layout ----------
+const steps4 = [{ id: "a" }, { id: "b" }, { id: "c", checks: "a" }, { id: "d" }];
+
+test("boardLayout: 2 columns snake (row 1 left to right, row 2 right to left)", () => {
+  const { cells, rows } = boardLayout(steps4, 2);
+  assert.deepEqual(cells.map((c) => [c.id, c.row, c.col]), [["a", 0, 0], ["b", 0, 1], ["c", 1, 1], ["d", 1, 0]]);
+  assert.equal(rows, 2);
+});
+
+test("boardLayout: 1 column is a straight list; no steps, no arrows", () => {
+  assert.deepEqual(boardLayout(steps4, 1).cells.map((c) => [c.row, c.col]), [[0, 0], [1, 0], [2, 0], [3, 0]]);
+  assert.deepEqual(boardLayout([], 2), { cells: [], rows: 0, edges: [] });
+});
+
+test("boardLayout: handoff, review and feedback arrows", () => {
+  const { edges } = boardLayout(steps4, 2);
+  assert.deepEqual(edges, [
+    { from: "manager", to: "a", kind: "handoff" },
+    { from: "a", to: "b", kind: "handoff" },
+    { from: "b", to: "c", kind: "review" },
+    { from: "c", to: "d", kind: "handoff" },
+    { from: "c", to: "a", kind: "feedback", used: false },
+  ]);
+  // Once the loop was used, the feedback arrow is marked used (drawn solid).
+  const used = boardLayout([{ id: "a", revisedAfterReview: true }, { id: "c", checks: "a" }], 2).edges.at(-1);
+  assert.deepEqual(used, { from: "c", to: "a", kind: "feedback", used: true });
+  // A step can't check itself or a later step.
+  assert.equal(boardLayout([{ id: "a", checks: "b" }, { id: "b", checks: "b" }], 2).edges.filter((e) => e.kind === "feedback").length, 0);
+});
+
+test("linkWords: each card says its arrows in words", () => {
+  const { edges } = boardLayout(steps4, 2);
+  const name = (id) => ({ manager: "Manager", a: "Research Agent", b: "Architect", c: "Reviewer Agent", d: "Coach" })[id];
+  assert.equal(linkWords("a", edges, name), "Gets work from Manager · Hands off to Architect · Checked by Reviewer Agent");
+  assert.equal(linkWords("c", edges, name), "Gets work from Architect · Hands off to Coach · Checks Research Agent");
+  assert.equal(linkWords("d", edges, name), "Gets work from Reviewer Agent · Hands off to the Manager");
+});
+
+test("boardColumns: 2 columns from 760 px", () => {
+  assert.equal(boardColumns(1000), 2);
+  assert.equal(boardColumns(760), 2);
+  assert.equal(boardColumns(759), 1);
 });
