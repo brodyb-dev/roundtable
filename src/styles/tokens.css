@@ -1,0 +1,96 @@
+/* Design tokens from docs/ux-spec.md section 1. Change colors and sizes here, not in app.css.
+   NEW CONCEPT – CSS custom properties ("variables"): --name: value; then var(--name) anywhere. */
+:root {
+  /* neutrals (cool blue-grey family) */
+  --bg: #0f1115;
+  --surface: #171a21;
+  --raised: #1f242d;
+  --hover: #262c37;
+  --divider: #2a303b; /* decorative hairlines only */
+  --control-border: #737b8e; /* inputs, toggles, chips */
+  --text: #e8eaee;
+  --muted: #a3aab7; /* secondary text */
+  --faint: #8a92a0; /* timestamps and meta; never below 12px */
+
+  /* the ONE accent */
+  --accent: #7aa7ff; /* text on an accent fill uses --bg */
+  --accent-hover: #9bbeff;
+  --accent-tint: rgba(122, 167, 255, 0.14);
+
+  /* status: always paired with an icon and words, never color alone */
+  --danger: #ff8a80;
+  --danger-tint: rgba(255, 138, 128, 0.12);
+
+  /* chart series, fixed order (dataviz reference palette, dark steps; checked on --surface) */
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+  --series-other: #6b7280;
+
+  /* spacing (4px base) */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+
+  --font: -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+
+  /* type scale, size/line-height. Weights: 400 body, 500 labels, 600 headings */
+  --t-xs: 12px/16px;
+  --t-sm: 13px/20px;
+  --t-base: 15px/24px;
+  --t-md: 17px/26px;
+  --t-lg: 22px/30px;
+  --t-xl: 28px/36px;
+
+  --focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); /* :focus-visible only */
+  --dur: 150ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  --sidebar-w: 264px;
+  --sidebar-w-collapsed: 56px;
+  --topbar-h: 52px;
+  --reading-max: 720px;
+}
+
+/* Light theme (Settings > Appearance). Every text color here passes WCAG AA
+   (4.5:1) on --bg, --surface and --raised; --control-border passes 3:1. */
+:root[data-theme="light"] {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --raised: #eef0f4;
+  --hover: #e3e6ec;
+  --divider: #d9dde4;
+  --control-border: #6b7385;
+  --text: #161a22;
+  --muted: #474f5f;
+  --faint: #596172;
+  --accent: #2456c4;
+  --accent-hover: #1a449f;
+  --accent-tint: rgba(36, 86, 196, 0.12);
+  --danger: #b3261e;
+  --danger-tint: rgba(179, 38, 30, 0.1);
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+  --series-5: #e87ba4;
+  --series-other: #9aa0aa;
+}
+
+/* People who turn on "reduce motion" in Windows get no animation at all. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur: 0ms;
+  }
+}

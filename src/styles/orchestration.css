@@ -1,0 +1,234 @@
+/* v0.99 Agent desk: the plan card, the status rows and Settings > Agents.
+   Loaded after app.css (see index.html). Cards reuse .sub-card and .setting-row
+   from Settings, so they look like History and Settings > Models. */
+
+/* ---------- Settings > Agents ---------- */
+.agent-card .setting-row {
+  border: none;
+  padding: 0;
+}
+.agent-card .field > span {
+  color: var(--muted);
+  font: 500 var(--t-sm) var(--font);
+}
+.agent-model {
+  max-width: 360px;
+}
+.agent-edit .persona-editor {
+  margin-top: var(--s3);
+}
+.agent-card .setting-title .icon,
+.orch-card > .setting-title .icon,
+.sub-card > .setting-title .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+.orch-preview-actions {
+  align-items: center;
+}
+.orch-into {
+  margin-right: auto;
+}
+
+/* ---------- The plan card ---------- */
+.orch {
+  display: grid;
+  gap: var(--s3);
+}
+.orch-card {
+  margin-bottom: 0;
+}
+.orch-notes {
+  margin: 0;
+  padding-left: var(--s5);
+  font: var(--t-sm) var(--font);
+}
+.orch-plan {
+  display: grid;
+  gap: var(--s3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.orch-step {
+  display: grid;
+  gap: var(--s2);
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--divider);
+}
+.orch-step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.orch-step-head select {
+  width: auto;
+  max-width: 240px;
+}
+.orch-step-head .speaker-moves {
+  margin-left: auto;
+}
+.orch-num {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font: 600 var(--t-xs) var(--font);
+}
+.orch-task {
+  resize: vertical;
+}
+.orch-reason {
+  margin: 0;
+  font: var(--t-sm) var(--font);
+}
+.orch-actions {
+  align-items: center;
+  justify-content: flex-end;
+}
+.orch-error {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0;
+}
+
+/* ---------- Status rows ---------- */
+.orch-feed {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 var(--s2);
+  padding: 0;
+  list-style: none;
+}
+.orch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--muted);
+  font: var(--t-sm) var(--font);
+}
+.orch-row[data-status="done"] {
+  color: var(--text);
+}
+.orch-row[data-status="skipped"] {
+  color: var(--faint);
+}
+.orch-line,
+.orch-detail summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 32px;
+}
+.orch-detail {
+  flex: 1;
+  min-width: 0;
+}
+.orch-detail summary {
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--r-sm);
+  padding: 0 var(--s1);
+  margin-left: calc(-1 * var(--s1));
+}
+.orch-detail summary::-webkit-details-marker {
+  display: none;
+}
+.orch-detail summary:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.orch-detail summary:focus-visible {
+  box-shadow: var(--focus);
+}
+.orch-text {
+  flex: 1;
+  min-width: 0;
+}
+.orch-row .icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.orch-chevron {
+  transform: rotate(-90deg);
+  transition: transform var(--dur) var(--ease);
+}
+.orch-detail[open] .orch-chevron {
+  transform: none;
+}
+.icon.orch-ok {
+  color: var(--accent);
+}
+.icon.orch-bad {
+  color: var(--danger);
+}
+.orch-dot {
+  width: 8px;
+  height: 8px;
+  margin: 0 4px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid var(--faint);
+}
+/* A small ring that turns while an agent works. */
+.orch-spinner {
+  width: 14px;
+  height: 14px;
+  margin: 0 1px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid var(--divider);
+  border-top-color: var(--accent);
+  animation: orch-spin 0.9s linear infinite;
+}
+@keyframes orch-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orch-spinner {
+    animation: none;
+  }
+}
+.orch-body {
+  margin: var(--s1) 0 var(--s2) var(--s5);
+  padding-left: var(--s3);
+  border-left: 2px solid var(--divider);
+  max-height: 360px;
+  overflow-y: auto;
+  color: var(--text);
+  font: var(--t-base) var(--font);
+}
+.orch-task-line {
+  margin: 0 0 var(--s2);
+  font: var(--t-sm) var(--font);
+}
+.orch-retry {
+  min-height: 28px;
+  font: 500 var(--t-xs) var(--font);
+}
+.orch-answer:empty {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .orch-step-head select {
+    max-width: 100%;
+    flex: 1 1 100%;
+  }
+  .orch-step-head .speaker-moves {
+    margin-left: 0;
+  }
+  .orch-body {
+    margin-left: var(--s2);
+  }
+}

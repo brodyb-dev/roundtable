@@ -1,0 +1,24 @@
+# Roundtable – project instructions
+
+## What this is
+A desktop app to chat with multiple AI models (Claude, DeepSeek, Ollama local models) in one place. Its main feature is **comparison**: side-by-side answers, blind voting, and a "where do they disagree?" check. See `README.md` for the pitch and `ROADMAP.md` for the plan.
+
+## Who it's for
+Friends who are **not** AI-savvy, often on **low-end Windows computers**.
+
+## Rules for this project
+- Simplicity beats features. Finish the current roadmap version before starting the next.
+- Must run well on modest hardware; never assume a GPU. Offer a cloud-only path.
+- API keys stay on the user's machine (local config file, never committed). Add a `.gitignore` entry for it before any key exists.
+- No telemetry or tracking.
+- Look: dark, single-color theme, one accent color, generous spacing, clean sans-serif (Apple/X style).
+- Errors must be written in plain English with a next step.
+- I'm still learning Python and JavaScript: keep code readable and explain new concepts briefly.
+
+## Working with the team
+- `software-engineer` builds features.
+- `reviewer` checks each roadmap item before it's ticked off.
+- Keep `README.md` "Available now" and `ROADMAP.md` checkboxes up to date as features land.
+
+## Open decisions
+Tracked at the top of `ROADMAP.md`. Ask me before choosing the tech stack or adding a dependency.

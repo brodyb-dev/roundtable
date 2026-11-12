@@ -1,0 +1,1060 @@
+// chatView.js – the Chat screen: messages, streaming answers, prompt starters.
+
+import { h, icon, render, kindChip, announce } from "./dom.js";
+import {
+  state,
+  on,
+  activeChat,
+  currentChatModelId,
+  saveChats,
+  saveInsights,
+  setStreaming,
+  personaInstructions,
+  usableModels,
+  emit,
+  setMode,
+} from "../state.js";
+import { mentionTargets, findMentions, parseMentions } from "../lib/mentions.js";
+import { send, findModel, modelLabel, answerLabel } from "../lib/providers/index.js";
+import { createChat, titleFromPrompt, toApiMessages, newId, firstVisibleIndex } from "../lib/chats.js";
+import { parseSymbol } from "../lib/symbols.js";
+import { formatStats, formatCost } from "../lib/format.js";
+import { createStream, createScroller } from "./streamView.js";
+import { renderMarkdown } from "./markdown.js";
+import { showBanner, showMessage, hideBanner } from "./banner.js";
+import { setComposerText, currentPersonaId } from "./composer.js";
+import { get, set } from "../lib/storage.js";
+import { REVIEWS, setReview } from "../lib/reviews.js";
+import {
+  currentThread,
+  threadText,
+  turnPrompt,
+  summaryPrompt,
+  discussionMarkdown,
+  discussionFileName,
+  orderForRound,
+  moveItem,
+  initialSpeakers,
+  clampRounds,
+  estimateDiscussionCost,
+  costLine,
+  MAX_ROUNDS,
+} from "../lib/discussion.js";
+import { estimateTokens, priceFor } from "../lib/pricing.js";
+import { infoDialog } from "./focus.js";
+import { isTauri } from "../lib/http.js";
+import { CATEGORIES, categorize } from "../lib/categories.js";
+import { thinkingPanel } from "./thinking.js";
+import { brandColor } from "../lib/brand.js";
+import { IMAGE_URL } from "./markdown.js";
+import { openPopover, closePopover } from "./focus.js";
+import { pictureRow, enablePictureViewer, linkedPictureButton } from "./pictures.js";
+import { fileCardRow } from "./fileCards.js";
+import { storePictures } from "../lib/pictureStore.js";
+import { TEAM_ID } from "../lib/orchestrator.js";
+import { teamAgents, managerAgent } from "../lib/personas.js";
+import { orchestrationBody } from "./orchestrationView.js";
+import { initOrchestration, startTeam, teamActions } from "./orchestrationRun.js";
+
+import { STARTERS, pickStarters } from "../lib/starters.js";
+
+let viewEl, readingEl, scroller;
+let showAllFor = null; // chat id whose earlier messages the user asked to see
+let compareThis = () => {}; // set by main.js: (prompt, modelId) => open Compare
+
+export function initChatView(container, pillParent, { onCompareThis }) {
+  viewEl = container;
+  compareThis = onCompareThis;
+  readingEl = h("div", { class: "reading" });
+  render(viewEl, readingEl);
+  enablePictureViewer(readingEl); // click a picture to see it bigger
+  scroller = createScroller(viewEl, pillParent);
+  // The Agent desk draws into the same page, and needs these to do it.
+  initOrchestration({ readingEl, scroller, renderChat, drawTeamBlock: teamBlock });
+  on("activeChat", renderChat);
+  on("settings", renderChat); // e.g. token meter turned on
+  renderChat();
+}
+
+/** Draw the whole chat (on chat switch). Streaming answers update themselves. */
+export function renderChat() {
+  if (state.streaming && state.mode === "chat") return; // don't wipe an answer mid-stream
+  const chat = activeChat();
+  if (!chat?.messages?.length) {
+    render(readingEl, emptyState());
+    return;
+  }
+  const lastAnswerIndex = chat.messages.findLastIndex((m) => m.role === "assistant");
+  // Long chats draw only the newest messages; older ones appear on request.
+  // Fewer elements on the page = less memory and faster scrolling.
+  const start = firstVisibleIndex(chat.messages.length, showAllFor === chat.id);
+  const earlierBtn = start
+    ? h(
+        "div",
+        { class: "page-center", style: "display:grid" },
+        h(
+          "button",
+          {
+            type: "button",
+            class: "btn",
+            onclick: () => {
+              showAllFor = chat.id;
+              renderChat();
+              readingEl.querySelector(".msg-user, .answer")?.scrollIntoView();
+            },
+          },
+          `Show earlier messages (${start})`,
+        ),
+      )
+    : null;
+  render(
+    readingEl,
+    earlierBtn,
+    chat.messages.slice(start).map((m, j) => {
+      const i = start + j;
+      return m.role === "user" ? userBubble(m.content ?? "", chat, m) : answerBlock(chat, m, i === lastAnswerIndex);
+    }),
+  );
+  scroller.toBottom();
+}
+
+function emptyState() {
+  return h(
+    "div",
+    { class: "empty" },
+    icon("chat"),
+    h("h2", {}, "What do you want to ask?"),
+    h("p", {}, "Pick a starter or type your own question below."),
+    h(
+      "div",
+      { class: "starters" },
+      pickStarters(STARTERS, 4).map((s) => h("button", { type: "button", class: "btn", onclick: () => setComposerText(s.text) }, s.label)),
+    ),
+    h("button", { type: "button", class: "btn-text", onclick: () => render(readingEl, emptyState()) }, "Show other ideas"),
+  );
+}
+
+function userBubble(text, chat, msg) {
+  return h(
+    "div",
+    { class: "msg-user" },
+    h("span", { class: "who" }, "You"),
+    text.trim() ? h("div", { class: "bubble" }, withMentions(text)) : null, // a message can be only pictures or files
+    fileCardRow(msg?.files), // text files you attached: click to read
+    pictureRow(msg?.images), // pictures you attached (always shown: they're already on this PC)
+    userPictures(text),
+    msg?.category ? categoryChip(chat, msg) : null,
+  );
+}
+
+/** Pictures you linked in a message (picture addresses, or ![...](...)), shown under it. */
+function userPictures(text) {
+  if (!state.settings.showImages && state.settings.showImages !== undefined) return null;
+  const urls = [...String(text).matchAll(/https?:\/\/[^\s<>"'()]+/g)].map((m) => m[0].replace(/[.,;:!?]+$/, "")).filter((u) => IMAGE_URL.test(u));
+  if (!urls.length) return null;
+  return h("div", { class: "user-pics" }, [...new Set(urls)].slice(0, 6).map(linkedPictureButton));
+}
+
+/** The footer chip when the AI didn't get your pictures. */
+function textOnlyLabel(imagesDropped) {
+  return imagesDropped === "too-large" ? "Text only (pictures too large)" : "Text only (can't see pictures)";
+}
+
+/** "Coding ▾" under a question. Click to fix a wrong guess. */
+function categoryChip(chat, msg) {
+  const btn = h("button", { type: "button", class: "cat-chip", "aria-haspopup": "menu", title: "Question type. Click to change." }, msg.category, icon("chevron"));
+  btn.setAttribute("aria-label", `Question type: ${msg.category}. Change`);
+  btn.addEventListener("click", () =>
+    openPopover({
+      anchor: btn,
+      label: "Question type",
+      content: h(
+        "div",
+        { role: "menu", style: "min-width:180px" },
+        CATEGORIES.map((cat) =>
+          h(
+            "button",
+            {
+              type: "button",
+              class: "menu-item",
+              role: "menuitemradio",
+              "aria-checked": String(cat === msg.category),
+              onclick: async () => {
+                closePopover();
+                msg.category = cat;
+                await saveChats();
+                await retagCategory(chat, msg, cat);
+                btn.firstChild.textContent = cat;
+                btn.setAttribute("aria-label", `Question type: ${cat}. Change`);
+                announce(`Question type set to ${cat}`);
+              },
+            },
+            cat,
+          ),
+        ),
+      ),
+    }),
+  );
+  return btn;
+}
+
+/** After the type is changed, update it in the usage log and the reviews for this question's answers. */
+async function retagCategory(chat, question, cat) {
+  const qi = chat.messages.indexOf(question);
+  const answerIds = new Set();
+  for (let i = qi + 1; i < chat.messages.length; i++) {
+    const m = chat.messages[i];
+    if (m.role === "user" && !m.reworkOf) break;
+    if (m.role === "assistant") answerIds.add(m.id);
+  }
+  const qids = new Set(chat.messages.filter((m) => answerIds.has(m.id) && m.qid).map((m) => m.qid));
+  const usage = await get("costs", null);
+  if (usage?.events) {
+    for (const e of usage.events) if (qids.has(e.qid)) e.category = cat;
+    await set("costs", usage);
+  }
+  const reviews = await get("reviews", []);
+  await set("reviews", reviews.map((r) => (answerIds.has(r.msgId) ? { ...r, category: cat } : r)));
+  emit("reviews");
+}
+
+/** The question an answer belongs to (skipping rework notes). */
+function questionFor(chat, msg) {
+  const i = chat.messages.indexOf(msg);
+  return chat.messages.slice(0, i).findLast((m) => m.role === "user" && !m.reworkOf) ?? null;
+}
+
+/** Who can be @mentioned right now: usable AIs and every agent. */
+function currentTargets() {
+  return mentionTargets(usableModels(), state.personas);
+}
+
+/** Text with each recognized @mention wrapped in a highlighted span. */
+function withMentions(text) {
+  const parts = [];
+  let at = 0;
+  for (const m of findMentions(text, currentTargets())) {
+    parts.push(text.slice(at, m.start), h("span", { class: "mention" }, text.slice(m.start, m.end)));
+    at = m.end;
+  }
+  parts.push(text.slice(at));
+  return parts;
+}
+
+/** The name line above an answer: "Llama 3.2 3B [Local]". */
+function answerHead(modelId, agentId, msg = {}) {
+  const model = findModel(modelId);
+  const agent = agentId ? state.personas.find((p) => p.id === agentId) : null;
+  return h(
+    "div",
+    { class: "answer-head" },
+    brandColor(modelId) ? h("span", { class: "brand-dot", style: `background:${brandColor(modelId)}`, "aria-hidden": "true" }) : null,
+    // The real model name, e.g. "Claude Opus 5.5 (your plan)" when the app reported it.
+    h("span", {}, msg.reportedModel ? answerLabel(msg) : (model?.label ?? modelId)),
+    agent ? h("span", { class: "chip agent-chip" }, agent.name) : null,
+    msg.kind === "orchestration" ? h("span", { class: "chip" }, icon("people"), "Team") : null,
+    msg.summary ? h("span", { class: "chip agent-chip" }, "Combined answer") : msg.round ? h("span", { class: "chip" }, `Round ${msg.round}`) : null,
+    msg.version > 1 ? h("span", { class: "chip" }, `v${msg.version} (reworked)`) : null,
+    model ? kindChip(model.kind) : null,
+  );
+}
+
+/** A saved answer with its footer and actions. */
+function answerBlock(chat, msg, isLast) {
+  if (msg.kind === "orchestration") return teamBlock(chat, msg, isLast).el;
+  const body = h("div", { class: "md" });
+  // renderMarkdown escapes the text first, so this is safe.
+  body.innerHTML = renderMarkdown(msg.content);
+  const el = h(
+    "article",
+    { class: `answer${isLast ? " last" : ""}`, "data-msg-id": msg.id, "aria-label": `Answer from ${modelLabel(msg.servedBy ?? msg.modelId)}` },
+    answerHead(msg.servedBy ?? msg.modelId, msg.agentId, msg),
+    msg.thinking ? thinkingPanel(msg.thinking) : null,
+    body,
+  );
+  el.append(answerFoot(chat, msg));
+  return el;
+}
+
+/**
+ * A Team (Agent desk) message: the plan card or the status rows, then the
+ * Manager's final answer, then the usual footer once the run has ended.
+ * @param {boolean} [live]  true while this run is going on right now
+ * @returns {{el: HTMLElement, outputs: (HTMLElement|null)[], answerEl: HTMLElement}}
+ *          outputs: where each step's live text goes; answerEl: where the final answer goes
+ */
+function teamBlock(chat, msg, isLast, live = false) {
+  const { body, outputs, answerEl } = orchestrationBody(msg, teamActions(chat), live);
+  const el = h(
+    "article",
+    { class: `answer team-answer${isLast ? " last" : ""}`, "data-msg-id": msg.id, "aria-label": "Team answer, led by the Manager" },
+    answerHead(msg.managerModelId, managerAgent(state.personas)?.id, msg),
+    body,
+  );
+  const ended = ["done", "stopped", "failed"].includes(msg.status) && msg.steps?.length;
+  if (!live && ended && (msg.content || msg.stats)) el.append(answerFoot(chat, msg));
+  return { el, outputs, answerEl };
+}
+
+function answerFoot(chat, msg) {
+  const team = msg.kind === "orchestration";
+  const tokenMeter = state.settings.experiments.tokenMeter;
+  const parts = [];
+  if (msg.stats?.cached) {
+    parts.push(
+      h(
+        "span",
+        { class: "chip", title: "Same question, same model: showing the earlier answer instantly." },
+        icon("clock"),
+        "Saved answer · $0",
+      ),
+    );
+  } else if (msg.stats) {
+    const est = msg.stats.estimated && msg.stats.costUsd > 0 ? " (est.)" : "";
+    const noThinking = msg.thinking || team ? "" : " · Thinking not shared";
+    const total = team ? "Whole team: " : "";
+    parts.push(h("span", {}, total + formatStats(msg.stats, { tokenMeter }) + est + noThinking));
+    if (team && msg.status === "stopped") parts.push(h("span", {}, "Stopped"));
+  } else if (msg.stopped) {
+    const est = msg.estimatedCostUsd ? ` · about ${formatCost(msg.estimatedCostUsd)} (est.)` : "";
+    parts.push(h("span", {}, `Stopped${est}`));
+  }
+  if (msg.servedBy && msg.servedBy !== msg.modelId) {
+    // A backup model answered because the chosen one declined.
+    parts.push(h("span", {}, `Answered by ${modelLabel(msg.servedBy)} (backup)`));
+  }
+  if (msg.imagesDropped) {
+    const why = msg.imagesDropped === "too-large" ? "Your pictures were too large for this AI" : "This AI can't see pictures";
+    parts.push(h("span", { class: "chip", title: `${why}, so it only got your text.` }, textOnlyLabel(msg.imagesDropped)));
+  }
+  if (msg.flagged) {
+    parts.push(h("span", { class: "flag-note" }, icon("flag"), typeof msg.flagged === "string" ? ` Flagged: ${msg.flagged}` : " Flagged"));
+  }
+  const review = reviewControl(chat, msg);
+  // Rare actions live in the ⋯ menu to keep the footer short.
+  const more = [
+    { label: "Compare this", run: () => compareThis(promptBefore(chat, msg), msg.modelId, questionFor(chat, msg)?.images ?? [], questionFor(chat, msg)?.files ?? []) },
+    msg.stats?.cached ? { label: "Ask again (fresh answer)", run: () => regenerate(chat, msg, "refresh") } : null,
+  ].filter(Boolean);
+  const moreBtn = h("button", { type: "button", class: "btn more-btn", "aria-haspopup": "menu", "aria-label": "More actions" }, icon("more"));
+  moreBtn.addEventListener("click", () => openMenu(moreBtn, "More actions", more.map((item) => ({ ...item, checked: null }))));
+  // A Team answer has no Retry or ⋯ menu: its status rows have their own Retry buttons.
+  const actions = h(
+    "div",
+    { class: "answer-actions" },
+    msg.content ? h("button", { type: "button", class: "btn", onclick: () => copyText(msg.content) }, "Copy") : null,
+    team ? null : h("button", { type: "button", class: "btn", onclick: () => regenerate(chat, msg, "off") }, "Retry"),
+    review.button,
+    team ? null : moreBtn,
+  );
+  return h("div", { class: "answer-foot" }, parts, actions, review.area);
+}
+
+/**
+ * A small menu in a popover. Arrow keys move between items, Esc closes it.
+ * @param {HTMLElement} anchor  the button that opened it (focus goes back there)
+ * @param {{label: string, run: () => void, checked: boolean|null}[]} items
+ *        checked: true/false makes it a radio item ("menuitemradio"); null a plain item
+ */
+function openMenu(anchor, label, items) {
+  const buttons = items.map((item) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: "menu-item",
+        role: item.checked === null ? "menuitem" : "menuitemradio",
+        ...(item.checked === null ? {} : { "aria-checked": String(item.checked) }),
+        onclick: () => {
+          closePopover();
+          item.run();
+        },
+      },
+      item.label,
+    ),
+  );
+  const menu = h("div", { role: "menu", "aria-label": label, style: "min-width:200px" }, buttons);
+  menu.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const at = buttons.indexOf(document.activeElement);
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    buttons[(at + step + buttons.length) % buttons.length].focus();
+  });
+  openPopover({ anchor, label, content: menu });
+}
+
+// ---------------- Reviews: Accept / Accept w/ rework / Reject ----------------
+
+/** What the Review button says once a review is picked. */
+const REVIEW_DONE = { accept: "Accepted", rework: "Rework asked", reject: "Rejected" };
+
+/**
+ * The "Review ▾" menu button for an answer, plus the area under the footer
+ * where the review's comment and the rework/reject boxes appear.
+ * @returns {{button: HTMLElement|null, area: HTMLElement|null}}
+ */
+function reviewControl(chat, msg) {
+  if (msg.stopped || !msg.content) return { button: null, area: null };
+  const row = h("div", { class: "review-area" });
+  const button = h("button", { type: "button", class: "btn review-btn", "aria-haspopup": "menu" });
+  const draw = () => {
+    const done = REVIEW_DONE[msg.review];
+    render(button, done ? icon("check") : null, done ?? "Review", icon("chevron"));
+    button.setAttribute("aria-label", done ? `Review: ${done}` : "Review this answer");
+    render(row, msg.reviewComment ? h("span", { class: "faint review-comment" }, `“${msg.reviewComment}”`) : null);
+  };
+  button.addEventListener("click", () =>
+    openMenu(button, "Review", [
+      ...REVIEWS.map((r) => ({
+        label: r.id === "rework" ? "Accept with rework" : r.label,
+        checked: msg.review === r.id,
+        run: () => (r.id === "rework" ? openRework() : r.id === "reject" ? openReject() : saveReview("accept")),
+      })),
+      ...(msg.review ? [{ label: "Clear review", checked: null, run: () => saveReview(null) }] : []),
+    ]),
+  );
+  const focusButton = () => button.focus();
+  /** Save a review (null clears it). */
+  async function saveReview(review, comment) {
+    closeForm(); // picking any review closes an open comment box
+    msg.review = review ?? undefined;
+    msg.reviewComment = review ? comment : undefined;
+    const reviews = await get("reviews", []);
+    await set("reviews", setReview(reviews, { msgId: msg.id, modelId: msg.servedBy ?? msg.modelId, review: msg.review ?? null, comment, category: questionFor(chat, msg)?.category }));
+    await saveChats();
+    emit("reviews");
+    announce(msg.review ? `Marked ${REVIEW_DONE[review]}` : "Review cleared");
+    draw();
+    focusButton();
+  }
+  // A comment box under the review row. Only one is open at a time.
+  let openForm = null;
+  function closeForm() {
+    openForm?.remove();
+    openForm = null;
+  }
+  function commentBox({ kind, label, placeholder, buttonText, required, blocked, onSend }) {
+    // Clicking the same button again keeps what was typed.
+    if (openForm?.dataset.kind === kind) return openForm.querySelector("textarea").focus();
+    closeForm();
+    const box = h("textarea", { class: "input review-box-input", rows: 5, placeholder, "aria-label": label });
+    const sendBtn = h("button", { type: "button", class: "btn btn-primary" }, buttonText);
+    const cancelBtn = h("button", { type: "button", class: "btn" }, "Cancel");
+    const form = h("div", { class: "rework-box", "data-kind": kind }, box, h("div", { class: "row-actions" }, sendBtn, cancelBtn));
+    openForm = form;
+    row.append(form);
+    box.focus();
+    const cancel = () => {
+      closeForm();
+      focusButton();
+    };
+    cancelBtn.addEventListener("click", cancel);
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") cancel();
+    });
+    sendBtn.addEventListener("click", async () => {
+      const comment = box.value.trim();
+      if (required && !comment) return box.focus();
+      if (blocked?.()) return announce("Wait for the current answer to finish, then send.");
+      closeForm();
+      await onSend(comment || undefined);
+    });
+  }
+  // Rework: say what should change; the same AI writes a new version.
+  function openRework() {
+    if (state.streaming) return;
+    commentBox({
+      kind: "rework",
+      blocked: () => state.streaming,
+      label: "Rework comment",
+      placeholder: "What should change? e.g. shorter, add an example, use Python",
+      buttonText: "Send for rework",
+      required: true,
+      onSend: async (comment) => {
+        await saveReview("rework", comment);
+        await rework(chat, msg, comment);
+      },
+    });
+  }
+  // Reject: an optional reason, saved with the review.
+  function openReject() {
+    commentBox({
+      kind: "reject",
+      label: "Reason for rejecting (optional)",
+      placeholder: "Why reject it? e.g. wrong answer, made up a source, ignored the question",
+      buttonText: "Reject",
+      required: false,
+      onSend: (comment) => saveReview("reject", comment),
+    });
+  }
+  draw();
+  return { button, area: row };
+}
+
+/** Send the comment to the same AI and add its new version (v2, v3...) under the old one. */
+async function rework(chat, msg, comment) {
+  const original = promptBefore(chat, msg);
+  chat.messages.push({ id: newId(), role: "user", content: `Rework for ${modelLabel(msg.modelId)}: ${comment}`, reworkOf: msg.id, at: new Date().toISOString() });
+  await saveChats();
+  emit("activeChat");
+  await answer(chat, {
+    modelId: msg.modelId,
+    agentId: msg.agentId,
+    upToIndex: chat.messages.length - 1,
+    replace: null,
+    messagesOverride: [
+      { role: "user", content: original, ...attachmentsOf(questionFor(chat, msg)) },
+      { role: "assistant", content: msg.content },
+      { role: "user", content: `Please rework your answer. My comment: ${comment}` },
+    ],
+    extra: { version: (msg.version ?? 1) + 1, reworkOf: msg.id },
+  });
+}
+
+// ---------------- Discuss / Combine ----------------
+
+const agentName = (id) => state.personas.find((p) => p.id === id)?.name ?? null;
+
+export async function openDiscussionsFolder() {
+  if (!isTauri()) return showMessage("The discussions folder is only available in the desktop app.");
+  const { invoke } = await import("@tauri-apps/api/core");
+  try {
+    await invoke("open_discussions_folder");
+  } catch (err) {
+    showMessage(String(err));
+  }
+}
+
+/** Save the chat as Documents\Roundtable\Discussions\<title>-<id>.md (desktop app only). */
+async function saveDiscussionFile(chat) {
+  if (!isTauri()) return null;
+  const { invoke } = await import("@tauri-apps/api/core");
+  try {
+    chat.discussionFile = await invoke("save_discussion", { fileName: discussionFileName(chat), contents: discussionMarkdown(chat, modelLabel, agentName) });
+    return chat.discussionFile;
+  } catch (err) {
+    showMessage(String(err));
+    return null;
+  }
+}
+
+/** Can the open chat be discussed right now? (It has answers and nothing is being written.) */
+function canDiscuss() {
+  const chat = activeChat();
+  return Boolean(!state.streaming && chat?.messages?.length && currentThread(chat.messages)?.answers.length);
+}
+
+/**
+ * The "Discuss or combine answers" dialog. Opened only from Compare ("Discuss these answers").
+ * Nothing is sent to any AI until the primary button is pressed; the cost line
+ * shows the estimate first (owner rule: never spend tokens without asking).
+ * @param {{mode?: "discuss"|"combine"}} [opts]
+ */
+async function openDiscussCombine({ mode: startMode = "discuss" } = {}) {
+  const chat = activeChat();
+  if (!canDiscuss()) return announce("Get an answer first, then you can discuss or combine.");
+  const thread = currentThread(chat.messages);
+  const prefs = (await get("discussionPrefs", null)) ?? {};
+  const usable = usableModels();
+  const usableIds = usable.map((m) => m.id);
+  const canCombine = thread.answers.length >= 2;
+  let mode = startMode === "combine" && canCombine ? "combine" : "discuss";
+  let rounds = clampRounds(prefs.rounds ?? 1);
+  let speakers = initialSpeakers(usableIds, prefs.order, thread.answers.map((a) => a.servedBy ?? a.modelId));
+  const threadTokens = estimateTokens(threadText(thread, modelLabel, agentName));
+
+  // 1. What to do
+  const modeBtns = ["discuss", "combine"].map((id) =>
+    h("button", { type: "button", "data-mode": id, "aria-pressed": String(id === mode) }, id === "discuss" ? "Discuss" : "Combine"),
+  );
+  if (!canCombine) modeBtns[1].setAttribute("aria-disabled", "true");
+  const modeHelp = h("p", { class: "muted" });
+
+  // 2. Who takes part, in speaking order
+  const list = h("ol", { class: "speaker-list", "aria-label": "Speaking order" });
+  const random = h("input", { type: "checkbox", checked: Boolean(prefs.random) });
+  const whoSection = h(
+    "div",
+    { class: "discuss-section" },
+    h("h3", { class: "addai-group" }, "Who takes part, in speaking order"),
+    list,
+    h("label", { class: "model-check" }, random, h("span", {}, "Random order each round")),
+  );
+
+  // 3. Rounds
+  const roundsOut = h("output", { "aria-live": "polite" });
+  const fewer = h("button", { type: "button", class: "icon-btn", "aria-label": "Fewer rounds" }, "−");
+  const moreRounds = h("button", { type: "button", class: "icon-btn", "aria-label": "More rounds" }, "+");
+  const roundsSection = h(
+    "div",
+    { class: "discuss-section" },
+    h("h3", { class: "addai-group" }, "Rounds"),
+    h("div", { class: "stepper" }, fewer, roundsOut, moreRounds),
+    h("p", { class: "muted" }, "1 round is usually enough. More rounds take longer."),
+  );
+
+  // 4. Final answer
+  const firstLocal = usable.find((m) => m.kind === "local")?.id ?? currentChatModelId();
+  const finalPick = h("select", { class: "input", "aria-label": "Combine into one final answer with" });
+  const finalSection = h("div", { class: "discuss-section" }, h("h3", { class: "addai-group" }, "Combine into one final answer with"), finalPick);
+
+  // 5. Cost line and 6. actions
+  const costEl = h("p", { class: "muted discuss-cost", role: "status" });
+  const errorEl = h("p", { class: "field-error", role: "alert" });
+  const startBtn = h("button", { type: "button", class: "btn btn-primary" });
+  const cancelBtn = h("button", { type: "button", class: "btn" }, "Cancel");
+  const folderBtn = chat.discussionFile ? h("button", { type: "button", class: "btn-text", onclick: openDiscussionsFolder, title: chat.discussionFile }, "Open discussions folder") : null;
+
+  const ticked = () => speakers.filter((s) => s.checked).map((s) => s.id);
+
+  function drawList(focusId, focusDir) {
+    render(
+      list,
+      speakers.map((s, i) => {
+        const model = findModel(s.id);
+        const name = model?.label ?? s.id;
+        const box = h("input", { type: "checkbox", checked: s.checked, "aria-label": `Include ${name}` });
+        box.addEventListener("change", () => {
+          s.checked = box.checked;
+          update();
+        });
+        const up = h("button", { type: "button", class: "icon-btn", "aria-label": `Move ${name} up`, "data-dir": "up", "aria-disabled": String(i === 0) }, "↑");
+        const down = h("button", { type: "button", class: "icon-btn", "aria-label": `Move ${name} down`, "data-dir": "down", "aria-disabled": String(i === speakers.length - 1) }, "↓");
+        up.addEventListener("click", () => move(i, -1, "up"));
+        down.addEventListener("click", () => move(i, 1, "down"));
+        const row = h(
+          "li",
+          { class: "speaker-row", "data-id": s.id },
+          box,
+          h("span", { class: "model-name" }, name),
+          model ? kindChip(model.kind) : null,
+          h("span", { class: "speaker-moves" }, up, down),
+        );
+        // Alt+Up / Alt+Down moves the row too.
+        row.addEventListener("keydown", (e) => {
+          if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+          e.preventDefault();
+          const upKey = e.key === "ArrowUp";
+          move(i, upKey ? -1 : 1, upKey ? "up" : "down");
+        });
+        return row;
+      }),
+    );
+    // Redrawing replaces the buttons, so put focus back on the one that was pressed.
+    if (focusId) list.querySelector(`[data-id="${CSS.escape(focusId)}"] [data-dir="${focusDir}"]`)?.focus();
+  }
+
+  function move(i, step, dir) {
+    const to = i + step;
+    if (to < 0 || to >= speakers.length) return;
+    const id = speakers[i].id;
+    speakers = moveItem(speakers, i, step);
+    drawList(id, dir);
+    announce(`${modelLabel(id)} is now ${to + 1} of ${speakers.length}`);
+    update();
+  }
+
+  function drawFinalPick() {
+    const current = finalPick.value;
+    render(
+      finalPick,
+      mode === "discuss" ? h("option", { value: "" }, "Don't combine") : null,
+      usable.map((m) => h("option", { value: m.id }, m.label)),
+    );
+    finalPick.value = current;
+    if (mode === "combine" && !finalPick.value) finalPick.value = firstLocal ?? "";
+    if (mode === "discuss" && !current) finalPick.value = "";
+  }
+
+  function update() {
+    modeBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+    modeHelp.textContent =
+      mode === "discuss"
+        ? "Each AI reads your question and every answer so far, then replies. One at a time."
+        : "One AI reads every answer and writes a single final answer.";
+    if (!canCombine) modeHelp.textContent += " Combine needs at least two answers.";
+    whoSection.hidden = mode !== "discuss";
+    roundsSection.hidden = mode !== "discuss";
+    roundsOut.textContent = `${rounds} ${rounds === 1 ? "round" : "rounds"}`;
+    fewer.setAttribute("aria-disabled", String(rounds <= 1));
+    moreRounds.setAttribute("aria-disabled", String(rounds >= MAX_ROUNDS));
+    startBtn.textContent = mode === "discuss" ? "Start discussion" : "Combine answers";
+    errorEl.textContent = "";
+    const estimate = estimateDiscussionCost({
+      threadTokens,
+      speakerIds: mode === "discuss" ? ticked() : [],
+      rounds: mode === "discuss" ? rounds : 0,
+      summarizerId: finalPick.value || null,
+      priceOf: (id) => priceFor(id, state.settings.priceOverrides),
+      isLocal: (id) => findModel(id)?.kind === "local",
+    });
+    costEl.textContent = costLine(estimate, modelLabel);
+  }
+
+  modeBtns.forEach((b) =>
+    b.addEventListener("click", () => {
+      if (b.getAttribute("aria-disabled") === "true") return announce("Combine needs at least two answers.");
+      mode = b.dataset.mode;
+      drawFinalPick();
+      update();
+    }),
+  );
+  fewer.addEventListener("click", () => {
+    rounds = clampRounds(rounds - 1);
+    update();
+  });
+  moreRounds.addEventListener("click", () => {
+    rounds = clampRounds(rounds + 1);
+    update();
+  });
+  random.addEventListener("change", update);
+  finalPick.addEventListener("change", update);
+
+  drawList();
+  drawFinalPick();
+  update();
+
+  const close = infoDialog({
+    title: "Discuss or combine answers",
+    content: [
+      h("div", { class: "segmented", role: "group", "aria-label": "What to do" }, modeBtns),
+      modeHelp,
+      whoSection,
+      roundsSection,
+      finalSection,
+      costEl,
+      errorEl,
+    ],
+    actions: [folderBtn ? h("span", { class: "dialog-actions-left" }, folderBtn) : null, cancelBtn, startBtn],
+  });
+  modeBtns[0].focus();
+  cancelBtn.addEventListener("click", () => close());
+  startBtn.addEventListener("click", async () => {
+    if (state.streaming) return;
+    if (mode === "discuss") {
+      const modelIds = ticked();
+      if (modelIds.length < 2) return (errorEl.textContent = "Pick at least two AIs, so they have someone to discuss with.");
+      await set("discussionPrefs", { order: modelIds, random: random.checked, rounds });
+      close();
+      runDiscussion(chat, { modelIds, rounds, random: random.checked, summarizerId: finalPick.value || null });
+    } else {
+      if (!finalPick.value) return (errorEl.textContent = "Pick the AI that writes the final answer.");
+      close();
+      runDiscussion(chat, { modelIds: [], rounds: 0, summarizerId: finalPick.value });
+    }
+  });
+}
+
+/**
+ * Start a discussion from a finished comparison ("Discuss these answers" in Compare):
+ * a new chat holds the question and every answer, then the dialog opens.
+ * Nothing is sent until the person presses Start in the dialog.
+ * @param {{question: string, images: object[], files: object[], answers: {modelId: string, text: string}[]}} snapshot
+ */
+export async function discussFromCompare(snapshot) {
+  if (state.streaming || !snapshot) return;
+  const chat = createChat({ modelId: snapshot.answers[0].modelId, personaId: currentPersonaId() });
+  const stored = await storePictures(snapshot.images ?? []);
+  if (stored.error) showMessage(stored.error);
+  chat.title = titleFromPrompt(snapshot.question || snapshot.files?.[0]?.name || "Comparison");
+  const at = new Date().toISOString();
+  chat.messages.push({
+    id: newId(),
+    role: "user",
+    content: snapshot.question,
+    ...(stored.images.length ? { images: stored.images } : {}),
+    ...(snapshot.files?.length ? { files: snapshot.files } : {}),
+    category: categorize(snapshot.question),
+    at,
+  });
+  for (const a of snapshot.answers) chat.messages.push({ id: newId(), role: "assistant", content: a.text, modelId: a.modelId, at });
+  for (const c of state.chats) delete c.messages; // keep only the open chat's messages in memory
+  state.chats.push(chat);
+  state.activeChatId = chat.id;
+  await saveChats();
+  setMode("chat");
+  emit("activeChat");
+  openDiscussCombine();
+}
+
+/** Run the rounds one AI at a time, then the final answer. Saves the file as it goes. */
+async function runDiscussion(chat, { modelIds, rounds, random = false, summarizerId }) {
+  if (state.streaming) return;
+  const filePath = await saveDiscussionFile(chat);
+  const upToIndex = currentThread(chat.messages).questionIndex;
+  outer: for (let round = 1; round <= rounds; round++) {
+    for (const modelId of orderForRound(modelIds, random)) {
+      const thread = currentThread(chat.messages);
+      const me = modelLabel(modelId);
+      const others = modelIds.filter((id) => id !== modelId).map((id) => modelLabel(id));
+      const prompt = turnPrompt({ thread, me, others, round, rounds, filePath, labelOf: modelLabel, agentName });
+      const ok = await answer(chat, { modelId, upToIndex, replace: null, prompt, messagesOverride: [{ role: "user", content: prompt }], extra: { round } });
+      await saveDiscussionFile(chat);
+      if (!ok) break outer;
+    }
+  }
+  if (summarizerId) {
+    const prompt = summaryPrompt({ thread: currentThread(chat.messages), filePath, labelOf: modelLabel, agentName });
+    await answer(chat, { modelId: summarizerId, upToIndex, replace: null, prompt, messagesOverride: [{ role: "user", content: prompt }], extra: { summary: true } });
+  }
+  const saved = await saveDiscussionFile(chat);
+  await saveChats();
+  if (saved) showBanner({ message: `Discussion saved to ${saved}`, actionLabel: "Open folder", action: "openDiscussions", ok: true });
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    announce("Copied");
+  } catch {
+    showMessage("Couldn't copy. Select the text and press Ctrl+C instead.");
+  }
+}
+
+/** The user question an answer replied to. */
+function promptBefore(chat, msg) {
+  const i = chat.messages.indexOf(msg);
+  return msg.prompt ?? chat.messages.slice(0, i).findLast((m) => m.role === "user")?.content ?? "";
+}
+
+// ---------------- Sending ----------------
+
+/** `{ images, files }` for what the message has attached (for spreading into a message). */
+function attachmentsOf(msg) {
+  return {
+    ...(msg?.images?.length ? { images: msg.images } : {}),
+    ...(msg?.files?.length ? { files: msg.files } : {}),
+  };
+}
+
+/**
+ * Called by the composer in Chat mode.
+ * @param {string} text
+ * @param {{name, mediaType, data}[]} [images]  pictures attached in the composer
+ * @param {{name, text}[]} [files]  text files attached in the composer
+ */
+export async function sendChat(text, images = [], files = []) {
+  if (state.streaming) return;
+  if (state.settings.experiments.symbols && !images.length && !files.length) {
+    const handled = await handleSymbol(text);
+    if (handled) return;
+  }
+  await ask(text, images, files);
+}
+
+/** Add the question to the chat (creating the chat if needed), then get an answer. */
+async function ask(text, images = [], files = []) {
+  const modelId = currentChatModelId();
+  if (!modelId) {
+    showBanner({ message: "No AI model is ready yet. Start Ollama or add a cloud key.", actionLabel: "Set up models", action: "openSetup" });
+    return;
+  }
+  // "Team (Manager plans it)" is picked: the Manager plans instead of one AI answering.
+  const team = currentPersonaId() === TEAM_ID;
+  if (team && !teamAgents(state.personas).length) {
+    showMessage("No agents are Active on the team yet. Open Agents in the sidebar and turn on at least one agent.");
+    return;
+  }
+  let chat = activeChat();
+  if (!chat) {
+    chat = createChat({ modelId, personaId: currentPersonaId() });
+    for (const c of state.chats) delete c.messages; // keep only the open chat's messages in memory
+    state.chats.push(chat);
+    state.activeChatId = chat.id;
+  }
+  const routed = team ? null : parseMentions(text, currentTargets()); // Team mode: the Manager decides who answers
+  if (chat.messages.length === 0) {
+    const attached = files.length ? `File: ${files[0].name}` : `Picture: ${images[0]?.name ?? ""}`;
+    chat.title = titleFromPrompt(routed?.jobs[0]?.prompt || text || attached);
+  }
+  chat.modelId = modelId;
+  // Desktop app: each picture becomes its own file, and the message only keeps
+  // its name (pictures that already have a file, like a * repeat, are reused).
+  const stored = await storePictures(images);
+  if (stored.error) showMessage(stored.error);
+  chat.messages.push({
+    id: newId(),
+    role: "user",
+    content: text,
+    ...(stored.images.length ? { images: stored.images } : {}),
+    ...(files.length ? { files } : {}),
+    category: categorize(routed?.jobs.map((j) => j.prompt).join(" ") || text),
+    at: new Date().toISOString(),
+  });
+  chat.updatedAt = new Date().toISOString();
+  await saveChats();
+  emit("activeChat"); // redraw with the new question
+  const userIndex = chat.messages.length - 1;
+  if (team) {
+    await startTeam(chat, userIndex);
+    return;
+  }
+  if (!routed) {
+    await answer(chat, { modelId, upToIndex: userIndex, replace: null });
+    return;
+  }
+  // "@claude @software-engineer ... @deepseek @researcher ...": one answer per AI, in turn.
+  for (const job of routed.jobs) {
+    const ok = await answer(chat, { modelId: job.modelId ?? modelId, upToIndex: userIndex, replace: null, agentId: job.agentId, prompt: job.prompt || text });
+    if (!ok) break; // stopped or failed: don't start the next one
+  }
+}
+
+/** Retry or Re-ask: answer the same question again, replacing this answer in place. */
+async function regenerate(chat, msg, cacheMode) {
+  if (state.streaming) return;
+  const i = chat.messages.indexOf(msg);
+  // Earlier answers to the same question sit between it and this one.
+  let q = i - 1;
+  while (q > 0 && (chat.messages[q].role === "assistant" || chat.messages[q].reworkOf)) q--;
+  await answer(chat, { modelId: msg.modelId, upToIndex: q, replace: msg, cacheMode, agentId: msg.agentId, prompt: msg.prompt });
+}
+
+/**
+ * Stream an answer into the page and save it.
+ * @param {object} chat
+ * @param {{modelId: string, upToIndex: number, replace: object|null, cacheMode?: string, agentId?: string, prompt?: string}} opts
+ *   agentId: use this agent instead of the chat's; prompt: the part of an @mention message meant for this AI.
+ * @returns {Promise<boolean>} true if an answer finished
+ */
+async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, prompt, messagesOverride, extra }) {
+  hideBanner();
+  const model = findModel(modelId);
+  const body = h("div", { class: "md" });
+  const foot = h("div", { class: "answer-foot" }, "Writing...");
+  const el = h("article", { class: "answer last", "aria-busy": "true" }, answerHead(modelId, agentId, extra), body, foot);
+
+  // Put the streaming answer where it belongs: in place of the old one, or at the end.
+  // Message ids are letters and numbers only, so they're safe inside a CSS selector.
+  const oldEl = replace ? readingEl.querySelector(`[data-msg-id="${replace.id}"]`) : null;
+  readingEl.querySelectorAll("article.answer.last").forEach((a) => a.classList.remove("last"));
+  if (oldEl) oldEl.replaceWith(el);
+  else {
+    scroller.update(() => readingEl.append(el));
+  }
+
+  const stream = createStream({ bodyEl: body, scroller, wakeName: model?.kind === "local" ? model.label : null });
+  const controller = new AbortController();
+  setStreaming(true, () => controller.abort());
+
+  const experimentCache = state.settings.experiments.cache;
+  const mode = cacheMode ?? (experimentCache ? "on" : "off");
+  let thinkingText = ""; // the AI's reasoning, if it shares it
+  const onThinking = (t) => {
+    thinkingText += t;
+    if (!stream.text()) foot.textContent = `Thinking... (${thinkingText.trim().split(/\s+/).length} words so far)`;
+  };
+  const messages = messagesOverride ?? toApiMessages(chat.messages, upToIndex);
+  const qid = newId();
+  const category = chat.messages.slice(0, upToIndex + 1).findLast((m) => m.role === "user" && !m.reworkOf)?.category;
+  // Keep the question's pictures when only its text is swapped for this AI's part.
+  if (prompt && !messagesOverride && messages.length) messages[messages.length - 1] = { ...messages[messages.length - 1], role: "user", content: prompt };
+  let ok = false;
+  try {
+    const result = await send({
+      modelId,
+      messages,
+      system: personaInstructions(agentId ?? chat.personaId),
+      onToken: (t) => stream.push(t),
+      onThinking,
+      signal: controller.signal,
+      cacheMode: experimentCache ? mode : "off",
+      kind: "chat",
+      qid,
+      category,
+    });
+    stream.finish(result.text);
+    const msg = {
+      id: newId(),
+      role: "assistant",
+      content: result.text,
+      modelId,
+      agentId: agentId || undefined,
+      prompt: prompt || undefined,
+      ...extra,
+      qid,
+      thinking: result.thinking || thinkingText || undefined,
+      servedBy: result.servedBy,
+      reportedModel: result.reportedModel, // the model a subscription app said it used
+      imagesDropped: result.imagesDropped || undefined, // it couldn't see the pictures
+      // A refusal note isn't a real answer, so it's never sent back to the model.
+      refused: result.refused || undefined,
+      stats: { ms: result.ms, inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: result.costUsd, cached: result.cached, estimated: result.estimated, subscription: result.subscription || undefined },
+      at: new Date().toISOString(),
+    };
+    saveAnswer(chat, msg, replace, upToIndex);
+    el.replaceWith(answerBlock(chat, msg, true));
+    announce("Answer finished");
+    emit("costs");
+    if (result.imagesDropped === "too-large") {
+      showMessage(`Your pictures were too large for ${modelLabel(result.servedBy ?? modelId)}, so it only got your text. Try fewer or smaller pictures.`);
+    } else if (result.imagesDropped) {
+      showMessage(`${modelLabel(result.servedBy ?? modelId)} can't see pictures, so it only got your text.`);
+    }
+    ok = true;
+  } catch (err) {
+    stream.fail();
+    const partial = stream.text();
+    if (err.code === "ABORTED" && partial) {
+      // Keep what was written before Stop.
+      const msg = { id: newId(), role: "assistant", content: partial, modelId, agentId: agentId || undefined, prompt: prompt || undefined, ...extra, thinking: thinkingText || undefined, stopped: true, estimatedCostUsd: err.estimatedCostUsd, at: new Date().toISOString() };
+      saveAnswer(chat, msg, replace, upToIndex);
+      el.replaceWith(answerBlock(chat, msg, true));
+    } else {
+      el.remove();
+      state.lastRetry = () => answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, prompt, messagesOverride, extra });
+      showBanner(err);
+    }
+  } finally {
+    setStreaming(false);
+    await saveChats();
+    // If the user switched chats while this was streaming, show the chat they're on now.
+    if (state.activeChatId !== chat.id) renderChat();
+  }
+  return ok;
+}
+
+function saveAnswer(chat, msg, replace, upToIndex) {
+  if (replace) chat.messages[chat.messages.indexOf(replace)] = msg;
+  else {
+    // After any answers already given to this question (several AIs via @mentions).
+    let at = upToIndex + 1;
+    while (chat.messages[at]?.role === "assistant" || chat.messages[at]?.reworkOf) at++;
+    chat.messages.splice(at, 0, msg);
+  }
+  chat.updatedAt = new Date().toISOString();
+}
+
+// ---------------- Symbol shortcuts (experiment) ----------------
+
+/** Returns true if the text was a symbol command (so it's not sent as a question). */
+async function handleSymbol(text) {
+  const { type, rest } = parseSymbol(text);
+  if (type === "none") return false;
+  const chat = activeChat();
+  const lastAnswer = chat?.messages.findLast((m) => m.role === "assistant");
+
+  if (type === "repeat") {
+    const lastQuestion = chat?.messages.findLast((m) => m.role === "user");
+    if (!lastQuestion) return showMessage("There's no earlier question in this chat to repeat."), true;
+    // Same pictures (the same saved files, not copies) and the same text files.
+    await ask(lastQuestion.content ?? "", lastQuestion.images ?? [], lastQuestion.files ?? []);
+  } else if (type === "summarize") {
+    if (!chat?.messages.length) return showMessage("Start a chat first, then use # to summarize it."), true;
+    await ask(`Summarize this chat so far in a few short bullet points.${rest ? ` ${rest}` : ""}`);
+  } else if (type === "flag") {
+    if (!lastAnswer) return showMessage("There's no answer to flag yet."), true;
+    lastAnswer.flagged = rest || true;
+    await saveChats();
+    emit("activeChat");
+    announce("Answer flagged");
+  } else if (type === "pin") {
+    const pinText = rest || lastAnswer?.content;
+    if (!pinText) return showMessage("Type what to pin after ≡, or get an answer first."), true;
+    state.insights.unshift({ id: newId(), text: pinText, chatId: chat?.id ?? null, at: new Date().toISOString() });
+    await saveInsights();
+    announce(state.settings.experiments.insights ? "Pinned to Insights" : "Pinned. Turn on Key insights in Settings, Experiments to see your pins.");
+  }
+  return true;
+}

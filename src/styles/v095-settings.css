@@ -1,0 +1,63 @@
+/* v0.95 styles for the settings area. Loaded after app.css (see index.html). */
+
+/* ---------- Agents editor (Settings > Agents) ---------- */
+
+/* The editor sits next to the list of agents in a two-column grid. A grid
+   stretches its rows to fill the height of the tallest column, so with a long
+   agent list the Save/Delete row was stretched tall. "align-content: start"
+   packs the rows at the top at their natural height instead. */
+.persona-editor {
+  align-content: start;
+  gap: var(--s3);
+}
+
+/* Save / Delete: normal button height, and wider than tall. */
+.persona-actions {
+  align-items: center; /* don't stretch the buttons to the row's height */
+}
+.persona-actions .btn {
+  flex: 0 0 auto; /* keep their own size: no growing or shrinking */
+  height: 32px;
+  min-width: 88px;
+  padding: 0 var(--s4);
+}
+
+/* The small explanation under a form control. */
+.field-help {
+  margin: 0;
+  font: var(--t-sm) var(--font);
+}
+
+/* The agent's "Model" dropdown: no wider than is comfortable to read. */
+#agent-model {
+  max-width: 360px;
+}
+
+/* ---------- Add an AI: the big services and "Which way should I connect?" ---------- */
+.big-service {
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md, 12px);
+  padding: var(--s3);
+  margin-bottom: var(--s3);
+}
+.big-service h4 {
+  margin: 0;
+}
+.big-service-ask {
+  margin: var(--s1) 0 0;
+}
+.way-row {
+  border-top: 1px solid var(--divider);
+  padding-top: var(--s2);
+  margin-top: var(--s2);
+}
+.way-row .chip {
+  margin-left: var(--s2);
+}
+.recommended-models {
+  margin-bottom: var(--s2);
+}
+.model-check.recommended .chip-tag {
+  min-width: 7.5em;
+  justify-content: center;
+}

@@ -1,0 +1,124 @@
+/* v0.95 styles for the chat area. Loaded after app.css (see index.html). */
+
+.thinking-none {
+  margin: 0 0 var(--space-2, 8px);
+  font-size: 0.85em;
+  opacity: 0.7;
+}
+
+/* ---------- Show thinking: a real button, closed by default ---------- */
+.thinking summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 32px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--control-border, var(--divider));
+  border-radius: var(--r-pill);
+  color: var(--text);
+  list-style: none;
+}
+.thinking summary::-webkit-details-marker {
+  display: none;
+}
+.thinking summary .icon {
+  width: 14px;
+  height: 14px;
+}
+.thinking[open] summary .icon {
+  transform: rotate(90deg);
+}
+.thinking .thinking-hide,
+.thinking[open] .thinking-show {
+  display: none;
+}
+.thinking[open] .thinking-hide {
+  display: inline;
+}
+
+/* ---------- Answer footer: Review menu and ⋯ ---------- */
+.answer-actions .review-btn,
+.answer-actions .more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.answer-actions .icon {
+  width: 14px;
+  height: 14px;
+}
+.review-area:empty {
+  display: none;
+}
+.review-area {
+  width: 100%;
+}
+
+.picker-btn {
+  max-width: 100%;
+}
+
+/* ---------- Discuss / Combine dialog (opened from Compare) ---------- */
+.discuss-section {
+  display: grid;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+.discuss-section[hidden] {
+  display: none;
+}
+.speaker-list {
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.speaker-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 36px;
+}
+.speaker-row .model-name {
+  flex: 1;
+}
+.speaker-moves {
+  display: inline-flex;
+  gap: var(--s1);
+}
+.speaker-moves .icon-btn[aria-disabled="true"],
+.stepper .icon-btn[aria-disabled="true"] {
+  opacity: 0.4;
+}
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.stepper output {
+  min-width: 5em;
+  text-align: center;
+  font-weight: 500;
+}
+.discuss-cost {
+  margin-top: var(--s3);
+}
+.dialog-actions-left {
+  margin-right: auto;
+}
+.field-error:empty {
+  display: none;
+}
+.field-error {
+  color: var(--danger, var(--text));
+  margin: var(--s2) 0 0;
+}
+
+/* ---------- Narrow windows ---------- */
+@media (max-width: 560px) {
+  .answer-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+}

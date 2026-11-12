@@ -1,0 +1,86 @@
+# Roundtable v0.9 – testing checklist
+
+A short list for testing Roundtable yourself with real AI models before sharing it with friends.
+Tick each box as you go. If something goes wrong, write down what you clicked and the exact message, then move on.
+
+**Before you start**
+- Install from `src-tauri\target\release\bundle\nsis\Roundtable_0.9.0_x64-setup.exe` (or the `.msi` in `bundle\msi\`).
+- Have Ollama installed with at least one model. For the picture tests, also pull a model that can see pictures, for example `ollama pull gemma3:4b` (about 3.3 GB).
+- Open each service's billing page in your browser. You'll compare their numbers with Roundtable's at the end.
+
+## 1. Each kind of AI
+
+- [ ] **Ollama (free, on this PC):** ask a short question. The answer streams in, and the footer says "Free".
+- [ ] **Ollama not running:** quit Ollama from the tray, then ask something. The banner says "Ollama isn't running". Click **Start Ollama** and ask again.
+- [ ] **Claude with an API key:** Settings > API keys. In the "Choose a service..." list, pick **Claude** (under "Pay per question"), then click **Connect**. Follow the three steps and paste a key: it should say "Connected: key ending ...". Ask something; the footer shows a cost.
+- [ ] **Claude Code (your subscription):** Settings > Subscriptions, switch on "Use Claude Code in Roundtable", then ask something. The footer says "Your plan (no extra cost)", and the top right shows the plan ring.
+- [ ] **One OpenAI-compatible service** (for example Groq or OpenRouter, both have free tiers): click **Add an AI** in the sidebar. Under "Free or free tier (key needed)", click **Add** next to the service, then follow "1. Get a key", "2. Paste it here" and "3. Pick your models". Ask something.
+- [ ] **DeepSeek:** same as Claude (pick **DeepSeek** in the list, then **Connect**). Ask something. Its cost is marked "(est.)" because DeepSeek's prices aren't confirmed yet.
+- [ ] **A wrong key:** paste a made-up key in the Connect panel. You get a plain-English "didn't work" message, not a crash.
+- [ ] **Too much to send** (optional, costs a little): with a paid AI, attach 4 large text files and ask something. If the AI can't take that much, the banner should say "This chat is too long for ...". Write down the exact wording if it says something else, because the error text from each service is only tested with made-up answers.
+
+## 2. Pictures
+
+- [ ] Attach a photo (paperclip, drag it in, or paste a screenshot with Ctrl+V). A thumbnail appears above the box.
+- [ ] Send it to **a model that can see pictures** (Claude, or an Ollama vision model like `gemma3:4b`). The answer talks about what's in the picture.
+- [ ] Send it to **a model that can't see pictures** (DeepSeek, or `qwen3:8b`). The answer has a "Text only (can't see pictures)" chip, and a banner says so.
+- [ ] Ask a follow-up question **without** a picture in that same chat. There should be no "Text only" chip this time.
+- [ ] Click a picture in the chat: a bigger view opens. Press **Esc**: it closes. Tab to a picture and press **Enter**: it opens too.
+- [ ] Close Roundtable, open it again and open that chat: the pictures are still there.
+- [ ] **The `*` repeat:** turn on Settings > Experiments > "Symbol shortcuts". In a chat with a picture, type `*` and send: the same question and picture are asked again.
+- [ ] Delete that chat (the ⋯ next to it in the sidebar > Delete). Then open `%APPDATA%\com.brucietheg.roundtable\pictures` in File Explorer: it should be empty, unless other chats still have pictures.
+- [ ] **An older chat:** if you still have a chat with pictures from before v0.9 (when pictures were kept inside the chat), open it. The pictures should still show and can still be sent.
+
+## 3. Text file cards
+
+- [ ] Attach a `.txt`, `.md` or `.csv` file. A card with the file name and size appears above the box (not the text itself). The × removes it.
+- [ ] Try to add a 5th text file: it's refused with a short message (the limit is 4 files, 500 KB together, per message).
+- [ ] **A CSV saved from Excel:** Excel's plain "CSV (Comma delimited)" uses an older Windows encoding, so letters like é or ü may show as odd symbols (like �) in the card and in what the AI gets. If you see that, save it again as "CSV UTF-8 (Comma delimited)" and compare. Note what you found.
+- [ ] Send it with a question like "Summarize this file". The card shows under your message, and the answer clearly used the file.
+- [ ] Click the card (or Tab to it and press Enter): the file's text opens in a scrollable view. Esc closes it.
+- [ ] Try the same with Claude Code (subscription) and with Ollama: both should read the file.
+- [ ] Export the chat (the ⋯ next to the chat in the sidebar > Export as Markdown): the file in Downloads includes the file's text.
+
+## 4. Compare, Blind test, discussion
+
+- [ ] **Compare:** two or three AIs answer side by side. Try once with a picture and once with a text file. Click "Where do they disagree?".
+- [ ] **Blind test:** ask a question; vote **A**, **B** or **It's a tie**; the names are revealed and the scoreboard updates. A text file works here; a picture is refused with a short explanation.
+- [ ] **Discuss / Combine:** after two AIs have answered in Chat, click **Discuss / Combine…** (right side of the "Sending to" row). Check the cost line, change the speaking order with the arrows, pick 2 rounds and "Combine into one final answer with" a model. The file is saved in `Documents\Roundtable\Discussions`. Then try **Combine** on its own.
+- [ ] **Compare with 4+ models:** "Add model" until there are 4; after answers arrive, click a few "Pick the best" categories, then **Combine answers** and **Discuss these answers**.
+- [ ] **Saved comparisons:** close and reopen Roundtable; the comparison is in the sidebar with a "Compare" tag and reopens with its answers and picks.
+- [ ] **Trash:** ⋯ next to a chat > Move to trash > Undo. Trash it again, open **Trash (1)** under the list, Restore it. Then Delete forever.
+- [ ] **Export all:** Settings > Privacy > Export all…: one Markdown file in Downloads with every chat and comparison.
+- [ ] **Blind test with 3 models:** rank 1st, 2nd and 3rd; the scoreboard shows medals and points per round.
+
+## 4b. New in v0.98
+
+- [ ] **PDF and Word:** attach a real PDF (a few pages) and a .docx. A green note shows pages, words and tokens; the AI can answer questions about it. A scanned PDF (pictures only) gives a plain message.
+- [ ] **DeepSeek (important):** DeepSeek retired the name `deepseek-chat` on 2026-07-24. Roundtable now sends `deepseek-flash` (shown as "DeepSeek V4.1 Flash") and offers "DeepSeek V4 Pro". Ask both one question with a real key.
+- [ ] **Add an AI:** Claude, ChatGPT, Gemini and DeepSeek are at the top with "Which way should I connect?". Connect ChatGPT with an API key: the recommended models (Smartest, Balanced, Fast and cheap, Small) appear at the top, and "Show all models" reveals the rest.
+- [ ] **Models folder:** Settings > Models > Choose folder… Pick a folder on another drive, save, quit Ollama from the tray, start it again, download a small model: it lands in the new folder. Then "Go back to the normal folder".
+- [ ] **Plan limits:** with Claude Code turned on, ask a question, then open Usage > Your plans and the model picker. If Claude Code reported a percentage it shows; otherwise "not available", plus Roundtable's own count for the week.
+- [ ] **Chat footer:** Review ▾ menu (Accept / Accept with rework / Reject / Clear review) and ⋯ (Compare this) work with the keyboard (arrows, Esc).
+
+## 5. Cost tracker vs the real bill
+
+- [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.
+- [ ] Compare with each service's own billing page (they can be a few minutes behind):
+  - Claude: console.anthropic.com > Usage
+  - DeepSeek: platform.deepseek.com > Usage
+  - The OpenAI-compatible service's usage page
+- [ ] Write down any difference bigger than a cent or two. (DeepSeek and stopped answers are estimates, marked "est.".)
+
+## 6. A fresh install on a low-end PC
+
+- [ ] On a modest PC (8 GB RAM if you have one), run the installer. No Node, Python or Rust should be needed.
+- [ ] The setup wizard opens on first start and suggests a model that fits the PC's memory.
+- [ ] **If the window opens blank** (on any PC), suspect the security setting added in v0.9 (the CSP in `src-tauri\tauri.conf.json`). Write down what you did just before; the fix is in that file, and the app can be rebuilt without it to check.
+- [ ] Measure memory with no Ollama model loaded. The script isn't part of the installer, so copy `scripts\measure-ram.ps1` from the repo to that PC (a USB stick is fine). With Roundtable open, run this in PowerShell from the folder holding the script:
+  `powershell -ExecutionPolicy Bypass -File .\measure-ram.ps1`
+  Write down "private" and "working set" when idle, and again after a 30-message chat. The goal is under 1 GB before any Ollama model loads.
+
+## Results
+
+| Date | PC | What you tested | Problem (if any) |
+|---|---|---|---|
+| | | | |

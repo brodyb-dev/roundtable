@@ -1,0 +1,59 @@
+/* v0.95 styles for the usage area. Loaded after app.css (see index.html). */
+
+/* The row under the summary: "More data" and "Save all usage as CSV". */
+.usage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s2);
+}
+
+/* The little arrow on "More data" points up while the section is open. */
+.usage-more-btn .icon {
+  transition: transform var(--dur) var(--ease);
+}
+.usage-more-btn[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage-more-btn .icon {
+    transition: none;
+  }
+}
+
+/* Everything behind "More data". Same spacing as the page column it sits in. */
+.usage-more {
+  display: grid;
+  gap: var(--s4);
+}
+
+/* "Your questions": the type totals and the question list in one section. */
+.usage-block {
+  margin-top: var(--s3);
+}
+.usage-subtitle {
+  margin: 0;
+  font: 600 var(--t-base) var(--font);
+}
+.usage-caption {
+  caption-side: top;
+  text-align: left;
+  padding: 0 0 var(--s2);
+  font: 600 var(--t-base) var(--font);
+  color: var(--text);
+}
+
+/* ---------- Usage: Your plans ---------- */
+.plans {
+  display: grid;
+  gap: var(--s3);
+  margin: var(--s4) auto;
+}
+.plan-row {
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md, 12px);
+  padding: var(--s3);
+}
+.plan-row p {
+  margin: var(--s1) 0 0;
+}
