@@ -119,14 +119,14 @@ A Manager agent plans which agents and AI models handle a goal; you see the plan
 Built 2026-11-12; each item waits on the `reviewer` pass and the owner's test (`docs/TESTING-CHECKLIST.md` section 4c).
 - [ ] **Team mode:** "Team (Manager plans it)" in the message box's agent list (Chat only). The Manager's model is shown before sending; Send makes exactly one planning call.
 - [ ] **Plan card:** each step's agent, model, task and the Manager's reason, with ↑ ↓, Remove and Add step (1–5 steps), plus the cost estimate. Nothing runs until **Run plan**. An unreadable plan offers **Try again** or **Write the plan myself**.
-- [ ] **Setting "Show the Manager's plan before running"** (Settings > Agents, on by default). Off: free plans start right away; a plan that may cost money still asks once with the estimate.
+- [ ] **Setting "Show the Manager's plan before running"** (Settings > Agents, and "Show the plan first" next to the message box in Team mode; on by default). Off: a plan that uses only AIs on this PC starts right away; a plan with a paid AI, an unknown price or a subscription plan (owner decision: it uses up the plan's limits) still asks once with the estimate.
 - [ ] **Status rows:** one line per agent ("Manager is calling DeepSeek V4.1 Flash to be the Research Agent..."), a spinner while it works, then a check mark, time, tokens and cost. Click a row to read that agent's raw answer. The Manager's final answer appears below, with the whole team's totals in the footer.
-- [ ] **Stop and errors:** Stop keeps the current agent's partial text and marks the rest "skipped"; a failed step shows a plain-English error and **Retry step**.
+- [ ] **Stop and errors:** Stop keeps the current agent's partial text and marks the rest "skipped", with **Continue the run**; a failed step shows a plain-English error and **Retry step**. The chat is saved after every finished step, and a run cut off by closing the app reopens as stopped with **Continue the run**. While anything is being written, other chats and New chat can't be opened (in any screen), so a run can't be lost.
 - [ ] **Agents page** (Settings > Agents, also the new **Agents** link above History): one card per agent with an Active switch, its model and its instructions. New presets: Manager (always active, can't be deleted), Research Agent (the old Researcher, renamed only if untouched), Reviewer Agent and Career Coach. Added once for existing users.
 - [ ] **Preview a plan** on the Agents page: type a goal, press **Preview plan** (one Manager call; its model and cost are shown first), check the plan, then **Run Workflow** in a new chat or the open one.
 - [ ] **Usage:** every planning, agent and final call goes through the same `send()` as Chat and Compare and is logged ("Agent desk (Manager)" / "Agent desk (agent step)" in the CSV); one Team run counts as one question.
 - [ ] **Saved and exported:** a Team answer reopens with its status rows; exports list each agent's work under the final answer; later questions get only the final answer.
-- [x] Tests and build pass (248 JS tests on 2026-11-12, including 23 new ones in `tests/orchestrator.test.js`).
+- [x] Tests and build pass (249 JS tests on 2026-11-12, including 24 new ones in `tests/orchestrator.test.js`).
 
 ## v1.0 – Share it
 The owner's device tests come **last**, after everything above is built and reviewed.

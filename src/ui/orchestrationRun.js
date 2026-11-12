@@ -18,9 +18,7 @@ import { friendlyError } from "../lib/errors.js";
 import { newId, createChat, titleFromPrompt } from "../lib/chats.js";
 import { categorize } from "../lib/categories.js";
 import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
-import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, totalStats, costsMoney } from "../lib/orchestrator.js";
-import { estimateTokens } from "../lib/pricing.js";
-import { filesBlock } from "../lib/files.js";
+import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, totalStats, needsConfirm, planGoalTokens } from "../lib/orchestrator.js";
 import { agentName, managerModelFor, planEstimate, planCostText, toMessageSteps, planProblem } from "./orchestrationView.js";
 import { createStream } from "./streamView.js";
 import { showMessage, hideBanner } from "./banner.js";
@@ -69,11 +67,6 @@ function attachmentsOf(question) {
 function goalForPlanning(goal, question) {
   const names = [...(question?.files ?? []), ...(question?.images ?? [])].map((f) => f.name);
   return names.length ? `${goal}\n\n(The person attached: ${names.join(", ")}. Each agent gets these too.)` : goal;
-}
-
-/** Tokens in the goal and its files, for the cost estimate. */
-function goalTokensOf(msg, question) {
-  return estimateTokens([msg.goal ?? "", filesBlock(question?.files)].join("\n\n"));
 }
 
 /**
@@ -207,13 +200,14 @@ async function planInto(chat, msg) {
 }
 
 /**
- * "Show the Manager's plan before running" is off: free plans start right
- * away; a plan that may cost money still asks once, with the estimate.
+ * "Show the Manager's plan before running" is off: a plan that uses only AIs
+ * on this PC starts right away. Anything else (paid, unknown price, or your
+ * subscription plan's limits) still asks once, with the estimate.
  */
 async function autoRun(chat, msg) {
-  const goalTokens = goalTokensOf(msg, questionOf(chat, msg));
+  const goalTokens = planGoalTokens(msg.goal, questionOf(chat, msg)?.files); // same count as the plan card
   const estimate = planEstimate(msg.steps, goalTokens, msg.managerModelId);
-  if (costsMoney(estimate)) {
+  if (needsConfirm(estimate)) {
     const ok = await confirmDialog({ title: "Run the Manager's plan?", message: planCostText(msg.steps, goalTokens, msg.managerModelId), confirmLabel: "Run plan" });
     if (!ok) return; // the plan card stays, so it can still be edited or run
   }
@@ -240,7 +234,7 @@ export async function runPlan(chat, msg) {
   // Steps added in the plan card have no id or status yet; finished steps stay as they are.
   msg.steps = msg.steps.map((s) => (s.status === "done" ? s : toMessageSteps([s])[0]));
   Object.assign(msg, { status: "running", finalError: undefined });
-  if (msg.finalStatus !== "done") msg.finalStatus = undefined;
+  if (msg.finalStatus !== "done") Object.assign(msg, { finalStatus: undefined, content: "" }); // a stopped final answer is written again
 
   const question = questionOf(chat, msg);
   const attachments = attachmentsOf(question);
@@ -282,6 +276,8 @@ export async function runPlan(chat, msg) {
         });
         stream?.finish(result.text);
         Object.assign(step, { status: "done", output: result.text, thinking: result.thinking || thinking || undefined, stats: statsOf(result) });
+        // Save after every finished step, so closing the app mid-run keeps the work (and what it cost).
+        await saveChats();
         emit("costs");
         announce(statusLine({ type: "step-done", step, stats: step.stats }, modelLabel, agentName));
       } catch (err) {

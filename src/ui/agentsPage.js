@@ -19,7 +19,7 @@ import { newId } from "../lib/chats.js";
 import { confirmDialog } from "./focus.js";
 import { estimateTokens, priceFor } from "../lib/pricing.js";
 import { costLine } from "../lib/discussion.js";
-import { managerPrompt, estimatePlanningCost } from "../lib/orchestrator.js";
+import { managerPrompt, estimatePlanningCost, planGoalTokens } from "../lib/orchestrator.js";
 import { planCard, planningRow, managerModelFor } from "./orchestrationView.js";
 import { hooks } from "../actions.js";
 
@@ -102,7 +102,7 @@ function howItWorks() {
         "div",
         {},
         h("div", { class: "setting-title" }, "Show the Manager's plan before running"),
-        h("p", {}, "On: you check and edit every plan, then press Run. Off: free plans start right away, and plans that may cost money still ask once."),
+        h("p", {}, "On: you check and edit every plan, then press Run. Off: a plan that uses only AIs on this PC starts right away. A plan with a paid AI, an unknown price or your subscription plan (which uses up its limits) still asks once."),
       ),
       toggle({
         label: "Show the Manager's plan before running",
@@ -156,7 +156,7 @@ function previewBox() {
     const into = chat ? h("input", { type: "checkbox", checked: preview.intoCurrent }) : null;
     into?.addEventListener("change", () => (preview.intoCurrent = into.checked));
     result = planCard(preview.steps, {
-      goalTokens: estimateTokens(preview.goal),
+      goalTokens: planGoalTokens(preview.goal),
       managerModelId: preview.managerModelId,
       notes: preview.notes,
       runLabel: "Run Workflow",

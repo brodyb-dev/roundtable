@@ -232,3 +232,16 @@
     margin-left: var(--s2);
   }
 }
+
+/* ---------- Message box: "Show the plan first" in Team mode ---------- */
+.plan-check {
+  min-height: 28px;
+  color: var(--muted);
+  font: var(--t-xs) var(--font);
+}
+.plan-check[hidden] {
+  display: none; /* .model-check sets display: flex, which would beat the hidden attribute */
+}
+.orch-continue {
+  align-items: center;
+}

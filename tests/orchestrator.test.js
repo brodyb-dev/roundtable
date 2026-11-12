@@ -9,7 +9,8 @@ import {
   agentTitle,
   estimatePlanCost,
   estimatePlanningCost,
-  costsMoney,
+  needsConfirm,
+  planGoalTokens,
   managerPrompt,
   stepPrompt,
   finalPrompt,
@@ -169,7 +170,7 @@ test("estimatePlanCost: all local is free", () => {
   assert.equal(e.turns, 3); // two steps plus the Manager's final answer
   assert.equal(e.allLocal, true);
   assert.equal(e.costUsd, 0);
-  assert.equal(costsMoney(e), false);
+  assert.equal(needsConfirm(e), false); // only a fully local plan may start without asking
   assert.equal(costLine(e), "Cost: Free. Every AI picked runs on this PC.");
 });
 
@@ -185,7 +186,7 @@ test("estimatePlanCost: priced steps count the goal, instructions and earlier st
   const final = ((1000 + 2 * STEP_TOKENS) * 0.3 + STEP_TOKENS * 1.2) / 1e6;
   near(e.costUsd, step2 + final);
   assert.equal(e.pricedTurns, 2);
-  assert.equal(costsMoney(e), true);
+  assert.equal(needsConfirm(e), true);
   assert.match(costLine(e, labelOf, { noun: ["AI call", "AI calls"] }), /^Estimated cost: about \$0\.\d+ for 3 AI calls\./);
 });
 
@@ -194,9 +195,14 @@ test("estimatePlanCost: plan models and unknown prices are named, not counted", 
   assert.equal(e.costUsd, 0);
   assert.deepEqual(e.planIds, ["sub:claude-code"]);
   assert.deepEqual(e.unknownIds, ["api:mystery/model"]);
-  assert.equal(costsMoney(e), true); // an unknown price might cost money
+  assert.equal(needsConfirm(e), true); // an unknown price might cost money
+  // Owner decision: a subscription plan uses up its limits, so it asks first too.
   const onlyPlan = estimatePlanCost({ steps: [{ modelId: "sub:claude-code" }], goalTokens: 10, managerModelId: "ollama:qwen3:8b", priceOf, isLocal });
-  assert.equal(costsMoney(onlyPlan), false); // your plan: no extra charge
+  assert.equal(onlyPlan.costUsd, 0);
+  assert.equal(needsConfirm(onlyPlan), true);
+  // ...and so does a local plan whose Manager (the final answer) is on a plan.
+  const planManager = estimatePlanCost({ steps: [{ modelId: "ollama:qwen3:8b" }], goalTokens: 10, managerModelId: "sub:claude-code", priceOf, isLocal });
+  assert.equal(needsConfirm(planManager), true);
   assert.match(costLine(e, labelOf), /sub:claude-code uses your plan.*Cost unknown for api:mystery\/model/);
 });
 
@@ -351,4 +357,16 @@ test("a saved Team answer: exports show the final answer then each step; later q
   ]);
   // A plan that never ran has no answer, so nothing of it is sent.
   assert.equal(toApiMessages([chat.messages[0], { ...team, status: "planned", content: "" }]).length, 1);
+});
+
+test("planGoalTokens counts attached files, so the plan card's cost includes them", () => {
+  const files = [{ name: "notes.md", text: "x".repeat(4000) }];
+  assert.equal(planGoalTokens("Summarize this"), Math.ceil("Summarize this\n\n".length / 4));
+  assert.ok(planGoalTokens("Summarize this", files) >= 1000 + planGoalTokens("Summarize this"));
+  assert.equal(planGoalTokens(undefined, undefined), 1); // just the separator: never throws
+  // A paid step's estimate grows with the file.
+  const steps = [{ modelId: "api:deepseek/deepseek-v4.1-flash" }];
+  const plain = estimatePlanCost({ steps, goalTokens: planGoalTokens("Summarize this"), managerModelId: "ollama:qwen3:8b", priceOf, isLocal });
+  const withFile = estimatePlanCost({ steps, goalTokens: planGoalTokens("Summarize this", files), managerModelId: "ollama:qwen3:8b", priceOf, isLocal });
+  assert.ok(withFile.costUsd > plain.costUsd);
 });
