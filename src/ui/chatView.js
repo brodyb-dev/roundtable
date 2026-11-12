@@ -51,10 +51,7 @@ import { openPopover, closePopover } from "./focus.js";
 import { pictureRow, enablePictureViewer, linkedPictureButton } from "./pictures.js";
 import { fileCardRow } from "./fileCards.js";
 import { storePictures } from "../lib/pictureStore.js";
-import { TEAM_ID } from "../lib/orchestrator.js";
-import { teamAgents, managerAgent } from "../lib/personas.js";
-import { orchestrationBody } from "./orchestrationView.js";
-import { initOrchestration, startTeam, teamActions, isLiveTeamMessage } from "./orchestrationRun.js";
+import { shorten } from "../lib/orchestrator.js";
 
 import { STARTERS, pickStarters } from "../lib/starters.js";
 
@@ -69,8 +66,6 @@ export function initChatView(container, pillParent, { onCompareThis }) {
   render(viewEl, readingEl);
   enablePictureViewer(readingEl); // click a picture to see it bigger
   scroller = createScroller(viewEl, pillParent);
-  // The Agent desk draws into the same page, and needs these to do it.
-  initOrchestration({ readingEl, scroller, renderChat, drawTeamBlock: teamBlock });
   on("activeChat", renderChat);
   on("settings", renderChat); // e.g. token meter turned on
   renderChat();
@@ -80,6 +75,11 @@ export function initChatView(container, pillParent, { onCompareThis }) {
 export function renderChat() {
   if (state.streaming && state.mode === "chat") return; // don't wipe an answer mid-stream
   const chat = activeChat();
+  if (chat?.team) {
+    // Team runs are shown in the Team tab only (v0.99.5), so Chat stays simple.
+    render(readingEl, teamChatNote(chat));
+    return;
+  }
   if (!chat?.messages?.length) {
     render(readingEl, emptyState());
     return;
@@ -116,6 +116,20 @@ export function renderChat() {
     }),
   );
   scroller.toBottom();
+}
+
+/** Chat with a Team chat open: say where it is, with a button to go there. */
+function teamChatNote(chat) {
+  const runs = (chat.messages ?? []).filter((m) => m.kind === "orchestration");
+  return h(
+    "div",
+    { class: "empty" },
+    icon("people"),
+    h("h2", {}, "This is a Team chat"),
+    h("p", {}, runs.length ? `${runs.length} Team ${runs.length === 1 ? "run" : "runs"}, the last one: "${shorten(runs.at(-1).goal, 80)}".` : "It holds Team runs."),
+    h("button", { type: "button", class: "btn btn-primary", onclick: () => setMode("team") }, "Open in Team"),
+    h("p", { class: "faint" }, "Type a message below to start a new regular chat instead."),
+  );
 }
 
 function emptyState() {
@@ -261,7 +275,6 @@ function answerHead(modelId, agentId, msg = {}) {
 
 /** A saved answer with its footer and actions. */
 function answerBlock(chat, msg, isLast) {
-  if (msg.kind === "orchestration") return teamBlock(chat, msg, isLast, isLiveTeamMessage(msg.id)).el;
   const body = h("div", { class: "md" });
   // renderMarkdown escapes the text first, so this is safe.
   body.innerHTML = renderMarkdown(msg.content);
@@ -277,26 +290,10 @@ function answerBlock(chat, msg, isLast) {
 }
 
 /**
- * A Team (Agent desk) message: the plan card or the status rows, then the
- * Manager's final answer, then the usual footer once the run has ended.
- * @param {boolean} [live]  true while this run is going on right now
- * @returns {{el: HTMLElement, outputs: (HTMLElement|null)[], answerEl: HTMLElement}}
- *          outputs: where each step's live text goes; answerEl: where the final answer goes
+ * The line under an answer: time, tokens and cost, then Copy / Retry / Review / ⋯.
+ * Also used under the Manager's final answer in the Team tab (Copy and Review only).
  */
-function teamBlock(chat, msg, isLast, live = false) {
-  const { body, outputs, answerEl } = orchestrationBody(msg, teamActions(chat), live, questionFor(chat, msg));
-  const el = h(
-    "article",
-    { class: `answer team-answer${isLast ? " last" : ""}`, "data-msg-id": msg.id, "aria-label": "Team answer, led by the Manager" },
-    answerHead(msg.managerModelId, managerAgent(state.personas)?.id, msg),
-    body,
-  );
-  const ended = ["done", "stopped", "failed"].includes(msg.status) && msg.steps?.length;
-  if (!live && ended && (msg.content || msg.stats)) el.append(answerFoot(chat, msg));
-  return { el, outputs, answerEl };
-}
-
-function answerFoot(chat, msg) {
+export function answerFoot(chat, msg) {
   const team = msg.kind === "orchestration";
   const tokenMeter = state.settings.experiments.tokenMeter;
   const parts = [];
@@ -850,20 +847,15 @@ async function ask(text, images = [], files = []) {
     showBanner({ message: "No AI model is ready yet. Start Ollama or add a cloud key.", actionLabel: "Set up models", action: "openSetup" });
     return;
   }
-  // "Team (Manager plans it)" is picked: the Manager plans instead of one AI answering.
-  const team = currentPersonaId() === TEAM_ID;
-  if (team && !teamAgents(state.personas).length) {
-    showMessage("No agents are Active on the team yet. Open Agents in the sidebar and turn on at least one agent.");
-    return;
-  }
-  let chat = activeChat();
+  // A Team chat open in Chat: a new message starts a new regular chat (Team runs live in the Team tab).
+  let chat = activeChat()?.team ? null : activeChat();
   if (!chat) {
     chat = createChat({ modelId, personaId: currentPersonaId() });
     for (const c of state.chats) delete c.messages; // keep only the open chat's messages in memory
     state.chats.push(chat);
     state.activeChatId = chat.id;
   }
-  const routed = team ? null : parseMentions(text, currentTargets()); // Team mode: the Manager decides who answers
+  const routed = parseMentions(text, currentTargets());
   if (chat.messages.length === 0) {
     const attached = files.length ? `File: ${files[0].name}` : `Picture: ${images[0]?.name ?? ""}`;
     chat.title = titleFromPrompt(routed?.jobs[0]?.prompt || text || attached);
@@ -886,10 +878,6 @@ async function ask(text, images = [], files = []) {
   await saveChats();
   emit("activeChat"); // redraw with the new question
   const userIndex = chat.messages.length - 1;
-  if (team) {
-    await startTeam(chat, userIndex);
-    return;
-  }
   if (!routed) {
     await answer(chat, { modelId, upToIndex: userIndex, replace: null });
     return;

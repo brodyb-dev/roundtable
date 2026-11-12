@@ -174,30 +174,39 @@ export function estimateDiscussionCost({ threadTokens, speakerIds, rounds, summa
 /**
  * The cost of any list of AI calls, worked out BEFORE anything is sent.
  * Shared by the discussion dialog and the Agent desk's plan card.
- * @param {{modelId: string, inputTokens: number, outputTokens: number}[]} turns  one entry per call, in order
+ * @param {{modelId: string, inputTokens: number, outputTokens: number, label?: string}[]} turns  one entry per call, in order
  * @param {object} p
  * @param {(id: string) => ({input: number, output: number, subscription?: boolean} | null)} p.priceOf
  * @param {(id: string) => boolean} p.isLocal
- * @returns {{turns: number, pricedTurns: number, costUsd: number, allLocal: boolean, planIds: string[], unknownIds: string[]}}
+ * @returns {{turns: number, pricedTurns: number, costUsd: number, allLocal: boolean, planIds: string[], unknownIds: string[],
+ *            calls: {label: string, modelId: string, costUsd: number|null, type: "local"|"plan"|"priced"|"unknown"}[]}}
+ *          calls: the same estimate, one row per call (for the Team tab's cost bar)
  */
 export function estimateTurnsCost(turns, { priceOf, isLocal }) {
   let costUsd = 0;
   let pricedTurns = 0; // turns by AIs that charge per use and have a known price
   const planIds = new Set();
   const unknownIds = new Set();
+  const calls = [];
   for (const turn of turns) {
     const id = turn.modelId;
+    const call = { label: turn.label ?? id, modelId: id, costUsd: 0, type: "local" };
+    calls.push(call);
     if (isLocal(id)) continue; // free
     const price = priceOf(id);
     if (!price) {
       unknownIds.add(id);
+      Object.assign(call, { costUsd: null, type: "unknown" });
       continue;
     }
     if (price.subscription) {
       planIds.add(id);
+      call.type = "plan";
       continue;
     }
-    costUsd += (turn.inputTokens * price.input + turn.outputTokens * price.output) / 1_000_000;
+    call.costUsd = (turn.inputTokens * price.input + turn.outputTokens * price.output) / 1_000_000;
+    call.type = "priced";
+    costUsd += call.costUsd;
     pricedTurns++;
   }
   return {
@@ -207,6 +216,7 @@ export function estimateTurnsCost(turns, { priceOf, isLocal }) {
     allLocal: turns.length > 0 && turns.every((t) => isLocal(t.modelId)),
     planIds: [...planIds],
     unknownIds: [...unknownIds],
+    calls,
   };
 }
 

@@ -10,7 +10,8 @@
 // "costs", "insights", "personas", "streaming", "votes", "settingsSection".
 
 import { get, set, remove } from "./lib/storage.js";
-import { DEFAULT_PERSONAS, upgradeTeamDefaults, ensureManager } from "./lib/personas.js";
+import { DEFAULT_PERSONAS, upgradeTeamDefaults, ensureManager, addPresetsOnce, PRESETS_0995 } from "./lib/personas.js";
+import { TEAM_ID } from "./lib/orchestrator.js";
 import { getAvailableModels } from "./lib/providers/index.js";
 import { searchableText } from "./lib/chats.js";
 import { deletePicturesIn } from "./lib/pictureStore.js";
@@ -39,6 +40,10 @@ export const DEFAULT_SETTINGS = {
   agentsAdded: false, // the newer agent templates were added once
   teamAdded: false, // the v0.99 Agent desk presets (Manager, Reviewer Agent, Career Coach) were added once
   showTeamPlan: true, // Team mode: show the Manager's plan and wait for "Run plan" (Settings > Agents)
+  presets0995Added: false, // the v0.99.5 preset (Code & GIS Architect) was added once
+  teamReviewCheck: false, // Team: the Reviewer checks the Manager's plan before it runs (one extra call)
+  teamReviewerId: "reviewer", // which agent does that check (the Reviewer Agent preset)
+  teamDockOpen: true, // Team tab: the "Models & agents" column is open (wide windows)
 };
 
 export const state = {
@@ -50,7 +55,7 @@ export const state = {
   personas: [],
   insights: [],
   // what's on screen
-  mode: "chat", // "chat" | "compare" | "blind" | "history" | "notes" | "usage" | "scoreboard" | "settings"
+  mode: "chat", // "chat" | "compare" | "blind" | "team" | "history" | "notes" | "usage" | "scoreboard" | "settings"
   settingsSection: "models",
   activeChatId: null,
   activeCompareId: null, // the saved comparison on the Compare screen, if any
@@ -95,6 +100,8 @@ export async function loadState() {
   };
   state.apiKeys = await get("apiKeys", {});
   state.chats = await loadChatIndex();
+  // v0.99.5: chats that used "Team (Manager plans it)" in v0.99 open in the Team tab.
+  for (const c of state.chats) if (c.personaId === TEAM_ID) c.team = true;
   state.compares = await get("compares", []);
   await purgeOldTrash(); // items in the Trash for over 30 days are deleted for good
   state.personas = await get("personas", null);
@@ -114,6 +121,12 @@ export async function loadState() {
     state.personas = upgradeTeamDefaults(state.personas);
     await set("personas", state.personas);
     await saveSettings({ teamAdded: true });
+  }
+  // v0.99.5: add the new preset once, by id.
+  if (!state.settings.presets0995Added) {
+    state.personas = addPresetsOnce(state.personas, PRESETS_0995);
+    await set("personas", state.personas);
+    await saveSettings({ presets0995Added: true });
   }
   // There must always be exactly one Manager (it can be edited, not deleted).
   const checked = ensureManager(state.personas);

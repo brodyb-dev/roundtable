@@ -24,7 +24,7 @@ import { createStream } from "./streamView.js";
 import { showMessage, hideBanner } from "./banner.js";
 import { confirmDialog } from "./focus.js";
 
-let ctx = null; // { readingEl, scroller, renderChat, drawTeamBlock } from chatView.js
+let ctx = null; // { readingEl, scroller, renderChat, drawTeamBlock } from teamView.js (the Team tab)
 let liveId = null; // the Team message being planned or run right now
 
 /** Is this Team message being planned or run right now? (A full redraw then still shows it as running.) */
@@ -32,7 +32,7 @@ export function isLiveTeamMessage(msgId) {
   return msgId === liveId;
 }
 
-/** Called once by chatView.js with what the Agent desk needs to draw into the chat. */
+/** Called once by teamView.js with what the Agent desk needs to draw into the Team tab. */
 export function initOrchestration(context) {
   ctx = context;
 }
@@ -96,19 +96,23 @@ async function finish(chat, msg) {
 
 /**
  * One planning call to the Manager. Only ever called from a button press.
+ * @param {object} p
+ * @param {string[]} [p.pulledAgentIds]  agents the person pulled into the Team: the Manager must use them
+ *        (they may be picked even if they aren't Active)
  * @returns {Promise<{ok: boolean, steps?, notes?, error?, stopped?, stats?, managerModelId}>}
  */
-async function planCall({ goal, qid, signal, category }) {
+async function planCall({ goal, qid, signal, category, pulledAgentIds = [] }) {
   const manager = managerAgent(state.personas);
   const managerModelId = managerModelFor();
   if (!managerModelId) return { ok: false, managerModelId, error: "No AI model is ready for the Manager. Start Ollama or add a cloud key, then try again." };
-  const team = teamAgents(state.personas);
+  const pulled = pulledAgentIds.map((id) => state.personas.find((p) => p.id === id && !p.manager)).filter(Boolean);
+  const team = [...teamAgents(state.personas), ...pulled.filter((p) => !p.onTeam)];
   if (!team.length) return { ok: false, managerModelId, error: "No agents are Active on the team. Open Agents in the sidebar and turn on at least one agent." };
   const usable = usableModels();
   try {
     const result = await send({
       modelId: managerModelId,
-      messages: [{ role: "user", content: managerPrompt(goal, team, usable) }],
+      messages: [{ role: "user", content: managerPrompt(goal, team, usable, { mustInclude: pulled }) }],
       system: manager?.instructions || undefined,
       signal,
       kind: "manager",
@@ -140,8 +144,11 @@ export async function previewPlan({ goal, qid, onStart }) {
   }
 }
 
-/** Team mode Send: the question is already in the chat. Ask the Manager for a plan. */
-export async function startTeam(chat, userIndex) {
+/**
+ * Team tab Send: the question is already in the chat. Ask the Manager for a plan.
+ * @param {{pulledAgentIds?: string[]}} [opts]  agents pulled into the Team before Send
+ */
+export async function startTeam(chat, userIndex, { pulledAgentIds = [] } = {}) {
   const question = chat.messages[userIndex];
   const managerModelId = managerModelFor();
   const msg = {
@@ -154,6 +161,7 @@ export async function startTeam(chat, userIndex) {
     modelId: managerModelId, // so Review and the Usage export find the answer like any other
     status: "planning",
     steps: [],
+    ...(pulledAgentIds.length ? { pulledAgentIds: [...pulledAgentIds] } : {}),
     content: "",
     at: new Date().toISOString(),
   };
@@ -177,7 +185,7 @@ async function planInto(chat, msg) {
   announce(statusLine({ type: "plan-start", modelId: msg.managerModelId }, modelLabel, agentName));
   let result;
   try {
-    result = await planCall({ goal: goalForPlanning(msg.goal, question), qid: msg.qid, signal: controller.signal, category: question?.category });
+    result = await planCall({ goal: goalForPlanning(msg.goal, question), qid: msg.qid, signal: controller.signal, category: question?.category, pulledAgentIds: msg.pulledAgentIds });
   } finally {
     liveId = null;
     setStreaming(false);
@@ -359,7 +367,7 @@ export function teamActions(chat) {
       await finish(chat, msg);
       announce("Plan cancelled");
     },
-    replan: (msg) => planInto(chat, msg),
+    replan: (msg) => planInto(chat, msg), // "Try again", and "Re-plan with these agents" (msg.pulledAgentIds set first)
     writeOwn: async (msg) => {
       const agent = teamAgents(state.personas)[0];
       if (!agent) return showMessage("No agents are Active on the team. Open Agents in the sidebar and turn on at least one agent.");
@@ -373,15 +381,16 @@ export function teamActions(chat) {
 
 /**
  * "Run Workflow" in Settings > Agents: put the goal and the checked plan in a
- * new chat (or the open one) and run it there. The plan's cost was shown on
- * the card before this button was pressed.
+ * new Team chat (or the open one, if it's a Team chat) and run it in the Team
+ * tab. The plan's cost was shown on the card before this button was pressed.
  */
 export async function runWorkflow({ goal, steps, notes, managerModelId, qid, planStats, intoCurrent }) {
   if (state.streaming) return showMessage("Wait for the current answer to finish, then run the workflow.");
   const at = new Date().toISOString();
-  let chat = intoCurrent ? activeChat() : null;
+  let chat = intoCurrent && activeChat()?.team ? activeChat() : null;
   if (!chat) {
     chat = createChat({ modelId: managerModelId });
+    chat.team = true; // opens in the Team tab
     chat.title = titleFromPrompt(goal);
     for (const c of state.chats) delete c.messages; // keep only the open chat's messages in memory
     state.chats.push(chat);
@@ -406,7 +415,7 @@ export async function runWorkflow({ goal, steps, notes, managerModelId, qid, pla
   chat.messages.push(msg);
   chat.updatedAt = at;
   await saveChats();
-  setMode("chat");
-  emit("activeChat"); // draws the chat with the plan
+  setMode("team");
+  emit("activeChat"); // draws the Team tab with the plan
   await runPlan(chat, msg);
 }

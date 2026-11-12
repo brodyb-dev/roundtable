@@ -152,7 +152,7 @@ function previewBox() {
   if (preview.phase === "planning") result = planningRow(preview.managerModelId);
   else if (preview.phase === "error") result = h("p", { class: "orch-error" }, icon("alert", "orch-bad"), preview.error);
   else if (preview.phase === "ready") {
-    const chat = activeChat();
+    const chat = activeChat()?.team ? activeChat() : null; // only a Team chat can take another run
     const into = chat ? h("input", { type: "checkbox", checked: preview.intoCurrent }) : null;
     into?.addEventListener("change", () => (preview.intoCurrent = into.checked));
     result = planCard(preview.steps, {

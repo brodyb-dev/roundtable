@@ -211,7 +211,7 @@ function renderList() {
 
 function chatRow(chat) {
   const compare = isCompare(chat);
-  const active = compare ? chat.id === state.activeCompareId && state.mode === "compare" : chat.id === state.activeChatId && state.mode === "chat";
+  const active = compare ? chat.id === state.activeCompareId && state.mode === "compare" : chat.id === state.activeChatId && state.mode === (chat.team ? "team" : "chat");
   const menuBtn = h("button", { type: "button", class: "icon-btn chat-row-menu", "aria-label": `Options for ${chat.title}`, "aria-haspopup": "menu" }, icon("more"));
   const row = h(
     "div",
@@ -220,6 +220,7 @@ function chatRow(chat) {
       "button",
       { type: "button", class: "chat-row-title", "aria-current": active ? "page" : null, onclick: () => (compare ? openComparison(chat.id) : openChat(chat.id)) },
       compare ? h("span", { class: "chip compare-tag" }, "Compare") : null,
+      chat.team ? h("span", { class: "chip compare-tag" }, "Team") : null,
       chat.title,
     ),
     menuBtn,
@@ -238,12 +239,19 @@ function busy() {
 export async function openChat(id) {
   // Going back to the chat that's being written is fine; any other chat must wait,
   // in every mode, because switching would unload the running chat's messages.
-  if (state.streaming && id === state.activeChatId) return setMode("chat");
+  const homeOf = (c) => (c?.team ? "team" : "chat"); // Team chats open in the Team tab
+  if (state.streaming && id === state.activeChatId) return setMode(homeOf(state.chats.find((c) => c.id === id)));
   if (busy()) return;
   if (id !== state.activeChatId) clearComposerAttachments(); // pictures and files meant for the other chat
   await openChatById(id); // loads this chat's messages, drops the others from memory
+  const chat = state.chats.find((c) => c.id === id);
+  // A v0.99 chat with a Team run in it is a Team chat now.
+  if (chat && !chat.team && chat.messages?.some((m) => m.kind === "orchestration")) {
+    chat.team = true;
+    await saveChats();
+  }
   state.draftModelId = null;
-  setMode("chat");
+  setMode(homeOf(chat));
   emit("activeChat");
 }
 
@@ -251,7 +259,7 @@ export function newChat() {
   if (busy()) return;
   clearComposerAttachments(); // a new chat starts with an empty message box
   state.activeChatId = null;
-  setMode("chat");
+  setMode(state.mode === "team" ? "team" : "chat"); // in the Team tab, a new Team chat
   emit("activeChat");
   focusComposer();
 }

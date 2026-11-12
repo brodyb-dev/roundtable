@@ -31,6 +31,15 @@ export const STEP_TOKENS = 400;
 /** Guess used for cost estimates: the Manager's plan is about this many tokens long. */
 export const PLAN_TOKENS = 300;
 
+/** A step's Focus badge is at most this many characters. */
+export const FOCUS_MAX = 80;
+
+/** Text on one line, cut to `max` characters and ending in "..." when it was longer. */
+export function shorten(text, max) {
+  const clean = String(text ?? "").trim().replace(/\s+/g, " ");
+  return clean.length > max ? `${clean.slice(0, max - 3).trimEnd()}...` : clean;
+}
+
 /**
  * An agent's name as a job title: "Reviewer" -> "Reviewer Agent".
  * Names that already end in "Agent" (any letter case) are kept as they are,
@@ -54,9 +63,10 @@ export function agentSummary(agent) {
  * @param {string} goal  what the person wants
  * @param {{id, name, description?, instructions?, modelId?}[]} agents  the active team (not the Manager)
  * @param {{id: string, label: string, kind?: string}[]} models  models that can answer right now
+ * @param {{mustInclude?: {id: string, name: string}[]}} [opts]  agents the person pulled into the Team
  * @returns {string}
  */
-export function managerPrompt(goal, agents, models) {
+export function managerPrompt(goal, agents, models, { mustInclude = [] } = {}) {
   const agentLines = agents.map((a) => `- id "${a.id}": ${a.name}. ${agentSummary(a)}${a.modelId ? ` (usual model: "${a.modelId}")` : ""}`);
   const modelLines = models.map((m) => `- "${m.id}": ${m.label}${m.kind === "local" ? " (free, runs on this PC)" : ""}`);
   return [
@@ -71,9 +81,10 @@ export function managerPrompt(goal, agents, models) {
     ...modelLines,
     "",
     `Pick 1 to ${MAX_STEPS} steps, in the order they should run. Use as few steps as the goal needs. Prefer free models when they are good enough.`,
+    ...(mustInclude.length ? [`You must include these agents, each in at least one step: ${mustInclude.map((a) => `"${a.id}" (${a.name})`).join(", ")}.`] : []),
     "Each step later sees the goal and the results of the earlier steps.",
     "Reply with ONLY this JSON, no other text:",
-    '{"steps": [{"agent": "<agent id>", "model": "<model id>", "task": "<what this agent should do, one or two sentences>", "reason": "<why this agent and model, one short sentence>"}]}',
+    '{"steps": [{"agent": "<agent id>", "model": "<model id>", "task": "<what this agent should do, one or two sentences>", "focus": "<what this agent should focus on, a few words>", "reason": "<why this agent and model, one short sentence>"}]}',
   ].join("\n");
 }
 
@@ -112,7 +123,8 @@ function readJson(text) {
  * @param {{id, name, modelId?}[]} agents  agents the Manager may pick (the active team)
  * @param {string[]} usableIds  models that can answer right now
  * @param {string|null} [fallbackModelId]
- * @returns {{ok: true, steps: {agentId, modelId, task, reason}[], notes: string[]} | {ok: false, error: string}}
+ * - Each step gets a Focus (at most FOCUS_MAX characters): the Manager's, else the agent's description.
+ * @returns {{ok: true, steps: {agentId, modelId, task, focus?, reason?}[], notes: string[]} | {ok: false, error: string}}
  *          notes: plain-English remarks about anything that was changed
  */
 export function parsePlan(text, agents, usableIds, fallbackModelId = null) {
@@ -146,7 +158,8 @@ export function parsePlan(text, agents, usableIds, fallbackModelId = null) {
     }
     if (asked && asked !== modelId) notes.push(`${agent.name} uses another model, because the one picked can't answer right now.`);
     const reason = String(item.reason ?? "").trim();
-    steps.push({ agentId: agent.id, modelId, task, ...(reason ? { reason } : {}) });
+    const focus = shorten(item.focus || agent.description || "", FOCUS_MAX);
+    steps.push({ agentId: agent.id, modelId, task, ...(focus ? { focus } : {}), ...(reason ? { reason } : {}) });
   }
   if (steps.length > MAX_STEPS) {
     notes.push(`The plan had ${steps.length} steps; only the first ${MAX_STEPS} are kept.`);
@@ -262,18 +275,22 @@ export function stepEvent(step) {
  * @param {(agentId: string) => number} [p.instructionTokens]  tokens in an agent's instructions
  * @param {(id: string) => ({input: number, output: number, subscription?: boolean} | null)} p.priceOf
  * @param {(id: string) => boolean} p.isLocal
- * @returns {ReturnType<typeof estimateTurnsCost>}
+ * @param {(step: object) => string} [p.stepLabel]  a step's row name in the cost bar, e.g. "Research Agent"
+ * @param {{label: string, modelId: string, inputTokens: number, outputTokens: number}[]} [p.before]
+ *        calls that come first and aren't steps: the Manager's planning call, the Reviewer's check
+ * @returns {ReturnType<typeof estimateTurnsCost>}  includes `calls`, one row per call
  */
-export function estimatePlanCost({ steps, goalTokens, managerModelId, instructionTokens = () => 0, priceOf, isLocal }) {
+export function estimatePlanCost({ steps, goalTokens, managerModelId, instructionTokens = () => 0, priceOf, isLocal, stepLabel = (s) => s.agentId ?? "Step", before = [] }) {
   const turns = steps.map((s, earlier) => ({
+    label: stepLabel(s),
     modelId: s.modelId,
     inputTokens: goalTokens + instructionTokens(s.agentId) + earlier * STEP_TOKENS,
     outputTokens: STEP_TOKENS,
   }));
   if (managerModelId && steps.length) {
-    turns.push({ modelId: managerModelId, inputTokens: goalTokens + steps.length * STEP_TOKENS, outputTokens: STEP_TOKENS });
+    turns.push({ label: "Manager final", modelId: managerModelId, inputTokens: goalTokens + steps.length * STEP_TOKENS, outputTokens: STEP_TOKENS });
   }
-  return estimateTurnsCost(turns, { priceOf, isLocal });
+  return estimateTurnsCost([...before, ...turns], { priceOf, isLocal });
 }
 
 /**
@@ -281,7 +298,26 @@ export function estimatePlanCost({ steps, goalTokens, managerModelId, instructio
  * @param {{promptTokens: number, managerModelId: string, priceOf: Function, isLocal: Function}} p
  */
 export function estimatePlanningCost({ promptTokens, managerModelId, priceOf, isLocal }) {
-  return estimateTurnsCost([{ modelId: managerModelId, inputTokens: promptTokens, outputTokens: PLAN_TOKENS }], { priceOf, isLocal });
+  return estimateTurnsCost([planningTurn(promptTokens, managerModelId)], { priceOf, isLocal });
+}
+
+/** The Manager's planning call as one row of an estimate ("Manager plan"). */
+export function planningTurn(promptTokens, managerModelId) {
+  return { label: "Manager plan", modelId: managerModelId, inputTokens: promptTokens, outputTokens: PLAN_TOKENS };
+}
+
+/**
+ * The badges on the cost bar, from an estimate:
+ * "paid" if any call is priced or has an unknown price, "plan" if any call
+ * uses a subscription's limits, "free" if every call runs on this PC.
+ * @returns {("paid"|"plan"|"free")[]}
+ */
+export function costBadges(estimate) {
+  if (estimate.allLocal) return ["free"];
+  const badges = [];
+  if (estimate.pricedTurns > 0 || estimate.unknownIds.length > 0) badges.push("paid");
+  if (estimate.planIds.length > 0) badges.push("plan");
+  return badges;
 }
 
 /**

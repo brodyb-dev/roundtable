@@ -152,6 +152,29 @@ export const DEFAULT_PERSONAS = [
 ];
 DEFAULT_PERSONAS.push(TEAM_PRESETS[2]); // Career Coach, at the end of the list
 
+/** v0.99.5 presets, added once by id for people who already have agents (see addPresetsOnce). */
+export const PRESETS_0995 = [
+  {
+    id: "code-gis-architect",
+    name: "Code & GIS Architect",
+    description: "Designs spatial data pipelines and reviews ArcPy/Python code for edge cases.",
+    instructions:
+      "You are a senior GIS developer and software architect. Design clear, working data pipelines and code for spatial work: Python (geopandas, shapely, rasterio), ArcPy, QGIS and SQL/PostGIS. Name the coordinate system when it matters, point out edge cases (empty layers, mixed CRS, invalid geometry, nulls), and keep the code simple and testable.",
+    onTeam: true,
+  },
+];
+DEFAULT_PERSONAS.push(...PRESETS_0995);
+
+/**
+ * Add presets whose ids are missing, keeping everything else as it is.
+ * Run once per version (state.js keeps a flag), so an agent you deleted isn't brought back.
+ * Pure function, so it's tested. Returns a NEW list.
+ */
+export function addPresetsOnce(personas, presets) {
+  const have = new Set((personas ?? []).map((p) => p.id));
+  return [...(personas ?? []), ...structuredClone(presets.filter((p) => !have.has(p.id)))];
+}
+
 /** The Manager agent, or null if there isn't one. */
 export function managerAgent(personas) {
   return (personas ?? []).find((p) => p.manager) ?? null;
