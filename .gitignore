@@ -1,0 +1,29 @@
+# --- Dependencies and build output ---
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# --- Local-only files ---
+*.local
+.env
+.env.*
+
+# --- Settings and API keys: NEVER commit these ---
+# (The app stores them in the OS app-data folder, but ignore them here too
+#  in case one is ever saved inside the project by mistake.)
+settings.json
+*.keys.json
+keys.json
+apiKeys.json
+api-keys.json
+roundtable-data.json
+*.store.json
+
+# --- Editor / OS clutter ---
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log

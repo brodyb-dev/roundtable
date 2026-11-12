@@ -1,0 +1,674 @@
+// composer.js – the message box at the bottom (styled like AI Hub v0.2's:
+// a "Sending to" line, a rounded box with paperclip and bookmark, a round Send).
+// Enter sends, Shift+Enter adds a new line, Ctrl+Enter also sends.
+// Typing @ opens a menu of AIs and agents. While an answer is written, Send turns into Stop.
+// Pictures (paperclip, drag-and-drop, or Ctrl+V) wait as thumbnails above the box until sent.
+// Text files (.txt, .md, .csv, and code or data files like .json or .py) wait there as file cards.
+// Picking an agent that has its own model (Settings > Agents) also switches the chat to that model.
+// "Team (Manager plans it)" (Chat only) sends the message to the Agent desk instead: the Manager plans first.
+
+import { h, icon, render, announce } from "./dom.js";
+import { state, on, activeChat, currentChatModelId, saveChats, usableModels } from "../state.js";
+import { mentionTargets, mentionAtCursor, mentionMenu, parseMentions } from "../lib/mentions.js";
+import { sortFiles, pictureSrc, filesBlock, looksBinary, fileKind, documentTextCheck, MAX_IMAGES, ACCEPT_ATTRIBUTE } from "../lib/files.js";
+import { extractDocumentText } from "../lib/documents.js";
+import { agentModelId } from "../lib/personas.js";
+import { TEAM_ID } from "../lib/orchestrator.js";
+import { managerModelFor } from "./orchestrationView.js";
+import { showMessage, showBanner } from "./banner.js";
+import { prepareImage } from "./pictures.js";
+import { pendingFileCard } from "./fileCards.js";
+import { openModelPicker } from "./modelPicker.js";
+import { openPopover, closePopover } from "./focus.js";
+import { findModel } from "../lib/providers/index.js";
+import { estimateTokens, priceFor } from "../lib/pricing.js";
+import { formatCount, formatCost } from "../lib/format.js";
+import { get, set } from "../lib/storage.js";
+import { addPrompt, removeById } from "../lib/notes.js";
+
+const SYMBOL_HELP = [
+  { symbol: "*", text: "Repeat last question" },
+  { symbol: "#", text: "Summarize this chat" },
+  { symbol: "^", text: "Flag this message" },
+  { symbol: "≡", text: "Pin to Insights" },
+];
+
+let hintLine; // the "Press Enter to send" line
+let textarea, sendBtn, modelBtn, personaSelect, helpBtn, promptsBtn, attachBtn, fileInput, toRow, toLabel, routeEl, hint, form, wrap;
+let attachRow; // the thumbnails and file cards waiting to be sent
+let pending = []; // pictures waiting to be sent: [{ name, mediaType, data }]
+let pendingFiles = []; // text files waiting to be sent: [{ name, text }]
+let adding = 0; // pictures still being shrunk (Send waits for them)
+let readingFiles = 0; // text files still being read (Send waits for them too)
+let readingBytes = 0; // their total size, for the 500 KB limit
+let mention = null; // { items, index, start, list } while the @ menu is open
+let sendHandler = () => {};
+let cheat = null; // { close, items, index } while the cheat sheet is open
+
+/** Build the composer inside `container`. `onSend(text, images, files)` is called with the message, its pictures and its text files. */
+export function initComposer(container, onSend) {
+  sendHandler = onSend;
+  wrap = container;
+  textarea = h("textarea", {
+    id: "composer-input",
+    rows: 1,
+    placeholder: "Message... (type @ to pick an AI or agent)",
+    "aria-label": "Message",
+  });
+  sendBtn = h("button", { type: "submit", class: "send-btn" });
+  modelBtn = h("button", { type: "button", class: "picker-btn", "aria-haspopup": "dialog", onclick: () => openComposerModelPicker() });
+  personaSelect = h("select", { class: "persona-select", "aria-label": "Agent" });
+  helpBtn = h("button", { type: "button", class: "icon-btn", "aria-label": "Symbol shortcuts", onclick: () => openCheatSheet() }, icon("help"));
+  promptsBtn = h("button", { type: "button", class: "icon-btn", "aria-label": "Saved prompts", title: "Saved prompts", "aria-haspopup": "dialog", onclick: () => openSavedPrompts() }, icon("bookmark"));
+  hint = h("p", { class: "composer-hint", hidden: true });
+
+  // Paperclip: add text files or pictures (same rules as drag-and-drop). `multiple` allows picking several.
+  // `accept` is built from the lists in lib/files.js, so the file window and the rules can't drift apart.
+  fileInput = h("input", { type: "file", accept: ACCEPT_ATTRIBUTE, multiple: true, hidden: true, tabindex: "-1" });
+  fileInput.addEventListener("change", async () => {
+    const files = [...fileInput.files]; // copy the list before clearing the input
+    fileInput.value = "";
+    await addComposerFiles(files);
+  });
+  attachBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "icon-btn box-btn",
+      "aria-label": "Attach text, PDF, Word, code or data files, or pictures",
+      title: "Attach text files (.txt, .md, .csv), PDF or Word (.docx) files, code or data files (.json, .py, .html and more) or pictures (.png, .jpg, .gif, .webp)",
+      onclick: () => fileInput.click(),
+    },
+    icon("clip"),
+  );
+  promptsBtn.classList.add("box-btn");
+  helpBtn.classList.add("box-btn");
+
+  toLabel = h("span", { class: "to-label" }, "Sending to");
+  routeEl = h("span", { class: "route-note", hidden: true });
+  toRow = h("div", { class: "composer-to" }, toLabel, modelBtn, personaSelect, routeEl);
+  attachRow = h("ul", { class: "attach-row", "aria-label": "Files and pictures to send", hidden: true });
+  form = h("form", { class: "composer", "aria-label": "Message box" }, attachBtn, promptsBtn, helpBtn, textarea, sendBtn, fileInput);
+  hintLine = h(
+    "p",
+    { class: "composer-hint-line" },
+    "Press ", h("b", {}, "Enter"), " to send · ", h("b", {}, "Shift+Enter"), " for a new line · Type ", h("b", {}, "@"), " to ask a specific AI or agent",
+  );
+  render(container, hint, toRow, attachRow, form, hintLine);
+
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (state.streaming) state.stopAll?.();
+    else submit();
+  });
+  textarea.addEventListener("keydown", onKeyDown);
+  textarea.addEventListener("input", onInput);
+  textarea.addEventListener("paste", onPaste);
+  personaSelect.addEventListener("change", onPersonaChange);
+
+  for (const event of ["mode", "activeChat", "models", "settings", "personas", "streaming"]) on(event, refresh);
+  refresh();
+}
+
+function submit() {
+  const text = textarea.value.trim();
+  if (adding || readingFiles) {
+    // A picture is still being prepared: say so instead of silently doing nothing.
+    announce("Still adding the picture…");
+    return;
+  }
+  if (!text && !pending.length && !pendingFiles.length) return;
+  if (pending.length && state.mode === "blind") {
+    showMessage("Blind test sends text only, because which AIs can see pictures would give away who's who. Remove the pictures, or use Chat or Compare.");
+    return;
+  }
+  const images = pending;
+  const files = pendingFiles;
+  closeCheatSheet();
+  closeMention();
+  textarea.value = "";
+  pending = [];
+  pendingFiles = [];
+  drawAttachments();
+  autoGrow();
+  refresh();
+  sendHandler(text, images, files);
+  textarea.focus(); // focus stays in the composer after sending
+}
+
+// ----- Attached files and pictures -----
+
+/**
+ * Add files from the paperclip, a drop or a paste. Text files become file
+ * cards; pictures are shrunk and shown as thumbnails until sent.
+ * Problems (wrong type, too big, too many) are collected into one message.
+ * @param {File[]} files
+ */
+/**
+ * A PDF or Word file: pull its text out on this PC, then add it as a file card.
+ * Problems (a scanned PDF, too much text, a damaged file) go into `messages`.
+ */
+async function addDocument(file, messages) {
+  let doc;
+  try {
+    doc = await extractDocumentText(file);
+  } catch {
+    messages.push(`Couldn't read ${file.name}. It may be damaged or password-protected. Try opening it and saving a fresh copy.`);
+    return;
+  }
+  const waitingBytes = pendingFiles.reduce((sum, f) => sum + new TextEncoder().encode(f.text).length, 0);
+  const check = documentTextCheck({ name: file.name, ...doc }, waitingBytes);
+  if (!check.ok) return messages.push(check.message);
+  pendingFiles.push({ name: file.name, text: doc.text.trim() });
+  announce(`File added: ${file.name} (${check.summary})`);
+  showBanner({ message: `${file.name}: ${check.summary}. Its text is sent to the AI with your message.`, ok: true });
+}
+
+export async function addComposerFiles(files) {
+  // Text files already waiting count toward the 4-file / 500 KB limit (sizes in bytes, as on disk).
+  const waitingBytes = pendingFiles.reduce((sum, f) => sum + new TextEncoder().encode(f.text).length, 0);
+  const textAlready = { count: pendingFiles.length + readingFiles, bytes: waitingBytes + readingBytes };
+  const { texts, images, messages } = sortFiles(files, pending.length + adding, textAlready);
+  // Count everything as "being added" BEFORE any waiting (await), so a second
+  // quick drop can't slip past the picture or text-file limits in the meantime.
+  adding += images.length;
+  readingFiles += texts.length;
+  // A PDF or Word file's size on disk isn't its text size, so it isn't counted here (its text is checked after reading).
+  const sizeOf = (f) => (fileKind(f) === "document" ? 0 : f.size);
+  readingBytes += texts.reduce((sum, f) => sum + sizeOf(f), 0);
+  drawAttachments(); // shows "Adding..." while they're prepared
+  refresh();
+  for (const file of texts) {
+    try {
+      if (fileKind(file) === "document") {
+        await addDocument(file, messages);
+        continue; // the "finally" part below still runs
+      }
+      const text = await file.text();
+      if (looksBinary(text)) {
+        // The name says "text" but the inside doesn't (e.g. a video named .ts): don't send gibberish to the AI.
+        messages.push(`${file.name} doesn't look like a plain-text file, so it wasn't added.`);
+        continue; // skip to the next file (the "finally" part below still runs)
+      }
+      pendingFiles.push({ name: file.name, text });
+      announce(`File added: ${file.name}`);
+    } catch {
+      messages.push(`Couldn't read ${file.name}. Try saving it again as plain text.`);
+    } finally {
+      readingFiles--;
+      readingBytes -= sizeOf(file);
+      drawAttachments();
+      refresh();
+    }
+  }
+  for (const file of images) {
+    try {
+      pending.push(await prepareImage(file));
+      announce(`Picture added: ${pending.at(-1).name}`);
+    } catch (err) {
+      messages.push(err.message);
+    } finally {
+      adding--;
+      drawAttachments();
+      refresh();
+    }
+  }
+  if (messages.length) showMessage(messages.join(" "));
+}
+
+/** Ctrl+V with a picture on the clipboard (e.g. a screenshot) attaches it. */
+function onPaste(e) {
+  const data = e.clipboardData;
+  const files = [...(data?.files ?? [])];
+  // Copying from Word or a web page puts both text and a picture of it on the
+  // clipboard; then the text is what people mean, so let the normal paste happen.
+  if (!files.length || data.types.includes("text/plain")) return;
+  e.preventDefault(); // stop the browser from pasting it some other way
+  addComposerFiles(files);
+}
+
+/** Remove everything waiting to be sent (when switching chats or starting a new one). */
+export function clearComposerAttachments() {
+  if (!pending.length && !pendingFiles.length) return;
+  pending = [];
+  pendingFiles = [];
+  drawAttachments();
+  refresh();
+}
+
+/** Draw the waiting row: file cards, then pictures, each with a remove (×) button. */
+function drawAttachments() {
+  attachRow.hidden = !pending.length && !pendingFiles.length && !adding && !readingFiles;
+  render(
+    attachRow,
+    pendingFiles.map((file, i) =>
+      pendingFileCard(file, () => {
+        pendingFiles.splice(i, 1);
+        drawAttachments();
+        refresh();
+        announce(`Removed ${file.name}`);
+        textarea.focus();
+      }),
+    ),
+    pending.map((img, i) =>
+      h(
+        "li",
+        { class: "attach-thumb" },
+        h("img", { src: pictureSrc(img), alt: img.name, title: img.name }),
+        h(
+          "button",
+          {
+            type: "button",
+            class: "attach-remove",
+            "aria-label": `Remove picture ${img.name}`,
+            title: "Remove",
+            onclick: () => {
+              pending.splice(i, 1); // splice(i, 1) removes 1 item at position i
+              drawAttachments();
+              refresh();
+              announce(`Removed ${img.name}`);
+              textarea.focus();
+            },
+          },
+          icon("close"),
+        ),
+      ),
+    ),
+    adding || readingFiles ? h("li", { class: "attach-busy faint" }, adding ? "Adding picture..." : "Reading file...") : null,
+    pending.length >= MAX_IMAGES ? h("li", { class: "attach-busy faint" }, `${MAX_IMAGES} pictures is the most per message`) : null,
+  );
+}
+
+function onKeyDown(e) {
+  if (mention) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      moveMention(e.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+      e.preventDefault();
+      pickMention(mention.index);
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMention();
+      return;
+    }
+  }
+  if (cheat) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      moveCheat(e.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      pickCheat(cheat.index);
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeCheatSheet();
+      return;
+    }
+  }
+  if (e.key === "Enter" && (!e.shiftKey || e.ctrlKey)) {
+    e.preventDefault();
+    if (!state.streaming) submit();
+  }
+}
+
+function onInput() {
+  autoGrow();
+  refresh();
+  checkMention();
+  // Typing a lone symbol opens the cheat sheet (only when the experiment is on).
+  const symbolsOn = state.settings.experiments.symbols && state.mode === "chat";
+  if (symbolsOn && SYMBOL_HELP.some((s) => s.symbol === textarea.value)) openCheatSheet();
+  else if (cheat && !SYMBOL_HELP.some((s) => textarea.value.startsWith(s.symbol))) closeCheatSheet();
+}
+
+/** Grow from 1 to 8 lines, then scroll. */
+function autoGrow() {
+  textarea.style.height = "auto";
+  textarea.style.height = `${textarea.scrollHeight}px`;
+}
+
+async function onPersonaChange() {
+  const id = personaSelect.value || null;
+  state.draftPersonaId = id;
+  const chat = state.mode === "chat" ? activeChat() : null;
+  if (chat) chat.personaId = id;
+
+  // An agent can have its own model (Settings > Agents). In Chat, picking the
+  // agent switches to it. If that model isn't available right now (not
+  // installed, key removed, private mode), agentModelId gives null and the
+  // current model simply stays. Compare and Blind test choose models per column.
+  const agent = state.personas.find((p) => p.id === id);
+  const modelId = state.mode === "chat" ? agentModelId(agent, usableModels()) : null;
+  if (modelId && modelId !== currentChatModelId()) {
+    state.draftModelId = modelId;
+    if (chat) chat.modelId = modelId;
+    announce(`Switched to ${findModel(modelId)?.label ?? modelId}, the model set for ${agent.name}`);
+  }
+  if (chat) await saveChats();
+  refresh();
+}
+
+/** The persona chosen in the composer. */
+export function currentPersonaId() {
+  const chat = state.mode === "chat" ? activeChat() : null;
+  return chat ? chat.personaId : state.draftPersonaId;
+}
+
+/** Redraw the parts that depend on state. */
+function refresh() {
+  const isChat = state.mode === "chat";
+  form.classList.toggle("wide", state.mode !== "chat");
+  wrap.hidden = !["chat", "compare", "blind"].includes(state.mode);
+
+  // Model button: chat only (Compare/Blind choose models per column).
+  modelBtn.hidden = !isChat;
+  // The keyboard hint is only needed before the first message.
+  hintLine.hidden = Boolean(isChat && activeChat()?.messages?.length);
+  toLabel.textContent = isChat ? "Sending to" : "Agent";
+  form.classList.toggle("wide-box", !isChat);
+
+  // "@claude ... @deepseek ...": say where each part will go before sending.
+  const routed = isChat ? parseMentions(textarea.value, targets()) : null;
+  const team = isChat && currentPersonaId() === TEAM_ID;
+  routeEl.hidden = !routed && !team;
+  if (team) {
+    // Say which model plans before anything is sent (the planning call is one normal question).
+    const planner = managerModelFor();
+    routeEl.textContent = planner ? `→ The Manager plans on ${findModel(planner)?.label ?? planner}; you check the plan before it runs` : "→ No AI model is ready for the Manager yet";
+  } else if (routed) {
+    const name = (id) => findModel(id ?? currentChatModelId())?.label ?? "this chat's AI";
+    const agent = (id) => (id ? ` as ${state.personas.find((p) => p.id === id)?.name}` : "");
+    routeEl.textContent = `→ ${routed.jobs.map((j) => name(j.modelId) + agent(j.agentId)).join(", then ")}`;
+  }
+  const modelId = currentChatModelId();
+  const model = findModel(modelId);
+  render(modelBtn, h("span", {}, model ? model.label : "Choose a model"), icon("chevron"));
+  modelBtn.setAttribute("aria-label", `Model: ${model ? model.label : "none chosen"}. Change model`);
+
+  // Persona dropdown. "Team" is offered in Chat only (Compare and Blind test pick models per column).
+  const personaId = currentPersonaId();
+  const known = (isChat && personaId === TEAM_ID) || state.personas.some((p) => p.id === personaId);
+  render(
+    personaSelect,
+    isChat ? h("option", { value: TEAM_ID, selected: personaId === TEAM_ID }, "Team (Manager plans it)") : null,
+    h("option", { value: "", selected: !known }, "No agent"),
+    state.personas.map((p) => h("option", { value: p.id, selected: p.id === personaId }, p.name)),
+  );
+
+  helpBtn.hidden = !(state.settings.experiments.symbols && isChat);
+
+  // Send / Stop
+  const empty = (!textarea.value.trim() && !pending.length && !pendingFiles.length) || adding > 0 || readingFiles > 0;
+  sendBtn.classList.toggle("stopping", state.streaming);
+  if (state.streaming) {
+    render(sendBtn, icon("stop"), "Stop");
+    sendBtn.setAttribute("aria-label", "Stop the answer");
+    sendBtn.removeAttribute("aria-disabled");
+  } else {
+    render(sendBtn, icon("arrowUp"));
+    sendBtn.setAttribute("aria-label", "Send");
+    sendBtn.setAttribute("aria-disabled", String(empty));
+  }
+
+  // Token meter: warn about long messages (rough estimate: 4 characters per token).
+  // Attached text files are sent too, so they count.
+  const tokens = estimateTokens([textarea.value, filesBlock(pendingFiles)].join("\n\n"));
+  if (state.settings.experiments.tokenMeter && tokens > 2000) {
+    const price = model ? priceFor(model.id, state.settings.priceOverrides) : null;
+    const cost = price ? formatCost((tokens * price.input) / 1_000_000) : "cost unknown";
+    hint.textContent = `Long message: about ${formatCount(tokens)} tokens (~${cost === "Free" ? "free" : cost})`;
+    hint.hidden = false;
+  } else {
+    hint.hidden = true;
+  }
+}
+
+/** Open the model picker from the composer (also Ctrl+M). */
+export function openComposerModelPicker({ only = "all" } = {}) {
+  if (state.mode !== "chat") return;
+  openModelPicker({
+    anchor: modelBtn,
+    currentId: currentChatModelId(),
+    only,
+    onPick: async (id) => {
+      state.draftModelId = id;
+      const chat = activeChat();
+      if (chat) {
+        chat.modelId = id;
+        await saveChats();
+      }
+      refresh();
+      textarea.focus();
+    },
+  });
+}
+
+// ----- Symbol cheat sheet (experiment) -----
+// It behaves like an autocomplete list: focus stays in the message box and
+// Up/Down/Enter choose an item, so typing is never interrupted.
+
+function openCheatSheet() {
+  if (cheat) return;
+  const list = h(
+    "ul",
+    { class: "mp-list", id: "cheat-list", role: "listbox", "aria-label": "Symbol shortcuts" },
+    SYMBOL_HELP.map((s, i) =>
+      h(
+        "li",
+        { id: `cheat-${i}`, class: "mp-row", role: "option", "aria-selected": "false", style: "min-height:40px", onclick: () => pickCheat(i) },
+        h("span", { class: "mp-name" }, h("kbd", {}, s.symbol), "  ", s.text),
+      ),
+    ),
+  );
+  const close = openPopover({
+    anchor: form,
+    label: "Symbol shortcuts",
+    content: h("div", { style: "width:280px" }, h("h2", {}, "Shortcuts"), list),
+    focusFirst: false,
+    trap: false,
+    onClose: () => {
+      cheat = null;
+      textarea.removeAttribute("aria-activedescendant");
+      textarea.removeAttribute("aria-controls");
+    },
+  });
+  cheat = { close, items: list, index: 0 };
+  textarea.setAttribute("aria-controls", "cheat-list");
+  moveCheat(0);
+  textarea.focus();
+}
+
+function moveCheat(step) {
+  cheat.index = (cheat.index + step + SYMBOL_HELP.length) % SYMBOL_HELP.length;
+  cheat.items.querySelectorAll("li").forEach((li, i) => li.setAttribute("aria-selected", String(i === cheat.index)));
+  textarea.setAttribute("aria-activedescendant", `cheat-${cheat.index}`);
+}
+
+function pickCheat(i) {
+  const { symbol } = SYMBOL_HELP[i];
+  const rest = textarea.value.replace(/^\s*[*#^≡]\s*/, "");
+  textarea.value = `${symbol} ${rest}`;
+  closeCheatSheet();
+  textarea.focus();
+  refresh();
+}
+
+function closeCheatSheet() {
+  if (cheat) closePopover();
+  cheat = null;
+}
+
+// ----- @ menu: pick an AI or an agent -----
+// Like the symbol cheat sheet, focus stays in the message box and
+// Up/Down/Enter (or Tab) choose, so typing is never interrupted.
+
+function targets() {
+  return mentionTargets(usableModels(), state.personas);
+}
+
+function checkMention() {
+  if (state.mode !== "chat") return closeMention();
+  const at = mentionAtCursor(textarea.value.slice(0, textarea.selectionStart));
+  const items = at ? mentionMenu(at.query, targets()) : [];
+  if (!items.length) return closeMention();
+  const list = mention?.list ?? h("ul", { class: "mp-list", id: "mention-list", role: "listbox", "aria-label": "AIs and agents" });
+  render(
+    list,
+    items.map((item, i) =>
+      h(
+        "li",
+        { id: `mention-${i}`, class: "mp-row", role: "option", "aria-selected": "false", onmousedown: (e) => (e.preventDefault(), pickMention(i)) },
+        h("span", { class: "mp-name" }, item.label),
+        h("span", { class: "chip" }, item.kind === "bot" ? "AI" : "Agent"),
+        h("span", { class: "faint" }, `@${item.handle}`),
+      ),
+    ),
+  );
+  // Fill the list before opening, so the popover measures its real height and opens above the box.
+  if (!mention) {
+    openPopover({
+      anchor: form,
+      label: "AIs and agents",
+      content: h("div", { class: "mention-pop" }, list),
+      focusFirst: false,
+      trap: false,
+      onClose: () => {
+        mention = null;
+        textarea.removeAttribute("aria-activedescendant");
+        textarea.removeAttribute("aria-controls");
+      },
+    });
+    mention = { list, index: 0 };
+    textarea.setAttribute("aria-controls", "mention-list");
+  }
+  mention.items = items;
+  mention.start = at.start;
+  mention.index = Math.min(mention.index, items.length - 1);
+  moveMention(0);
+}
+
+function moveMention(step) {
+  const n = mention.items.length;
+  mention.index = (mention.index + step + n) % n;
+  mention.list.querySelectorAll("li").forEach((li, i) => li.setAttribute("aria-selected", String(i === mention.index)));
+  textarea.setAttribute("aria-activedescendant", `mention-${mention.index}`);
+}
+
+function pickMention(i) {
+  const item = mention.items[i];
+  const cursor = textarea.selectionStart;
+  const before = textarea.value.slice(0, mention.start);
+  const after = textarea.value.slice(cursor);
+  const insert = `@${item.handle} `;
+  textarea.value = before + insert + after;
+  const pos = before.length + insert.length;
+  textarea.setSelectionRange(pos, pos);
+  closeMention();
+  textarea.focus();
+  autoGrow();
+  refresh();
+}
+
+function closeMention() {
+  if (mention) closePopover();
+  mention = null;
+}
+
+// ----- Saved prompts (ported from AI Hub v0.2) -----
+// Questions you ask often. Click one to put it in the message box.
+
+async function openSavedPrompts() {
+  let prompts = await get("prompts", []);
+  const listEl = h("div", { class: "prompt-list" });
+  const saveBtn = h("button", { type: "button", class: "btn", disabled: !textarea.value.trim() }, icon("plus"), "Save what's in the message box");
+
+  const draw = () => {
+    if (!prompts.length) {
+      render(listEl, h("p", { class: "muted", style: "margin:0" }, "No saved prompts yet. Type a question you ask often, then save it here."));
+      return;
+    }
+    render(
+      listEl,
+      prompts.map((p) =>
+        h(
+          "div",
+          { class: "prompt-row" },
+          h(
+            "button",
+            {
+              type: "button",
+              class: "menu-item prompt-use",
+              title: p.text,
+              onclick: () => {
+                closePopover();
+                setComposerText(p.text);
+              },
+            },
+            p.text,
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              class: "icon-btn",
+              "aria-label": `Remove saved prompt: ${p.text.slice(0, 40)}`,
+              onclick: async () => {
+                prompts = removeById(prompts, p.id);
+                await set("prompts", prompts);
+                draw();
+                saveBtn.focus();
+              },
+            },
+            icon("close"),
+          ),
+        ),
+      ),
+    );
+  };
+  saveBtn.addEventListener("click", async () => {
+    prompts = addPrompt(prompts, textarea.value);
+    await set("prompts", prompts);
+    draw();
+  });
+  draw();
+  openPopover({
+    anchor: promptsBtn,
+    label: "Saved prompts",
+    content: h("div", { class: "prompts-pop" }, h("h2", {}, "Saved prompts"), listEl, saveBtn),
+  });
+}
+
+// ----- Helpers other modules use -----
+
+export function focusComposer() {
+  textarea?.focus();
+}
+
+/** Put text in the box (prompt starters, "Compare this"). */
+export function setComposerText(text) {
+  textarea.value = text;
+  autoGrow();
+  refresh();
+  textarea.focus();
+  textarea.setSelectionRange(text.length, text.length);
+}
+
+/** Add text at the end of what's already typed. */
+export function appendComposerText(text) {
+  setComposerText(textarea.value.trim() ? `${textarea.value.trimEnd()}\n\n${text}` : text);
+}
+
+export function isComposerFocused() {
+  return document.activeElement === textarea;
+}

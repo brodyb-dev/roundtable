@@ -1,0 +1,148 @@
+# Roadmap
+
+Build in small, working steps. Each version should run end to end before starting the next.
+"Needs owner test" = built and checked as far as possible without the owner's real API keys or a vision model; see `docs/TESTING-CHECKLIST.md`.
+
+## Decide first
+- [x] **Final name**: Roundtable
+- [x] **Tech stack:** Tauri + JavaScript (chosen over Python: smaller, lighter app, nicer look)
+- [ ] **First two models:** one local (Ollama) + one cloud (Claude or DeepSeek) (owner decides)
+- [ ] **Friends' setup:** bring their own API keys, or local models only? (owner decides)
+- [x] **License**: MIT
+
+## v0.1 – It works
+- [x] Chat window with a model dropdown
+- [ ] One local model via Ollama + one cloud model via API key (Ollama works; the cloud half needs owner test with a real key)
+- [x] Chat history saved locally
+- [x] Dark, single-color theme
+
+## v0.2 – The main feature
+- [x] Side-by-side compare (2–3 models, one prompt)
+- [x] Response time and "local / cloud" label under each answer
+- [x] Blind taste test with voting + reveal
+- [x] Simple scoreboard of which model wins your votes
+
+## v0.3 – Trust and privacy
+- [x] "Where do they disagree?" summary
+- [x] Private mode toggle (local only) with a visible badge
+- [x] Running cost tracker for paid APIs (top-bar total for this month, updated after every answer; Usage page per model and per day; Stop records an estimate. Whether the numbers match each service's bill needs owner test)
+
+## v0.4 – Friendly for beginners
+- [x] First-run setup wizard (checks Ollama, suggests a model that fits your RAM)
+- [x] Plain-English model descriptions ("fast and free" vs "smartest, costs a few cents")
+- [x] Prompt starter buttons
+- [ ] Friendly error messages ("Ollama isn't running, click to start it"): every error has plain words and a next-step button (unit-tested), and "too much to send" errors were added in v0.9. **Needs owner test:** clicking **Start Ollama** with Ollama really stopped
+
+## v0.9 – Ready for testing
+Everything before 1.0, packaged as an installer for hands-on tests with real AI models (2026-11-08).
+- [x] Windows installers built: `Roundtable_0.9.0_x64-setup.exe` (NSIS) and `Roundtable_0.9.0_x64_en-US.msi`
+- [x] Version 0.9.0 in package.json, tauri.conf.json and Cargo.toml
+- [x] Pictures, reviewer fixes:
+  - Saved as separate files in the app data folder (`pictures/<id>.jpg`), not inside the chat data; deleting a chat deletes them; the `*` repeat reuses the same files
+  - Pictures over 40 megapixels are refused before decoding; the others are decoded straight to the smaller size
+  - A shrunk PNG over 3.5 MB is saved as JPEG; a GIF saved as JPEG gets a .jpg name
+  - "Too many or too large pictures" and "This chat is too long" errors in plain English (Claude and OpenAI-compatible services). The matching of each service's error text is unit-tested; needs owner test with a real key
+  - "Text only" chip and banner only when the newest question has pictures; a service that refuses pictures is remembered until restart
+  - Pictures are buttons (Enter opens the bigger view, Esc closes it and returns focus); lazy, async decoding
+  - Composer fixes: the 4-picture limit race, "Still adding the picture…", attachments cleared when switching chats
+- [x] Text files as chat cards (above the box, under the message, click to read; up to 4 files, 500 KB together, per message), sent to every AI; works in Compare and Blind test; counted in token estimates; written into exports. Checked with Ollama; sending to the subscription apps is unit-tested; needs owner test with a real subscription
+- [x] Content Security Policy turned on in the desktop app (checked: Ollama chat still works, and an unknown address is blocked)
+- [x] `docs/TESTING-CHECKLIST.md` for the owner's own tests
+
+## v0.95 – Before going live
+Owner requests to add before 1.0. **All built on 2026-11-11** (tests and build pass; checked in a browser where possible). Each still needs the owner's hands-on test: see `docs/TESTING-CHECKLIST.md` sections 4 and 4b.
+- [x] **Discuss / Combine button in the chats** (added 2026-11-08; moved 2026-11-11: now only in Compare, the chat button was removed at the owner's request): one click on a set of answers starts a discussion where each AI sees the others' answers, or combines them into one final answer.
+  - Round picker: 1 round by default, with the option to go 2 rounds or more
+  - Placement: in the chat box's "Sending to" row, on the right side, so it's easy to see
+  - Note: a "Roundtable discussion…" bar (1–3 rounds plus an optional summarizer, `src/lib/discussion.js`) already sits under the latest answers. Decide whether to extend it (button on every answer set, a clear "Combine" action, more than 3 rounds) or replace it.
+- [x] **Clean up the chat window** (added 2026-11-08): less clutter overall. Moving the discussion bar up into the "Sending to" row is part of this. Get a `ux-designer` spec first.
+- [x] **Simplify the Usage page** (added 2026-11-08): combine "By question type" and "Your questions" into one simpler view. Show a short summary by default, with the full tables behind a "More data" button.
+- [x] **Export all usage to CSV** (added 2026-11-08): one button on the Usage page saves every usage record (date, model, question type, tokens, cost, review) to a .csv file in Downloads. There's no CSV export today.
+- [x] **Pick a model for each agent, and always show the real model name** (added 2026-11-08): users have no idea which Claude or DeepSeek model they're using.
+  - Agents editor: add a "Model" picker (default "Whatever's selected in the chat"). Choosing the agent in the chat box also switches to its model.
+  - Show the actual model everywhere: the picker, the answer header and Usage (e.g. "Claude Opus 5.5 (your plan)", "DeepSeek V3", not just "Claude"). Today the subscription entries say only "Claude (your plan)" / "ChatGPT (your plan)" (`src/lib/providers/cli.js` lines 21–43).
+  - For each model, add a short plain-English note in the picker ("smartest, slower, costs more" / "fast and cheap").
+  - Where the service picks the model (a subscription CLI), show what it reports it used after the answer arrives.
+- [x] **Compare: pick winners, and allow more models** (added 2026-11-08)
+  - **Winner per category:** after the answers arrive, a "Pick the best" row under each answer, with categories such as Best overall, Most accurate, Clearest, Best for code, Cheapest good answer. One click per category. Wins feed the Scoreboard and "By question type", so you learn which model is best at what. No AI is called, so it costs nothing.
+  - **More than 3 models:** raise the limit (today it's 3 in `src/ui/compareView.js`) to about 6, with the columns wrapping or scrolling sideways. Add a "+ Add model" button to add one to a comparison that's already finished (it answers the same question).
+  - **Hand off to the Roundtable:** a "Discuss these answers" button on the Compare result starts the Roundtable discussion with the same models (ties into the Discuss / Combine button). Rounds use the round picker, and the cost estimate is shown first.
+  - **Combine answers button** (owner confirmed 2026-11-08): one AI of the user's choice merges every answer into one final answer that keeps the best parts of each, shown as a new card under the columns with a "Copy" button. It only runs when the user clicks it. The picker defaults to a local model (free), and a cost estimate shows first if a cloud AI is picked. It can use the category winners as hints ("keep the most accurate parts from X").
+  - Run local models one at a time so RAM stays manageable; cloud models can run together.
+- [x] **ChatGPT up front, with help choosing** (added 2026-11-08). ChatGPT already exists two ways but is buried: "ChatGPT (your plan)" through the Codex CLI (`src/lib/providers/cli.js`), and "ChatGPT" (API key) as one of 18 services in `src/lib/providers/catalog.js`, whose live model list shows raw names with no explanation.
+  - Put ChatGPT next to Claude and DeepSeek in Connect / "+ Add AI" (same level as the big three, not deep in the catalog).
+  - **"Which way should I connect?" card** for every big service: *Your plan* (you already pay monthly, no extra cost per question, may hit plan limits) vs *API key* (pay per question, works for anyone, needs a card on file) vs *Free tier* (limited). One line each, plus "Pick this if…".
+  - **Short list of models by default:** show 3–4 recommended chat models per service with plain labels (Smartest / Balanced / Fast and cheap / Small, for fair tests against local models) and a price hint. Hide models that aren't for chat (embeddings, speech, image, moderation). Keep a "Show all models" toggle for the full live list.
+  - Check the current model names and prices against each service's docs when building; never guess.
+  - Same treatment for DeepSeek, Gemini and the rest. Pairs with "Pick a model for each agent, and always show the real model name".
+  - Done. Also found and fixed: DeepSeek retired `deepseek-chat` on 2026-07-24, so Roundtable now sends `deepseek-flash` (and offers `deepseek-v4-pro`), checked against DeepSeek's pricing page on 2026-11-11.
+- [x] **Read more file types** (added 2026-11-08): today only .txt, .md, .csv and pictures work.
+  - Easy, no new library: code and data files that are plain text (.json, .py, .js, .html, .xml, .geojson, .log, .yaml, .sql). Just widen `TEXT_EXTENSIONS` in `src/lib/files.js`.
+  - Needs a new library (**ask the owner before adding**): .pdf (pdf.js / `pdfjs-dist`, or a Rust crate), .docx (`mammoth`, or unzip plus XML in Rust), and later .xlsx/.pptx.
+  - Pull the text out in the app and send it as a file card, the same as .txt today. Show the page/word count and token estimate. Scanned PDFs with no text get a plain message ("This PDF is pictures only").
+  - Raise the 500 KB limit for the extracted text if needed, with a clear warning about cost.
+  - Unlocks the Document workshop (backlog D3).
+  - Done: about 40 plain-text types, plus PDF (`pdfjs-dist` 4.10.38) and Word .docx (`mammoth` 1.13.0), approved by the owner 2026-11-11. Both load only when such a file is attached, and were checked in a browser under the app's CSP. .xlsx/.pptx are not done.
+- [x] **Agents Save/Delete buttons are oversized** (added 2026-11-08): too big for their text, and tall and narrow instead of wide. Make them normal button size (the padding wider than it is tall, matching other buttons). Code: the `row-actions` div in the Agents editor, `src/ui/settings.js` around line 443. It sits inside a `.field` flex column, which is likely stretching it.
+
+- [x] **Save comparisons, Trash, and Export all** (added 2026-11-08)
+  - **Save comparisons:** today Compare results are lost when the app closes. Save each finished comparison as a sidebar item next to chats, with a small "Compare" tag; clicking it reopens the side-by-side answers (Disagree and Export still work). Search matches compare questions too.
+  - **Trash instead of permanent delete:** the ⋯ menu's "Delete" becomes "Move to trash" (with Undo if simple). A "Trash (N)" view lists trashed chats and comparisons with Restore, Delete forever and Empty trash. Items delete themselves after 30 days. Settings "Delete all chats" stays permanent.
+  - **Export:** "Export as Markdown" for chats and comparisons (chats have it already), plus "Export all…" that saves one Markdown file with everything, newest first.
+  - A half-built draft (pure helpers for the trash/compare logic, plus the Compare saving code) is parked in `docs/ideas/saved-compares-draft/` to reuse. It was taken out of `src/` because the sidebar part was never written.
+- [x] **"Show thinking" everywhere** (added 2026-11-08). Chat answers already have a folded "Show thinking (N words)" button (`thinkingPanel` in `src/ui/chatView.js`) when the model shares its reasoning (Claude, the subscription CLIs, Ollama thinking models, some OpenAI-compatible ones).
+  - Add the same button to Compare columns and to each Roundtable discussion turn.
+  - Make it easier to spot (a clear button, not just a small fold), and keep it closed by default.
+  - When a model doesn't share its thinking, say so in a short note ("This model doesn't show its thinking") instead of showing nothing; check each service's docs for whether thinking can be turned on and what it costs.
+  - Blind test: keep thinking hidden until after the vote, since it can give away which model is which.
+- [x] **Choose the speaking order in the Roundtable discussion** (added 2026-11-08): e.g. DeepSeek first, then Claude, then the rest. A small ordered list of the AIs in the discussion dialog, with up/down buttons (keyboard-friendly; drag is optional). The order is used every round and remembered for next time. Option for "Random order each round". Code: `src/lib/discussion.js` and the discussion dialog in `src/ui/chatView.js`.
+- [x] **Blind test with more than 2 models, with medals** (added 2026-11-08). Today it's two answers, A and B (`src/ui/blindView.js`); `src/lib/votes.js` already allows 3 models in a vote.
+  - Allow 3 or more models (match Compare's limit, about 6), labeled A, B, C… in random order.
+  - The user ranks them: 🥇 1st, 🥈 2nd, 🥉 3rd (click order or a pick per place). With 2 models it stays a simple "which is better / tie".
+  - Scoreboard points: **1st = 5, 2nd = 3, 3rd = 1**, 4th and lower = 0. Show medals and total points per model, plus points per round so models that play more rounds don't win just by volume.
+  - Keep old votes working: a past 2-model vote counts as 1st = 5 for the winner and 2nd = 3 for the loser (a tie gives both 4), or show old and new results separately. Decide when building.
+- [x] **Choose where Ollama and its models go** (added 2026-11-08). Today Roundtable only links to ollama.com/download; it doesn't install anything itself.
+  - Models are what fill a drive (each 2–40 GB); the Ollama program is about 1 GB. So the main feature is a **"Where should models be stored?"** folder picker in the setup wizard and Settings, defaulting to Ollama's normal folder, showing free space on each drive.
+  - How: Ollama reads the `OLLAMA_MODELS` setting (Windows and Mac). Save it as a user environment variable so both the Ollama tray app and Roundtable's own `ollama serve` (src-tauri/src/lib.rs) use it; Ollama must restart after a change. Offer to move existing models, or leave them and say how much space they use.
+  - Optional, Windows only: "Install Ollama for me" downloads the official installer and runs it with `/DIR="<chosen folder>"`. Mac installs to /Applications, so only the models folder applies there.
+  - Check Ollama's current docs for both settings when building; never guess.
+  - Done: the models folder (Settings > Models and the wizard; `src-tauri/src/ollama_dir.rs`). Existing models are never moved automatically; the dialog explains how. Not done (optional): "Install Ollama for me" with `/DIR`.
+- [x] **Show plan limits and quotas** (added 2026-11-08): e.g. how much of the owner's Claude weekly limit is used, next to the "Claude (your plan)" entry and on the Usage page.
+  - **Check feasibility first; it may not be possible for every service.** Only use official sources: what the official CLI reports (Claude Code shows plan usage in its own `/usage`/`/status` screens; check whether `claude` or Codex print limit or reset info in their JSON output), or documented API headers (API keys get rate-limit headers such as Anthropic's `anthropic-ratelimit-*`). Read each service's current docs; never guess.
+  - **Owner's honesty rule applies:** no unofficial logins, cookie scraping or web-page scraping to get the numbers. If a service doesn't expose it, show "Not available from <service>" plus a "Check on the website" link (e.g. the account's usage page).
+  - Where it works: a small meter ("Weekly limit: 62% used, resets Mon 9 AM"), refreshed after each answer, never by spending tokens just to check (owner rule: no automatic token spending).
+  - Fallback that always works: Roundtable's own count of questions and tokens sent to each plan this week (it already logs usage), clearly labeled "sent from Roundtable only".
+
+  - Done: Claude Code's own `rate_limit_event` (when it includes a percentage) shows in the model picker and Usage > Your plans; other apps say "not available" and show Roundtable's own 7-day count. Nothing is sent just to check.
+## v0.98 – Optimize and full code review
+Starts only after every v0.95 item is built (owner request 2026-11-08). No new features in this phase.
+- [ ] **Optimize:** startup time, memory (target: under 1 GB before any model loads), sidebar and long-chat rendering, storage size, bundle size. Measure before and after; record the numbers here.
+  - 2026-11-11, v0.98.0 release exe, no model loaded: **189 MB private / 380 MB working set** (baseline 2026-11-08: about 170 MB private). The PDF and Word readers (about 2 MB) load only when such a file is attached. No other optimization was done yet.
+- [x] **Clean up the code:** unused imports and the old discussion bar / review-row code and CSS removed (2026-11-11). `chatView.js` is now about 1,000 lines; splitting it is left for later.
+- [ ] **Full review with the agent team:** (2026-11-11: the owner asked to finish without agents, so only Claude's own review pass was done; run the team review before 1.0 if you want it) `reviewer` on all of `src/`, `src-tauri/` and `tests/` (correctness, security, privacy, the "never spend tokens automatically" rule); `ux-designer` on every screen at desktop and narrow widths, plus keyboard and screen-reader checks (WCAG 2.2); `software-engineer` fixes what they find, then `reviewer` checks again.
+- [x] Tests and build pass (225 JS tests, 9 Rust tests on 2026-11-11); new tests for Trash/saved comparisons, PDF/Word rules, recommended models, models folder and plan limits.
+- [x] Bump the version, rebuild the Windows installer, and update `docs/TESTING-CHECKLIST.md` to cover every v0.95 feature, ready for the device tests. (0.98.0: `Roundtable_0.98.0_x64-setup.exe` 4.24 MiB and `Roundtable_0.98.0_x64_en-US.msi` 5.86 MiB in `src-tauri/target/release/bundle/`; checklist sections 4 and 4b.)
+
+## v1.0 – Share it
+The owner's device tests come **last**, after everything above is built, optimized and reviewed.
+- [ ] Windows installer (.exe), no Python/Node needed (built in v0.9; rebuilt at the end of v0.98)
+- [ ] macOS build: Tauri builds Mac apps only on a Mac, so either build on the MacBook (`npm run tauri build`) or add a GitHub Actions macOS build. Check the Windows-only code paths first (`#[cfg(windows)]` in lib.rs, file paths, the Start Ollama button, Ctrl vs Cmd shortcuts).
+- [ ] README screenshots/GIF, three-step install (three-step install written in v0.9)
+- [ ] **Final step: owner hands-on test on two machines** (owner request 2026-11-08). Don't call 1.0 done until Brody has checked both:
+  - **Windows laptop, fresh look:** a clean install from the installer (uninstall first, and test with a fresh app data folder), first-run wizard, Ollama chat, Compare, saved comparisons, trash/restore, export, a cloud key. Work through `docs/TESTING-CHECKLIST.md`.
+  - **MacBook:** the same list on the Mac build. An unsigned Mac app needs right-click → Open the first time.
+  - Claude prepares the step-by-step test list for each machine and records the results here. Anything that fails gets fixed and retested on that machine.
+  - Only after both pass: publish the first GitHub release.
+
+## Done early (built and checked ahead of schedule)
+- [x] Personas (reusable system prompts, like the agent team)
+- [x] Drag a text file (.txt, .md, .csv) into chat (shown as a file card since v0.9)
+- [ ] Attach your own pictures (paperclip, drag-drop, paste), sent to AIs that can see them (built, reviewer fixes done in v0.9, checked with a model that can't see pictures. **Needs owner test** with a real vision model)
+- [x] Export a chat or a comparison as Markdown
+- [x] Keyboard shortcuts, collapsible sidebar
+- [x] Usage page (spend per model and per day)
+- [ ] "Connect" buttons for Claude and DeepSeek (built; **needs owner test** with a real key)
+
+## Someday
+- Drag a PDF into chat
+- Export a comparison as an image

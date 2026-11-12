@@ -1,0 +1,401 @@
+// compareView.js – Compare: one question, 2 or 3 models answering side by side.
+
+import { h, icon, render, kindChip, announce } from "./dom.js";
+import { state, on, setMode, usableModels, saveSettings, setStreaming, personaInstructions, emit, saveCompare, loadCompareData } from "../state.js";
+import { findModel, modelLabel } from "../lib/providers/index.js";
+import { compareToMarkdown, fileNameFor, newId } from "../lib/chats.js";
+import { buildColumn, runInColumn, runColumns, statsText } from "./columns.js";
+import { planColumnRuns } from "../lib/ram.js";
+import { renderMarkdown } from "./markdown.js";
+import { openModelPicker } from "./modelPicker.js";
+import { currentPersonaId, focusComposer, clearComposerAttachments } from "./composer.js";
+import { openDisagreePanel } from "./disagreePanel.js";
+import { runAction, hooks, saveTextFile } from "../actions.js";
+import { showMessage } from "./banner.js";
+import { withPictureData, storePictures } from "../lib/pictureStore.js";
+import { hasAnswer, compareData, newCompareEntry, compareSnippet, comparisonToMarkdown } from "../lib/items.js";
+import { pictureRow, enablePictureViewer } from "./pictures.js";
+import { fileCardRow } from "./fileCards.js";
+import { fileNote } from "../lib/files.js";
+
+let viewEl;
+let slots = []; // model ids, one per column
+let prompt = null; // the question being compared (null = none yet; "" = pictures only)
+let images = []; // pictures attached to the question
+let files = []; // text files attached to the question: [{ name, text }]
+let runs = []; // results per column
+let columns = []; // DOM pieces per column
+let activeTab = 0;
+let qid = null; // question id for the Usage page
+let compareId = null; // id of the saved comparison on screen (null = not saved yet)
+let picturesSaved = false; // have this question's pictures been saved as files yet?
+
+export function initCompareView(container) {
+  viewEl = container;
+  enablePictureViewer(viewEl); // click the question's pictures to see them bigger
+  on("models", () => {
+    fillSlots();
+    if (state.mode === "compare" && !state.streaming) renderCompare();
+  });
+  // The comparison on screen was moved to the Trash or deleted: clear it, like a deleted chat.
+  on("chats", () => {
+    if (!compareId || compareId === state.activeCompareId || state.streaming) return;
+    clearComparison();
+    if (state.mode === "compare") renderCompare();
+  });
+}
+
+/** Forget the question and answers on screen (the columns' models stay). */
+function clearComparison() {
+  prompt = null;
+  images = [];
+  files = [];
+  runs = [];
+  qid = null;
+  compareId = null;
+  picturesSaved = false;
+  activeTab = 0;
+}
+
+/** Make sure there are at least 2 slots with usable models (repeat the only model if needed). */
+function fillSlots() {
+  const usable = usableModels().map((m) => m.id);
+  if (!usable.length) return;
+  if (!slots.length) slots = (state.settings.compareModelIds ?? []).filter((id) => usable.includes(id));
+  while (slots.length < 2) slots.push(usable[slots.length % usable.length] ?? usable[0]);
+}
+
+export function renderCompare() {
+  fillSlots();
+  if (!usableModels().length) {
+    render(
+      viewEl,
+      h(
+        "div",
+        { class: "empty" },
+        icon("columns"),
+        h("h2", {}, "Pick two AIs to compare."),
+        h("p", {}, "You'll need at least one model: a free local one through Ollama, or a cloud key."),
+        h("button", { type: "button", class: "btn btn-primary", onclick: () => hooks.openWizard("ollama") }, "Choose models"),
+      ),
+    );
+    return;
+  }
+
+  columns = slots.map((modelId, i) => {
+    const model = findModel(modelId);
+    const changeBtn = h(
+      "button",
+      { type: "button", class: "btn btn-ghost", "aria-haspopup": "dialog", disabled: state.streaming, "aria-label": `Change model ${i + 1}` },
+      "Change",
+      icon("chevron"),
+    );
+    changeBtn.addEventListener("click", () =>
+      openModelPicker({
+        anchor: changeBtn,
+        currentId: modelId,
+        onPick: (id) => {
+          slots[i] = id;
+          saveSlots();
+          renderCompare();
+        },
+      }),
+    );
+    const removeBtn =
+      slots.length > 2
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: "icon-btn",
+              "aria-label": `Remove ${model?.label ?? "model"}`,
+              disabled: state.streaming,
+              onclick: () => {
+                slots.splice(i, 1);
+                runs.splice(i, 1);
+                activeTab = 0;
+                saveSlots();
+                renderCompare();
+              },
+            },
+            icon("close"),
+          )
+        : null;
+    const col = buildColumn(
+      [h("span", { class: "col-title" }, h("span", {}, model?.label ?? modelId), model ? kindChip(model.kind) : null), changeBtn, removeBtn],
+      { label: model?.label },
+    );
+    col.el.classList.toggle("tab-active", i === activeTab);
+    // Show earlier results again when coming back to this screen.
+    const run = runs[i];
+    if (run?.status === "done") {
+      col.body.innerHTML = renderMarkdown(run.text); // escaped first, so safe
+      col.foot.textContent = statsText(run.stats, run.modelId, run.servedBy);
+    } else if (run?.status === "stopped" || run?.status === "error") {
+      // Show what's left of a stopped or failed answer, with a way to ask again.
+      if (run.text) col.body.innerHTML = renderMarkdown(run.text);
+      col.body.append(
+        h(
+          "div",
+          { class: "col-error" },
+          h("p", {}, run.status === "stopped" ? "Stopped before the answer finished." : (run.error?.message ?? run.errorMessage ?? "This AI couldn't answer.")),
+          // A fresh error may have its own fix (e.g. "Start Ollama"); saved ones only keep the message.
+          run.error?.actionLabel && run.error.action !== "retry"
+            ? h("button", { type: "button", class: "btn", disabled: state.streaming, onclick: () => runAction(run.error.action, run.error) }, run.error.actionLabel)
+            : null,
+          h("button", { type: "button", class: "btn", disabled: state.streaming, onclick: () => retryColumn(i) }, "Try again"),
+        ),
+      );
+      col.foot.textContent = run.status === "stopped" ? "Stopped" : "No answer";
+    } else if (prompt === null) {
+      col.body.append(h("p", { class: "muted" }, "Waiting for your question."));
+    }
+    return col;
+  });
+
+  const done = runs.filter((r) => r?.status === "done").length;
+  const disagreeBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "btn btn-primary",
+      disabled: state.streaming || done < 2,
+      onclick: (e) => openDisagree(e.currentTarget),
+    },
+    "Where do they disagree?",
+  );
+  const tabs = h(
+    "div",
+    { class: "segmented tabs", role: "group", "aria-label": "Show answer" },
+    slots.map((_, i) =>
+      h(
+        "button",
+        {
+          type: "button",
+          "aria-pressed": String(i === activeTab),
+          onclick: () => {
+            activeTab = i;
+            renderCompare();
+          },
+        },
+        String.fromCharCode(65 + i),
+      ),
+    ),
+  );
+
+  render(
+    viewEl,
+    h(
+      "div",
+      { class: `compare cols-${slots.length}` },
+      prompt !== null
+        ? h("p", { class: "compare-intro" }, h("strong", {}, "Question: "), prompt || (files.length ? "(files only)" : images.length ? "(pictures only)" : ""))
+        : h("p", { class: "compare-intro" }, "Ask a question below. Each AI answers side by side."),
+      prompt !== null ? fileCardRow(files, "compare-files") : null,
+      prompt !== null ? pictureRow(images, "compare-pics") : null,
+      tabs,
+      h("div", { class: "columns" }, columns.map((c) => c.el)),
+      h(
+        "div",
+        { class: "compare-actions" },
+        disagreeBtn,
+        h("button", { type: "button", class: "btn", disabled: !done || state.streaming, onclick: exportMarkdown }, "Export as Markdown"),
+        slots.length < 3
+          ? h(
+              "button",
+              {
+                type: "button",
+                class: "btn",
+                disabled: state.streaming,
+                onclick: () => {
+                  slots.push(slots.at(-1));
+                  saveSlots();
+                  renderCompare();
+                },
+              },
+              icon("plus"),
+              "Add model",
+            )
+          : null,
+      ),
+    ),
+  );
+}
+
+function saveSlots() {
+  saveSettings({ compareModelIds: [...slots] });
+}
+
+/**
+ * Called by the composer in Compare mode.
+ * @param {string} text
+ * @param {{name, mediaType, data}[]} [pictures]  attached pictures, sent to every column
+ * @param {{name, text}[]} [textFiles]  attached text files, sent to every column
+ */
+export async function runCompare(text, pictures = [], textFiles = []) {
+  if (state.streaming) return;
+  fillSlots();
+  if (!slots.length) return renderCompare();
+  prompt = text;
+  images = pictures;
+  files = textFiles;
+  qid = newId(); // one id for this question, shared by every column (Usage page)
+  // A new question is a new saved comparison (the old one stays in the sidebar).
+  compareId = null;
+  picturesSaved = false;
+  state.activeCompareId = null;
+  runs = slots.map((modelId) => ({ modelId, status: "waiting" }));
+  renderCompare();
+
+  const controllers = slots.map(() => new AbortController());
+  setStreaming(true, () => controllers.forEach((c) => c.abort()));
+  const system = personaInstructions(currentPersonaId());
+  const myColumns = columns;
+
+  // Start the columns and wait for all of them (each handles its own errors).
+  // On smaller PCs, different local models take turns to save memory.
+  const plan = planColumnRuns(slots, (id) => findModel(id)?.kind === "local", state.ramGb);
+  if (plan.oneAtATime) myIntro()?.append(h("span", { class: "faint" }, ` · ${plan.note}`));
+  const runOne = (i) =>
+    runInColumn(myColumns[i], {
+      modelId: slots[i],
+      prompt,
+      images,
+      files,
+      system,
+      signal: controllers[i].signal,
+      qid,
+      onErrorAction: (info) => (info.action === "retry" ? retryColumn(i) : runAction(info.action, info)),
+    }).then((run) => (runs[i] = run));
+  await runColumns(slots, runOne, plan, (i) => (myColumns[i].foot.textContent = "Waiting its turn (saving memory)..."));
+
+  setStreaming(false);
+  announce("Answers finished");
+  emit("costs");
+  await saveComparison();
+  renderCompare();
+  focusComposer();
+}
+
+/** The question line at the top of Compare (notes are added to it). */
+function myIntro() {
+  return viewEl.querySelector(".compare-intro");
+}
+
+/** Re-run one column after an error. */
+async function retryColumn(i) {
+  if (state.streaming || prompt === null) return;
+  const controller = new AbortController();
+  setStreaming(true, () => controller.abort());
+  renderCompare();
+  const col = columns[i];
+  col.body.replaceChildren();
+  runs[i] = await runInColumn(col, {
+    modelId: slots[i],
+    prompt,
+    images,
+    files,
+    system: personaInstructions(currentPersonaId()),
+    signal: controller.signal,
+    qid,
+    onErrorAction: (info) => (info.action === "retry" ? retryColumn(i) : runAction(info.action, info)),
+  });
+  setStreaming(false);
+  emit("costs");
+  await saveComparison();
+  renderCompare();
+}
+
+/**
+ * Save the comparison on screen so it shows in the sidebar and survives a
+ * restart. The first save creates it; later saves (Try again) update it.
+ * Nothing is saved until at least one AI has answered.
+ */
+async function saveComparison() {
+  if (prompt === null || !hasAnswer(runs)) return;
+  try {
+    if (!picturesSaved) {
+      images = await keepPictures(images);
+      picturesSaved = true;
+    }
+    let entry = compareId ? state.chats.find((c) => c.id === compareId) : null;
+    if (entry) {
+      entry.updatedAt = new Date().toISOString();
+      entry.modelIds = [...slots];
+      entry.snippet = compareSnippet({ prompt, images, files });
+    } else {
+      entry = newCompareEntry({ id: newId(), prompt, images, files, slots });
+      compareId = entry.id;
+      state.activeCompareId = compareId; // highlight it in the sidebar
+    }
+    await saveCompare(entry, compareData({ prompt, images, files, slots, runs, qid }));
+  } catch (err) {
+    showMessage(`This comparison couldn't be saved (${err?.message ?? err}). You can still export it as Markdown.`);
+  }
+}
+
+/**
+ * Save the question's pictures as files, the same way chats do (pictureStore.js).
+ * Pictures from "Compare this" may already be a chat's files; they're copied, so
+ * deleting this comparison later can never delete the chat's pictures.
+ */
+async function keepPictures(pictures) {
+  if (!pictures.length) return pictures;
+  const [withData] = await withPictureData([{ content: "", images: pictures }]);
+  const copies = (withData.images ?? []).map(({ name, mediaType, data }) => ({ name, mediaType, data }));
+  const stored = await storePictures(copies);
+  if (stored.error) showMessage(stored.error);
+  return stored.images;
+}
+
+/** Show a saved comparison again (clicked in the sidebar). */
+export async function openComparison(id) {
+  if (state.streaming && state.mode === "compare") return; // finish (or Stop) the current answers first
+  const entry = state.chats.find((c) => c.id === id);
+  const data = entry ? await loadCompareData(id) : null;
+  if (!data) {
+    showMessage("This comparison couldn't be found on this PC. It may have been deleted.");
+    return;
+  }
+  if (id !== compareId) clearComposerAttachments(); // pictures and files meant for something else
+  prompt = data.prompt ?? "";
+  images = data.images ?? [];
+  files = data.files ?? [];
+  runs = (data.runs ?? []).map((run) => ({ ...run }));
+  // One column per saved answer, so the A/B/C letters match the export.
+  slots = data.slots?.length ? [...data.slots] : runs.map((run) => run.modelId);
+  qid = data.qid ?? null;
+  compareId = id;
+  picturesSaved = true; // they were saved with the comparison
+  activeTab = 0;
+  state.activeCompareId = id;
+  setMode("compare"); // draws it
+}
+
+/** "Compare this" from a chat answer: same question (and pictures and files), first column = that model. */
+export function compareFromChat(text, modelId, pictures = [], textFiles = []) {
+  fillSlots();
+  if (modelId) slots[0] = modelId;
+  runCompare(text, pictures, textFiles);
+}
+
+function exportMarkdown() {
+  const entry = compareId ? state.chats.find((c) => c.id === compareId) : null;
+  const text = entry
+    ? comparisonToMarkdown(entry, { prompt, images, files, runs }, modelLabel)
+    : compareToMarkdown(prompt ?? "", runs, modelLabel, images, files);
+  saveTextFile(fileNameFor(`comparison ${prompt || files[0]?.name || ""}`), text);
+}
+
+/** Open the "Where do they disagree?" panel (also Ctrl+D). */
+export function openDisagree(anchor) {
+  if (state.mode !== "compare" || state.streaming) return;
+  // Keep each answer's column letter (A, B, C) so the judge's "A says..." matches the screen.
+  const finished = runs
+    .map((r, i) => ({ text: r?.text, status: r?.status, modelId: r?.servedBy ?? r?.modelId, bodyEl: columns[i]?.body, letter: String.fromCharCode(65 + i) }))
+    .filter((r) => r.status === "done");
+  if (finished.length < 2) return;
+  // The judge gets the question plus "[file: name]" notes, not whole files (keeps it quick and cheap).
+  const question = [prompt, fileNote(files)].filter((s) => s?.trim()).join("\n\n");
+  openDisagreePanel({ anchor: anchor ?? document.activeElement, question, answers: finished });
+}
