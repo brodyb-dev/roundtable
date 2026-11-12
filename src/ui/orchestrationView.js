@@ -56,8 +56,10 @@ export function managerModelInfo() {
 const isLocal = (id) => findModel(id)?.kind === "local";
 
 /** The cost estimate for a plan, using today's prices. */
-export function planEstimate(steps, goalTokens, managerModelId, before = []) {
+export function planEstimate(steps, goalTokens, managerModelId, before = [], { allSteps = steps, loopsUsed = 0 } = {}) {
   return estimatePlanCost({
+    allSteps, // the whole plan, so a possible re-run of a finished step is still counted (Continue, Retry)
+    loopsUsed,
     steps,
     goalTokens,
     managerModelId,
@@ -75,8 +77,8 @@ export function callsEstimate(turns) {
 }
 
 /** The cost sentence for a plan ("Estimated cost: about $0.002 for 3 AI calls..."). */
-export function planCostText(steps, goalTokens, managerModelId) {
-  return costLine(planEstimate(steps, goalTokens, managerModelId), modelLabel, { noun: ["AI call", "AI calls"] });
+export function planCostText(steps, goalTokens, managerModelId, opts = {}) {
+  return costLine(planEstimate(steps, goalTokens, managerModelId, [], opts), modelLabel, { noun: ["AI call", "AI calls"] });
 }
 
 // ---------------- The plan card ----------------

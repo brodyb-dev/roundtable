@@ -235,7 +235,7 @@ export function taskCard(msg, opts) {
   if (reviewCard) parts.push(reviewCard);
 
   if (planned) {
-    if (!editing) parts.push(costBar(planEstimate(msg.steps, goalTokens, msg.managerModelId)));
+    if (!editing) parts.push(costBar(planEstimate(msg.steps, goalTokens, msg.managerModelId, [], { loopsUsed: msg.loopsUsed ?? 0 })));
     if (!editing && !busy && !msg.steps.some((s) => !s.task?.trim())) {
       parts.push(
         h(

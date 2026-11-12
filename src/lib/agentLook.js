@@ -118,7 +118,8 @@ export function boardLayout(steps, columns = 2) {
   const edges = [];
   if (steps.length) edges.push({ from: "manager", to: steps[0].id, kind: "handoff" });
   steps.forEach((s, i) => {
-    if (i > 0) edges.push({ from: steps[i - 1].id, to: s.id, kind: s.checks ? "review" : "handoff" });
+    const checksEarlier = s.checks && steps.slice(0, i).some((t) => t.id === s.checks);
+    if (i > 0) edges.push({ from: steps[i - 1].id, to: s.id, kind: checksEarlier ? "review" : "handoff" });
   });
   steps.forEach((s, i) => {
     const target = steps.slice(0, i).find((t) => t.id === s.checks); // only earlier steps can be checked
@@ -150,4 +151,15 @@ export function linkWords(stepId, edges, nameOf) {
 /** The board's columns for its width: 2 from 760 px, else 1. */
 export function boardColumns(width) {
   return width >= 760 ? 2 : 1;
+}
+
+/**
+ * Board or List for a width: the List below 520 px (cards would be too
+ * narrow). The Team tab and the board both call this with the SAME width
+ * (the canvas's content width), so they always agree.
+ * @param {number} width  0 = not on screen yet (then "board")
+ * @returns {"board"|"list"}
+ */
+export function layoutForWidth(width) {
+  return width > 0 && width < 520 ? "list" : "board";
 }

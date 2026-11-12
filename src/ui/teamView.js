@@ -23,6 +23,7 @@ import { managerModelFor, callsEstimate, planEstimate, planningRow, agentName } 
 import { initOrchestration, startTeam, teamActions, isLiveTeamMessage, reviewerAgent, reviewerModelFor, reviewerUsesManagerModel } from "./orchestrationRun.js";
 import { taskCard, lanes, finalCard, costBar, managerRow, runSummary, dropTarget, reviewCard } from "./teamCards.js";
 import { teamBoard } from "./teamBoard.js";
+import { layoutForWidth } from "../lib/agentLook.js";
 import { formatCost } from "../lib/format.js";
 import { reviewTurn } from "../lib/planReview.js";
 import { setSendGuard } from "./composer.js";
@@ -66,9 +67,11 @@ export function initTeamView(container, pillParent) {
   draftEl = h("div", { class: "team-draft-wrap" });
   canvasEl = h("section", { class: "team-canvas", "aria-label": "Team workspace" }, headEl, noteEl, runsEl, draftEl);
   dockEl = h("aside", { class: "team-dock", id: "team-dock", "aria-label": "Models and agents" });
-  layoutEl = h("div", { class: "team-layout" }, canvasEl, dockEl);
+  // The canvas and the dock scroll separately, so the dock's tabs always stay in view.
+  const canvasScroll = h("div", { class: "team-scroll" }, canvasEl);
+  layoutEl = h("div", { class: "team-layout" }, canvasScroll, dockEl);
   render(viewEl, layoutEl);
-  scroller = createScroller(viewEl, pillParent);
+  scroller = createScroller(canvasScroll, pillParent);
 
   // Drag an agent from the dock onto the canvas to pull it in (the button does the same).
   dropTarget(canvasEl, "text/x-roundtable-agent", (agentId) => pullAgent(agentId));
@@ -217,8 +220,17 @@ function teamIsLive() {
 /** Board or List for drawing now: the setting, but List when the canvas is narrower than 520 px. */
 function currentLayout() {
   if (state.settings.teamLayout === "list") return "list";
-  const width = canvasEl?.clientWidth ?? 0;
-  return width && width < 520 ? "list" : "board";
+  return layoutForWidth(canvasWidth());
+}
+
+/**
+ * The canvas's content width (inside its padding): the ONE width that both
+ * the Board/List switch and the board's columns are worked out from.
+ */
+function canvasWidth() {
+  if (!canvasEl?.clientWidth) return 0;
+  const css = getComputedStyle(canvasEl);
+  return canvasEl.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
 }
 
 /** What a run costs, for the cost pills: the estimate while it's planned or running, else what it cost. */
@@ -320,7 +332,13 @@ function drawRun(chat, msg, _isLast, live) {
       onDropModel: assignModel,
       onRetry,
       retryCost: leftCost,
-      onTooNarrow: () => !teamIsLive() && renderTeam(), // narrower than 520 px: redraw as the List
+      measure: canvasWidth,
+      // Narrower than 520 px: redraw as the List (not mid-run: then the board stays in 1 column).
+      onTooNarrow: () => {
+        if (teamIsLive()) return false;
+        renderTeam();
+        return true;
+      },
     });
     ({ el: list, outputs, onStepText } = board);
   } else if (started) {
@@ -371,7 +389,8 @@ function reviewCost(msg) {
 function remainingCost(msg, question) {
   const { steps, final } = remainingWork(msg);
   const goalTokens = planGoalTokens(msg.goal, question?.files);
-  if (steps.length) return shortCost(planEstimate(steps, goalTokens, msg.managerModelId));
+  // The whole plan goes along: a finished step may still be sent back once by a check that's left to run.
+  if (steps.length) return shortCost(planEstimate(steps, goalTokens, msg.managerModelId, [], { allSteps: msg.steps, loopsUsed: msg.loopsUsed ?? 0 }));
   if (!final) return "nothing left";
   return shortCost(callsEstimate([{ label: "Manager final", modelId: msg.managerModelId, inputTokens: goalTokens + msg.steps.length * STEP_TOKENS, outputTokens: STEP_TOKENS }]));
 }

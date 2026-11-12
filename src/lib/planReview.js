@@ -21,7 +21,18 @@ export const REVIEW_ERROR = "The Reviewer's answer couldn't be read.";
  * @param {(id: string) => string} [priceClassOf]  "Free", "Your plan", "Paid · ..." (see teamDock.priceClass)
  */
 export function reviewerPrompt(goal, steps, agents, models, priceClassOf = () => "") {
-  const plan = { steps: steps.map((s) => ({ agent: s.agentId, model: s.modelId, task: s.task, ...(s.focus ? { focus: s.focus } : {}), ...(s.reason ? { reason: s.reason } : {}) })) };
+  // "checks" is shown as a step number (1 = first), the same way the Manager writes it.
+  const numberOf = (id) => steps.findIndex((t) => t.id === id) + 1;
+  const plan = {
+    steps: steps.map((s) => ({
+      agent: s.agentId,
+      model: s.modelId,
+      task: s.task,
+      ...(s.focus ? { focus: s.focus } : {}),
+      ...(s.reason ? { reason: s.reason } : {}),
+      ...(typeof s.checks === "number" ? { checks: s.checks + 1 } : s.checks && numberOf(s.checks) ? { checks: numberOf(s.checks) } : {}),
+    })),
+  };
   return [
     "You are reviewing a plan that a Manager agent wrote for a small team of AI agents. Check it before anything runs.",
     "",
@@ -36,7 +47,7 @@ export function reviewerPrompt(goal, steps, agents, models, priceClassOf = () =>
     ...models.map((m) => `- "${m.id}": ${m.label}${priceClassOf(m.id) ? ` (${priceClassOf(m.id)})` : ""}`),
     "",
     "Check: does the plan reach the goal, is each agent right for its task, is each model good enough without costing more than needed, and is anything missing or unneeded?",
-    "If the plan is good, agree. If not, disagree, list the issues, and give a revised plan in the same shape (1 to 5 steps).",
+    "If the plan is good, agree. If not, disagree, list the issues, and give a revised plan in the same shape (1 to 5 steps). Keep \"checks\" (the number of the earlier step a step reviews) where it still fits.",
     "Reply with ONLY this JSON, no other text:",
     '{"verdict": "agree" or "disagree", "summary": "<one or two sentences>", "issues": ["<issue>"], "steps": [<the revised plan\'s steps when you disagree, else []>]}',
   ].join("\n");
@@ -50,9 +61,10 @@ export function reviewerPrompt(goal, steps, agents, models, priceClassOf = () =>
  * @param {object[]} agents  agents a plan may use
  * @param {string[]} usableIds  models that can answer right now
  * @param {string|null} [fallbackModelId]
+ * @param {{reviewerId?: string|null}} [opts]  the designated Reviewer: in the revised plan, it checks the step before it (like the Manager's plan)
  * @returns {{ok: true, verdict: "agree"|"disagree", summary: string, issues: string[], revisedSteps: object[]|null, notes: string[]} | {ok: false, error: string}}
  */
-export function parseReview(text, agents, usableIds, fallbackModelId = null) {
+export function parseReview(text, agents, usableIds, fallbackModelId = null, { reviewerId = null } = {}) {
   const data = readJson(text);
   const verdict = String(data?.verdict ?? "").trim().toLowerCase();
   if (!data || Array.isArray(data) || (verdict !== "agree" && verdict !== "disagree")) return { ok: false, error: REVIEW_ERROR };
@@ -60,7 +72,7 @@ export function parseReview(text, agents, usableIds, fallbackModelId = null) {
   const summary = String(data.summary ?? "").trim();
   if (verdict === "agree") return { ok: true, verdict, summary, issues, revisedSteps: null, notes: [] };
   // Disagree: a revised plan if one was given and readable, else just the issues.
-  const revised = Array.isArray(data.steps) && data.steps.length ? parsePlan(JSON.stringify({ steps: data.steps }), agents, usableIds, fallbackModelId) : null;
+  const revised = Array.isArray(data.steps) && data.steps.length ? parsePlan(JSON.stringify({ steps: data.steps }), agents, usableIds, fallbackModelId, { reviewerId }) : null;
   return {
     ok: true,
     verdict,

@@ -17,7 +17,9 @@ import {
   stepEvent,
   MAX_LOOPS,
   STEP_TOKENS,
+  finalPrompt,
 } from "../src/lib/orchestrator.js";
+import { costLine } from "../src/lib/discussion.js";
 
 const agents = [
   { id: "researcher", name: "Research Agent" },
@@ -166,3 +168,67 @@ test("possibleRerun: with several checks, the dearest re-run is counted (only on
 function near(a, b) {
   assert.ok(Math.abs(a - b) < 1e-12, `${a} != ${b}`);
 }
+
+// ---------- v0.99.6 fixes ----------
+
+const rerunOpts = { goalTokens: 100, priceOf, isLocal, stepLabel: (s) => nameOf(s.agentId) };
+
+test("Continue / Retry: the re-run of a FINISHED checked step is still counted while the check is left to run", () => {
+  // Stop during the check: the checked step is done, the check was stopped.
+  const all = [
+    { id: "a", agentId: "researcher", modelId: "api:deepseek/deepseek-v4.1-flash", status: "done" },
+    { id: "b", agentId: "reviewer", modelId: "ollama:qwen3:8b", checks: "a", status: "stopped" },
+  ];
+  const left = all.filter((s) => s.status !== "done");
+  const e = estimatePlanCost({ steps: left, allSteps: all, goalTokens: 100, managerModelId: "ollama:qwen3:8b", priceOf, isLocal, stepLabel: (s) => nameOf(s.agentId) });
+  assert.equal(e.calls.at(-1).possible, true);
+  assert.equal(e.calls.at(-1).modelId, "api:deepseek/deepseek-v4.1-flash");
+  assert.equal(needsConfirm(e), true); // a paid possible re-run: Continue's price says "up to", and a confirm would ask
+  assert.match(shortCost(e), /^up to /);
+  // A failed check, then Retry step: the same.
+  const failed = all.map((s) => (s.id === "b" ? { ...s, status: "failed" } : s));
+  assert.ok(possibleRerun(failed, rerunOpts));
+  // Without the whole plan (the old bug), the row was lost:
+  assert.equal(estimatePlanCost({ steps: left, goalTokens: 100, managerModelId: "ollama:qwen3:8b", priceOf, isLocal }).calls.some((c) => c.possible), false);
+});
+
+test("no possible re-run once the check has run, or once the run's one loop was used", () => {
+  const checkDone = [
+    { id: "a", agentId: "researcher", modelId: "api:deepseek/deepseek-v4.1-flash", status: "done" },
+    { id: "b", agentId: "reviewer", modelId: "ollama:qwen3:8b", checks: "a", status: "done" },
+    { id: "c", agentId: "architect", modelId: "ollama:qwen3:8b", status: "failed" },
+  ];
+  assert.equal(possibleRerun(checkDone, rerunOpts), null);
+  const pending = checkDone.map((s) => (s.id === "b" ? { ...s, status: "waiting" } : s));
+  const used = estimatePlanCost({ steps: pending.slice(1), allSteps: pending, loopsUsed: 1, goalTokens: 100, managerModelId: "ollama:qwen3:8b", priceOf, isLocal });
+  assert.equal(used.calls.some((c) => c.possible), false);
+});
+
+test("parseVerdict accepts markdown around VERDICT", () => {
+  assert.deepEqual(parseVerdict("Notes here.\n**VERDICT:** REVISE\nAdd dates."), { verdict: "revise", notes: "Add dates." });
+  assert.deepEqual(parseVerdict("**VERDICT: REVISE** Use newer sources"), { verdict: "revise", notes: "Use newer sources" });
+  assert.equal(parseVerdict("_Verdict_: agree").verdict, "agree");
+  assert.equal(parseVerdict("`VERDICT: AGREE`").verdict, "agree");
+  assert.equal(parseVerdict("__VERDICT__: __REVISE__\n- fix the CRS").notes, "- fix the CRS");
+  assert.equal(parseVerdict("**VERDICT: AGREE**").unreadable, undefined);
+});
+
+test("the cost sentence says 'up to' and names the possible call", () => {
+  const steps = [
+    { id: "a", agentId: "researcher", modelId: "api:deepseek/deepseek-v4.1-flash" },
+    { id: "b", agentId: "reviewer", modelId: "ollama:qwen3:8b", checks: "a" },
+  ];
+  const e = estimatePlanCost({ steps, goalTokens: 100, managerModelId: "ollama:qwen3:8b", priceOf, isLocal });
+  assert.match(costLine(e, (id) => id, { noun: ["AI call", "AI calls"] }), /^Estimated cost: up to \S+ for 3 AI calls \(\+1 call only if the Reviewer asks for changes\)\./);
+  const plain = estimatePlanCost({ steps: [steps[0]], goalTokens: 100, managerModelId: "ollama:qwen3:8b", priceOf, isLocal });
+  assert.match(costLine(plain, (id) => id, { noun: ["AI call", "AI calls"] }), /^Estimated cost: about \S+ for 2 AI calls\./);
+});
+
+test("finalPrompt says when a checked step was revised after the review", () => {
+  const steps = [
+    { id: "a", agentId: "researcher", task: "Find", output: "New sources", revisedAfterReview: true },
+    { id: "b", agentId: "reviewer", task: "Check", output: "Too old.\nVERDICT: REVISE", checks: "a", verdict: "revise" },
+  ];
+  assert.match(finalPrompt("G", steps, nameOf), /Reviewer Agent \(task: Check\) \(the checked step was revised after this review\):/);
+  assert.doesNotMatch(finalPrompt("G", [steps[0], { ...steps[1], verdict: "agree" }], nameOf), /revised after this review/);
+});

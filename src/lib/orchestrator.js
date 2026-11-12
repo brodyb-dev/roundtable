@@ -247,10 +247,13 @@ export function checkPrompt(goal, step, target, earlierSteps, agentName = (id) =
 export function parseVerdict(text) {
   const raw = String(text ?? "");
   // NEW CONCEPT – matchAll with the "g" (global) and "i" (any case) flags finds every match; .at(-1) takes the last.
-  const last = [...raw.matchAll(/VERDICT:\s*(AGREE|REVISE)\b/gi)].at(-1);
+  // [*_`]* allows markdown around the words: **VERDICT:** REVISE, **VERDICT: REVISE**, _Verdict_: agree, `VERDICT: AGREE`.
+  // (?![a-z0-9]) = "not followed by a letter or digit" (\b won't do: "_" counts as a word letter in REVISE__).
+  const last = [...raw.matchAll(/[*_`]*VERDICT[*_`]*\s*:\s*[*_`]*\s*(AGREE|REVISE)(?![a-z0-9])[*_`]*/gi)].at(-1);
   if (!last) return { verdict: "agree", notes: "", unreadable: true };
   const verdict = last[1].toLowerCase();
-  const after = raw.slice(last.index + last[0].length).replace(/^[\s:.\-–]+/, "").trim();
+  // Drop a separator on the verdict's own line (" - ", ": "), but keep a list dash on the next line.
+  const after = raw.slice(last.index + last[0].length).replace(/^[ \t]*[:.\-–][ \t]*/, "").trim();
   const before = raw.slice(0, last.index).trim();
   return { verdict, notes: after || (verdict === "revise" ? before.slice(-1500) : "") };
 }
@@ -288,7 +291,12 @@ export function revisionPrompt(goal, target, notes, earlierSteps, agentName = (i
 export function finalPrompt(goal, steps, agentName = (id) => id) {
   const results = steps
     .filter((s) => s.output?.trim())
-    .map((s) => `${agentTitle(agentName(s.agentId))} (task: ${s.task.trim()}):\n${s.output.trim()}`);
+    .map((s) => {
+      // A check that asked for changes, after which the checked step was redone: say so, so the Manager reads it right.
+      const target = s.checks ? steps.find((t) => t.id === s.checks) : null;
+      const note = s.verdict === "revise" && target?.revisedAfterReview ? " (the checked step was revised after this review)" : "";
+      return `${agentTitle(agentName(s.agentId))} (task: ${s.task.trim()})${note}:\n${s.output.trim()}`;
+    });
   return [
     "You are the Manager. Your team has finished its work on this goal:",
     goal.trim(),
@@ -369,9 +377,12 @@ export function stepEvent(step) {
  * @param {(step: object) => string} [p.stepLabel]  a step's row name in the cost bar, e.g. "Research Agent"
  * @param {{label: string, modelId: string, inputTokens: number, outputTokens: number}[]} [p.before]
  *        calls that come first and aren't steps: the Manager's planning call, the Reviewer's check
+ * @param {object[]} [p.allSteps]  the whole plan, when `steps` is only what's left (Continue, Retry):
+ *        a checked step may be finished already and still be sent back once
+ * @param {number} [p.loopsUsed]  feedback loops this run already used (no possible re-run once MAX_LOOPS is reached)
  * @returns {ReturnType<typeof estimateTurnsCost>}  includes `calls`, one row per call
  */
-export function estimatePlanCost({ steps, goalTokens, managerModelId, instructionTokens = () => 0, priceOf, isLocal, stepLabel = (s) => s.agentId ?? "Step", before = [] }) {
+export function estimatePlanCost({ steps, goalTokens, managerModelId, instructionTokens = () => 0, priceOf, isLocal, stepLabel = (s) => s.agentId ?? "Step", before = [], allSteps = steps, loopsUsed = 0 }) {
   const turns = steps.map((s, earlier) => ({
     label: stepLabel(s),
     modelId: s.modelId,
@@ -381,7 +392,7 @@ export function estimatePlanCost({ steps, goalTokens, managerModelId, instructio
   if (managerModelId && steps.length) {
     turns.push({ label: "Manager final", modelId: managerModelId, inputTokens: goalTokens + steps.length * STEP_TOKENS, outputTokens: STEP_TOKENS });
   }
-  const rerun = possibleRerun(steps, { goalTokens, instructionTokens, priceOf, isLocal, stepLabel });
+  const rerun = loopsUsed < MAX_LOOPS ? possibleRerun(allSteps, { goalTokens, instructionTokens, priceOf, isLocal, stepLabel }) : null;
   return estimateTurnsCost([...before, ...turns, ...(rerun ? [rerun] : [])], { priceOf, isLocal });
 }
 
@@ -390,10 +401,14 @@ export function estimatePlanCost({ steps, goalTokens, managerModelId, instructio
  * marked `possible`: the checked step's re-run, which reads its first version
  * and the notes. With several checks, the dearest re-run is used, so the
  * "up to" total is never too low. Null when nothing is checked.
+ * A checking step that has already finished won't run again, so it can't
+ * cause a re-run; its target may be finished (that's normal).
+ * @param {object[]} steps  the WHOLE plan, in order
  */
 export function possibleRerun(steps, { goalTokens, instructionTokens = () => 0, priceOf, isLocal, stepLabel = (s) => s.agentId ?? "Step" }) {
   const candidates = [];
   steps.forEach((s, i) => {
+    if (s.status === "done") return; // this check already ran
     const j = typeof s.checks === "number" ? (s.checks < i ? s.checks : -1) : checkTargetIndex(steps, i);
     if (j < 0) return;
     const target = steps[j];

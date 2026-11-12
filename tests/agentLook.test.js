@@ -1,7 +1,7 @@
 // Tests for agent looks (v0.99.6): icons, accent colors and their contrast.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio, boardLayout, linkWords, boardColumns } from "../src/lib/agentLook.js";
+import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio, boardLayout, linkWords, boardColumns, layoutForWidth } from "../src/lib/agentLook.js";
 
 test("8 icons and 6 colors, with unique ids", () => {
   assert.deepEqual(AGENT_ICONS.map((i) => i.id), ["king", "knight", "mage", "scout", "advisor", "guardian", "scribe", "cartographer"]);
@@ -87,4 +87,13 @@ test("boardColumns: 2 columns from 760 px", () => {
   assert.equal(boardColumns(1000), 2);
   assert.equal(boardColumns(760), 2);
   assert.equal(boardColumns(759), 1);
+});
+
+test("layoutForWidth: one threshold for Board and List (List below 520 px)", () => {
+  assert.equal(layoutForWidth(519), "list");
+  assert.equal(layoutForWidth(520), "board");
+  assert.equal(layoutForWidth(0), "board"); // not on screen yet
+  // A step only gets a "review" arrow when the step it checks really comes earlier.
+  const { edges } = boardLayout([{ id: "a" }, { id: "b", checks: "gone" }], 2);
+  assert.equal(edges[1].kind, "handoff");
 });

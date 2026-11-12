@@ -26,6 +26,13 @@ export function createScroller(scrollEl, pillParent) {
     pill.hidden = true;
   });
   pillParent.append(pill);
+  /** Show the pill just above the message box (never over it). The box's height changes as you type, so measure each time. */
+  const showPill = () => {
+    const composer = pillParent.querySelector(".composer-wrap");
+    const above = composer && !composer.hidden ? composer.offsetHeight : 0;
+    pill.style.bottom = `${above + 12}px`;
+    pill.hidden = false;
+  };
   const nearBottom = () => scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 80;
   scrollEl.addEventListener("scroll", () => {
     if (nearBottom()) pill.hidden = true;
@@ -36,7 +43,7 @@ export function createScroller(scrollEl, pillParent) {
       const wasNear = nearBottom();
       change();
       if (wasNear) scrollEl.scrollTop = scrollEl.scrollHeight;
-      else pill.hidden = false;
+      else showPill();
     },
     toBottom() {
       scrollEl.scrollTop = scrollEl.scrollHeight;
