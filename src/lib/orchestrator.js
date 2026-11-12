@@ -84,8 +84,9 @@ export function managerPrompt(goal, agents, models, { mustInclude = [] } = {}) {
     `Pick 1 to ${MAX_STEPS} steps, in the order they should run. Use as few steps as the goal needs. Prefer free models when they are good enough.`,
     ...(mustInclude.length ? [`You must include these agents, each in at least one step: ${mustInclude.map((a) => `"${a.id}" (${a.name})`).join(", ")}.`] : []),
     "Each step later sees the goal and the results of the earlier steps.",
+    'A step that reviews an earlier step\'s work can say so with "checks": the number of that earlier step (1 = the first step). It may send that step back once for changes.',
     "Reply with ONLY this JSON, no other text:",
-    '{"steps": [{"agent": "<agent id>", "model": "<model id>", "task": "<what this agent should do, one or two sentences>", "focus": "<what this agent should focus on, a few words>", "reason": "<why this agent and model, one short sentence>"}]}',
+    '{"steps": [{"agent": "<agent id>", "model": "<model id>", "task": "<what this agent should do, one or two sentences>", "focus": "<what this agent should focus on, a few words>", "reason": "<why this agent and model, one short sentence>", "checks": <optional: the number of an earlier step this step reviews>}]}',
   ].join("\n");
 }
 
@@ -125,10 +126,13 @@ export function readJson(text) {
  * @param {string[]} usableIds  models that can answer right now
  * @param {string|null} [fallbackModelId]
  * - Each step gets a Focus (at most FOCUS_MAX characters): the Manager's, else the agent's description.
+ * - "checks": kept only if it names an EARLIER step that was kept (it becomes that step's
+ *   position in the returned list). A step by the designated Reviewer (`reviewerId`) with
+ *   no "checks" checks the step just before it.
  * @returns {{ok: true, steps: {agentId, modelId, task, focus?, reason?}[], notes: string[]} | {ok: false, error: string}}
  *          notes: plain-English remarks about anything that was changed
  */
-export function parsePlan(text, agents, usableIds, fallbackModelId = null) {
+export function parsePlan(text, agents, usableIds, fallbackModelId = null, { reviewerId = null } = {}) {
   const data = readJson(text);
   const list = Array.isArray(data) ? data : data?.steps;
   if (!Array.isArray(list)) return { ok: false, error: "The Manager's plan couldn't be read." };
@@ -140,7 +144,8 @@ export function parsePlan(text, agents, usableIds, fallbackModelId = null) {
   };
   const notes = [];
   const steps = [];
-  for (const item of list) {
+  const keptAt = new Map(); // the Manager's step number (1, 2...) -> its place in `steps`
+  for (const [n, item] of list.entries()) {
     const agent = findAgent(item?.agent ?? item?.agentId);
     if (!agent) {
       notes.push(`Skipped a step for "${item?.agent ?? "?"}", which isn't an active agent.`);
@@ -160,7 +165,12 @@ export function parsePlan(text, agents, usableIds, fallbackModelId = null) {
     if (asked && asked !== modelId) notes.push(`${agent.name} uses another model, because the one picked can't answer right now.`);
     const reason = String(item.reason ?? "").trim();
     const focus = shorten(item.focus || agent.description || "", FOCUS_MAX);
-    steps.push({ agentId: agent.id, modelId, task, ...(focus ? { focus } : {}), ...(reason ? { reason } : {}) });
+    // "checks": an earlier step this one reviews (kept only if that step was kept).
+    const asked2 = Number(item.checks);
+    let checks = Number.isInteger(asked2) && keptAt.has(asked2) ? keptAt.get(asked2) : null;
+    if (checks === null && agent.id === reviewerId && steps.length) checks = steps.length - 1; // the Reviewer checks the step before it
+    keptAt.set(n + 1, steps.length);
+    steps.push({ agentId: agent.id, modelId, task, ...(focus ? { focus } : {}), ...(reason ? { reason } : {}), ...(checks !== null ? { checks } : {}) });
   }
   if (steps.length > MAX_STEPS) {
     notes.push(`The plan had ${steps.length} steps; only the first ${MAX_STEPS} are kept.`);
@@ -188,6 +198,84 @@ export function stepPrompt(goal, step, earlierSteps, agentName = (id) => id) {
     earlier.length ? `What the team found so far:\n\n${earlier.join("\n\n")}\n` : "",
     `Your task: ${step.task.trim()}`,
     "Do only your task. Be clear and fairly brief; the Manager will combine everyone's work.",
+  ].join("\n");
+}
+
+/** At most this many feedback loops per run: a checking step can send one earlier step back once. */
+export const MAX_LOOPS = 1;
+
+/**
+ * The step a checking step reviews: its `checks` (a step id), if that step
+ * comes earlier in the plan. Null otherwise (also for a dangling id after edits).
+ * @returns {number}  the index of the checked step, or -1
+ */
+export function checkTargetIndex(steps, i) {
+  const id = steps[i]?.checks;
+  if (!id) return -1;
+  const j = steps.findIndex((s) => s.id === id);
+  return j >= 0 && j < i ? j : -1;
+}
+
+/**
+ * What a checking step is asked: the goal, the work so far, the work it
+ * checks, and to end with a VERDICT line.
+ * @param {string} goal
+ * @param {{task: string}} step  the checking step
+ * @param {{agentId: string, output?: string}} target  the step it checks
+ * @param {{agentId: string, output?: string}[]} earlierSteps
+ * @param {(id: string) => string} agentName
+ */
+export function checkPrompt(goal, step, target, earlierSteps, agentName = (id) => id) {
+  return [
+    stepPrompt(goal, step, earlierSteps, agentName),
+    "",
+    `You are checking the work of the ${agentTitle(agentName(target.agentId))}. Its result:`,
+    (target.output ?? "").trim() || "(it wrote nothing)",
+    "",
+    "Say what is good and what is wrong or missing, briefly.",
+    "End your answer with ONE line that is exactly VERDICT: AGREE (it's good enough) or VERDICT: REVISE (it should be redone), followed by your notes for that agent if you chose REVISE.",
+  ].join("\n");
+}
+
+/**
+ * Read a checking step's verdict: the LAST "VERDICT: AGREE" or "VERDICT: REVISE"
+ * line, in any letter case. The notes are the text after it (or, for REVISE
+ * with nothing after it, the text before it). No verdict line counts as AGREE.
+ * Pure function, so it's tested.
+ * @returns {{verdict: "agree"|"revise", notes: string, unreadable?: true}}
+ */
+export function parseVerdict(text) {
+  const raw = String(text ?? "");
+  // NEW CONCEPT – matchAll with the "g" (global) and "i" (any case) flags finds every match; .at(-1) takes the last.
+  const last = [...raw.matchAll(/VERDICT:\s*(AGREE|REVISE)\b/gi)].at(-1);
+  if (!last) return { verdict: "agree", notes: "", unreadable: true };
+  const verdict = last[1].toLowerCase();
+  const after = raw.slice(last.index + last[0].length).replace(/^[\s:.\-–]+/, "").trim();
+  const before = raw.slice(0, last.index).trim();
+  return { verdict, notes: after || (verdict === "revise" ? before.slice(-1500) : "") };
+}
+
+/**
+ * What a checked step is asked when it's sent back once: its first version,
+ * the reviewer's notes, and to write an improved version.
+ * @param {string} goal
+ * @param {{task: string, output?: string}} target
+ * @param {string} notes  the reviewer's notes
+ * @param {{agentId: string, output?: string}[]} earlierSteps  steps before the target
+ * @param {(id: string) => string} agentName
+ * @param {string} [reviewerName]
+ */
+export function revisionPrompt(goal, target, notes, earlierSteps, agentName = (id) => id, reviewerName = "the Reviewer") {
+  return [
+    stepPrompt(goal, target, earlierSteps, agentName),
+    "",
+    "Your first version:",
+    (target.output ?? "").trim() || "(empty)",
+    "",
+    `${reviewerName} asked for changes:`,
+    notes.trim() || "(no details given)",
+    "",
+    "Write an improved version that fixes these points. Give the whole result again, not just the changes.",
   ].join("\n");
 }
 
@@ -233,6 +321,8 @@ export function statusLine(event, labelOf = (id) => id, agentName = (id) => id) 
       return `Manager (${model}) is planning...`;
     case "plan-ready":
       return "The Manager's plan is ready. Check it, then press Run plan.";
+    case "step-revising":
+      return `${who} (${model}) is revising after review...`;
     case "step-waiting":
       return `${who} (${model}) waits its turn`;
     case "step-start":
@@ -260,7 +350,7 @@ export function statusLine(event, labelOf = (id) => id, agentName = (id) => id) 
 
 /** The event that describes a saved step, so a reopened chat shows the same sentences. */
 export function stepEvent(step) {
-  const type = { waiting: "step-waiting", running: "step-start", done: "step-done", failed: "step-failed", stopped: "step-stopped", skipped: "step-skipped" }[step.status] ?? "step-waiting";
+  const type = { waiting: "step-waiting", running: "step-start", revising: "step-revising", done: "step-done", failed: "step-failed", stopped: "step-stopped", skipped: "step-skipped" }[step.status] ?? "step-waiting";
   return { type, step, stats: step.status === "done" ? step.stats : undefined, error: step.error };
 }
 
@@ -291,7 +381,40 @@ export function estimatePlanCost({ steps, goalTokens, managerModelId, instructio
   if (managerModelId && steps.length) {
     turns.push({ label: "Manager final", modelId: managerModelId, inputTokens: goalTokens + steps.length * STEP_TOKENS, outputTokens: STEP_TOKENS });
   }
-  return estimateTurnsCost([...before, ...turns], { priceOf, isLocal });
+  const rerun = possibleRerun(steps, { goalTokens, instructionTokens, priceOf, isLocal, stepLabel });
+  return estimateTurnsCost([...before, ...turns, ...(rerun ? [rerun] : [])], { priceOf, isLocal });
+}
+
+/**
+ * The one extra call a feedback loop may make (MAX_LOOPS = 1), as a cost row
+ * marked `possible`: the checked step's re-run, which reads its first version
+ * and the notes. With several checks, the dearest re-run is used, so the
+ * "up to" total is never too low. Null when nothing is checked.
+ */
+export function possibleRerun(steps, { goalTokens, instructionTokens = () => 0, priceOf, isLocal, stepLabel = (s) => s.agentId ?? "Step" }) {
+  const candidates = [];
+  steps.forEach((s, i) => {
+    const j = typeof s.checks === "number" ? (s.checks < i ? s.checks : -1) : checkTargetIndex(steps, i);
+    if (j < 0) return;
+    const target = steps[j];
+    candidates.push({
+      label: `${stepLabel(target)} re-run (only if ${stepLabel(s)} asks for changes)`,
+      modelId: target.modelId,
+      inputTokens: goalTokens + instructionTokens(target.agentId) + j * STEP_TOKENS + 2 * STEP_TOKENS, // + its first version + the notes
+      outputTokens: STEP_TOKENS,
+      possible: true,
+    });
+  });
+  if (!candidates.length) return null;
+  // Rank: unknown price, then the most money, then your plan, then free.
+  const rank = (t) => {
+    if (isLocal(t.modelId)) return 0;
+    const p = priceOf(t.modelId);
+    if (!p) return Infinity;
+    if (p.subscription) return 1e-9;
+    return 1e-6 + (t.inputTokens * p.input + t.outputTokens * p.output) / 1_000_000;
+  };
+  return candidates.reduce((best, t) => (rank(t) > rank(best) ? t : best));
 }
 
 /**
@@ -401,7 +524,9 @@ export function shortCost(estimate) {
   if (!estimate || !estimate.turns) return "nothing to run";
   if (estimate.allLocal) return "$0.00 Local";
   if (estimate.unknownIds.length) return "cost unknown";
-  if (estimate.pricedTurns) return estimate.costUsd < 0.001 ? "<$0.001" : `~${formatUsd(estimate.costUsd, { precise: true })}`;
+  // A possible re-run (feedback loop) makes the total an upper limit.
+  const upTo = estimate.calls?.some((c) => c.possible) ? "up to " : "";
+  if (estimate.pricedTurns) return upTo + (estimate.costUsd < 0.001 ? "<$0.001" : `~${formatUsd(estimate.costUsd, { precise: true })}`);
   return "your plan's limits";
 }
 

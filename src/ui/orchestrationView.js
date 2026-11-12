@@ -239,16 +239,22 @@ export function planProblem(steps, usableIds) {
  * run, and keeps the agent's name (so exports still name it if it's deleted later).
  */
 export function toMessageSteps(steps) {
-  return steps.map((s) => ({
-    id: s.id ?? newId(),
-    agentId: s.agentId,
-    agentName: agentName(s.agentId),
-    modelId: s.modelId,
-    task: (s.task ?? "").trim(),
-    ...(s.focus ? { focus: s.focus } : {}),
-    ...(s.reason ? { reason: s.reason } : {}),
-    status: "waiting",
-  }));
+  const ids = steps.map((s) => s.id ?? newId());
+  return steps.map((s, i) => {
+    // "checks" from parsePlan is the checked step's place in this list; saved steps keep its id.
+    const checks = typeof s.checks === "number" ? ids[s.checks] : s.checks;
+    return {
+      id: ids[i],
+      agentId: s.agentId,
+      agentName: agentName(s.agentId),
+      modelId: s.modelId,
+      task: (s.task ?? "").trim(),
+      ...(s.focus ? { focus: s.focus } : {}),
+      ...(s.reason ? { reason: s.reason } : {}),
+      ...(checks ? { checks } : {}),
+      status: "waiting",
+    };
+  });
 }
 
 // ---------------- Status pieces (used by the Team tab's cards) ----------------
@@ -264,7 +270,7 @@ export function statusIcon(status) {
 
 /** How a saved step is shown when nothing is running: "running" was cut off; "waiting" in a stopped run never started. */
 export function shownStatus(stepStatus, runStatus) {
-  if (stepStatus === "running") return "stopped";
+  if (stepStatus === "running" || stepStatus === "revising") return "stopped"; // cut off
   if (stepStatus === "waiting" && runStatus === "stopped") return "skipped";
   return stepStatus;
 }

@@ -45,7 +45,6 @@ export function activityText(step, liveText = "") {
     const text = clean(liveText);
     return text ? (text.length > 80 ? `...${text.slice(-80)}` : text) : step.status === "revising" ? "Revising after review..." : "Starting...";
   }
-  if (step.revisedAfterReview) return "Revised after review";
   return clean(step.focus || step.task) || "";
 }
 
@@ -115,8 +114,9 @@ export function teamBoard(msg, { live, costText, verdictChip = null, selectedSte
       });
       cards.forEach((card, i) => (card.querySelector(".board-links").textContent = linkWords(steps[i].id, edges, nameOf)));
       board._edges = edges;
+      board._cells = new Map(cells.map((c) => [c.id, c])); // step id -> {row, col}, for routing arrows
     }
-    drawArrows(board, svg, board._edges ?? [], steps);
+    drawArrows(board, svg, board._edges ?? [], steps, board._cells ?? new Map());
   }
 
   // NEW CONCEPT – ResizeObserver calls us whenever the board's size changes
@@ -210,8 +210,13 @@ function boardCard(step, i, { planned, selected, onSelect, onRetry, retryCost, o
     { class: "board-drawer", id: drawerId, hidden: !open },
     h("p", { class: "faint orch-task-line" }, `Task: ${step.task}`),
     step.reviewNotes ? h("p", { class: "faint orch-task-line" }, `Review notes: ${step.reviewNotes}`) : null,
+    step.verdictNote ? h("p", { class: "faint orch-task-line" }, step.verdictNote) : null,
+    step.reviseError ? h("p", { class: "faint orch-task-line" }, `The re-run didn't work (${step.reviseError}). This is the first version.`) : null,
     step.thinking ? thinkingPanel(step.thinking) : null,
     outputEl,
+    step.previousOutput && step.revisedAfterReview
+      ? h("details", { class: "thinking" }, h("summary", {}, icon("chevron"), h("span", { class: "thinking-show" }, "Show the first version"), h("span", { class: "thinking-hide" }, "Hide the first version")), h("div", { class: "thinking-text" }, step.previousOutput))
+      : null,
     handoffBox(step, isLast),
   );
   toggle.addEventListener("click", () => {
@@ -293,7 +298,7 @@ function svgEl(tag, attrs) {
 }
 
 /** Draw every arrow for the board's current layout. */
-function drawArrows(board, svg, edges, steps) {
+function drawArrows(board, svg, edges, steps, cells) {
   // Shrink the overlay first, so its old (wider) size can't make the board look wider than it is.
   svg.setAttribute("width", "0");
   svg.setAttribute("height", "0");
@@ -317,10 +322,33 @@ function drawArrows(board, svg, edges, steps) {
       end = { x: x2, y: y2, dx: 0, dy: 1 };
     } else {
       const shift = edge.kind === "feedback" ? 18 : edge.kind === "review" ? -18 : 0;
-      const [x1, y1, x2, y2] = anchors(a, b, shift);
-      d = `M ${x1} ${y1} L ${x2} ${y2}`;
-      const len = Math.hypot(x2 - x1, y2 - y1) || 1;
-      end = { x: x2, y: y2, dx: (x2 - x1) / len, dy: (y2 - y1) / len };
+      const ca = cells.get(edge.from);
+      const cb = cells.get(edge.to);
+      const neighbours = ca && cb && (ca.row === cb.row || (ca.col === cb.col && Math.abs(ca.row - cb.row) === 1));
+      if (!ca || !cb || neighbours) {
+        // Side by side, or one right below the other: a straight line.
+        const [x1, y1, x2, y2] = anchors(a, b, shift);
+        d = `M ${x1} ${y1} L ${x2} ${y2}`;
+        const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+        end = { x: x2, y: y2, dx: (x2 - x1) / len, dy: (y2 - y1) / len };
+      } else if (ca.col !== cb.col) {
+        // Different columns (2 columns): an elbow through the gap between the rows.
+        const up = b.cy < a.cy;
+        const x1 = a.cx + shift;
+        const x2 = b.cx + shift;
+        const y1 = up ? a.top : a.bottom;
+        const y2 = up ? b.bottom : b.top;
+        const mid = up ? a.top - 24 : a.bottom + 24;
+        d = `M ${x1} ${y1} V ${mid} H ${x2} V ${y2}`;
+        end = { x: x2, y: y2, dx: 0, dy: up ? -1 : 1 };
+      } else {
+        // Same column with a card in between (1 column): around the right side, in the gutter.
+        const gutter = Math.max(a.right, b.right) + 18;
+        const y1 = a.cy + 10;
+        const y2 = b.cy + 10;
+        d = `M ${a.right} ${y1} H ${gutter} V ${y2} H ${b.right}`;
+        end = { x: b.right, y: y2, dx: -1, dy: 0 };
+      }
     }
     // Handoffs use the giving agent's color; review and feedback arrows are amber and dashed.
     const amber = edge.kind !== "handoff";

@@ -781,6 +781,7 @@
 .team-board[data-columns="1"] .board-grid {
   grid-template-columns: minmax(0, 1fr);
   row-gap: 48px;
+  padding-right: 40px; /* a gutter for feedback arrows that go around a card */
 }
 .board-card {
   position: relative;

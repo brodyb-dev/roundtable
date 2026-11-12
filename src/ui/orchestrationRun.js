@@ -20,6 +20,7 @@ import { newId, createChat, titleFromPrompt } from "../lib/chats.js";
 import { categorize } from "../lib/categories.js";
 import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
 import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, needsConfirm, planGoalTokens, recordCall, legacyCalls } from "../lib/orchestrator.js";
+import { checkPrompt, parseVerdict, revisionPrompt, checkTargetIndex, MAX_LOOPS, agentTitle } from "../lib/orchestrator.js";
 import { agentName, managerModelFor, planEstimate, planCostText, toMessageSteps, planProblem } from "./orchestrationView.js";
 import { reviewerPrompt, parseReview } from "../lib/planReview.js";
 import { priceClass } from "./teamDock.js";
@@ -122,7 +123,8 @@ async function planCall({ goal, qid, signal, category, pulledAgentIds = [] }) {
       qid,
       category,
     });
-    const plan = parsePlan(result.text, team, usable.map((m) => m.id), managerModelId);
+    // A step by the designated Reviewer checks the step before it, unless the Manager said otherwise.
+    const plan = parsePlan(result.text, team, usable.map((m) => m.id), managerModelId, { reviewerId: state.settings.teamReviewerId });
     return { ...plan, managerModelId, stats: statsOf(result) };
   } catch (err) {
     if (err.code === "ABORTED") return { ok: false, stopped: true, managerModelId };
@@ -372,6 +374,9 @@ export async function runPlan(chat, msg) {
     for (let i = 0; i < msg.steps.length; i++) {
       const step = msg.steps[i];
       if (step.status === "done") continue;
+      // A checking step reviews an earlier, finished step (and ends with a VERDICT line).
+      const j = checkTargetIndex(msg.steps, i);
+      const target = j >= 0 && msg.steps[j].status === "done" ? msg.steps[j] : null;
       step.status = "running";
       block = draw(chat, msg, true);
       announce(statusLine({ type: "step-start", step }, modelLabel, agentName));
@@ -383,7 +388,7 @@ export async function runPlan(chat, msg) {
         const agent = state.personas.find((p) => p.id === step.agentId);
         const result = await send({
           modelId: step.modelId,
-          messages: [{ role: "user", content: stepPrompt(msg.goal, step, msg.steps.slice(0, i), agentName), ...attachments }],
+          messages: [{ role: "user", content: target ? checkPrompt(msg.goal, step, target, msg.steps.slice(0, i), agentName) : stepPrompt(msg.goal, step, msg.steps.slice(0, i), agentName), ...attachments }],
           system: agent?.instructions || undefined,
           onToken: (t) => {
             partial += t;
@@ -403,6 +408,16 @@ export async function runPlan(chat, msg) {
         await saveChats();
         emit("costs");
         announce(statusLine({ type: "step-done", step, stats: step.stats }, modelLabel, agentName));
+        if (target) {
+          // The feedback loop: on REVISE, the checked step runs once more (at most MAX_LOOPS per run).
+          const v = parseVerdict(result.text);
+          Object.assign(step, { verdict: v.verdict, reviewNotes: v.notes || undefined, verdictNote: v.unreadable ? "No VERDICT line, so this counts as agree." : undefined });
+          if (v.verdict === "revise" && (msg.loopsUsed ?? 0) < MAX_LOOPS) {
+            msg.loopsUsed = (msg.loopsUsed ?? 0) + 1;
+            const carryOn = await reviseStep(j, v.notes, step);
+            if (!carryOn) return; // stopped during the re-run (the "finally" part below still runs)
+          }
+        }
       } catch (err) {
         stream?.fail();
         emit("costs"); // a stopped paid step still records an estimated cost
@@ -427,6 +442,75 @@ export async function runPlan(chat, msg) {
     }
 
     // 2. The Manager combines everything into the final answer, shown below the rows.
+    await finalAnswer();
+  } finally {
+    // The footer shows the whole team's time, tokens and cost: every call in msg.callLog.
+    recordCall(msg, "none", undefined); // only refreshes msg.stats
+    chat.updatedAt = new Date().toISOString();
+    liveId = null;
+    setStreaming(false);
+    await finish(chat, msg);
+  }
+
+  /**
+   * Send a checked step back once with the reviewer's notes. Its first version
+   * is kept as previousOutput; the steps after the check use the new version.
+   * @returns {Promise<boolean>} false if Stop was pressed (the run ends there)
+   */
+  async function reviseStep(j, notes, checker) {
+    const target = msg.steps[j];
+    const agent = state.personas.find((p) => p.id === target.agentId);
+    target.previousOutput = target.output;
+    target.status = "revising";
+    block = draw(chat, msg, true);
+    announce(statusLine({ type: "step-revising", step: target }, modelLabel, agentName));
+    const outputEl = block?.outputs[j];
+    const stream = outputEl ? createStream({ bodyEl: outputEl }) : null;
+    let partial = "";
+    try {
+      const result = await send({
+        modelId: target.modelId,
+        messages: [{ role: "user", content: revisionPrompt(msg.goal, target, notes, msg.steps.slice(0, j), agentName, agentTitle(agentName(checker.agentId))), ...attachments }],
+        system: agent?.instructions || undefined,
+        onToken: (t) => {
+          partial += t;
+          stream?.push(t);
+          block?.onStepText?.(j, partial);
+        },
+        signal: controller.signal,
+        kind: "agent",
+        qid: msg.qid,
+        category,
+      });
+      stream?.finish(result.text);
+      const stats = statsOf(result);
+      Object.assign(target, { status: "done", output: result.text, revisedAfterReview: true, revisionStats: stats });
+      recordCall(msg, "agent", stats); // the loop's one extra call, in the Usage log and the footer
+      await saveChats();
+      emit("costs");
+      announce(`${agentTitle(agentName(target.agentId))} revised its work after review`);
+      return true;
+    } catch (err) {
+      stream?.fail();
+      emit("costs");
+      // Keep the first version either way.
+      Object.assign(target, { status: "done", output: target.previousOutput });
+      if (err.code === "ABORTED") {
+        if (err.estimatedCostUsd) recordCall(msg, "agent", { ms: 0, inputTokens: 0, outputTokens: 0, costUsd: err.estimatedCostUsd, estimated: true });
+        const at = msg.steps.indexOf(checker);
+        for (const later of msg.steps.slice(at + 1)) later.status = "skipped";
+        msg.status = "stopped";
+        announce(statusLine({ type: "stopped" }));
+        return false;
+      }
+      target.reviseError = friendlyError(err).message;
+      announce(`The re-run didn't work (${target.reviseError}). The first version is kept.`);
+      return true;
+    }
+  }
+
+  /** The Manager combines everything into the final answer. */
+  async function finalAnswer() {
     msg.finalStatus = "running";
     block = draw(chat, msg, true);
     announce(statusLine({ type: "final-start" }));
@@ -462,13 +546,6 @@ export async function runPlan(chat, msg) {
         announce(statusLine({ type: "final-failed", error: msg.finalError }));
       }
     }
-  } finally {
-    // The footer shows the whole team's time, tokens and cost: every call in msg.callLog.
-    recordCall(msg, "none", undefined); // only refreshes msg.stats
-    chat.updatedAt = new Date().toISOString();
-    liveId = null;
-    setStreaming(false);
-    await finish(chat, msg);
   }
 }
 

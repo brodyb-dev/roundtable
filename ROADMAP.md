@@ -140,6 +140,16 @@ Owner-approved 2026-11-12 (a Gemini review of the v0.99 screenshots suggested a 
 - [ ] **New preset:** Code & GIS Architect (added once by id).
 - [x] Tests and build pass (269 JS tests on 2026-11-12, including `tests/ticker.test.js` and `tests/planReview.test.js`). Reviewer fixes the same day: every AI call shows its cost first (Send is refused while a plan waits; Try again, Check again, Retry and Continue show their price), mixed v0.99 chats show their regular answers in Chat, focus stays put after redraws, a darker amber for light theme, edits are blocked while the Reviewer checks, and the "Whole team" total keeps every call.
 
+## v0.99.6 – Team board
+Owner-approved 2026-11-12, from Gemini's mockup (`Desktop\Gemeni Code\`). Built 2026-11-12; each item waits on the `reviewer` pass and the owner's test (`docs/TESTING-CHECKLIST.md` section 4e).
+- [ ] **Board view** (the default, with a **Board | List** toggle; List is the v0.99.5 lanes): a Manager node at the top with the cost pill, and one card per step in a 2-column snake (1 column below 760 px; List below 520 px). Each card shows the agent's icon, name and model, a status chip (blue Active, amber Awaiting/Revising, green Done/Agreed, red Failed), a one-line live activity, and a ▾ drawer with the full output and what it hands on. The running card glows (no pulsing with reduced motion).
+- [ ] **Arrows:** a curved arrow from the Manager, solid handoff arrows in the giving agent's color, dashed amber arrows into a review step and back from it (solid once that loop was used). They're decoration for screen readers: each card says its links in words ("Gets work from ... · Hands off to ... · Checks ...").
+- [ ] **Agent identity:** 8 sketch icons and 6 accent colors from the mockup (each color has a darker light-theme version; every pair is tested for 3:1). "Edit identity" (Settings > Agents, or a board card's ⋯ menu): name, model, icon and color, as keyboard radio groups.
+- [ ] **Dock:** Models | Agents tabs (arrow keys; the last tab is remembered) and a « button that folds it away.
+- [ ] **One real feedback loop:** a step can check an earlier step (the Manager says so, or the designated Reviewer checks the step before it). It ends with VERDICT: AGREE or VERDICT: REVISE; on REVISE the checked step runs once more with the notes (at most one extra call per run), keeps its first version, and later steps use the new one. The cost before Run shows that possible call ("re-run, only if ... asks for changes") and the total as "up to"; a paid possible re-run always asks first.
+- [ ] Quick fixes from the v0.99.5 review: the plan is read-only while the Reviewer checks, focus is found again by a stable key (not a button's price text), and the Reviewer's cost is counted the same way everywhere.
+- [x] Tests and build pass (290 JS tests on 2026-11-12, including `tests/agentLook.test.js` and `tests/feedbackLoop.test.js`).
+
 ## v1.0 – Share it
 The owner's device tests come **last**, after everything above is built and reviewed.
 - [ ] Windows installer (.exe), no Python/Node needed (built in v0.9; rebuild it for v0.99)
