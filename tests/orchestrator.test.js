@@ -13,6 +13,10 @@ import {
   planGoalTokens,
   costBadges,
   planningTurn,
+  recordCall,
+  legacyCalls,
+  shortCost,
+  remainingWork,
   shorten,
   FOCUS_MAX,
   managerPrompt,
@@ -444,4 +448,58 @@ test("the v0.99.5 preset is added once by id, without touching other agents", ()
   assert.equal(up[0].name, "My editor");
   assert.deepEqual(addPresetsOnce(up, PRESETS_0995), up); // already there: nothing added
   assert.ok(DEFAULT_PERSONAS.some((p) => p.id === "code-gis-architect"));
+});
+
+// ---------- v0.99.5 fixes: totals across Re-plan, cost labels, what Retry runs ----------
+
+test("recordCall: the Whole team total keeps earlier calls after a Re-plan and a second Reviewer check", () => {
+  const call = (costUsd, ms = 1000) => ({ ms, inputTokens: 10, outputTokens: 5, costUsd });
+  const msg = { steps: [] };
+  recordCall(msg, "plan", call(0.001)); // first plan
+  recordCall(msg, "reviewer", call(0.002)); // first check
+  // Re-plan: the runner replaces planStats and review, but the log keeps the old calls.
+  msg.planStats = call(0.003);
+  recordCall(msg, "plan", msg.planStats);
+  recordCall(msg, "reviewer", call(0.004)); // Check again
+  recordCall(msg, "agent", call(0.01));
+  recordCall(msg, "final", call(0));
+  near(msg.stats.costUsd, 0.001 + 0.002 + 0.003 + 0.004 + 0.01);
+  assert.equal(msg.stats.ms, 6000);
+  assert.equal(msg.callLog.length, 6);
+  recordCall(msg, "agent", undefined); // a call with no numbers (failed) adds nothing
+  assert.equal(msg.callLog.length, 6);
+  recordCall(msg, "agent", { ...call(0.0005), estimated: true }); // a stopped paid step
+  assert.equal(msg.stats.estimated, true);
+});
+
+test("legacyCalls: a run saved before the call log keeps its totals when it's retried", () => {
+  const old = {
+    planStats: { ms: 1, costUsd: 0.001 },
+    review: { stats: { ms: 1, costUsd: 0.002 } },
+    steps: [{ stats: { ms: 1, costUsd: 0.003 } }, { status: "failed" }],
+    finalStats: undefined,
+  };
+  assert.deepEqual(legacyCalls(old).map((c) => c.kind), ["plan", "reviewer", "agent"]);
+  recordCall(old, "agent", { ms: 1, costUsd: 0.004 }); // the retried step
+  near(old.stats.costUsd, 0.01);
+});
+
+test("shortCost: a few words for button labels", () => {
+  const est = (o) => ({ turns: 1, allLocal: false, unknownIds: [], pricedTurns: 0, planIds: [], costUsd: 0, ...o });
+  assert.equal(shortCost(est({ allLocal: true })), "$0.00 Local");
+  assert.equal(shortCost(est({ pricedTurns: 1, costUsd: 0.0034 })), "~$0.003");
+  assert.equal(shortCost(est({ pricedTurns: 1, costUsd: 0.0002 })), "<$0.001");
+  assert.equal(shortCost(est({ unknownIds: ["x"] })), "cost unknown");
+  assert.equal(shortCost(est({ planIds: ["sub:claude-code"] })), "your plan's limits");
+  assert.equal(shortCost(null), "nothing to run");
+});
+
+test("remainingWork: Retry and Continue run every unfinished step, then the final answer", () => {
+  const msg = { steps: [{ id: "a", status: "done" }, { id: "b", status: "stopped" }, { id: "c", status: "skipped" }], finalStatus: undefined };
+  const left = remainingWork(msg);
+  assert.deepEqual(left.steps.map((s) => s.id), ["b", "c"]);
+  assert.equal(left.final, true);
+  const onlyFinal = remainingWork({ steps: [{ id: "a", status: "done" }], finalStatus: "failed" });
+  assert.deepEqual(onlyFinal, { steps: [], final: true });
+  assert.deepEqual(remainingWork({ steps: [{ status: "done" }], finalStatus: "done" }).final, false);
 });

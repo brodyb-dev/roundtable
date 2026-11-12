@@ -109,7 +109,7 @@ async function start() {
   hooks.discussFromCompare = discussFromCompare; // "Discuss these answers" in Compare
   hooks.newChat = newChat; // the "Start a new chat" button on "too much to send" errors
   hooks.previewPlan = previewPlan; // Settings > Agents: "Preview plan" (one Manager call)
-  hooks.runWorkflow = runWorkflow; // Settings > Agents: "Run Workflow" runs the checked plan in Chat
+  hooks.runWorkflow = runWorkflow; // Settings > Agents: "Run Workflow" runs the checked plan in the Team tab
   onStorageFull((message) => showMessage(message)); // browser preview only
   hooks.openModelPicker = () => {
     setMode("chat");

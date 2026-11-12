@@ -1,14 +1,20 @@
-// orchestrationView.js – how the Agent desk looks: the plan card (edit the
-// Manager's plan, see the cost, press Run) and the status rows (one line per
-// agent, folded open to read what it wrote). Drawing only: the code that
-// calls the AIs is in orchestrationRun.js.
+// orchestrationView.js – shared pieces of the Agent desk's look: the editable
+// plan card (edit the Manager's plan, see the cost, press Run), the status
+// icon, the "planning..." row, and cost helpers. The Team tab's own cards are
+// in teamCards.js; the code that calls the AIs is in orchestrationRun.js.
 //
 // A Team run is saved in the chat as ONE message:
 //   { role: "assistant", kind: "orchestration", goal, qid, managerModelId, modelId,
 //     status: "planning" | "planned" | "running" | "done" | "stopped" | "failed" | "cancelled",
-//     steps: [{ id, agentId, modelId, task, reason?, status, output?, thinking?, error?, stats? }],
-//     finalStatus?: "running" | "done" | "failed" | "stopped", finalError?, planError?, notes?,
-//     planStats?, finalStats?, stats?, content: "<the Manager's final answer>" }
+//     steps: [{ id, agentId, agentName, modelId, task, focus?, reason?, status, output?, thinking?, error?, stats? }],
+//     pulledAgentIds?, notes?, planError?,
+//     review?: { status, reviewerAgentId, modelId, summary, issues, revisedSteps, notes?, choice, error?, stats },
+//     originalSteps?: the Manager's plan when the Reviewer's revision was accepted,
+//     finalStatus?: "running" | "done" | "failed" | "stopped", finalError?,
+//     planStats?, finalStats?,
+//     callLog?: [{ kind, stats }]  every AI call this run made (planning, Reviewer, steps, final, and any Re-plan),
+//     stats?: the totals of callLog (the "Whole team" footer),
+//     content: "<the Manager's final answer>" }
 // `content` holds the final answer, so Copy, export, search and later
 // questions treat it like any other answer.
 
@@ -18,9 +24,7 @@ import { findModel, modelLabel } from "../lib/providers/index.js";
 import { agentModelChoices, agentModelId, teamAgents, managerAgent } from "../lib/personas.js";
 import { moveItem, costLine, estimateTurnsCost } from "../lib/discussion.js";
 import { estimateTokens, priceFor } from "../lib/pricing.js";
-import { MAX_STEPS, statusLine, stepEvent, estimatePlanCost, planGoalTokens, agentTitle } from "../lib/orchestrator.js";
-import { renderMarkdown } from "./markdown.js";
-import { thinkingPanel } from "./thinking.js";
+import { MAX_STEPS, statusLine, estimatePlanCost, agentTitle } from "../lib/orchestrator.js";
 import { newId } from "../lib/chats.js";
 
 /** An agent's name from its id ("Unknown agent" if it was deleted). */
@@ -247,10 +251,7 @@ export function toMessageSteps(steps) {
   }));
 }
 
-// ---------------- Status rows ----------------
-
-// Which step folds the person opened, so a redraw keeps them open: step id -> true.
-const openFolds = new Set();
+// ---------------- Status pieces (used by the Team tab's cards) ----------------
 
 /** The small icon at the start of a status row. */
 export function statusIcon(status) {
@@ -259,67 +260,6 @@ export function statusIcon(status) {
   if (status === "failed") return icon("alert", "orch-bad");
   if (status === "stopped") return icon("stop");
   return h("span", { class: "orch-dot", "aria-hidden": "true" }); // waiting or skipped
-}
-
-/**
- * One status row. Rows with text to read fold open (a <details>, like
- * "Show thinking") to show the agent's task and its raw answer.
- * @param {object} step
- * @param {{onRetry?: () => void}} [opts]
- * @returns {{row: HTMLElement, outputEl: HTMLElement|null}}  outputEl: where live text goes
- */
-export function stepRow(step, { onRetry } = {}) {
-  // The agent's current name, or the name saved with the step if the agent was deleted.
-  const nameOf = (id) => state.personas.find((p) => p.id === id)?.name ?? step.agentName ?? "Unknown agent";
-  const text = statusLine(stepEvent(step), modelLabel, nameOf);
-  const hasBody = step.status === "running" || Boolean(step.output?.trim()) || step.status === "failed";
-  const retry = onRetry ? h("button", { type: "button", class: "btn orch-retry", onclick: onRetry }, "Retry step") : null;
-  if (!hasBody) {
-    return { row: h("li", { class: "orch-row", "data-status": step.status }, h("div", { class: "orch-line" }, statusIcon(step.status), h("span", {}, text))), outputEl: null };
-  }
-  const outputEl = h("div", { class: "md orch-output" });
-  // renderMarkdown escapes the model's text first, so this is safe.
-  if (step.output) outputEl.innerHTML = renderMarkdown(step.output);
-  const details = h(
-    "details",
-    { class: "orch-detail", open: openFolds.has(step.id) },
-    h("summary", {}, statusIcon(step.status), h("span", { class: "orch-text" }, text), icon("chevron", "orch-chevron")),
-    h(
-      "div",
-      { class: "orch-body" },
-      h("p", { class: "faint orch-task-line" }, `Task: ${step.task}`),
-      step.thinking ? thinkingPanel(step.thinking) : null,
-      outputEl,
-    ),
-  );
-  // NEW CONCEPT – the "toggle" event fires when a <details> opens or closes.
-  details.addEventListener("toggle", () => (details.open ? openFolds.add(step.id) : openFolds.delete(step.id)));
-  return { row: h("li", { class: "orch-row", "data-status": step.status }, details, retry), outputEl };
-}
-
-/** The Manager's own row at the end ("Manager is combining the results..."). */
-export function finalRow(msg) {
-  if (!msg.finalStatus) return null;
-  const type = { running: "final-start", done: "final-done", failed: "final-failed", stopped: "stopped" }[msg.finalStatus];
-  const text = statusLine({ type, modelId: msg.managerModelId, stats: msg.finalStats, error: msg.finalError }, modelLabel, agentName);
-  return h("li", { class: "orch-row", "data-status": msg.finalStatus }, h("div", { class: "orch-line" }, statusIcon(msg.finalStatus), h("span", {}, text)));
-}
-
-/**
- * Every status row for a run: one per step, then the Manager's row.
- * @param {object} msg  the orchestration message
- * @param {{onRetry?: () => void}} [opts]  shown on a failed step when nothing is running
- * @returns {{list: HTMLElement, outputs: (HTMLElement|null)[]}}
- */
-export function statusRows(msg, { onRetry } = {}) {
-  const outputs = [];
-  const rows = msg.steps.map((step) => {
-    const { row, outputEl } = stepRow(step, { onRetry: step.status === "failed" ? onRetry : undefined });
-    outputs.push(outputEl);
-    return row;
-  });
-  const list = h("ol", { class: "orch-feed", "aria-label": "Team progress" }, rows, finalRow(msg));
-  return { list, outputs };
 }
 
 /** How a saved step is shown when nothing is running: "running" was cut off; "waiting" in a stopped run never started. */
@@ -336,75 +276,4 @@ export function planningRow(managerModelId) {
     { class: "orch-feed", "aria-label": "Team progress" },
     h("li", { class: "orch-row", "data-status": "running" }, h("div", { class: "orch-line" }, statusIcon("running"), h("span", {}, statusLine({ type: "plan-start", modelId: managerModelId }, modelLabel, agentName)))),
   );
-}
-
-/**
- * The inside of a saved (or running) Team message.
- * @param {object} msg
- * @param {object} actions  what the buttons do (supplied by orchestrationRun.js)
- * @param {(msg) => void} actions.run       run the plan (or continue it after a failure)
- * @param {(msg) => void} actions.cancel    the plan card's Cancel
- * @param {(msg) => void} actions.replan    "Try again" after an unreadable plan
- * @param {(msg) => void} actions.writeOwn  "Write the plan myself"
- * @param {boolean} [live]  true while this message is the one being run right now
- * @param {{files?: object[]}} [question]  the question it answers: its files go to every step, so they count in the cost
- * @returns {{body: HTMLElement, outputs: (HTMLElement|null)[], answerEl: HTMLElement}}
- */
-export function orchestrationBody(msg, actions, live = false, question = null) {
-  const answerEl = h("div", { class: "md orch-answer" });
-  // renderMarkdown escapes the text first, so this is safe.
-  if (msg.content) answerEl.innerHTML = renderMarkdown(msg.content);
-  const goalTokens = planGoalTokens(msg.goal, question?.files); // the same count the "Run the plan?" check uses
-  // A plan or run that was cut off (the app closed mid-way) is shown as cancelled or stopped.
-  const cutOff = { planning: "cancelled", running: "stopped" }[msg.status];
-  const status = !live && cutOff ? cutOff : msg.status;
-
-  if (status === "planning") return { body: h("div", { class: "orch" }, planningRow(msg.managerModelId)), outputs: [], answerEl };
-  if (status === "planned") {
-    const card = planCard(msg.steps, {
-      goalTokens,
-      managerModelId: msg.managerModelId,
-      notes: msg.notes ?? [],
-      onRun: () => actions.run(msg),
-      onCancel: () => actions.cancel(msg),
-    });
-    return { body: h("div", { class: "orch" }, card), outputs: [], answerEl };
-  }
-  if (status === "cancelled") return { body: h("div", { class: "orch" }, h("p", { class: "faint" }, "Plan cancelled. No agent was run.")), outputs: [], answerEl };
-  if (status === "failed" && !msg.steps.length) {
-    // The plan itself failed: show why, and the two ways forward.
-    return {
-      body: h(
-        "div",
-        { class: "orch sub-card" },
-        h("p", { class: "orch-error" }, icon("alert", "orch-bad"), msg.planError ?? "The Manager's plan couldn't be read."),
-        h(
-          "div",
-          { class: "row-actions" },
-          h("button", { type: "button", class: "btn btn-primary", onclick: () => actions.replan(msg) }, "Try again"),
-          h("button", { type: "button", class: "btn", onclick: () => actions.writeOwn(msg) }, "Write the plan myself"),
-        ),
-      ),
-      outputs: [],
-      answerEl,
-    };
-  }
-  const canRetry = status === "failed" && !live;
-  // Not running right now: a step or final answer left "running" was cut off, so show it as
-  // stopped, and in a stopped run the steps that never started as skipped.
-  const shown = live ? msg : { ...msg, steps: msg.steps.map((s) => ({ ...s, status: shownStatus(s.status, status) })), finalStatus: msg.finalStatus === "running" ? "stopped" : msg.finalStatus };
-  const { list, outputs } = statusRows(shown, { onRetry: canRetry ? () => actions.run(msg) : undefined });
-  const retryFinal =
-    canRetry && msg.finalStatus === "failed" ? h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: () => actions.run(msg) }, "Retry final answer")) : null;
-  // A stopped run (Stop, or the app closed mid-run) can carry on: finished steps are kept.
-  const carryOn =
-    status === "stopped" && !live
-      ? h(
-          "div",
-          { class: "row-actions orch-continue" },
-          cutOff ? h("span", { class: "faint" }, "This run was cut off before it finished.") : null,
-          h("button", { type: "button", class: "btn", onclick: () => actions.run(msg) }, "Continue the run"),
-        )
-      : null;
-  return { body: h("div", { class: "orch" }, list, retryFinal, carryOn, answerEl), outputs, answerEl };
 }

@@ -20,6 +20,8 @@
   /* status: always paired with an icon and words, never color alone */
   --danger: #ff8a80;
   --danger-tint: rgba(255, 138, 128, 0.12);
+  /* "Paid AI" warnings (Team tab): always with an icon and words. 6.9:1 on --raised. */
+  --warn: #e0a030;
 
   /* chart series, fixed order (dataviz reference palette, dark steps; checked on --surface) */
   --series-1: #3987e5;
@@ -80,6 +82,7 @@
   --accent-tint: rgba(36, 86, 196, 0.12);
   --danger: #b3261e;
   --danger-tint: rgba(179, 38, 30, 0.1);
+  --warn: #8a5a00; /* 5.9:1 on white, 5.2:1 on --raised */
   --series-1: #2a78d6;
   --series-2: #eb6834;
   --series-3: #1baf7a;

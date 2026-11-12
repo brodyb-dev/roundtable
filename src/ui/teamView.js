@@ -17,18 +17,20 @@ import { newId, createChat, titleFromPrompt } from "../lib/chats.js";
 import { categorize } from "../lib/categories.js";
 import { storePictures } from "../lib/pictureStore.js";
 import { estimateTokens } from "../lib/pricing.js";
-import { formatUsd } from "../lib/costs.js";
 import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
-import { managerPrompt, planningTurn, MAX_STEPS, shorten, FOCUS_MAX, agentTitle } from "../lib/orchestrator.js";
-import { managerModelFor, callsEstimate, planningRow, agentName } from "./orchestrationView.js";
-import { initOrchestration, startTeam, teamActions, isLiveTeamMessage } from "./orchestrationRun.js";
-import { taskCard, lanes, finalCard, costBar, managerRow, runSummary, dropTarget, callPrice, reviewCard } from "./teamCards.js";
+import { managerPrompt, planningTurn, MAX_STEPS, STEP_TOKENS, shorten, FOCUS_MAX, agentTitle, planGoalTokens, shortCost, remainingWork } from "../lib/orchestrator.js";
+import { managerModelFor, callsEstimate, planEstimate, planningRow, agentName } from "./orchestrationView.js";
+import { initOrchestration, startTeam, teamActions, isLiveTeamMessage, reviewerAgent, reviewerModelFor, reviewerUsesManagerModel } from "./orchestrationRun.js";
+import { taskCard, lanes, finalCard, costBar, managerRow, runSummary, dropTarget, reviewCard } from "./teamCards.js";
 import { reviewTurn } from "../lib/planReview.js";
-import { reviewerAgent, reviewerModelFor } from "./orchestrationRun.js";
+import { setSendGuard } from "./composer.js";
 import { dockContents } from "./teamDock.js";
 import { createScroller } from "./streamView.js";
 import { showBanner, showMessage } from "./banner.js";
 import { answerFoot } from "./chatView.js";
+
+/** Text the Team tab shows when Send is pressed while a plan waits. */
+const PLAN_WAITING = "Run or cancel the current plan first.";
 
 let viewEl, layoutEl, canvasEl, headEl, noteEl, runsEl, draftEl, dockEl, scroller;
 
@@ -77,6 +79,8 @@ export function initTeamView(container, pillParent) {
 
   // The runner draws its live run into this tab.
   initOrchestration({ readingEl: runsEl, scroller, renderChat: renderTeam, drawTeamBlock: drawRun });
+  // While a plan waits for Run or Cancel, Send would plan again without showing that cost: refuse it.
+  setSendGuard(() => (state.mode === "team" && waitingPlan() ? PLAN_WAITING : null));
 
   const redraw = () => state.mode === "team" && renderTeam();
   for (const event of ["activeChat", "personas", "models", "settings"]) on(event, redraw);
@@ -91,16 +95,37 @@ export function initTeamView(container, pillParent) {
   });
 }
 
+/** A plan in the open Team chat that waits for Run or Cancel, or null. */
+function waitingPlan() {
+  return teamChat()?.messages?.findLast((m) => m.kind === "orchestration" && m.status === "planned") ?? null;
+}
+
+/**
+ * Redraw, then put keyboard focus back on the matching control (same
+ * aria-label, or the same text), the way selectStep does for step buttons.
+ * Without this, a redraw after a click drops keyboard users at the top of the page.
+ */
+function keepingFocus(draw) {
+  const active = document.activeElement;
+  const inView = active && active !== document.body && viewEl.contains(active);
+  const key = inView ? (active.getAttribute("aria-label") ?? active.textContent) : null;
+  draw();
+  if (!key || active.isConnected) return; // nothing to restore, or the same element is still there
+  [...viewEl.querySelectorAll("button, select, input, textarea")].find((c) => (c.getAttribute("aria-label") ?? c.textContent) === key)?.focus();
+}
+
 /** Draw the whole tab. A run that's being written right now isn't redrawn (it updates itself). */
 export function renderTeam() {
   if (!viewEl) return;
-  applyDock();
-  renderHead();
-  renderDock();
-  const chat = teamChat();
-  const live = chat?.messages?.some((m) => isLiveTeamMessage(m.id));
-  if (!live) renderRuns(chat);
-  renderDraft();
+  keepingFocus(() => {
+    applyDock();
+    renderHead();
+    renderDock();
+    const chat = teamChat();
+    const live = chat?.messages?.some((m) => isLiveTeamMessage(m.id));
+    if (!live) renderRuns(chat);
+    drawDraft();
+  });
 }
 
 function renderHead() {
@@ -185,25 +210,28 @@ function drawRun(chat, msg, _isLast, live) {
       await saveChats();
       renderTeam();
     },
-    replanCost: planningCost(msg.goal, msg.steps.map((s) => s.agentId)),
-    reviewCard: msg.status === "planned" || review?.choice ? reviewCard(msg, actions, live) : null,
+    // Re-plan uses the plan's agents; Try again (after a failed plan) the ones pulled in before Send.
+    replanCost: planningCost(msg.goal, msg.steps.length ? msg.steps.map((s) => s.agentId) : (msg.pulledAgentIds ?? [])),
+    reviewCard: msg.status === "planned" || review?.choice ? reviewCard(msg, actions, live, { checkCost: reviewCost(msg, question), usesManagerModel: reviewerUsesManagerModel() }) : null,
     extraButtons,
     busy: checking,
   });
 
   const started = ["running", "done", "stopped", "failed"].includes(msg.status) && msg.steps.length;
-  const { list, outputs } = started ? lanes(msg, { live, onRetry: !live && msg.status === "failed" ? () => actions.run(msg) : undefined }) : { list: null, outputs: [] };
   const stopped = !live && (msg.status === "stopped" || msg.status === "running");
+  // Retry and Continue run everything that isn't finished: show what that costs first.
+  const leftCost = !live && (stopped || msg.status === "failed") ? remainingCost(msg, question) : undefined;
+  const { list, outputs } = started ? lanes(msg, { live, onRetry: !live && msg.status === "failed" ? () => actions.run(msg) : undefined, retryCost: leftCost }) : { list: null, outputs: [] };
   const carryOn = stopped
     ? h(
         "div",
         { class: "row-actions orch-continue" },
         msg.status === "running" ? h("span", { class: "faint" }, "This run was cut off before it finished.") : null,
-        h("button", { type: "button", class: "btn", onclick: () => actions.run(msg) }, "Continue the run"),
+        h("button", { type: "button", class: "btn", onclick: () => actions.run(msg) }, `Continue the run (${leftCost})`),
       )
     : null;
   const ended = ["done", "stopped", "failed"].includes(msg.status) && msg.steps.length && (msg.content || msg.stats);
-  const final = finalCard(msg, { live, footer: !live && ended ? answerFoot(chat, msg) : null, onRetry: !live && msg.finalStatus === "failed" ? () => actions.run(msg) : undefined });
+  const final = finalCard(msg, { live, footer: !live && ended ? answerFoot(chat, msg) : null, onRetry: !live && msg.finalStatus === "failed" ? () => actions.run(msg) : undefined, retryCost: leftCost });
   const el = h(
     "article",
     { class: "team-run answer", "data-msg-id": msg.id, "aria-label": `Team run: ${shorten(msg.goal, 60)}` },
@@ -219,23 +247,34 @@ function drawRun(chat, msg, _isLast, live) {
 // ---------------- New task card (before Send) ----------------
 
 /**
- * What "Re-plan" costs, as short text ("$0.00 Local", "~$0.001"): one Manager
- * call, plus the Reviewer's check when that switch is on.
+ * What "Re-plan" or "Try again" costs, as short text ("$0.00 Local", "~$0.001"):
+ * one Manager call, plus the Reviewer's check when that switch is on.
  */
 function planningCost(goal, pulledIds = []) {
-  const est = planningEstimate(goal, pulledIds, { withReview: true });
-  if (!est) return "one Manager call";
-  if (est.calls.length === 1) return callPrice(est.calls[0]);
-  if (est.allLocal) return "$0.00 Local";
-  if (est.unknownIds.length) return "cost unknown";
-  if (est.pricedTurns) return `~${formatUsd(est.costUsd, { precise: true })}`;
-  return "your plan's limits";
+  const estimate = planningEstimate(goal, pulledIds, { withReview: true });
+  return estimate ? shortCost(estimate) : "one Manager call";
+}
+
+/** What "Check again" costs: one Reviewer call on this plan. */
+function reviewCost(msg, question) {
+  const reviewer = reviewerAgent();
+  if (!reviewer) return "no Reviewer picked";
+  return shortCost(callsEstimate([reviewTurn(planGoalTokens(msg.goal, question?.files), reviewerModelFor(msg.managerModelId), estimateTokens(reviewer.instructions ?? ""))]));
+}
+
+/** What Retry / Continue costs: every step that isn't finished, then the Manager's final answer. */
+function remainingCost(msg, question) {
+  const { steps, final } = remainingWork(msg);
+  const goalTokens = planGoalTokens(msg.goal, question?.files);
+  if (steps.length) return shortCost(planEstimate(steps, goalTokens, msg.managerModelId));
+  if (!final) return "nothing left";
+  return shortCost(callsEstimate([{ label: "Manager final", modelId: msg.managerModelId, inputTokens: goalTokens + msg.steps.length * STEP_TOKENS, outputTokens: STEP_TOKENS }]));
 }
 
 /**
  * The estimate for the calls Send makes: the Manager's plan, plus the
- * Reviewer's check when that switch is on.
- * @param {{withReview?: boolean}} [opts]  false: only the planning call (for "Re-plan")
+ * Reviewer's check when `withReview` is true and that switch is on.
+ * @param {{withReview?: boolean}} [opts]
  */
 function planningEstimate(goal, pulledIds = [], { withReview = false } = {}) {
   const managerModelId = managerModelFor();
@@ -258,23 +297,34 @@ function reviewerControls() {
   const pick = h(
     "select",
     { class: "input team-reviewer-pick", "aria-label": "Which agent checks the plan" },
+    reviewer ? null : h("option", { value: "", selected: true }, "Pick a Reviewer"),
     state.personas.filter((p) => !p.manager).map((p) => h("option", { value: p.id, selected: p.id === reviewer?.id }, p.name)),
   );
-  pick.addEventListener("change", () => saveSettings({ teamReviewerId: pick.value }));
+  pick.addEventListener("change", () => pick.value && saveSettings({ teamReviewerId: pick.value }));
+  const note = !state.settings.teamReviewCheck
+    ? "Off: no plan check"
+    : !reviewer
+      ? "Pick which agent checks the plan"
+      : `Checks the plan (one more call, in the cost below)${reviewerUsesManagerModel() ? ", using the Manager's model" : ""}`;
   return h(
     "div",
     { class: "team-manager team-reviewer" },
     h("span", { class: "team-label" }, "Reviewer"),
     toggle({ label: "The Reviewer checks the Manager's plan before it runs", checked: Boolean(state.settings.teamReviewCheck), onChange: (on) => saveSettings({ teamReviewCheck: on }) }),
-    h("span", { class: "faint" }, state.settings.teamReviewCheck ? "Checks the plan (one more call, in the cost below)" : "Off: no plan check"),
+    h("span", { class: "faint" }, note),
     state.settings.teamReviewCheck ? pick : null,
   );
 }
 
+/** Redraw the "New task" card, keeping keyboard focus. */
 function renderDraft() {
+  keepingFocus(drawDraft);
+}
+
+function drawDraft() {
   const chat = teamChat();
-  const pendingPlan = chat?.messages?.some((m) => m.kind === "orchestration" && m.status === "planned");
-  if (state.streaming || pendingPlan) return render(draftEl);
+  // A plan waiting for Run or Cancel has its own cost bar, and Send is refused until then (see PLAN_WAITING).
+  if (state.streaming || waitingPlan()) return render(draftEl);
   const goal = document.getElementById("composer-input")?.value ?? "";
   const estimate = planningEstimate(goal, draft.pulledAgentIds, { withReview: true });
   const pulled = draft.pulledAgentIds.map((id) => state.personas.find((p) => p.id === id)).filter(Boolean);
@@ -282,7 +332,7 @@ function renderDraft() {
     draftEl,
     h(
       "section",
-      { class: "sub-card team-task team-draft", "aria-label": "New task" },
+      { class: "sub-card team-task team-draft", "aria-label": "New task", tabindex: "-1" },
       h("div", { class: "setting-title" }, icon("people"), chat?.messages?.length ? "Next task" : "New task"),
       h("p", { class: "muted", style: "margin:0" }, "Type the task in the message box below and press Send. The Manager plans first; no agent runs until you approve the plan."),
       managerRow({ onChange: renderTeam }),
@@ -308,9 +358,13 @@ function renderDraft() {
 }
 
 function unpull(agentId) {
+  const at = draft.pulledAgentIds.indexOf(agentId);
   draft.pulledAgentIds = draft.pulledAgentIds.filter((id) => id !== agentId);
-  renderDraft();
+  drawDraft();
   announce(`${agentName(agentId)} removed from the Team`);
+  // Focus the next chip's remove button, or the card itself when none are left.
+  const buttons = draftEl.querySelectorAll(".team-pulled-chip button");
+  (buttons[Math.min(at, buttons.length - 1)] ?? draftEl.querySelector(".team-draft"))?.focus();
 }
 
 // ---------------- Dock ----------------
@@ -349,6 +403,8 @@ function renderDock() {
     dockContents({
       selectedLabel: selectedLabel(),
       onAssignModel: (modelId) => {
+        const found = stepOf(draft.selectedStepId);
+        if (found && isLiveTeamMessage(found.msg.id)) return showMessage(REVIEWER_BUSY);
         if (!findStep(draft.selectedStepId)) return showMessage("Select a plan step first: click its name in the plan, then click a model.");
         assignModel(draft.selectedStepId, modelId);
       },
@@ -360,16 +416,24 @@ function renderDock() {
 
 // ---------------- Assigning models and pulling agents (never calls an AI) ----------------
 
-/** The plan step with this id, in a plan that hasn't run yet: {msg, step, index} or null. */
-function findStep(stepId) {
+/** The Team message holding this step: {msg, step, index}, or null. */
+function stepOf(stepId) {
   if (!stepId) return null;
   for (const msg of teamChat()?.messages ?? []) {
-    if (msg.kind !== "orchestration" || msg.status !== "planned") continue;
+    if (msg.kind !== "orchestration") continue;
     const index = msg.steps.findIndex((s) => s.id === stepId);
     if (index !== -1) return { msg, step: msg.steps[index], index };
   }
   return null;
 }
+
+/** The step, if its plan can still be edited (not run yet, and the Reviewer isn't checking it). */
+function findStep(stepId) {
+  const found = stepOf(stepId);
+  return found && found.msg.status === "planned" && !isLiveTeamMessage(found.msg.id) ? found : null;
+}
+
+const REVIEWER_BUSY = "Wait for the Reviewer to finish checking the plan, then change it.";
 
 function selectStep(stepId) {
   draft.selectedStepId = draft.selectedStepId === stepId ? null : stepId;
@@ -383,6 +447,7 @@ function selectStep(stepId) {
 /** Give a plan step another model. Only edits the plan; the cost bar updates. */
 async function assignModel(stepId, modelId) {
   const found = findStep(stepId);
+  if (!found && isLiveTeamMessage(stepOf(stepId)?.msg.id)) return showMessage(REVIEWER_BUSY);
   if (!found) return showMessage("That step has already run. Models can only be changed in a plan that hasn't run yet.");
   if (!usableModels().some((m) => m.id === modelId)) return showMessage(`${modelLabel(modelId)} can't answer right now. Pick another model.`);
   found.step.modelId = modelId;
@@ -400,7 +465,8 @@ async function pullAgent(agentId) {
   const agent = state.personas.find((p) => p.id === agentId && !p.manager);
   if (!agent) return;
   if (state.mode !== "team") setMode("team");
-  const plan = teamChat()?.messages?.findLast((m) => m.kind === "orchestration" && m.status === "planned");
+  const plan = waitingPlan();
+  if (plan && isLiveTeamMessage(plan.id)) return showMessage(REVIEWER_BUSY);
   if (plan) {
     if (plan.steps.length >= MAX_STEPS) return showMessage(`A plan can have at most ${MAX_STEPS} steps. Remove one first.`);
     plan.steps.push({
@@ -428,11 +494,13 @@ async function pullAgent(agentId) {
 
 /**
  * The message box's Send in the Team tab: add the task to the open Team chat
- * (or a new one), then ask the Manager for a plan. That one planning call is
- * the only thing Send does; its cost is shown in the "New task" card first.
+ * (or a new one), then ask the Manager for a plan (and the Reviewer to check
+ * it, when that switch is on). Those calls are all Send does; their cost is
+ * shown in the "New task" card first. While a plan waits, Send is refused.
  */
 export async function sendTeam(text, images = [], files = []) {
   if (state.streaming) return;
+  if (waitingPlan()) return showMessage(PLAN_WAITING);
   if (!managerModelFor()) {
     showBanner({ message: "No AI model is ready yet. Start Ollama or add a cloud key.", actionLabel: "Set up models", action: "openSetup" });
     return;

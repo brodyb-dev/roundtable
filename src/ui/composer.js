@@ -45,6 +45,16 @@ let readingFiles = 0; // text files still being read (Send waits for them too)
 let readingBytes = 0; // their total size, for the 500 KB limit
 let mention = null; // { items, index, start, list } while the @ menu is open
 let sendHandler = () => {};
+let sendGuard = () => null; // returns a reason to refuse Send (plain English), or null
+
+/**
+ * Let a screen refuse Send before anything happens, e.g. the Team tab while a
+ * plan waits for Run or Cancel. The text stays in the box and focus stays there.
+ * @param {() => string|null} fn
+ */
+export function setSendGuard(fn) {
+  sendGuard = fn;
+}
 let cheat = null; // { close, items, index } while the cheat sheet is open
 
 /** Build the composer inside `container`. `onSend(text, images, files)` is called with the message, its pictures and its text files. */
@@ -126,6 +136,13 @@ function submit() {
   if (!text && !pending.length && !pendingFiles.length) return;
   if (pending.length && state.mode === "blind") {
     showMessage("Blind test sends text only, because which AIs can see pictures would give away who's who. Remove the pictures, or use Chat or Compare.");
+    return;
+  }
+  const refusal = sendGuard();
+  if (refusal) {
+    showMessage(refusal);
+    announce(refusal);
+    textarea.focus();
     return;
   }
   const images = pending;

@@ -15,6 +15,7 @@
 // the sentences made by statusLine() here.
 
 import { formatStats } from "./format.js";
+import { formatUsd } from "./costs.js";
 import { estimateTurnsCost } from "./discussion.js";
 import { estimateTokens } from "./pricing.js";
 import { filesBlock } from "./files.js";
@@ -358,4 +359,53 @@ export function totalStats(calls) {
   }
   if (anyUnknown && total.costUsd === 0) total.costUsd = null; // "Cost unknown"
   return total;
+}
+
+// ---------------- Every call a run made (so totals survive Re-plan and Check again) ----------------
+
+/**
+ * A run's calls rebuilt from its saved fields, for runs saved before the call
+ * log existed (planning, the Reviewer, each step, the final answer).
+ */
+export function legacyCalls(msg) {
+  return [
+    { kind: "plan", stats: msg.planStats },
+    { kind: "reviewer", stats: msg.review?.stats },
+    ...(msg.steps ?? []).map((s) => ({ kind: "agent", stats: s.stats })),
+    { kind: "final", stats: msg.finalStats },
+  ].filter((c) => c.stats);
+}
+
+/**
+ * Note one finished (or stopped) AI call on a Team message and update its
+ * totals. Calls are only ever added, so a Re-plan or a second Reviewer check
+ * adds to the "Whole team" total instead of replacing the earlier call.
+ * Changes `msg` (callLog and stats). Pure apart from that, so it's tested.
+ * @param {object} msg  the Team message
+ * @param {"plan"|"reviewer"|"agent"|"final"} kind
+ * @param {object|undefined} stats  the call's {ms, inputTokens, outputTokens, costUsd}; nothing happens without it
+ */
+export function recordCall(msg, kind, stats) {
+  msg.callLog ??= legacyCalls(msg); // ??= sets it only if it isn't there yet
+  if (stats) msg.callLog.push({ kind, stats });
+  msg.stats = totalStats(msg.callLog);
+  if (msg.callLog.some((c) => c.stats.estimated)) msg.stats.estimated = true;
+}
+
+/**
+ * An estimate as a few words for a button label: "$0.00 Local", "~$0.002",
+ * "your plan's limits" or "cost unknown".
+ * @param {ReturnType<typeof estimateTurnsCost>|null} estimate
+ */
+export function shortCost(estimate) {
+  if (!estimate || !estimate.turns) return "nothing to run";
+  if (estimate.allLocal) return "$0.00 Local";
+  if (estimate.unknownIds.length) return "cost unknown";
+  if (estimate.pricedTurns) return estimate.costUsd < 0.001 ? "<$0.001" : `~${formatUsd(estimate.costUsd, { precise: true })}`;
+  return "your plan's limits";
+}
+
+/** The steps a Retry or Continue would run (everything not finished), and whether the final answer is still to write. */
+export function remainingWork(msg) {
+  return { steps: (msg.steps ?? []).filter((s) => s.status !== "done"), final: msg.finalStatus !== "done" };
 }

@@ -117,13 +117,15 @@ function howItWorks() {
 /** "The Reviewer checks the Manager's plan" (off by default) and which agent does it. */
 function reviewerSetting() {
   const others = state.personas.filter((p) => !p.manager);
-  const current = others.find((p) => p.id === state.settings.teamReviewerId) ?? others.find((p) => p.id === "reviewer") ?? others[0];
+  // The chosen Reviewer may have been deleted: then say so, instead of showing another agent as if it were picked.
+  const current = others.find((p) => p.id === state.settings.teamReviewerId) ?? null;
   const pick = h(
     "select",
     { class: "input agent-model", "aria-label": "Which agent checks the plan" },
+    current ? null : h("option", { value: "", selected: true }, "Pick a Reviewer"),
     others.map((p) => h("option", { value: p.id, selected: p.id === current?.id }, p.name)),
   );
-  pick.addEventListener("change", () => saveSettings({ teamReviewerId: pick.value }));
+  pick.addEventListener("change", () => pick.value && saveSettings({ teamReviewerId: pick.value }));
   return [
     h(
       "div",
