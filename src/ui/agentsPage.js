@@ -22,6 +22,7 @@ import { costLine } from "../lib/discussion.js";
 import { managerPrompt, estimatePlanningCost, planGoalTokens } from "../lib/orchestrator.js";
 import { planCard, planningRow, managerModelFor } from "./orchestrationView.js";
 import { hooks } from "../actions.js";
+import { openIdentityDialog, agentIconFor } from "./agentIdentity.js";
 
 let redraw = () => {};
 
@@ -365,12 +366,17 @@ function agentCard(agent) {
       h(
         "div",
         {},
-        h("div", { class: "setting-title" }, agent.name, isManager ? h("span", { class: "chip agent-chip" }, "Manager") : null),
+        h("div", { class: "setting-title" }, agentIconFor(agent, "agent-card-icon"), agent.name, isManager ? h("span", { class: "chip agent-chip" }, "Manager") : null),
         h("p", {}, agent.description || "No description yet. The Manager reads the start of the instructions instead."),
       ),
       control,
     ),
     h("label", { class: "field" }, h("span", {}, "Model"), modelSelect),
+    h(
+      "div",
+      {},
+      h("button", { type: "button", class: "btn", "aria-label": `Edit identity of ${agent.name}`, onclick: () => openIdentityDialog(agent) }, "Edit identity (icon and color)"),
+    ),
     edit,
   );
 }
