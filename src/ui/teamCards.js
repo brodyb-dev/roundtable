@@ -15,6 +15,7 @@ import { statusLine, stepEvent, agentTitle, shorten, planGoalTokens, costBadges 
 import { renderMarkdown } from "./markdown.js";
 import { thinkingPanel } from "./thinking.js";
 import { planCard, planEstimate, statusIcon, shownStatus, agentName, managerModelInfo } from "./orchestrationView.js";
+import { planDiff } from "../lib/planReview.js";
 
 /** How many characters of a hand-off are shown before "Show all". */
 export const HANDOFF_PREVIEW = 600;
@@ -186,11 +187,12 @@ export function dropTarget(el, type, onDrop) {
  * @param {(on: boolean) => void} [opts.onEdit]
  * @param {() => void} [opts.onManagerChange]
  * @param {string} [opts.replanCost]  "Free" / "~$0.001": the cost of one more planning call
- * @param {HTMLElement|null} [opts.reviewCard]  the Reviewer's sign-off (v0.99.5 step 3)
- * @param {HTMLElement[]} [opts.extraButtons]  e.g. "Approve & run"
+ * @param {HTMLElement|null} [opts.reviewCard]  the Reviewer's sign-off
+ * @param {HTMLElement[]} [opts.extraButtons]  shown instead of "Run team", e.g. "Approve & run"
+ * @param {boolean} [opts.busy]  a call is running for this plan (the Reviewer's check): no buttons yet
  */
 export function taskCard(msg, opts) {
-  const { actions, question, editing, selectedStepId, onSelect, onDropModel, onEdit, onManagerChange, replanCost, reviewCard = null, extraButtons = [] } = opts;
+  const { actions, question, editing, selectedStepId, onSelect, onDropModel, onEdit, onManagerChange, replanCost, reviewCard = null, extraButtons = [], busy = false } = opts;
   const goalTokens = planGoalTokens(msg.goal, question?.files);
   const planned = msg.status === "planned";
   const parts = [];
@@ -222,7 +224,7 @@ export function taskCard(msg, opts) {
 
   if (planned) {
     if (!editing) parts.push(costBar(planEstimate(msg.steps, goalTokens, msg.managerModelId)));
-    if (!editing && !msg.steps.some((s) => !s.task?.trim())) {
+    if (!editing && !busy && !msg.steps.some((s) => !s.task?.trim())) {
       parts.push(
         h(
           "div",
@@ -378,4 +380,80 @@ export function runSummary(msg) {
   const agents = msg.steps?.length ?? 0;
   const cost = msg.stats?.costUsd ? formatUsd(msg.stats.costUsd, { precise: true }) : msg.stats ? "$0.00" : statusWord(msg.status);
   return `${shorten(msg.goal || "(no text)", 60)} · ${agents} ${agents === 1 ? "agent" : "agents"} · ${cost}`;
+}
+
+// ---------------- The Reviewer's sign-off (inside the Task & Manager card) ----------------
+
+/** "Changed model: DeepSeek V4.1 Flash → Qwen3 8B" and similar, for one row of the plan diff. */
+function diffNote(row) {
+  if (row.change === "added") return "Added";
+  if (row.change === "removed") return "Removed";
+  if (row.change === "same") return "Same";
+  return row.fields.map((f) => (f === "model" ? `Model: ${modelLabel(row.before.modelId)} → ${modelLabel(row.step.modelId)}` : "Task changed")).join(" · ");
+}
+
+/**
+ * The Reviewer's answer about the Manager's plan.
+ * - agreed: its summary (the "Approve & run" button sits with the other buttons)
+ * - disagreed: the issues, the revised plan as a diff, and three choices
+ * - checking / unreadable / failed / stopped: a status line, with Try again
+ * After a choice, a short line says which plan is in use.
+ * @param {object} msg
+ * @param {{recheck: (msg) => void, choose: (msg, choice) => void}} actions
+ * @param {boolean} live
+ */
+export function reviewCard(msg, actions, live) {
+  const review = msg.review;
+  if (!review) return null;
+  const who = `${agentTitle(agentName(review.reviewerAgentId ?? "reviewer"))}${review.modelId ? ` (${modelLabel(review.modelId)})` : ""}`;
+  const status = !live && review.status === "checking" ? "stopped" : review.status;
+  const tryAgain = h("button", { type: "button", class: "btn", onclick: () => actions.recheck(msg) }, "Check again");
+  const box = (cls, ...children) => h("div", { class: `team-review ${cls}`, role: "group", "aria-label": "Reviewer sign-off" }, ...children);
+
+  if (status === "checking") return box("", h("div", { class: "orch-line" }, h("span", { class: "orch-spinner", "aria-hidden": "true" }), h("span", {}, `${who} is checking the plan...`)));
+  if (status === "unreadable" || status === "failed" || status === "stopped") {
+    const why = status === "stopped" ? "The Reviewer's check was stopped." : review.error ?? "The Reviewer's answer couldn't be read.";
+    return box("", h("p", { class: "orch-error" }, icon("alert", "orch-bad"), `${why} The Manager's plan is unchanged; you can run it or check again.`), h("div", { class: "row-actions" }, tryAgain));
+  }
+  if (status === "agreed") {
+    return box("agreed", h("div", { class: "setting-title" }, icon("check", "orch-ok"), `Agreed: ${who}`), review.summary ? h("p", { class: "team-review-text" }, review.summary) : null);
+  }
+  // Disagreed.
+  const chosen = review.choice;
+  if (chosen) {
+    const words = { revised: "You're using the Reviewer's revised plan.", original: "You're using the Manager's original plan.", manual: "You're editing the plan." }[chosen];
+    return box("disagreed", h("div", { class: "setting-title" }, icon("alert", "team-warn"), `Suggested changes: ${who}`), h("p", { class: "team-review-text" }, words));
+  }
+  const revised = review.revisedSteps;
+  const diff = revised?.length ? planDiff(msg.steps, revised) : [];
+  return box(
+    "disagreed",
+    h("div", { class: "setting-title" }, icon("alert", "team-warn"), `Suggested changes: ${who}`),
+    review.summary ? h("p", { class: "team-review-text" }, review.summary) : null,
+    review.issues?.length ? h("ul", { class: "team-issues" }, review.issues.map((i) => h("li", {}, i))) : null,
+    review.notes?.length ? h("ul", { class: "faint orch-notes" }, review.notes.map((n) => h("li", {}, n))) : null,
+    diff.length
+      ? h(
+          "ol",
+          { class: "team-diff", "aria-label": "The Reviewer's revised plan, compared with the Manager's" },
+          diff.map((row) =>
+            h(
+              "li",
+              { class: `team-diff-row diff-${row.change}` },
+              h("span", { class: "chip" }, row.change === "removed" ? "Removed" : row.change === "added" ? "Added" : row.change === "changed" ? "Changed" : "Same"),
+              h("span", {}, `${agentTitle(agentName(row.step.agentId))} · ${modelLabel(row.step.modelId)}`),
+              row.change === "changed" ? h("span", { class: "faint" }, diffNote(row)) : null,
+              row.change !== "removed" && row.step.task ? h("span", { class: "faint team-diff-task" }, row.step.task) : null,
+            ),
+          ),
+        )
+      : h("p", { class: "faint" }, "The Reviewer didn't send a revised plan."),
+    h(
+      "div",
+      { class: "row-actions" },
+      revised?.length ? h("button", { type: "button", class: "btn btn-primary", onclick: () => actions.choose(msg, "revised") }, "Accept Reviewer's revised plan") : null,
+      h("button", { type: "button", class: "btn", onclick: () => actions.choose(msg, "original") }, "Proceed with Manager's original plan"),
+      h("button", { type: "button", class: "btn", onclick: () => actions.choose(msg, "manual") }, "Edit plan manually"),
+    ),
+  );
 }

@@ -81,6 +81,19 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Export:** save the chat as .md: the final answer comes first, then "What each agent did".
 - [ ] **Narrow window** (under 560 px): the plan card's dropdowns stack and nothing overflows.
 
+## 4d. New in v0.99.5: Team workspace and the spend ticker
+
+- [ ] **Ticker (top right):** after a few answers it cycles every 3.5 s: each paid AI's spend this month, your plans, AIs on this PC ("$0.00 (Local)"), then "Total this month". Point at it (or Tab to it): it stops. Click it: Usage opens. With Windows "reduce motion" on (Settings > Accessibility > Visual effects > Animation effects off) it shows only the total.
+- [ ] **Team tab:** Ctrl+4 or the Team button. In Chat, pick "Team (Manager plans it)": you land in Team with your text still in the box. A v0.99 Team chat from the sidebar (tagged "Team") opens in Team.
+- [ ] **Before Send:** the "New task" card shows the Manager's model (change it with the picker; Settings > Agents shows the same), and "Cost before Send" with the planning call.
+- [ ] **Free path:** everything on Qwen3 8B. Send a task: the Task & Manager card shows the numbered plan with Focus badges and reasons, and the cost bar says "Free: runs on this PC". Press **Run team**: each lane shows a spinner, then a check mark with time, tokens and cost. Open a lane: its output, and "Handed to next agent ↓". The final answer card has Copy and Review.
+- [ ] **Models & agents:** click a step's name (it highlights), then a model on the right: the step's model and the cost bar change. Drag a model onto a step: same. Click **+ Pull into Team** on an agent before sending: the Manager includes it. After a plan exists, pull another: a new step appears with its task box focused. Check Usage: none of these added a call.
+- [ ] **Keyboard only:** Tab to a step name, Enter; Tab into the dock, Enter on a model. Tab to "+ Pull into Team", Enter.
+- [ ] **Narrow window** (under 1100 px): the right column becomes a "Models & agents" button that opens a drawer; Esc closes it.
+- [ ] **Reviewer check off** (default): Send makes one call (planning only); no Reviewer row in the cost.
+- [ ] **Reviewer check on** (Team card or Settings > Agents): the cost before Send has a "Reviewer check" row. Send: "Agreed" with **Approve & run**, or "Suggested changes" with the issues, a diff (Changed / Added / Removed), and the three buttons. Try each: Accept (plan replaced), Proceed (plan unchanged), Edit manually (editable plan).
+- [ ] **Mixed path with the Reviewer on:** Research Agent on DeepSeek V4.1 Flash, Reviewer on ChatGPT gpt-5-mini. The cost bar shows "Paid AI in this plan" and a price per call before you run. Afterwards Usage lists Manager, Reviewer, agent and final calls under one question, and the ticker shows the new spend.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.

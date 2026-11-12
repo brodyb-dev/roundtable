@@ -24,7 +24,7 @@ export const USAGE_CSV_HEADER = [
 ];
 
 // What each `kind` in the usage log means, in plain words.
-export const USED_IN = { chat: "Chat", compare: "Compare", blind: "Blind test", judge: "Judge", manager: "Agent desk (Manager)", agent: "Agent desk (agent step)" };
+export const USED_IN = { chat: "Chat", compare: "Compare", blind: "Blind test", judge: "Judge", manager: "Agent desk (Manager)", reviewer: "Agent desk (Reviewer)", agent: "Agent desk (agent step)" };
 
 /** The key that links a usage record to a chat answer: same question, same AI. */
 function answerKey(qid, modelId) {

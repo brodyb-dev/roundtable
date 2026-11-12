@@ -93,7 +93,7 @@ export function managerPrompt(goal, agents, models, { mustInclude = [] } = {}) {
  * ```json fenced block or add a sentence around it, so both are accepted.
  * @returns {any | null}  the parsed value, or null if there's no readable JSON
  */
-function readJson(text) {
+export function readJson(text) {
   const raw = String(text ?? "");
   const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidates = [fenced?.[1], raw];

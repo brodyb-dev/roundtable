@@ -3,8 +3,9 @@
 //
 // Saved under the "costs" key as { version: 2, events: [...] }. Each event:
 //   { at, modelId, servedBy, inTok, outTok, costUsd, estimated, cached,
-//     savedUsd, kind: "chat"|"compare"|"blind"|"judge"|"manager"|"agent", qid }
-// - kind "manager": the Agent desk's Manager planning or combining; "agent": one agent's step.
+//     savedUsd, kind: "chat"|"compare"|"blind"|"judge"|"manager"|"reviewer"|"agent", qid }
+// - kind "manager": the Agent desk's Manager planning or combining; "reviewer": the optional
+//   plan check (v0.99.5); "agent": one agent's step.
 //   A whole Team run shares one qid, so it counts as one question.
 // - servedBy: the model that really answered (a backup model may step in)
 // - estimated: the price is a guess (DeepSeek's unverified price, or an answer
