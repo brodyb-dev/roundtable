@@ -69,6 +69,10 @@ function radioGroup({ label, options, current, draw, onPick, className }) {
     if (focus) buttons.find((b) => b.dataset.id === id)?.focus();
   }
   group.addEventListener("keydown", (e) => {
+    if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      return pick(options[e.key === "Home" ? 0 : options.length - 1].id, true);
+    }
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
     if (!step) return;
     e.preventDefault();
@@ -98,7 +102,7 @@ export function openIdentityDialog(agent, { onSaved } = {}) {
     choices.map((c) => h("option", { value: c.id, selected: c.id === agent.modelId }, c.label)),
   );
 
-  const preview = h("div", { class: "identity-preview", "aria-live": "polite" });
+  const preview = h("div", { class: "identity-preview" });
   const drawPreview = () => {
     preview.replaceChildren(agentIconEl(draft.icon, draft.color, "identity-preview-icon"), h("span", {}, name.value.trim() || "Untitled agent"));
     setAccent(preview, draft.color);

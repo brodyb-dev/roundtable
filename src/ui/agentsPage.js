@@ -375,7 +375,7 @@ function agentCard(agent) {
     h(
       "div",
       {},
-      h("button", { type: "button", class: "btn", "aria-label": `Edit identity of ${agent.name}`, onclick: () => openIdentityDialog(agent) }, "Edit identity (icon and color)"),
+      h("button", { type: "button", class: "btn", "aria-label": `Edit identity (icon and color) of ${agent.name}`, onclick: () => openIdentityDialog(agent) }, "Edit identity (icon and color)"),
     ),
     edit,
   );

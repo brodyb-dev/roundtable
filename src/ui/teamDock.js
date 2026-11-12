@@ -139,10 +139,12 @@ function dockTabs(first, panels, onTab) {
   const list = h("div", { class: "segmented dock-tabs", role: "tablist", "aria-label": "Models and agents" }, tabs);
   list.addEventListener("keydown", (e) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    if (!step) return;
+    let next = null;
+    if (e.key === "Home") next = ids[0];
+    else if (e.key === "End") next = ids.at(-1);
+    else if (step) next = ids[(Math.max(tabs.indexOf(document.activeElement), 0) + step + ids.length) % ids.length];
+    if (!next) return;
     e.preventDefault();
-    const at = tabs.indexOf(document.activeElement);
-    const next = ids[(Math.max(at, 0) + step + ids.length) % ids.length];
     show(next, true);
     onTab(next);
   });

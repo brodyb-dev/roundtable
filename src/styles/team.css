@@ -28,11 +28,19 @@
 }
 
 /* ---------- Team tab: canvas + right dock ---------- */
+/* The Team tab fills the view; the canvas and the dock each scroll on their own. */
+#view-team {
+  overflow: hidden;
+}
 .team-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
-  align-items: start;
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.team-scroll {
+  min-height: 0;
+  overflow-y: auto;
 }
 .team-canvas {
   min-width: 0;
@@ -323,11 +331,8 @@
 
 /* The dock */
 .team-dock {
-  position: sticky;
-  top: 0;
-  max-height: 100%;
-  min-height: 100%;
-  overflow-y: auto;
+  min-height: 0;
+  overflow-y: auto; /* only the lists scroll; the tabs stay at the top (.dock-head is sticky) */
   display: grid;
   align-content: start;
   gap: var(--s2);
@@ -339,6 +344,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  /* Stays at the top while the dock's lists scroll under it. */
+  position: sticky;
+  top: calc(-1 * var(--s4)); /* the dock's top padding */
+  z-index: 2;
+  margin-top: calc(-1 * var(--s4));
+  padding: var(--s4) 0 var(--s2);
+  background: var(--surface);
 }
 .dock-head h2 {
   font: 600 var(--t-md) var(--font);
@@ -775,13 +787,13 @@
   row-gap: 64px; /* room for the down arrows */
   width: 100%;
   margin: 0;
-  padding: 0;
+  padding: 0 36px; /* margins on both sides for long feedback arrows that go around the cards */
   list-style: none;
 }
 .team-board[data-columns="1"] .board-grid {
   grid-template-columns: minmax(0, 1fr);
   row-gap: 48px;
-  padding-right: 40px; /* a gutter for feedback arrows that go around a card */
+  padding: 0 40px 0 0; /* only the right margin: long feedback arrows go around that side */
 }
 .board-card {
   position: relative;

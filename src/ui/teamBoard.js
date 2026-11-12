@@ -16,7 +16,7 @@ import { h, icon } from "./dom.js";
 import { state } from "../state.js";
 import { modelLabel } from "../lib/providers/index.js";
 import { agentTitle, statusLine, stepEvent } from "../lib/orchestrator.js";
-import { boardLayout, linkWords, boardColumns, lookOf } from "../lib/agentLook.js";
+import { boardLayout, linkWords, boardColumns, layoutForWidth, lookOf } from "../lib/agentLook.js";
 import { renderMarkdown } from "./markdown.js";
 import { thinkingPanel } from "./thinking.js";
 import { openPopover, closePopover } from "./focus.js";
@@ -25,6 +25,20 @@ import { agentIconEl, setAccent, openIdentityById } from "./agentIdentity.js";
 import { dropTarget, handoffText, HANDOFF_PREVIEW } from "./teamCards.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+
+// Every board that's being watched for size changes: board element -> its ResizeObserver.
+const watched = new Map();
+
+/** Stop watching one board (it was removed from the page). */
+function stopWatching(board) {
+  watched.get(board)?.disconnect();
+  watched.delete(board);
+}
+
+/** Stop watching every board that's no longer on the page (a redraw replaced it). */
+export function sweepBoards() {
+  for (const board of [...watched.keys()]) if (!board.isConnected) stopWatching(board);
+}
 const openDrawers = new Set(); // cards whose ▾ drawer is open, kept across redraws
 
 /** The status chip's words and color class for a step. */
@@ -60,10 +74,14 @@ export function activityText(step, liveText = "") {
  * @param {(stepId: string, modelId: string) => void} [opts.onDropModel]
  * @param {() => void} [opts.onRetry]
  * @param {string} [opts.retryCost]
- * @param {() => void} [opts.onTooNarrow]  the board got narrower than 520 px: show the List instead
+ * @param {() => number} [opts.measure]  the width to lay out by (the Team tab's canvas content width), so the
+ *        tab and the board always measure the same thing; defaults to the board's own width
+ * @param {() => boolean} [opts.onTooNarrow]  narrower than 520 px: show the List instead. Returns false if it
+ *        can't (a run is going); then the board stays, in 1 column
  * @returns {{el: HTMLElement, outputs: HTMLElement[], onStepText: (i: number, text: string) => void}}
  */
-export function teamBoard(msg, { live, costText, verdictChip = null, selectedStepId = null, onSelect, onDropModel, onRetry, retryCost, onTooNarrow }) {
+export function teamBoard(msg, { live, costText, verdictChip = null, selectedStepId = null, onSelect, onDropModel, onRetry, retryCost, onTooNarrow, measure }) {
+  sweepBoards(); // stop watching boards that were redrawn away
   const runStatus = !live && msg.status === "running" ? "stopped" : msg.status;
   const steps = msg.steps.map((s) => (live ? s : { ...s, status: shownStatus(s.status, runStatus) }));
   const planned = msg.status === "planned";
@@ -100,9 +118,10 @@ export function teamBoard(msg, { live, costText, verdictChip = null, selectedSte
   /** Put each card in its grid cell, write its link words, and draw the arrows. */
   let columns = 0;
   function layout() {
-    const width = board.clientWidth;
+    const width = measure ? measure() : board.clientWidth;
     if (!width) return; // not on screen yet (the view is hidden)
-    if (width < 520 && onTooNarrow) return onTooNarrow();
+    // Too narrow for a board: the tab shows the List, unless a run is going (then keep 1 column).
+    if (layoutForWidth(width) === "list" && onTooNarrow?.()) return;
     const next = boardColumns(width);
     if (next !== columns) {
       columns = next;
@@ -126,11 +145,12 @@ export function teamBoard(msg, { live, costText, verdictChip = null, selectedSte
   const observer = new ResizeObserver(() => {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
-      if (!board.isConnected) return observer.disconnect(); // the board was redrawn; stop watching this one
+      if (!board.isConnected) return stopWatching(board); // the board was redrawn; stop watching this one
       layout();
     });
   });
   observer.observe(board);
+  watched.set(board, observer);
 
   /** Streaming: update only this card's activity line (the drawer text streams into outputs[i]). */
   function onStepText(i, text) {
@@ -189,7 +209,10 @@ function boardCard(step, i, { planned, selected, onSelect, onRetry, retryCost, o
             role: "menuitem",
             onclick: () => {
               closePopover();
-              openIdentityById(step.agentId);
+              // After Save (the board redraws), put focus back on this card's ⋯ button.
+              openIdentityById(step.agentId, {
+                onSaved: () => requestAnimationFrame(() => document.querySelector(`[data-focus-key="menu-${CSS.escape(step.id)}"]`)?.focus()),
+              });
             },
           },
           "Edit identity (icon and color)...",
@@ -290,6 +313,48 @@ function anchors(a, b, shift = 0) {
   return b.cy > a.cy ? [x1, a.bottom, x2, b.top] : [x1, a.top, x2, b.bottom];
 }
 
+/**
+ * A long arrow (its two cards aren't neighbours) goes around the OUTSIDE of
+ * the board, in the margin, so it never runs through a card:
+ *   - out of the card's outer side, along the margin, into the target's outer side;
+ *   - or, when the way to that margin is blocked by another card in the same
+ *     row, out of its own side, along its own margin, then across the gap just
+ *     under the target's row, and up into the target.
+ * It leaves and enters through a side (or the bottom), never the top, so it
+ * can't land on a review arrow's arrowhead (those come in through the top or the facing side).
+ */
+function aroundTheOutside(a, b, ca, cb, cells, board) {
+  const boxes = [...board.querySelectorAll(".board-card")].map((el) => boxOf(el, board));
+  const left = Math.min(...boxes.map((r) => r.left)) - 18; // the left margin
+  const right = Math.max(...boxes.map((r) => r.right)) + 18; // the right margin
+  const maxCol = Math.max(...[...cells.values()].map((c) => c.col));
+  const sideOf = (col) => (maxCol > 0 && col === 0 ? "left" : "right"); // 1 column: always the right margin
+  const edgeX = (box, side) => (side === "left" ? box.left : box.right);
+  const marginX = (side) => (side === "left" ? left : right);
+  const y1 = a.cy + 10;
+  const targetSide = sideOf(cb.col);
+  // Is another card in the source's row between it and the target's margin?
+  const blocked = ca.col !== cb.col && [...cells.values()].some((c) => c.row === ca.row && c.col !== ca.col);
+  if (!blocked) {
+    const side = ca.col === cb.col ? sideOf(cb.col) : targetSide;
+    const y2 = b.cy + 10;
+    return {
+      d: `M ${edgeX(a, side)} ${y1} H ${marginX(side)} V ${y2} H ${edgeX(b, side)}`,
+      end: { x: edgeX(b, side), y: y2, dx: side === "left" ? 1 : -1, dy: 0 },
+    };
+  }
+  // Blocked: own margin, then across the gap under the target's row, then up into its bottom.
+  const side = sideOf(ca.col);
+  const up = b.cy < a.cy;
+  const gapY = up ? b.bottom + 24 : b.top - 24;
+  const x2 = b.cx + 18;
+  const y2 = up ? b.bottom : b.top;
+  return {
+    d: `M ${edgeX(a, side)} ${y1} H ${marginX(side)} V ${gapY} H ${x2} V ${y2}`,
+    end: { x: x2, y: y2, dx: 0, dy: up ? -1 : 1 },
+  };
+}
+
 /** An SVG element with attributes. */
 function svgEl(tag, attrs) {
   const el = document.createElementNS(SVG_NS, tag);
@@ -331,23 +396,8 @@ function drawArrows(board, svg, edges, steps, cells) {
         d = `M ${x1} ${y1} L ${x2} ${y2}`;
         const len = Math.hypot(x2 - x1, y2 - y1) || 1;
         end = { x: x2, y: y2, dx: (x2 - x1) / len, dy: (y2 - y1) / len };
-      } else if (ca.col !== cb.col) {
-        // Different columns (2 columns): an elbow through the gap between the rows.
-        const up = b.cy < a.cy;
-        const x1 = a.cx + shift;
-        const x2 = b.cx + shift;
-        const y1 = up ? a.top : a.bottom;
-        const y2 = up ? b.bottom : b.top;
-        const mid = up ? a.top - 24 : a.bottom + 24;
-        d = `M ${x1} ${y1} V ${mid} H ${x2} V ${y2}`;
-        end = { x: x2, y: y2, dx: 0, dy: up ? -1 : 1 };
       } else {
-        // Same column with a card in between (1 column): around the right side, in the gutter.
-        const gutter = Math.max(a.right, b.right) + 18;
-        const y1 = a.cy + 10;
-        const y2 = b.cy + 10;
-        d = `M ${a.right} ${y1} H ${gutter} V ${y2} H ${b.right}`;
-        end = { x: b.right, y: y2, dx: -1, dy: 0 };
+        ({ d, end } = aroundTheOutside(a, b, ca, cb, cells, board));
       }
     }
     // Handoffs use the giving agent's color; review and feedback arrows are amber and dashed.

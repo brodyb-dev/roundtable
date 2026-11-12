@@ -274,7 +274,8 @@ async function reviewInto(chat, msg) {
       qid: msg.qid,
       category: question?.category,
     });
-    const review = parseReview(result.text, planAgents, usable.map((m) => m.id), msg.managerModelId);
+    // The revised plan keeps the Reviewer's "checks", and the designated Reviewer checks the step before it.
+    const review = parseReview(result.text, planAgents, usable.map((m) => m.id), msg.managerModelId, { reviewerId: state.settings.teamReviewerId });
     msg.review.stats = statsOf(result);
     if (review.ok) {
       Object.assign(msg.review, {
@@ -326,9 +327,10 @@ async function chooseReview(chat, msg, choice) {
  */
 async function autoRun(chat, msg) {
   const goalTokens = planGoalTokens(msg.goal, questionOf(chat, msg)?.files); // same count as the plan card
-  const estimate = planEstimate(msg.steps, goalTokens, msg.managerModelId);
+  const opts = { loopsUsed: msg.loopsUsed ?? 0 }; // the possible re-run counts toward the confirm
+  const estimate = planEstimate(msg.steps, goalTokens, msg.managerModelId, [], opts);
   if (needsConfirm(estimate)) {
-    const ok = await confirmDialog({ title: "Run the Manager's plan?", message: planCostText(msg.steps, goalTokens, msg.managerModelId), confirmLabel: "Run plan" });
+    const ok = await confirmDialog({ title: "Run the Manager's plan?", message: planCostText(msg.steps, goalTokens, msg.managerModelId, opts), confirmLabel: "Run plan" });
     if (!ok) return; // the plan card stays, so it can still be edited or run
   }
   await runPlan(chat, msg);
