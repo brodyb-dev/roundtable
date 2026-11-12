@@ -10,18 +10,21 @@
 // cost on it) starts every call; pulling agents and assigning models only
 // changes the draft plan.
 
-import { h, icon, render, announce } from "./dom.js";
+import { h, icon, render, announce, toggle } from "./dom.js";
 import { state, on, activeChat, saveChats, saveSettings, usableModels, setMode } from "../state.js";
 import { modelLabel } from "../lib/providers/index.js";
 import { newId, createChat, titleFromPrompt } from "../lib/chats.js";
 import { categorize } from "../lib/categories.js";
 import { storePictures } from "../lib/pictureStore.js";
 import { estimateTokens } from "../lib/pricing.js";
+import { formatUsd } from "../lib/costs.js";
 import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
 import { managerPrompt, planningTurn, MAX_STEPS, shorten, FOCUS_MAX, agentTitle } from "../lib/orchestrator.js";
 import { managerModelFor, callsEstimate, planningRow, agentName } from "./orchestrationView.js";
 import { initOrchestration, startTeam, teamActions, isLiveTeamMessage } from "./orchestrationRun.js";
-import { taskCard, lanes, finalCard, costBar, managerRow, runSummary, dropTarget, callPrice } from "./teamCards.js";
+import { taskCard, lanes, finalCard, costBar, managerRow, runSummary, dropTarget, callPrice, reviewCard } from "./teamCards.js";
+import { reviewTurn } from "../lib/planReview.js";
+import { reviewerAgent, reviewerModelFor } from "./orchestrationRun.js";
 import { dockContents } from "./teamDock.js";
 import { createScroller } from "./streamView.js";
 import { showBanner, showMessage } from "./banner.js";
@@ -77,6 +80,8 @@ export function initTeamView(container, pillParent) {
 
   const redraw = () => state.mode === "team" && renderTeam();
   for (const event of ["activeChat", "personas", "models", "settings"]) on(event, redraw);
+  // When a plan is cancelled or a run ends, the runner redraws only that run; the "New task" card comes back here.
+  for (const event of ["chats", "streaming"]) on(event, () => state.mode === "team" && renderDraft());
   // The cost before Send grows with the text in the message box.
   let timer;
   document.addEventListener("input", (e) => {
@@ -140,8 +145,25 @@ function renderRuns(chat) {
  * @returns {{el: HTMLElement, outputs: HTMLElement[], answerEl: HTMLElement}}
  */
 function drawRun(chat, msg, _isLast, live) {
-  const actions = teamActions(chat);
+  const base = teamActions(chat);
+  // "Edit plan manually" after the Reviewer disagreed also opens the plan for editing.
+  const actions = {
+    ...base,
+    choose: (m, choice) => {
+      if (choice === "manual") editing.add(m.id);
+      return base.choose(m, choice);
+    },
+  };
   const question = questionOf(chat, msg);
+  // The Reviewer's sign-off decides which button runs the plan.
+  const review = msg.review;
+  const checking = live && review?.status === "checking";
+  let extraButtons = [];
+  if (review?.status === "agreed" && !review.choice) {
+    extraButtons = [h("button", { type: "button", class: "btn btn-primary", onclick: () => actions.run(msg) }, "Approve & run")];
+  } else if (review?.status === "disagreed" && !review.choice) {
+    extraButtons = [h("span", { class: "faint" }, "Pick one of the Reviewer's options above.")];
+  }
   // A plan cut off by closing the app shows as cancelled (it can be planned again).
   const shown = !live && msg.status === "planning" ? { ...msg, status: "cancelled" } : msg;
   const task = taskCard(shown, {
@@ -164,6 +186,9 @@ function drawRun(chat, msg, _isLast, live) {
       renderTeam();
     },
     replanCost: planningCost(msg.goal, msg.steps.map((s) => s.agentId)),
+    reviewCard: msg.status === "planned" || review?.choice ? reviewCard(msg, actions, live) : null,
+    extraButtons,
+    busy: checking,
   });
 
   const started = ["running", "done", "stopped", "failed"].includes(msg.status) && msg.steps.length;
@@ -193,21 +218,57 @@ function drawRun(chat, msg, _isLast, live) {
 
 // ---------------- New task card (before Send) ----------------
 
-/** The cost of one Manager planning call for this goal, as short text ("$0.00 Local", "~$0.001"). */
+/**
+ * What "Re-plan" costs, as short text ("$0.00 Local", "~$0.001"): one Manager
+ * call, plus the Reviewer's check when that switch is on.
+ */
 function planningCost(goal, pulledIds = []) {
-  const est = planningEstimate(goal, pulledIds);
-  return est ? callPrice(est.calls[0]) : "one Manager call";
+  const est = planningEstimate(goal, pulledIds, { withReview: true });
+  if (!est) return "one Manager call";
+  if (est.calls.length === 1) return callPrice(est.calls[0]);
+  if (est.allLocal) return "$0.00 Local";
+  if (est.unknownIds.length) return "cost unknown";
+  if (est.pricedTurns) return `~${formatUsd(est.costUsd, { precise: true })}`;
+  return "your plan's limits";
 }
 
-/** The estimate for the calls Send makes before anything else: the Manager's plan. */
-function planningEstimate(goal, pulledIds = []) {
+/**
+ * The estimate for the calls Send makes: the Manager's plan, plus the
+ * Reviewer's check when that switch is on.
+ * @param {{withReview?: boolean}} [opts]  false: only the planning call (for "Re-plan")
+ */
+function planningEstimate(goal, pulledIds = [], { withReview = false } = {}) {
   const managerModelId = managerModelFor();
   if (!managerModelId) return null;
   const manager = managerAgent(state.personas);
   const pulled = pulledIds.map((id) => state.personas.find((p) => p.id === id)).filter(Boolean);
   const team = [...new Set([...teamAgents(state.personas), ...pulled])];
   const prompt = managerPrompt(goal || "(your task)", team, usableModels(), { mustInclude: pulled });
-  return callsEstimate([planningTurn(estimateTokens(prompt) + estimateTokens(manager?.instructions ?? ""), managerModelId)]);
+  const turns = [planningTurn(estimateTokens(prompt) + estimateTokens(manager?.instructions ?? ""), managerModelId)];
+  const reviewer = reviewerAgent();
+  if (withReview && state.settings.teamReviewCheck && reviewer) {
+    turns.push(reviewTurn(estimateTokens(goal || ""), reviewerModelFor(managerModelId), estimateTokens(reviewer.instructions ?? "")));
+  }
+  return callsEstimate(turns);
+}
+
+/** The Reviewer switch and picker (the same settings as in Settings > Agents). */
+function reviewerControls() {
+  const reviewer = reviewerAgent();
+  const pick = h(
+    "select",
+    { class: "input team-reviewer-pick", "aria-label": "Which agent checks the plan" },
+    state.personas.filter((p) => !p.manager).map((p) => h("option", { value: p.id, selected: p.id === reviewer?.id }, p.name)),
+  );
+  pick.addEventListener("change", () => saveSettings({ teamReviewerId: pick.value }));
+  return h(
+    "div",
+    { class: "team-manager team-reviewer" },
+    h("span", { class: "team-label" }, "Reviewer"),
+    toggle({ label: "The Reviewer checks the Manager's plan before it runs", checked: Boolean(state.settings.teamReviewCheck), onChange: (on) => saveSettings({ teamReviewCheck: on }) }),
+    h("span", { class: "faint" }, state.settings.teamReviewCheck ? "Checks the plan (one more call, in the cost below)" : "Off: no plan check"),
+    state.settings.teamReviewCheck ? pick : null,
+  );
 }
 
 function renderDraft() {
@@ -215,7 +276,7 @@ function renderDraft() {
   const pendingPlan = chat?.messages?.some((m) => m.kind === "orchestration" && m.status === "planned");
   if (state.streaming || pendingPlan) return render(draftEl);
   const goal = document.getElementById("composer-input")?.value ?? "";
-  const estimate = planningEstimate(goal, draft.pulledAgentIds);
+  const estimate = planningEstimate(goal, draft.pulledAgentIds, { withReview: true });
   const pulled = draft.pulledAgentIds.map((id) => state.personas.find((p) => p.id === id)).filter(Boolean);
   render(
     draftEl,
@@ -225,6 +286,7 @@ function renderDraft() {
       h("div", { class: "setting-title" }, icon("people"), chat?.messages?.length ? "Next task" : "New task"),
       h("p", { class: "muted", style: "margin:0" }, "Type the task in the message box below and press Send. The Manager plans first; no agent runs until you approve the plan."),
       managerRow({ onChange: renderTeam }),
+      reviewerControls(),
       h(
         "div",
         { class: "team-pulled" },

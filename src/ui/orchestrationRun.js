@@ -4,8 +4,9 @@
 // Every AI call goes through send() in lib/providers/index.js, the same
 // function Chat and Compare use, so cost, the Usage log, private mode and
 // Stop all work the same way. Usage kinds: "manager" (planning and the
-// final answer) and "agent" (one agent's step). One Team run shares one
-// question id (qid), so Usage counts it as one question.
+// final answer), "reviewer" (the optional plan check) and "agent" (one
+// agent's step). One Team run shares one question id (qid), so Usage counts
+// it as one question.
 //
 // Owner rule: never spend tokens automatically. The planning call happens
 // only when the person presses Send in Team mode (or "Preview plan"), and
@@ -20,6 +21,8 @@ import { categorize } from "../lib/categories.js";
 import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
 import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, totalStats, needsConfirm, planGoalTokens } from "../lib/orchestrator.js";
 import { agentName, managerModelFor, planEstimate, planCostText, toMessageSteps, planProblem } from "./orchestrationView.js";
+import { reviewerPrompt, parseReview } from "../lib/planReview.js";
+import { priceClass } from "./teamDock.js";
 import { createStream } from "./streamView.js";
 import { showMessage, hideBanner } from "./banner.js";
 import { confirmDialog } from "./focus.js";
@@ -175,7 +178,7 @@ async function planInto(chat, msg) {
   if (state.streaming) return announce("Wait for the current answer to finish first.");
   hideBanner();
   const question = questionOf(chat, msg);
-  Object.assign(msg, { status: "planning", steps: [], notes: undefined, planError: undefined, managerModelId: managerModelFor() });
+  Object.assign(msg, { status: "planning", steps: [], notes: undefined, planError: undefined, review: undefined, originalSteps: undefined, managerModelId: managerModelFor() });
   msg.modelId = msg.managerModelId;
   await saveChats();
   const controller = new AbortController();
@@ -205,7 +208,101 @@ async function planInto(chat, msg) {
   }
   msg.stats = totalStats([{ stats: msg.planStats }]);
   await finish(chat, msg);
-  if (msg.status === "planned" && state.settings.showTeamPlan === false) await autoRun(chat, msg);
+  // The Reviewer's check (switch on): one more call, still part of this Send.
+  if (msg.status === "planned" && state.settings.teamReviewCheck) await reviewInto(chat, msg);
+  // "Show the plan first" off: run now, unless the Reviewer asked for changes (then the person decides).
+  const reviewerHappy = !msg.review || msg.review.status === "agreed";
+  if (msg.status === "planned" && reviewerHappy && state.settings.showTeamPlan === false) await autoRun(chat, msg);
+}
+
+// ---------------- The Reviewer's check (optional) ----------------
+
+/** The agent that checks plans: the one picked in Settings > Agents, else the Reviewer Agent preset. */
+export function reviewerAgent() {
+  const id = state.settings.teamReviewerId;
+  return state.personas.find((p) => p.id === id && !p.manager) ?? state.personas.find((p) => p.id === "reviewer") ?? null;
+}
+
+/** The Reviewer's model: its own if it can answer, else the Manager's. */
+export function reviewerModelFor(managerModelId = managerModelFor()) {
+  return agentModelId(reviewerAgent(), usableModels()) ?? managerModelId;
+}
+
+/**
+ * Ask the Reviewer to check a plan (after Send, or "Try again" on the check).
+ * The plan stays as it is; the person then picks what to run.
+ */
+async function reviewInto(chat, msg) {
+  if (state.streaming) return announce("Wait for the current answer to finish first.");
+  const agent = reviewerAgent();
+  if (!agent) {
+    msg.review = { status: "failed", error: "There's no Reviewer agent. Pick one in Settings > Agents, or turn the Reviewer check off." };
+    return finish(chat, msg);
+  }
+  const modelId = reviewerModelFor(msg.managerModelId);
+  const question = questionOf(chat, msg);
+  msg.review = { status: "checking", reviewerAgentId: agent.id, modelId, summary: "", issues: [], revisedSteps: null, choice: null };
+  const controller = new AbortController();
+  liveId = msg.id;
+  setStreaming(true, () => controller.abort());
+  draw(chat, msg, true);
+  announce(`${agentName(agent.id)} is checking the plan...`);
+  // The agents a plan may use: the Active team plus any already in this plan.
+  const planAgents = [...new Set([...teamAgents(state.personas), ...msg.steps.map((s) => state.personas.find((p) => p.id === s.agentId)).filter(Boolean)])];
+  const usable = usableModels();
+  try {
+    const result = await send({
+      modelId,
+      messages: [{ role: "user", content: reviewerPrompt(msg.goal, msg.steps, planAgents, usable, priceClass) }],
+      system: agent.instructions || undefined,
+      signal: controller.signal,
+      kind: "reviewer",
+      qid: msg.qid,
+      category: question?.category,
+    });
+    const review = parseReview(result.text, planAgents, usable.map((m) => m.id), msg.managerModelId);
+    msg.review.stats = statsOf(result);
+    if (review.ok) {
+      Object.assign(msg.review, {
+        status: review.verdict === "agree" ? "agreed" : "disagreed",
+        summary: review.summary,
+        issues: review.issues,
+        revisedSteps: review.revisedSteps ? toMessageSteps(review.revisedSteps) : null,
+        notes: review.notes,
+      });
+      announce(review.verdict === "agree" ? "The Reviewer agreed with the plan" : "The Reviewer suggested changes");
+    } else {
+      Object.assign(msg.review, { status: "unreadable", error: review.error });
+      announce(review.error);
+    }
+  } catch (err) {
+    Object.assign(msg.review, err.code === "ABORTED" ? { status: "stopped" } : { status: "failed", error: friendlyError(err).message });
+  } finally {
+    liveId = null;
+    setStreaming(false);
+  }
+  emit("costs"); // the ticker shows the Reviewer's call right away
+  msg.stats = totalStats([{ stats: msg.planStats }, { stats: msg.review.stats }]);
+  await finish(chat, msg);
+}
+
+/**
+ * The person's answer to a Reviewer who disagreed.
+ * - "revised": use the Reviewer's plan (the Manager's is kept in originalSteps)
+ * - "original": keep the Manager's plan
+ * - "manual": open the plan for editing, starting from the Reviewer's plan if there is one
+ * Only edits the plan; nothing runs until "Run team".
+ */
+async function chooseReview(chat, msg, choice) {
+  const review = msg.review;
+  if (!review) return;
+  if ((choice === "revised" || choice === "manual") && review.revisedSteps?.length) {
+    msg.originalSteps = msg.steps;
+    msg.steps = review.revisedSteps.map((s) => ({ ...s }));
+  }
+  review.choice = choice;
+  await finish(chat, msg);
+  announce({ revised: "Using the Reviewer's plan", original: "Using the Manager's plan", manual: "Edit the plan, then press Run team" }[choice]);
 }
 
 /**
@@ -347,7 +444,7 @@ export async function runPlan(chat, msg) {
     }
   } finally {
     // The footer shows the whole team's time, tokens and cost.
-    msg.stats = totalStats([{ stats: msg.planStats }, ...msg.steps, { stats: msg.finalStats }]);
+    msg.stats = totalStats([{ stats: msg.planStats }, { stats: msg.review?.stats }, ...msg.steps, { stats: msg.finalStats }]);
     if (msg.steps.some((s) => s.stats?.estimated) || msg.finalStats?.estimated) msg.stats.estimated = true;
     chat.updatedAt = new Date().toISOString();
     liveId = null;
@@ -368,6 +465,8 @@ export function teamActions(chat) {
       announce("Plan cancelled");
     },
     replan: (msg) => planInto(chat, msg), // "Try again", and "Re-plan with these agents" (msg.pulledAgentIds set first)
+    recheck: (msg) => reviewInto(chat, msg), // the Reviewer's check again
+    choose: (msg, choice) => chooseReview(chat, msg, choice), // after the Reviewer disagreed
     writeOwn: async (msg) => {
       const agent = teamAgents(state.personas)[0];
       if (!agent) return showMessage("No agents are Active on the team. Open Agents in the sidebar and turn on at least one agent.");

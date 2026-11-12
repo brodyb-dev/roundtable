@@ -404,7 +404,8 @@ function refresh() {
     // and what happens after it, which depends on "Show the plan first".
     const showPlan = state.settings.showTeamPlan !== false;
     planCheck.checked = showPlan;
-    const next = showPlan ? "you check the plan before it runs" : "plans that use only AIs on this PC run right away; others ask first";
+    const check = state.settings.teamReviewCheck ? "the Reviewer checks it, then " : "";
+    const next = showPlan ? `${check}you check the plan before it runs` : `${check}plans that use only AIs on this PC run right away; others ask first`;
     const planner = managerModelFor();
     routeEl.textContent = planner ? `→ The Manager plans on ${findModel(planner)?.label ?? planner}; ${next}` : "→ No AI model is ready for the Manager yet";
   } else if (routed) {

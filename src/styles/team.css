@@ -423,6 +423,75 @@
   gap: var(--s1);
 }
 
+/* The Reviewer's sign-off */
+.team-review {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: 1px solid var(--divider);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-md);
+}
+.team-review.disagreed {
+  border-left-color: var(--series-4);
+}
+.team-review .setting-title .icon {
+  width: 18px;
+  height: 18px;
+}
+.icon.team-warn {
+  color: var(--series-4);
+}
+.team-review-text {
+  margin: 0;
+}
+.team-issues {
+  margin: 0;
+  padding-left: var(--s5);
+}
+.team-diff {
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: var(--t-sm) var(--font);
+}
+.team-diff-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-sm);
+  background: var(--raised);
+}
+.team-diff-task {
+  flex-basis: 100%;
+}
+.diff-added .chip,
+.diff-changed .chip {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.diff-removed {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.diff-removed .chip {
+  text-decoration: none;
+  color: var(--series-4);
+  border-color: var(--series-4);
+}
+.team-reviewer .toggle {
+  flex: none;
+}
+.team-reviewer-pick {
+  width: auto;
+  max-width: 220px;
+  margin-left: auto;
+}
+
 /* Wide windows: the dock can be closed (remembered in settings.teamDockOpen). */
 @media (min-width: 1100px) {
   .team-layout.dock-closed {

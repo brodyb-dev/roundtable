@@ -128,6 +128,18 @@ Built 2026-11-12; each item waits on the `reviewer` pass and the owner's test (`
 - [ ] **Saved and exported:** a Team answer reopens with its status rows; exports list each agent's work under the final answer; later questions get only the final answer.
 - [x] Tests and build pass (249 JS tests on 2026-11-12, including 24 new ones in `tests/orchestrator.test.js`).
 
+## v0.99.5 – Team workspace
+Owner-approved 2026-11-12 (a Gemini review of the v0.99 screenshots suggested a dedicated workspace). Built 2026-11-12; each item waits on the `reviewer` pass and the owner's test (`docs/TESTING-CHECKLIST.md` section 4d).
+- [ ] **Spend ticker (top right):** cycles every 3.5 s through this month's spend per paid AI ("DeepSeek V4.1 Flash: $0.002 so far"), subscription plans (with the % ring when the app reports it), AIs on this PC ("Qwen3 8B: $0.00 (Local)") and "Total this month". Pauses on hover and keyboard focus, fades between lines, shows only the total with reduced motion, and opens Usage when clicked. Updates after every Team call.
+- [ ] **Team tab** (Ctrl+4): Team chats (tagged "Team" in the sidebar) open here, including v0.99 ones. Picking "Team (Manager plans it)" in Chat jumps here and keeps your text. Chat no longer draws Team runs.
+- [ ] **Task & Manager card:** the goal, the Manager's model with a picker that saves to the Manager agent ("(using this chat's model)" when it has none), the numbered plan with a **Focus** badge and reason per step, and Run team / Edit plan / Re-plan with these agents (its cost on the button) / Cancel. Older runs fold to one line.
+- [ ] **Agent lanes:** one card per step with the status line, Focus, live output, and "Handed to next agent ↓" showing what the next agent receives (600 characters, then Show all). Then the final answer card with the usual footer.
+- [ ] **Models & agents dock** (Team tab only; a drawer below 1100 px): click a plan step, then a model, to change its model (or drag the model onto the step); **+ Pull into Team** an agent (or drag it onto the canvas). Before planning the Manager must use pulled agents; after planning they're added as a step. "Gemini: Connect" when Gemini isn't set up. None of this calls an AI.
+- [ ] **Cost analysis bar:** one row per call (planning, Reviewer, each step, the Manager's final answer) and the total, with badges "Paid AI in this plan", "Uses your plan's limits" or "Free: runs on this PC". The "New task" card shows the cost before Send.
+- [ ] **Reviewer sign-off** (switch, off by default; Settings > Agents or the Team card, with a Reviewer picker): one more call after planning. Agreed → **Approve & run**. Disagreed → issues, the revised plan as a diff, and **Accept Reviewer's revised plan** / **Proceed with Manager's original plan** / **Edit plan manually**. An unreadable answer keeps the original plan with Run and Check again. Usage logs it as "Agent desk (Reviewer)".
+- [ ] **New preset:** Code & GIS Architect (added once by id).
+- [x] Tests and build pass (265 JS tests on 2026-11-12, including `tests/ticker.test.js` and `tests/planReview.test.js`).
+
 ## v1.0 – Share it
 The owner's device tests come **last**, after everything above is built and reviewed.
 - [ ] Windows installer (.exe), no Python/Node needed (built in v0.9; rebuild it for v0.99)

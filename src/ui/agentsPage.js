@@ -110,7 +110,38 @@ function howItWorks() {
         onChange: (on) => saveSettings({ showTeamPlan: on }),
       }),
     ),
+    reviewerSetting(),
   );
+}
+
+/** "The Reviewer checks the Manager's plan" (off by default) and which agent does it. */
+function reviewerSetting() {
+  const others = state.personas.filter((p) => !p.manager);
+  const current = others.find((p) => p.id === state.settings.teamReviewerId) ?? others.find((p) => p.id === "reviewer") ?? others[0];
+  const pick = h(
+    "select",
+    { class: "input agent-model", "aria-label": "Which agent checks the plan" },
+    others.map((p) => h("option", { value: p.id, selected: p.id === current?.id }, p.name)),
+  );
+  pick.addEventListener("change", () => saveSettings({ teamReviewerId: pick.value }));
+  return [
+    h(
+      "div",
+      { class: "setting-row" },
+      h(
+        "div",
+        {},
+        h("div", { class: "setting-title" }, "The Reviewer checks the Manager's plan"),
+        h("p", {}, "Off by default. On: after the Manager plans, one more call asks the Reviewer to agree or suggest changes, before anything runs. That call is included in the cost shown before Send."),
+      ),
+      toggle({
+        label: "The Reviewer checks the Manager's plan",
+        checked: Boolean(state.settings.teamReviewCheck),
+        onChange: (on) => saveSettings({ teamReviewCheck: on }),
+      }),
+    ),
+    state.settings.teamReviewCheck ? h("label", { class: "field" }, h("span", {}, "Reviewer"), pick) : null,
+  ];
 }
 
 // ---------------- Preview a plan ----------------
