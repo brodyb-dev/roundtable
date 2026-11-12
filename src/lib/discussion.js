@@ -190,7 +190,7 @@ export function estimateTurnsCost(turns, { priceOf, isLocal }) {
   const calls = [];
   for (const turn of turns) {
     const id = turn.modelId;
-    const call = { label: turn.label ?? id, modelId: id, costUsd: 0, type: "local" };
+    const call = { label: turn.label ?? id, modelId: id, costUsd: 0, type: "local", ...(turn.possible ? { possible: true } : {}) };
     calls.push(call);
     if (isLocal(id)) continue; // free
     const price = priceOf(id);

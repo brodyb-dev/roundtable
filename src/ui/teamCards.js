@@ -61,7 +61,9 @@ const BADGES = {
  */
 export function costBar(estimate, { title = "Estimated cost analysis" } = {}) {
   const total = estimate.costUsd;
-  const totalText = estimate.unknownIds.length ? `${total ? `~${formatUsd(total, { precise: true })}` : "$0.00"} + unknown` : total === 0 ? "$0.00" : total < 0.001 ? "<$0.001" : `~${formatUsd(total, { precise: true })}`;
+  // A possible re-run (the feedback loop) makes the total an upper limit: "up to ~$0.003".
+  const upTo = estimate.calls.some((c) => c.possible) ? "up to " : "";
+  const totalText = upTo + (estimate.unknownIds.length ? `${total ? `~${formatUsd(total, { precise: true })}` : "$0.00"} + unknown` : total === 0 ? "$0.00" : total < 0.001 ? "<$0.001" : `~${formatUsd(total, { precise: true })}`);
   return h(
     "div",
     { class: "team-cost", role: "group", "aria-label": title },
@@ -109,6 +111,13 @@ export function managerRow({ onChange, disabled = false } = {}) {
   );
 }
 
+/** "Checks: Research Agent (may send it back once)" for a step that reviews an earlier one. */
+export function checksLine(step, steps) {
+  const target = steps.find((t) => t.id === step.checks);
+  if (!target || steps.indexOf(target) >= steps.indexOf(step)) return null;
+  return h("p", { class: "faint team-checks" }, `Checks: ${agentTitle(agentName(target.agentId))} (may send it back once for changes)`);
+}
+
 // ---------------- 1. Task & Manager card ----------------
 
 /**
@@ -142,6 +151,7 @@ function planList(steps, { selectedStepId, onSelect, onDropModel }) {
         h("div", { class: "team-step-head" }, pick, modelBadge(s.modelId), focusBadge(s.focus)),
         s.task ? h("p", { class: "team-step-task" }, s.task) : null,
         s.reason ? h("p", { class: "faint orch-reason" }, `Why: ${s.reason}`) : null,
+        checksLine(s, steps),
       );
       dropTarget(row, "text/x-roundtable-model", (modelId) => onDropModel?.(s.id, modelId));
       return row;
@@ -340,6 +350,9 @@ export function lanes(msg, { live = false, onRetry, retryCost } = {}) {
         { class: "sub-card team-lane", "data-status": step.status },
         h("div", { class: "orch-line team-lane-head" }, statusIcon(step.status), h("span", { class: "orch-text" }, text)),
         focusBadge(step.focus),
+        checksLine(saved, msg.steps),
+        step.verdict ? h("p", { class: "faint team-checks" }, step.verdict === "revise" ? `Asked for changes${step.reviewNotes ? `: ${shorten(step.reviewNotes, 140)}` : ""}` : `Agreed${step.verdictNote ? ` (${step.verdictNote})` : ""}`) : null,
+        step.revisedAfterReview ? h("p", { class: "faint team-checks" }, "Revised after review") : null,
         step.status === "waiting" || step.status === "skipped" ? null : details,
         step.status === "failed" && onRetry ? h("div", {}, h("button", { type: "button", class: "btn orch-retry", onclick: onRetry, "data-focus-key": `retry-step-${step.id}` }, retryCost ? `Retry step (${retryCost})` : "Retry step")) : null,
       );

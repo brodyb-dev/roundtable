@@ -94,6 +94,16 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Reviewer check on** (Team card or Settings > Agents): the cost before Send has a "Reviewer check" row. Send: "Agreed" with **Approve & run**, or "Suggested changes" with the issues, a diff (Changed / Added / Removed), and the three buttons. Try each: Accept (plan replaced), Proceed (plan unchanged), Edit manually (editable plan).
 - [ ] **Mixed path with the Reviewer on:** Research Agent on DeepSeek V4.1 Flash, Reviewer on ChatGPT gpt-5-mini. The cost bar shows "Paid AI in this plan" and a price per call before you run. Afterwards Usage lists Manager, Reviewer, agent and final calls under one question, and the ticker shows the new spend.
 
+## 4e. New in v0.99.6: Team board
+
+- [ ] **Board:** in Team, a finished run shows a Manager node, a card per agent in two columns (a snake: left to right, then right to left), and arrows: a curve from the Manager, solid arrows between agents, dashed amber arrows into and back from a reviewing step. Compare with the Gemini mockup.
+- [ ] **While running:** the active card glows and its one-line activity changes as the agent writes. Its ▾ opens the full output. With Windows "reduce motion" on, the glow doesn't pulse.
+- [ ] **Narrow:** make the window narrower: one column, then (below about 520 px for the board) the List. The arrows follow when you resize. **Board | List** in the header switches too, and the run stays.
+- [ ] **Identity:** Settings > Agents > "Edit identity" (or ⋯ on a board card). With the keyboard only: Tab to the icons, arrow keys to pick, Tab to the colors, arrow keys, Save. The board and the dock show the new icon and color. Check the light theme too: borders and arrows are easy to see.
+- [ ] **Dock:** Models | Agents tabs switch with the arrow keys and remember the last one; « folds the dock.
+- [ ] **Feedback loop (free path):** everything on Qwen3 8B, with the Reviewer Agent as a step. Before Run, the cost bar has a "... re-run (only if Reviewer Agent asks for changes)" row and "up to". If the Reviewer says VERDICT: REVISE, the checked agent runs once more ("Revising", then "Revised after review"), its first version is under ▾ > "Show the first version", and the feedback arrow turns solid. Usage shows one extra agent call. With VERDICT: AGREE there's no extra call.
+- [ ] **Paid re-run:** put the checked agent on a paid model, turn "Show the plan first" off: the plan still asks before running, because the possible re-run costs money.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.
