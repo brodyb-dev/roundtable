@@ -259,10 +259,10 @@
 .team-cost .field-help {
   margin: 0;
 }
-/* Badges: words and a border, never color alone. Warning = amber from the chart palette. */
+/* Badges: words, an icon and a border, never color alone. --warn is a darker amber in the light theme. */
 .badge-paid {
-  color: var(--series-4);
-  border-color: var(--series-4);
+  color: var(--warn);
+  border-color: var(--warn);
 }
 .badge-plan {
   color: var(--accent);
@@ -382,18 +382,8 @@
 }
 .dock-price {
   flex-basis: 100%;
-  padding-left: calc(8px + var(--s2)); /* lines up under the name, past the status dot */
+  padding-left: 0;
   font: var(--t-xs) var(--font);
-}
-.dock-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1.5px solid var(--faint);
-}
-.dock-dot.ok {
-  background: var(--accent);
-  border-color: var(--accent);
 }
 .dock-agent {
   display: grid;
@@ -433,14 +423,14 @@
   border-radius: var(--r-md);
 }
 .team-review.disagreed {
-  border-left-color: var(--series-4);
+  border-left-color: var(--warn);
 }
 .team-review .setting-title .icon {
   width: 18px;
   height: 18px;
 }
 .icon.team-warn {
-  color: var(--series-4);
+  color: var(--warn);
 }
 .team-review-text {
   margin: 0;
@@ -480,8 +470,8 @@
 }
 .diff-removed .chip {
   text-decoration: none;
-  color: var(--series-4);
-  border-color: var(--series-4);
+  color: var(--warn);
+  border-color: var(--warn);
 }
 .team-reviewer .toggle {
   flex: none;
@@ -535,4 +525,21 @@
     margin-left: 0;
     max-width: 100%;
   }
+}
+
+/* Icons inside badges and diff chips (the meaning is never color alone). */
+.team-badges .chip .icon,
+.team-diff .chip .icon {
+  width: 12px;
+  height: 12px;
+}
+/* Chat, with a Team chat open: the note sits above the chat's regular answers. */
+.team-chat-note {
+  margin: var(--s4) auto;
+}
+.team-chat-note .empty {
+  margin-top: 0;
+}
+.answer.read-only .answer-actions {
+  display: none;
 }

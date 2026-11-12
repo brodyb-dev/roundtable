@@ -19,7 +19,7 @@ import { friendlyError } from "../lib/errors.js";
 import { newId, createChat, titleFromPrompt } from "../lib/chats.js";
 import { categorize } from "../lib/categories.js";
 import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
-import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, totalStats, needsConfirm, planGoalTokens } from "../lib/orchestrator.js";
+import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, needsConfirm, planGoalTokens, recordCall, legacyCalls } from "../lib/orchestrator.js";
 import { agentName, managerModelFor, planEstimate, planCostText, toMessageSteps, planProblem } from "./orchestrationView.js";
 import { reviewerPrompt, parseReview } from "../lib/planReview.js";
 import { priceClass } from "./teamDock.js";
@@ -178,22 +178,25 @@ async function planInto(chat, msg) {
   if (state.streaming) return announce("Wait for the current answer to finish first.");
   hideBanner();
   const question = questionOf(chat, msg);
+  msg.callLog ??= legacyCalls(msg); // earlier calls stay counted after a Re-plan
   Object.assign(msg, { status: "planning", steps: [], notes: undefined, planError: undefined, review: undefined, originalSteps: undefined, managerModelId: managerModelFor() });
   msg.modelId = msg.managerModelId;
   await saveChats();
   const controller = new AbortController();
+  let result = { ok: false, error: "Planning didn't finish. Try again." };
+  // Everything after "streaming" turns on sits inside try/finally, so it always turns off again.
   liveId = msg.id;
   setStreaming(true, () => controller.abort());
-  draw(chat, msg, true);
-  announce(statusLine({ type: "plan-start", modelId: msg.managerModelId }, modelLabel, agentName));
-  let result;
   try {
+    draw(chat, msg, true);
+    announce(statusLine({ type: "plan-start", modelId: msg.managerModelId }, modelLabel, agentName));
     result = await planCall({ goal: goalForPlanning(msg.goal, question), qid: msg.qid, signal: controller.signal, category: question?.category, pulledAgentIds: msg.pulledAgentIds });
   } finally {
     liveId = null;
     setStreaming(false);
   }
   emit("costs"); // the planning call is in the Usage log now; the ticker updates
+  recordCall(msg, "plan", result.stats);
   if (result.stats) msg.planStats = result.stats;
   msg.managerModelId = result.managerModelId ?? msg.managerModelId;
   msg.modelId = msg.managerModelId;
@@ -206,7 +209,6 @@ async function planInto(chat, msg) {
     Object.assign(msg, { status: "failed", planError: result.error });
     announce(result.error);
   }
-  msg.stats = totalStats([{ stats: msg.planStats }]);
   await finish(chat, msg);
   // The Reviewer's check (switch on): one more call, still part of this Send.
   if (msg.status === "planned" && state.settings.teamReviewCheck) await reviewInto(chat, msg);
@@ -217,15 +219,24 @@ async function planInto(chat, msg) {
 
 // ---------------- The Reviewer's check (optional) ----------------
 
-/** The agent that checks plans: the one picked in Settings > Agents, else the Reviewer Agent preset. */
+/**
+ * The agent that checks plans: the one picked in Settings > Agents (the
+ * Reviewer Agent preset by default). Null if that agent was deleted: then the
+ * pickers say "Pick a Reviewer" instead of quietly using another agent.
+ */
 export function reviewerAgent() {
   const id = state.settings.teamReviewerId;
-  return state.personas.find((p) => p.id === id && !p.manager) ?? state.personas.find((p) => p.id === "reviewer") ?? null;
+  return state.personas.find((p) => p.id === id && !p.manager) ?? null;
 }
 
 /** The Reviewer's model: its own if it can answer, else the Manager's. */
 export function reviewerModelFor(managerModelId = managerModelFor()) {
   return agentModelId(reviewerAgent(), usableModels()) ?? managerModelId;
+}
+
+/** Is the Reviewer using the Manager's model (it has no usable model of its own)? */
+export function reviewerUsesManagerModel() {
+  return !agentModelId(reviewerAgent(), usableModels());
 }
 
 /**
@@ -236,21 +247,22 @@ async function reviewInto(chat, msg) {
   if (state.streaming) return announce("Wait for the current answer to finish first.");
   const agent = reviewerAgent();
   if (!agent) {
-    msg.review = { status: "failed", error: "There's no Reviewer agent. Pick one in Settings > Agents, or turn the Reviewer check off." };
+    msg.review = { status: "failed", error: "No Reviewer is picked. Pick one in the Team card or Settings > Agents, or turn the Reviewer check off." };
     return finish(chat, msg);
   }
   const modelId = reviewerModelFor(msg.managerModelId);
   const question = questionOf(chat, msg);
+  msg.callLog ??= legacyCalls(msg); // an earlier check stays counted after "Check again"
   msg.review = { status: "checking", reviewerAgentId: agent.id, modelId, summary: "", issues: [], revisedSteps: null, choice: null };
-  const controller = new AbortController();
-  liveId = msg.id;
-  setStreaming(true, () => controller.abort());
-  draw(chat, msg, true);
-  announce(`${agentName(agent.id)} is checking the plan...`);
   // The agents a plan may use: the Active team plus any already in this plan.
   const planAgents = [...new Set([...teamAgents(state.personas), ...msg.steps.map((s) => state.personas.find((p) => p.id === s.agentId)).filter(Boolean)])];
   const usable = usableModels();
+  const controller = new AbortController();
+  liveId = msg.id;
+  setStreaming(true, () => controller.abort());
   try {
+    draw(chat, msg, true);
+    announce(`${agentName(agent.id)} is checking the plan...`);
     const result = await send({
       modelId,
       messages: [{ role: "user", content: reviewerPrompt(msg.goal, msg.steps, planAgents, usable, priceClass) }],
@@ -282,7 +294,7 @@ async function reviewInto(chat, msg) {
     setStreaming(false);
   }
   emit("costs"); // the ticker shows the Reviewer's call right away
-  msg.stats = totalStats([{ stats: msg.planStats }, { stats: msg.review.stats }]);
+  recordCall(msg, "reviewer", msg.review.stats);
   await finish(chat, msg);
 }
 
@@ -337,6 +349,7 @@ export async function runPlan(chat, msg) {
   if (!msg.managerModelId) return showMessage("No AI model is ready for the Manager. Start Ollama or add a cloud key, then try again.");
 
   hideBanner();
+  msg.callLog ??= legacyCalls(msg); // a stopped step's estimated cost stays counted when the run continues
   // Steps added in the plan card have no id or status yet; finished steps stay as they are.
   msg.steps = msg.steps.map((s) => (s.status === "done" ? s : toMessageSteps([s])[0]));
   Object.assign(msg, { status: "running", finalError: undefined });
@@ -347,12 +360,14 @@ export async function runPlan(chat, msg) {
   const category = question?.category;
   const manager = managerAgent(state.personas);
   const controller = new AbortController();
+  let block = null;
+  // Everything after "streaming" turns on sits inside try/finally, so it always turns off again.
   liveId = msg.id;
   setStreaming(true, () => controller.abort());
-  await saveChats();
-  let block = draw(chat, msg, true);
-
   try {
+    await saveChats();
+    block = draw(chat, msg, true);
+
     // 1. The steps, in order. Each sees the goal and the earlier results.
     for (let i = 0; i < msg.steps.length; i++) {
       const step = msg.steps[i];
@@ -382,6 +397,7 @@ export async function runPlan(chat, msg) {
         });
         stream?.finish(result.text);
         Object.assign(step, { status: "done", output: result.text, thinking: result.thinking || thinking || undefined, stats: statsOf(result) });
+        recordCall(msg, "agent", step.stats);
         // Save after every finished step, so closing the app mid-run keeps the work (and what it cost).
         await saveChats();
         emit("costs");
@@ -395,6 +411,7 @@ export async function runPlan(chat, msg) {
           // Stop: keep what this agent wrote; the steps after it are skipped.
           step.status = "stopped";
           if (err.estimatedCostUsd) step.stats = { ms: 0, inputTokens: 0, outputTokens: 0, costUsd: err.estimatedCostUsd, estimated: true };
+          recordCall(msg, "agent", step.stats); // paid APIs charge for what was written before Stop
           for (const later of msg.steps.slice(i + 1)) later.status = "skipped";
           msg.status = "stopped";
           announce(statusLine({ type: "stopped" }));
@@ -430,6 +447,7 @@ export async function runPlan(chat, msg) {
       });
       stream?.finish(result.text);
       Object.assign(msg, { content: result.text, finalStats: statsOf(result), finalStatus: "done", status: "done" });
+      recordCall(msg, "final", msg.finalStats);
       emit("costs"); // the ticker shows the new spend right away
       announce("Team answer finished");
     } catch (err) {
@@ -437,15 +455,15 @@ export async function runPlan(chat, msg) {
       if (err.code === "ABORTED") {
         Object.assign(msg, { content: partial, finalStatus: "stopped", status: "stopped" });
         if (err.estimatedCostUsd) msg.finalStats = { ms: 0, inputTokens: 0, outputTokens: 0, costUsd: err.estimatedCostUsd, estimated: true };
+        recordCall(msg, "final", err.estimatedCostUsd ? msg.finalStats : undefined);
       } else {
         Object.assign(msg, { finalStatus: "failed", finalError: friendlyError(err).message, status: "failed" });
         announce(statusLine({ type: "final-failed", error: msg.finalError }));
       }
     }
   } finally {
-    // The footer shows the whole team's time, tokens and cost.
-    msg.stats = totalStats([{ stats: msg.planStats }, { stats: msg.review?.stats }, ...msg.steps, { stats: msg.finalStats }]);
-    if (msg.steps.some((s) => s.stats?.estimated) || msg.finalStats?.estimated) msg.stats.estimated = true;
+    // The footer shows the whole team's time, tokens and cost: every call in msg.callLog.
+    recordCall(msg, "none", undefined); // only refreshes msg.stats
     chat.updatedAt = new Date().toISOString();
     liveId = null;
     setStreaming(false);

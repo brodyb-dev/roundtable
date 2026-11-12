@@ -138,7 +138,7 @@ Owner-approved 2026-11-12 (a Gemini review of the v0.99 screenshots suggested a 
 - [ ] **Cost analysis bar:** one row per call (planning, Reviewer, each step, the Manager's final answer) and the total, with badges "Paid AI in this plan", "Uses your plan's limits" or "Free: runs on this PC". The "New task" card shows the cost before Send.
 - [ ] **Reviewer sign-off** (switch, off by default; Settings > Agents or the Team card, with a Reviewer picker): one more call after planning. Agreed → **Approve & run**. Disagreed → issues, the revised plan as a diff, and **Accept Reviewer's revised plan** / **Proceed with Manager's original plan** / **Edit plan manually**. An unreadable answer keeps the original plan with Run and Check again. Usage logs it as "Agent desk (Reviewer)".
 - [ ] **New preset:** Code & GIS Architect (added once by id).
-- [x] Tests and build pass (265 JS tests on 2026-11-12, including `tests/ticker.test.js` and `tests/planReview.test.js`).
+- [x] Tests and build pass (269 JS tests on 2026-11-12, including `tests/ticker.test.js` and `tests/planReview.test.js`). Reviewer fixes the same day: every AI call shows its cost first (Send is refused while a plan waits; Try again, Check again, Retry and Continue show their price), mixed v0.99 chats show their regular answers in Chat, focus stays put after redraws, a darker amber for light theme, edits are blocked while the Reviewer checks, and the "Whole team" total keeps every call.
 
 ## v1.0 – Share it
 The owner's device tests come **last**, after everything above is built and reviewed.

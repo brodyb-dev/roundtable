@@ -77,7 +77,9 @@ export function renderChat() {
   const chat = activeChat();
   if (chat?.team) {
     // Team runs are shown in the Team tab only (v0.99.5), so Chat stays simple.
-    render(readingEl, teamChatNote(chat));
+    // A v0.99 chat may also hold regular answers: they're shown here, read-only.
+    render(readingEl, h("div", { class: "team-chat-note" }, teamChatNote(chat)), regularMessages(chat));
+    scroller.toBottom();
     return;
   }
   if (!chat?.messages?.length) {
@@ -119,6 +121,24 @@ export function renderChat() {
 }
 
 /** Chat with a Team chat open: say where it is, with a button to go there. */
+/**
+ * The regular questions and answers in a Team chat (not the Team runs or their
+ * goals), drawn without their action buttons: new messages start a new chat.
+ */
+function regularMessages(chat) {
+  const msgs = chat.messages ?? [];
+  // A question followed by a Team run is that run's goal; the Team tab shows it.
+  const goals = new Set(msgs.filter((m, i) => m.role === "user" && msgs[i + 1]?.kind === "orchestration").map((m) => m.id));
+  return msgs
+    .filter((m) => m.kind !== "orchestration" && !goals.has(m.id))
+    .map((m) => {
+      if (m.role === "user") return userBubble(m.content ?? "", chat, m);
+      const el = answerBlock(chat, m, false);
+      el.classList.add("read-only"); // CSS hides its Copy / Retry / Review row
+      return el;
+    });
+}
+
 function teamChatNote(chat) {
   const runs = (chat.messages ?? []).filter((m) => m.kind === "orchestration");
   return h(
@@ -128,6 +148,7 @@ function teamChatNote(chat) {
     h("h2", {}, "This is a Team chat"),
     h("p", {}, runs.length ? `${runs.length} Team ${runs.length === 1 ? "run" : "runs"}, the last one: "${shorten(runs.at(-1).goal, 80)}".` : "It holds Team runs."),
     h("button", { type: "button", class: "btn btn-primary", onclick: () => setMode("team") }, "Open in Team"),
+    chat.messages?.some((m) => m.role === "assistant" && m.kind !== "orchestration") ? h("p", { class: "faint" }, "Its regular answers are below, read-only.") : null,
     h("p", { class: "faint" }, "Type a message below to start a new regular chat instead."),
   );
 }

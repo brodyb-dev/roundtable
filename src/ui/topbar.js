@@ -93,10 +93,11 @@ export function initTopbar(header) {
   tickerText = h("span", { class: "ticker-text" });
   costBtn = h("button", { type: "button", class: "cost-btn" }, tickerText);
   costBtn.addEventListener("click", () => setMode("usage"));
+  // Paused while pointed at OR focused: leaving with the mouse doesn't restart it if it still has focus, and the other way round.
   costBtn.addEventListener("mouseenter", () => (paused = true));
-  costBtn.addEventListener("mouseleave", () => (paused = false));
+  costBtn.addEventListener("mouseleave", () => (paused = costBtn.contains(document.activeElement)));
   costBtn.addEventListener("focusin", () => (paused = true));
-  costBtn.addEventListener("focusout", () => (paused = false));
+  costBtn.addEventListener("focusout", () => (paused = costBtn.matches(":hover")));
   loadPlanUsage().then(renderTopbar); // the % shown before this session's first answer
   for (const event of ["mode", "settings", "costs", "models"]) on(event, renderTopbar);
   renderTopbar();

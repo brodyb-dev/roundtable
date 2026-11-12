@@ -49,9 +49,9 @@ export function callPrice(call) {
 }
 
 const BADGES = {
-  paid: { text: "Paid AI in this plan", cls: "badge-paid" },
-  plan: { text: "Uses your plan's limits", cls: "badge-plan" },
-  free: { text: "Free: runs on this PC", cls: "badge-free" },
+  paid: { text: "Paid AI in this plan", cls: "badge-paid", icon: "alert" },
+  plan: { text: "Uses your plan's limits", cls: "badge-plan", icon: "clock" },
+  free: { text: "Free: runs on this PC", cls: "badge-free", icon: "pc" },
 };
 
 /**
@@ -65,7 +65,7 @@ export function costBar(estimate, { title = "Estimated cost analysis" } = {}) {
   return h(
     "div",
     { class: "team-cost", role: "group", "aria-label": title },
-    h("div", { class: "team-cost-head" }, h("span", { class: "setting-title" }, title), h("span", { class: "team-badges" }, costBadges(estimate).map((b) => h("span", { class: `chip ${BADGES[b].cls}` }, BADGES[b].text)))),
+    h("div", { class: "team-cost-head" }, h("span", { class: "setting-title" }, title), h("span", { class: "team-badges" }, costBadges(estimate).map((b) => h("span", { class: `chip ${BADGES[b].cls}` }, icon(BADGES[b].icon), BADGES[b].text)))),
     h(
       "ul",
       { class: "team-cost-rows" },
@@ -255,7 +255,7 @@ export function taskCard(msg, opts) {
       h(
         "div",
         { class: "row-actions" },
-        h("button", { type: "button", class: "btn btn-primary", onclick: () => actions.replan(msg) }, "Try again"),
+        h("button", { type: "button", class: "btn btn-primary", onclick: () => actions.replan(msg) }, `Try again (${replanCost ?? "one Manager call"})`),
         h("button", { type: "button", class: "btn", onclick: () => actions.writeOwn(msg) }, "Write the plan myself"),
       ),
     );
@@ -308,10 +308,10 @@ function handoff(step, isLast) {
 /**
  * One lane per step, in run order. Each lane's output folds open and streams while the agent works.
  * @param {object} msg
- * @param {{live?: boolean, onRetry?: () => void}} opts
+ * @param {{live?: boolean, onRetry?: () => void, retryCost?: string}} opts  retryCost: what retrying would cost ("~$0.002")
  * @returns {{list: HTMLElement, outputs: HTMLElement[]}}  outputs: where each step's live text goes
  */
-export function lanes(msg, { live = false, onRetry } = {}) {
+export function lanes(msg, { live = false, onRetry, retryCost } = {}) {
   const outputs = [];
   const runStatus = !live && msg.status === "running" ? "stopped" : msg.status;
   const list = h(
@@ -338,7 +338,7 @@ export function lanes(msg, { live = false, onRetry } = {}) {
         h("div", { class: "orch-line team-lane-head" }, statusIcon(step.status), h("span", { class: "orch-text" }, text)),
         focusBadge(step.focus),
         step.status === "waiting" || step.status === "skipped" ? null : details,
-        step.status === "failed" && onRetry ? h("div", {}, h("button", { type: "button", class: "btn orch-retry", onclick: onRetry }, "Retry step")) : null,
+        step.status === "failed" && onRetry ? h("div", {}, h("button", { type: "button", class: "btn orch-retry", onclick: onRetry }, retryCost ? `Retry step (${retryCost})` : "Retry step")) : null,
       );
     }),
   );
@@ -355,7 +355,7 @@ const laneOpen = new Set(); // lanes the person opened, so a redraw keeps them o
  * @param {{live?: boolean, footer?: HTMLElement|null, onRetry?: () => void}} opts
  * @returns {{el: HTMLElement|null, answerEl: HTMLElement}}
  */
-export function finalCard(msg, { live = false, footer = null, onRetry } = {}) {
+export function finalCard(msg, { live = false, footer = null, onRetry, retryCost } = {}) {
   const answerEl = h("div", { class: "md orch-answer" });
   // renderMarkdown escapes the text first, so this is safe.
   if (msg.content) answerEl.innerHTML = renderMarkdown(msg.content);
@@ -368,7 +368,7 @@ export function finalCard(msg, { live = false, footer = null, onRetry } = {}) {
       { class: "sub-card team-final", "aria-label": "Final answer" },
       h("div", { class: "orch-line team-lane-head" }, statusIcon(status), h("span", { class: "orch-text" }, statusLine({ type, modelId: msg.managerModelId, stats: msg.finalStats, error: msg.finalError }, modelLabel, agentName))),
       answerEl,
-      status === "failed" && onRetry ? h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: onRetry }, "Retry final answer")) : null,
+      status === "failed" && onRetry ? h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: onRetry }, retryCost ? `Retry final answer (${retryCost})` : "Retry final answer")) : null,
       footer,
     ),
     answerEl,
@@ -401,13 +401,16 @@ function diffNote(row) {
  * @param {object} msg
  * @param {{recheck: (msg) => void, choose: (msg, choice) => void}} actions
  * @param {boolean} live
+ * @param {{checkCost?: string, usesManagerModel?: boolean}} [opts]
+ *        checkCost: what "Check again" costs; usesManagerModel: the Reviewer has no model of its own
  */
-export function reviewCard(msg, actions, live) {
+export function reviewCard(msg, actions, live, { checkCost, usesManagerModel = false } = {}) {
   const review = msg.review;
   if (!review) return null;
-  const who = `${agentTitle(agentName(review.reviewerAgentId ?? "reviewer"))}${review.modelId ? ` (${modelLabel(review.modelId)})` : ""}`;
+  const fallback = usesManagerModel && review.modelId === msg.managerModelId ? ", using the Manager's model" : "";
+  const who = `${agentTitle(agentName(review.reviewerAgentId ?? "reviewer"))}${review.modelId ? ` (${modelLabel(review.modelId)}${fallback})` : ""}`;
   const status = !live && review.status === "checking" ? "stopped" : review.status;
-  const tryAgain = h("button", { type: "button", class: "btn", onclick: () => actions.recheck(msg) }, "Check again");
+  const tryAgain = h("button", { type: "button", class: "btn", onclick: () => actions.recheck(msg) }, checkCost ? `Check again (${checkCost})` : "Check again");
   const box = (cls, ...children) => h("div", { class: `team-review ${cls}`, role: "group", "aria-label": "Reviewer sign-off" }, ...children);
 
   if (status === "checking") return box("", h("div", { class: "orch-line" }, h("span", { class: "orch-spinner", "aria-hidden": "true" }), h("span", {}, `${who} is checking the plan...`)));
@@ -440,7 +443,7 @@ export function reviewCard(msg, actions, live) {
             h(
               "li",
               { class: `team-diff-row diff-${row.change}` },
-              h("span", { class: "chip" }, row.change === "removed" ? "Removed" : row.change === "added" ? "Added" : row.change === "changed" ? "Changed" : "Same"),
+              h("span", { class: "chip" }, row.change === "removed" ? [icon("close"), "Removed"] : row.change === "added" ? [icon("plus"), "Added"] : row.change === "changed" ? "Changed" : "Same"),
               h("span", {}, `${agentTitle(agentName(row.step.agentId))} · ${modelLabel(row.step.modelId)}`),
               row.change === "changed" ? h("span", { class: "faint" }, diffNote(row)) : null,
               row.change !== "removed" && row.step.task ? h("span", { class: "faint team-diff-task" }, row.step.task) : null,

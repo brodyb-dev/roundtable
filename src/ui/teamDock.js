@@ -54,7 +54,6 @@ export function dockContents({ selectedLabel, onAssignModel, onPullAgent, onClos
         "aria-label": `${m.label}. ${ready ? "Ready" : m.disabledReason ?? "Not available"}. ${priceClass(m.id)}. ${selectedLabel ? `Give it to ${selectedLabel}` : "Select a plan step first to give it this model"}`,
         onclick: () => onAssignModel(m.id),
       },
-      h("span", { class: `dock-dot ${ready ? "ok" : "off"}`, title: ready ? "Ready" : m.disabledReason ?? "Not available", "aria-hidden": "true" }),
       color ? h("span", { class: "brand-dot", style: `background:${color}`, "aria-hidden": "true" }) : null,
       h("span", { class: "dock-name" }, m.label),
       kindChip(m.kind),
