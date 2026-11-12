@@ -543,3 +543,137 @@
 .answer.read-only .answer-actions {
   display: none;
 }
+
+/* ---------- v0.99.6: agent identity (icon + accent color) ---------- */
+/* Each agent's accent is set on the element as --agent-dark and --agent-light
+   (agentIdentity.js setAccent); --agent is the one for the current theme. */
+.agent-accent {
+  --agent: var(--agent-dark, var(--accent));
+}
+:root[data-theme="light"] .agent-accent {
+  --agent: var(--agent-light, var(--accent));
+}
+.agent-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--agent);
+}
+.agent-icon svg {
+  width: 100%;
+  height: 100%;
+}
+.dock-name .agent-icon,
+.setting-title .agent-icon {
+  margin-right: var(--s1);
+}
+.dock-name {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* The "Edit identity" dialog */
+.identity-form {
+  display: grid;
+  gap: var(--s3);
+}
+.dialog-body:has(.identity-form) {
+  width: min(520px, 92vw);
+}
+.identity-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 2px solid var(--agent);
+  border-radius: var(--r-md);
+  font: 600 var(--t-md) var(--font);
+}
+.identity-preview-icon {
+  width: 28px;
+  height: 28px;
+}
+.identity-heading {
+  color: var(--muted);
+  font: 500 var(--t-sm) var(--font);
+}
+.identity-icons,
+.identity-colors {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--s2);
+}
+.identity-colors {
+  grid-template-columns: repeat(6, 1fr);
+}
+.identity-icons button,
+.identity-colors button {
+  display: grid;
+  justify-items: center;
+  gap: var(--s1);
+  padding: var(--s2) var(--s1);
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.identity-icons button:hover,
+.identity-colors button:hover {
+  background: var(--hover);
+}
+.identity-icons button[aria-checked="true"],
+.identity-colors button[aria-checked="true"] {
+  border: 2px solid var(--accent);
+  background: var(--accent-tint);
+}
+.identity-icons button:focus-visible,
+.identity-colors button:focus-visible {
+  box-shadow: var(--focus);
+}
+.identity-icons .agent-icon {
+  width: 26px;
+  height: 26px;
+}
+.identity-label {
+  font: var(--t-xs) var(--font);
+  text-align: center;
+}
+.identity-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--agent);
+  border: 1px solid var(--control-border);
+}
+
+/* Dock: Models | Agents tabs and the « button */
+.dock-head {
+  gap: var(--s2);
+}
+.dock-tabs {
+  flex: 1;
+}
+.dock-tabs button {
+  flex: 1;
+}
+.dock-tabs button[aria-selected="true"] {
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+.dock-tabs button:focus-visible {
+  box-shadow: var(--focus);
+}
+.dock-collapse {
+  font: 600 var(--t-md) var(--font);
+}
+.dock-panel {
+  display: grid;
+  gap: var(--s2);
+}
+.dock-panel[hidden] {
+  display: none;
+}

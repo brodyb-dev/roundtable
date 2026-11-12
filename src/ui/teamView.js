@@ -28,6 +28,7 @@ import { dockContents } from "./teamDock.js";
 import { createScroller } from "./streamView.js";
 import { showBanner, showMessage } from "./banner.js";
 import { answerFoot } from "./chatView.js";
+import { set } from "../lib/storage.js";
 
 /** Text the Team tab shows when Send is pressed while a plan waits. */
 const PLAN_WAITING = "Run or cancel the current plan first.";
@@ -419,6 +420,12 @@ function renderDock() {
       },
       onPullAgent: pullAgent,
       onClose: toggleDock,
+      tab: state.settings.teamDockTab,
+      // Saved without redrawing (a redraw would move keyboard focus off the tab).
+      onTab: (tab) => {
+        state.settings.teamDockTab = tab;
+        set("settings", state.settings);
+      },
     }),
   );
 }

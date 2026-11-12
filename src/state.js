@@ -44,6 +44,8 @@ export const DEFAULT_SETTINGS = {
   teamReviewCheck: false, // Team: the Reviewer checks the Manager's plan before it runs (one extra call)
   teamReviewerId: "reviewer", // which agent does that check (the Reviewer Agent preset)
   teamDockOpen: true, // Team tab: the "Models & agents" column is open (wide windows)
+  teamDockTab: "models", // Team tab: the dock's last tab, "models" or "agents"
+  teamLayout: "board", // Team tab: "board" (cards and arrows) or "list" (lanes)
 };
 
 export const state = {
