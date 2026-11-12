@@ -1,25 +1,413 @@
 // orchestrationRun.js – runs the Agent desk: the Manager's planning call, each
-// agent's step, and the Manager's final answer, all through send().
-// (Step 1 of v0.99: the screens only. The AI calls are connected in step 2.)
+// agent's step, and the Manager's final answer.
+//
+// Every AI call goes through send() in lib/providers/index.js, the same
+// function Chat and Compare use, so cost, the Usage log, private mode and
+// Stop all work the same way. Usage kinds: "manager" (planning and the
+// final answer) and "agent" (one agent's step). One Team run shares one
+// question id (qid), so Usage counts it as one question.
+//
+// Owner rule: never spend tokens automatically. The planning call happens
+// only when the person presses Send in Team mode (or "Preview plan"), and
+// the steps run only after "Run plan" (or one confirm, see autoRun).
 
-import { showMessage } from "./banner.js";
+import { announce } from "./dom.js";
+import { state, usableModels, setStreaming, saveChats, emit, activeChat, setMode } from "../state.js";
+import { send, modelLabel } from "../lib/providers/index.js";
+import { friendlyError } from "../lib/errors.js";
+import { newId, createChat, titleFromPrompt } from "../lib/chats.js";
+import { categorize } from "../lib/categories.js";
+import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
+import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, totalStats, costsMoney } from "../lib/orchestrator.js";
+import { estimateTokens } from "../lib/pricing.js";
+import { filesBlock } from "../lib/files.js";
+import { agentName, managerModelFor, planEstimate, planCostText, toMessageSteps, planProblem } from "./orchestrationView.js";
+import { createStream } from "./streamView.js";
+import { showMessage, hideBanner } from "./banner.js";
+import { confirmDialog } from "./focus.js";
 
 let ctx = null; // { readingEl, scroller, renderChat, drawTeamBlock } from chatView.js
+let liveId = null; // the Team message being planned or run right now
+
+/** Is this Team message being planned or run right now? (A full redraw then still shows it as running.) */
+export function isLiveTeamMessage(msgId) {
+  return msgId === liveId;
+}
 
 /** Called once by chatView.js with what the Agent desk needs to draw into the chat. */
 export function initOrchestration(context) {
   ctx = context;
 }
 
-const notYet = () => showMessage("The Agent desk isn't connected to the AIs yet in this build.");
-
-/** The plan card's and status rows' buttons for messages in this chat. */
-export function teamActions() {
-  return { run: notYet, cancel: notYet, replan: notYet, writeOwn: notYet };
+/** The numbers saved for one AI call, from send()'s result. */
+function statsOf(result) {
+  return {
+    ms: result.ms,
+    inputTokens: result.inputTokens,
+    outputTokens: result.outputTokens,
+    costUsd: result.costUsd,
+    estimated: result.estimated || undefined,
+    subscription: result.subscription || undefined,
+  };
 }
 
-/** Team mode Send: plan with the Manager, then show the plan. */
-export async function startTeam() {
-  void ctx;
-  notYet();
+/** The question a Team message answers (for its pictures, files and category). */
+function questionOf(chat, msg) {
+  const i = chat.messages.indexOf(msg);
+  return chat.messages.slice(0, i).findLast((m) => m.role === "user" && !m.reworkOf) ?? null;
+}
+
+/** `{ images, files }` of the question, sent along with every step. */
+function attachmentsOf(question) {
+  return {
+    ...(question?.images?.length ? { images: question.images } : {}),
+    ...(question?.files?.length ? { files: question.files } : {}),
+  };
+}
+
+/** The goal as the Manager sees it: the question, plus the names of any attached files. */
+function goalForPlanning(goal, question) {
+  const names = [...(question?.files ?? []), ...(question?.images ?? [])].map((f) => f.name);
+  return names.length ? `${goal}\n\n(The person attached: ${names.join(", ")}. Each agent gets these too.)` : goal;
+}
+
+/** Tokens in the goal and its files, for the cost estimate. */
+function goalTokensOf(msg, question) {
+  return estimateTokens([msg.goal ?? "", filesBlock(question?.files)].join("\n\n"));
+}
+
+/**
+ * Draw (or redraw) a Team message in the open chat. Does nothing if another
+ * chat is open. Returns where live text goes, or null.
+ */
+function draw(chat, msg, live) {
+  if (!ctx || state.activeChatId !== chat.id) return null;
+  const isLast = chat.messages.at(-1) === msg;
+  const block = ctx.drawTeamBlock(chat, msg, isLast, live);
+  const old = ctx.readingEl.querySelector(`[data-msg-id="${msg.id}"]`); // ids are letters and numbers only
+  if (isLast) ctx.readingEl.querySelectorAll("article.answer.last").forEach((a) => a !== old && a.classList.remove("last"));
+  if (old) old.replaceWith(block.el);
+  else ctx.scroller.update(() => ctx.readingEl.append(block.el));
+  return block;
+}
+
+/** After a run or plan ends: save, and show the result (or the chat that's open now). */
+async function finish(chat, msg) {
+  await saveChats();
+  emit("costs");
+  if (state.activeChatId === chat.id) draw(chat, msg, false);
+  else ctx?.renderChat();
+}
+
+// ---------------- Planning ----------------
+
+/**
+ * One planning call to the Manager. Only ever called from a button press.
+ * @returns {Promise<{ok: boolean, steps?, notes?, error?, stopped?, stats?, managerModelId}>}
+ */
+async function planCall({ goal, qid, signal, category }) {
+  const manager = managerAgent(state.personas);
+  const managerModelId = managerModelFor();
+  if (!managerModelId) return { ok: false, managerModelId, error: "No AI model is ready for the Manager. Start Ollama or add a cloud key, then try again." };
+  const team = teamAgents(state.personas);
+  if (!team.length) return { ok: false, managerModelId, error: "No agents are Active on the team. Open Agents in the sidebar and turn on at least one agent." };
+  const usable = usableModels();
+  try {
+    const result = await send({
+      modelId: managerModelId,
+      messages: [{ role: "user", content: managerPrompt(goal, team, usable) }],
+      system: manager?.instructions || undefined,
+      signal,
+      kind: "manager",
+      qid,
+      category,
+    });
+    const plan = parsePlan(result.text, team, usable.map((m) => m.id), managerModelId);
+    return { ...plan, managerModelId, stats: statsOf(result) };
+  } catch (err) {
+    if (err.code === "ABORTED") return { ok: false, stopped: true, managerModelId };
+    return { ok: false, managerModelId, error: friendlyError(err).message };
+  }
+}
+
+/**
+ * "Preview plan" in Settings > Agents: one Manager call, nothing else.
+ * @param {{goal: string, qid: string, onStart?: (stop: () => void) => void}} p
+ */
+export async function previewPlan({ goal, qid, onStart }) {
+  if (state.streaming) return { ok: false, error: "Wait for the current answer to finish, then try again." };
+  const controller = new AbortController();
+  setStreaming(true, () => controller.abort());
+  onStart?.(() => controller.abort());
+  try {
+    return await planCall({ goal, qid, signal: controller.signal, category: categorize(goal) });
+  } finally {
+    setStreaming(false);
+    emit("costs");
+  }
+}
+
+/** Team mode Send: the question is already in the chat. Ask the Manager for a plan. */
+export async function startTeam(chat, userIndex) {
+  const question = chat.messages[userIndex];
+  const managerModelId = managerModelFor();
+  const msg = {
+    id: newId(),
+    role: "assistant",
+    kind: "orchestration",
+    goal: question?.content ?? "",
+    qid: newId(),
+    managerModelId,
+    modelId: managerModelId, // so Review and the Usage export find the answer like any other
+    status: "planning",
+    steps: [],
+    content: "",
+    at: new Date().toISOString(),
+  };
+  chat.messages.push(msg);
+  chat.updatedAt = msg.at;
+  await planInto(chat, msg);
+}
+
+/** Get a plan for a Team message (first time, or "Try again"). */
+async function planInto(chat, msg) {
+  if (state.streaming) return announce("Wait for the current answer to finish first.");
+  hideBanner();
+  const question = questionOf(chat, msg);
+  Object.assign(msg, { status: "planning", steps: [], notes: undefined, planError: undefined, managerModelId: managerModelFor() });
+  msg.modelId = msg.managerModelId;
+  await saveChats();
+  const controller = new AbortController();
+  liveId = msg.id;
+  setStreaming(true, () => controller.abort());
+  draw(chat, msg, true);
+  announce(statusLine({ type: "plan-start", modelId: msg.managerModelId }, modelLabel, agentName));
+  let result;
+  try {
+    result = await planCall({ goal: goalForPlanning(msg.goal, question), qid: msg.qid, signal: controller.signal, category: question?.category });
+  } finally {
+    liveId = null;
+    setStreaming(false);
+  }
+  if (result.stats) msg.planStats = result.stats;
+  msg.managerModelId = result.managerModelId ?? msg.managerModelId;
+  msg.modelId = msg.managerModelId;
+  if (result.ok) {
+    Object.assign(msg, { status: "planned", steps: toMessageSteps(result.steps), notes: result.notes });
+    announce(statusLine({ type: "plan-ready" }));
+  } else if (result.stopped) {
+    msg.status = "cancelled";
+  } else {
+    Object.assign(msg, { status: "failed", planError: result.error });
+    announce(result.error);
+  }
+  msg.stats = totalStats([{ stats: msg.planStats }]);
+  await finish(chat, msg);
+  if (msg.status === "planned" && state.settings.showTeamPlan === false) await autoRun(chat, msg);
+}
+
+/**
+ * "Show the Manager's plan before running" is off: free plans start right
+ * away; a plan that may cost money still asks once, with the estimate.
+ */
+async function autoRun(chat, msg) {
+  const goalTokens = goalTokensOf(msg, questionOf(chat, msg));
+  const estimate = planEstimate(msg.steps, goalTokens, msg.managerModelId);
+  if (costsMoney(estimate)) {
+    const ok = await confirmDialog({ title: "Run the Manager's plan?", message: planCostText(msg.steps, goalTokens, msg.managerModelId), confirmLabel: "Run plan" });
+    if (!ok) return; // the plan card stays, so it can still be edited or run
+  }
+  await runPlan(chat, msg);
+}
+
+// ---------------- Running the plan ----------------
+
+/**
+ * Run every step that isn't done yet, one at a time, then the Manager's final
+ * answer. Also used by "Retry step" and "Retry final answer": finished steps are kept.
+ */
+export async function runPlan(chat, msg) {
+  if (state.streaming) return announce("Wait for the current answer to finish, then run the plan.");
+  const usableIds = usableModels().map((m) => m.id);
+  const todo = msg.steps.filter((s) => s.status !== "done");
+  const problem = todo.length ? planProblem(todo, usableIds) : msg.steps.length ? null : "Add at least one step.";
+  if (problem) return showMessage(problem);
+  // The Manager's model may have gone offline since planning: use the best one available now.
+  if (!usableIds.includes(msg.managerModelId)) msg.managerModelId = managerModelFor();
+  if (!msg.managerModelId) return showMessage("No AI model is ready for the Manager. Start Ollama or add a cloud key, then try again.");
+
+  hideBanner();
+  // Steps added in the plan card have no id or status yet; finished steps stay as they are.
+  msg.steps = msg.steps.map((s) => (s.status === "done" ? s : toMessageSteps([s])[0]));
+  Object.assign(msg, { status: "running", finalError: undefined });
+  if (msg.finalStatus !== "done") msg.finalStatus = undefined;
+
+  const question = questionOf(chat, msg);
+  const attachments = attachmentsOf(question);
+  const category = question?.category;
+  const manager = managerAgent(state.personas);
+  const controller = new AbortController();
+  liveId = msg.id;
+  setStreaming(true, () => controller.abort());
+  await saveChats();
+  let block = draw(chat, msg, true);
+
+  try {
+    // 1. The steps, in order. Each sees the goal and the earlier results.
+    for (let i = 0; i < msg.steps.length; i++) {
+      const step = msg.steps[i];
+      if (step.status === "done") continue;
+      step.status = "running";
+      block = draw(chat, msg, true);
+      announce(statusLine({ type: "step-start", step }, modelLabel, agentName));
+      const outputEl = block?.outputs[i];
+      const stream = outputEl ? createStream({ bodyEl: outputEl }) : null; // folded away unless opened
+      let partial = "";
+      let thinking = "";
+      try {
+        const agent = state.personas.find((p) => p.id === step.agentId);
+        const result = await send({
+          modelId: step.modelId,
+          messages: [{ role: "user", content: stepPrompt(msg.goal, step, msg.steps.slice(0, i), agentName), ...attachments }],
+          system: agent?.instructions || undefined,
+          onToken: (t) => {
+            partial += t;
+            stream?.push(t);
+          },
+          onThinking: (t) => (thinking += t),
+          signal: controller.signal,
+          kind: "agent",
+          qid: msg.qid,
+          category,
+        });
+        stream?.finish(result.text);
+        Object.assign(step, { status: "done", output: result.text, thinking: result.thinking || thinking || undefined, stats: statsOf(result) });
+        emit("costs");
+        announce(statusLine({ type: "step-done", step, stats: step.stats }, modelLabel, agentName));
+      } catch (err) {
+        stream?.fail();
+        step.output = partial || undefined;
+        step.thinking = thinking || undefined;
+        if (err.code === "ABORTED") {
+          // Stop: keep what this agent wrote; the steps after it are skipped.
+          step.status = "stopped";
+          if (err.estimatedCostUsd) step.stats = { ms: 0, inputTokens: 0, outputTokens: 0, costUsd: err.estimatedCostUsd, estimated: true };
+          for (const later of msg.steps.slice(i + 1)) later.status = "skipped";
+          msg.status = "stopped";
+          announce(statusLine({ type: "stopped" }));
+        } else {
+          step.status = "failed";
+          step.error = friendlyError(err).message;
+          msg.status = "failed";
+          announce(statusLine({ type: "step-failed", step, error: step.error }, modelLabel, agentName));
+        }
+        return; // the "finally" part below still runs
+      }
+    }
+
+    // 2. The Manager combines everything into the final answer, shown below the rows.
+    msg.finalStatus = "running";
+    block = draw(chat, msg, true);
+    announce(statusLine({ type: "final-start" }));
+    const stream = block ? createStream({ bodyEl: block.answerEl, scroller: ctx.scroller }) : null;
+    let partial = "";
+    try {
+      const result = await send({
+        modelId: msg.managerModelId,
+        messages: [{ role: "user", content: finalPrompt(msg.goal, msg.steps, agentName) }],
+        system: manager?.instructions || undefined,
+        onToken: (t) => {
+          partial += t;
+          stream?.push(t);
+        },
+        signal: controller.signal,
+        kind: "manager",
+        qid: msg.qid,
+        category,
+      });
+      stream?.finish(result.text);
+      Object.assign(msg, { content: result.text, finalStats: statsOf(result), finalStatus: "done", status: "done" });
+      announce("Team answer finished");
+    } catch (err) {
+      stream?.fail();
+      if (err.code === "ABORTED") {
+        Object.assign(msg, { content: partial, finalStatus: "stopped", status: "stopped" });
+        if (err.estimatedCostUsd) msg.finalStats = { ms: 0, inputTokens: 0, outputTokens: 0, costUsd: err.estimatedCostUsd, estimated: true };
+      } else {
+        Object.assign(msg, { finalStatus: "failed", finalError: friendlyError(err).message, status: "failed" });
+        announce(statusLine({ type: "final-failed", error: msg.finalError }));
+      }
+    }
+  } finally {
+    // The footer shows the whole team's time, tokens and cost.
+    msg.stats = totalStats([{ stats: msg.planStats }, ...msg.steps, { stats: msg.finalStats }]);
+    if (msg.steps.some((s) => s.stats?.estimated) || msg.finalStats?.estimated) msg.stats.estimated = true;
+    chat.updatedAt = new Date().toISOString();
+    liveId = null;
+    setStreaming(false);
+    await finish(chat, msg);
+  }
+}
+
+// ---------------- Buttons ----------------
+
+/** What the plan card's and status rows' buttons do, for messages in this chat. */
+export function teamActions(chat) {
+  return {
+    run: (msg) => runPlan(chat, msg),
+    cancel: async (msg) => {
+      msg.status = "cancelled";
+      await finish(chat, msg);
+      announce("Plan cancelled");
+    },
+    replan: (msg) => planInto(chat, msg),
+    writeOwn: async (msg) => {
+      const agent = teamAgents(state.personas)[0];
+      if (!agent) return showMessage("No agents are Active on the team. Open Agents in the sidebar and turn on at least one agent.");
+      const modelId = agentModelId(agent, usableModels()) ?? managerModelFor();
+      Object.assign(msg, { status: "planned", planError: undefined, steps: toMessageSteps([{ agentId: agent.id, modelId, task: "" }]) });
+      await finish(chat, msg);
+      ctx?.readingEl.querySelector(`[data-msg-id="${msg.id}"] .orch-task`)?.focus();
+    },
+  };
+}
+
+/**
+ * "Run Workflow" in Settings > Agents: put the goal and the checked plan in a
+ * new chat (or the open one) and run it there. The plan's cost was shown on
+ * the card before this button was pressed.
+ */
+export async function runWorkflow({ goal, steps, notes, managerModelId, qid, planStats, intoCurrent }) {
+  if (state.streaming) return showMessage("Wait for the current answer to finish, then run the workflow.");
+  const at = new Date().toISOString();
+  let chat = intoCurrent ? activeChat() : null;
+  if (!chat) {
+    chat = createChat({ modelId: managerModelId });
+    chat.title = titleFromPrompt(goal);
+    for (const c of state.chats) delete c.messages; // keep only the open chat's messages in memory
+    state.chats.push(chat);
+    state.activeChatId = chat.id;
+  }
+  chat.messages.push({ id: newId(), role: "user", content: goal, category: categorize(goal), at });
+  const msg = {
+    id: newId(),
+    role: "assistant",
+    kind: "orchestration",
+    goal,
+    qid: qid ?? newId(), // the same question id as the preview's planning call
+    managerModelId,
+    modelId: managerModelId,
+    status: "planned",
+    steps: toMessageSteps(steps),
+    notes,
+    planStats: planStats ?? undefined,
+    content: "",
+    at,
+  };
+  chat.messages.push(msg);
+  chat.updatedAt = at;
+  await saveChats();
+  setMode("chat");
+  emit("activeChat"); // draws the chat with the plan
+  await runPlan(chat, msg);
 }

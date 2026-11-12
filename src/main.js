@@ -17,6 +17,7 @@ import { initNotes, renderNotes } from "./ui/notesView.js";
 import { applyAppearance } from "./lib/theme.js";
 import { setShowImages } from "./ui/markdown.js";
 import { initSettings, renderSettings } from "./ui/settings.js";
+import { previewPlan, runWorkflow } from "./ui/orchestrationRun.js";
 import { openWizard } from "./ui/wizard.js";
 import { initShortcuts } from "./ui/shortcuts.js";
 import { closeDisagreePanel } from "./ui/disagreePanel.js";
@@ -104,6 +105,8 @@ async function start() {
   hooks.openDiscussionsFolder = openDiscussionsFolder;
   hooks.discussFromCompare = discussFromCompare; // "Discuss these answers" in Compare
   hooks.newChat = newChat; // the "Start a new chat" button on "too much to send" errors
+  hooks.previewPlan = previewPlan; // Settings > Agents: "Preview plan" (one Manager call)
+  hooks.runWorkflow = runWorkflow; // Settings > Agents: "Run Workflow" runs the checked plan in Chat
   onStorageFull((message) => showMessage(message)); // browser preview only
   hooks.openModelPicker = () => {
     setMode("chat");

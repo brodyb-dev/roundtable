@@ -7,7 +7,7 @@
 // so every interested part redraws itself. Nobody needs to know who's listening.
 //
 // Events used: "settings", "chats", "activeChat", "mode", "models",
-// "costs", "insights", "personas", "streaming", "votes".
+// "costs", "insights", "personas", "streaming", "votes", "settingsSection".
 
 import { get, set, remove } from "./lib/storage.js";
 import { DEFAULT_PERSONAS, upgradeTeamDefaults, ensureManager } from "./lib/personas.js";

@@ -21,6 +21,10 @@ import {
 import { costLine, estimateDiscussionCost } from "../src/lib/discussion.js";
 import { upgradeTeamDefaults, ensureManager, teamAgents, managerAgent, DEFAULT_PERSONAS, TEAM_PRESETS } from "../src/lib/personas.js";
 import { mentionTargets, parseMentions } from "../src/lib/mentions.js";
+import { recordUsage, loadUsage, summarize, perModel } from "../src/lib/costs.js";
+import { usageToCsv, USED_IN } from "../src/lib/usageExport.js";
+import { set } from "../src/lib/storage.js";
+import { chatToMarkdown, chatToText, toApiMessages } from "../src/lib/chats.js";
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-12, `${a} != ${b}`);
 
@@ -288,4 +292,63 @@ test("@researcher still finds the renamed Research Agent", () => {
   assert.equal(r.jobs[0].agentId, "researcher");
   const byName = parseMentions("@deepseek @research-agent find sources", targets);
   assert.equal(byName.jobs[0].agentId, "researcher");
+});
+
+// ---------- Usage: every Team call is logged, and the run counts as one question ----------
+
+test("Usage: the Manager's calls and each agent step are logged and add up as one question", async () => {
+  await set("costs", { version: 2, events: [] });
+  // What send() records for one Team run (same qid): planning, two steps, the final answer.
+  await recordUsage({ modelId: "ollama:qwen3:8b", inTok: 600, outTok: 120, costUsd: 0, kind: "manager", qid: "team1" });
+  await recordUsage({ modelId: "api:deepseek/deepseek-v4.1-flash", inTok: 900, outTok: 350, costUsd: 0.0007, kind: "agent", qid: "team1" });
+  await recordUsage({ modelId: "api:openai/gpt-5-mini", inTok: 1300, outTok: 400, costUsd: 0.0012, kind: "agent", qid: "team1" });
+  await recordUsage({ modelId: "ollama:qwen3:8b", inTok: 1800, outTok: 500, costUsd: 0, kind: "manager", qid: "team1" });
+  await recordUsage({ modelId: "claude-haiku-5-5", inTok: 10, outTok: 20, costUsd: 0.00001, kind: "chat", qid: "plain" });
+
+  const events = await loadUsage();
+  assert.deepEqual(events.map((e) => e.kind), ["manager", "agent", "agent", "manager", "chat"]);
+  const t = summarize(events);
+  assert.equal(t.questions, 2); // the whole Team run is one question, plus the plain chat
+  near(t.totalUsd, 0.0007 + 0.0012 + 0.00001);
+  assert.equal(t.inTok, 600 + 900 + 1300 + 1800 + 10);
+  assert.equal(t.outTok, 120 + 350 + 400 + 500 + 20);
+  assert.equal(t.freeLocal, 2); // the Manager's two local calls
+  const qwen = perModel(events).find((r) => r.modelId === "ollama:qwen3:8b");
+  assert.equal(qwen.answers, 2);
+
+  // The CSV export names both kinds in plain words.
+  assert.equal(USED_IN.manager, "Agent desk (Manager)");
+  assert.equal(USED_IN.agent, "Agent desk (agent step)");
+  const csv = usageToCsv(events);
+  assert.equal(csv.split("Agent desk (Manager)").length - 1, 2);
+  assert.equal(csv.split("Agent desk (agent step)").length - 1, 2);
+});
+
+// ---------- Export ----------
+
+test("a saved Team answer: exports show the final answer then each step; later questions get only the final answer", () => {
+  const team = {
+    id: "t",
+    role: "assistant",
+    kind: "orchestration",
+    managerModelId: "ollama:qwen3:8b",
+    modelId: "ollama:qwen3:8b",
+    status: "done",
+    content: "Final combined answer.",
+    steps: [
+      { id: "s1", agentId: "researcher", agentName: "Research Agent", modelId: "api:deepseek/deepseek-v4.1-flash", task: "Find sources", status: "done", output: "Source A, Source B." },
+      { id: "s2", agentId: "reviewer", agentName: "Reviewer Agent", modelId: "ollama:qwen3:8b", task: "Check", status: "skipped" },
+    ],
+  };
+  const chat = { title: "Trip", messages: [{ id: "q", role: "user", content: "Plan a trip" }, team] };
+  const md = chatToMarkdown(chat, labelOf);
+  assert.match(md, /## Team \(Manager on Qwen3 8B\)\n\nFinal combined answer\.\n\n### What each agent did\n\n#### 1\. Research Agent \(DeepSeek V4\.1 Flash\)\n\n_Task: Find sources_\n\nSource A, Source B\./);
+  assert.doesNotMatch(md, /Reviewer Agent/); // a skipped step wrote nothing
+  assert.match(chatToText(chat, labelOf), /Team \(Manager on Qwen3 8B\):\r\n\r\nFinal combined answer\./);
+  assert.deepEqual(toApiMessages(chat.messages), [
+    { role: "user", content: "Plan a trip" },
+    { role: "assistant", content: "Final combined answer." },
+  ]);
+  // A plan that never ran has no answer, so nothing of it is sent.
+  assert.equal(toApiMessages([chat.messages[0], { ...team, status: "planned", content: "" }]).length, 1);
 });

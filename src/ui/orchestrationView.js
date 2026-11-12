@@ -93,12 +93,12 @@ export function planCard(steps, { goalTokens, managerModelId, notes = [], runLab
   }
 
   function draw(focusSelector) {
-    render(list, steps.map((step, i) => stepRow(step, i)));
+    render(list, steps.map((step, i) => planRow(step, i)));
     if (focusSelector) list.querySelector(focusSelector)?.focus();
     update();
   }
 
-  function stepRow(step, i) {
+  function planRow(step, i) {
     const n = i + 1;
     // The agent list: every Active agent, plus this step's agent if it was turned off since.
     const agents = team();
@@ -213,9 +213,20 @@ export function planProblem(steps, usableIds) {
   return null;
 }
 
-/** Copy plan steps into saved message steps (each with its own id, waiting to run). */
+/**
+ * Copy plan steps into saved message steps: each gets its own id, waits to
+ * run, and keeps the agent's name (so exports still name it if it's deleted later).
+ */
 export function toMessageSteps(steps) {
-  return steps.map((s) => ({ id: s.id ?? newId(), agentId: s.agentId, modelId: s.modelId, task: s.task.trim(), ...(s.reason ? { reason: s.reason } : {}), status: "waiting" }));
+  return steps.map((s) => ({
+    id: s.id ?? newId(),
+    agentId: s.agentId,
+    agentName: agentName(s.agentId),
+    modelId: s.modelId,
+    task: (s.task ?? "").trim(),
+    ...(s.reason ? { reason: s.reason } : {}),
+    status: "waiting",
+  }));
 }
 
 // ---------------- Status rows ----------------
@@ -240,7 +251,9 @@ function statusIcon(status) {
  * @returns {{row: HTMLElement, outputEl: HTMLElement|null}}  outputEl: where live text goes
  */
 export function stepRow(step, { onRetry } = {}) {
-  const text = statusLine(stepEvent(step), modelLabel, agentName);
+  // The agent's current name, or the name saved with the step if the agent was deleted.
+  const nameOf = (id) => state.personas.find((p) => p.id === id)?.name ?? step.agentName ?? "Unknown agent";
+  const text = statusLine(stepEvent(step), modelLabel, nameOf);
   const hasBody = step.status === "running" || Boolean(step.output?.trim()) || step.status === "failed";
   const retry = onRetry ? h("button", { type: "button", class: "btn orch-retry", onclick: onRetry }, "Retry step") : null;
   if (!hasBody) {
@@ -316,8 +329,9 @@ export function orchestrationBody(msg, actions, live = false) {
   // renderMarkdown escapes the text first, so this is safe.
   if (msg.content) answerEl.innerHTML = renderMarkdown(msg.content);
   const goalTokens = estimateTokens(msg.goal ?? "");
-  // A run that was cut off (the app closed mid-run) is shown as stopped.
-  const status = !live && (msg.status === "planning" || msg.status === "running") ? "stopped" : msg.status;
+  // A plan or run that was cut off (the app closed mid-way) is shown as cancelled or stopped.
+  const cutOff = { planning: "cancelled", running: "stopped" }[msg.status];
+  const status = !live && cutOff ? cutOff : msg.status;
 
   if (status === "planning") return { body: h("div", { class: "orch" }, planningRow(msg.managerModelId)), outputs: [], answerEl };
   if (status === "planned") {
@@ -330,7 +344,7 @@ export function orchestrationBody(msg, actions, live = false) {
     });
     return { body: h("div", { class: "orch" }, card), outputs: [], answerEl };
   }
-  if (status === "cancelled") return { body: h("div", { class: "orch" }, h("p", { class: "faint" }, "Plan cancelled. Nothing was run.")), outputs: [], answerEl };
+  if (status === "cancelled") return { body: h("div", { class: "orch" }, h("p", { class: "faint" }, "Plan cancelled. No agent was run.")), outputs: [], answerEl };
   if (status === "failed" && !msg.steps.length) {
     // The plan itself failed: show why, and the two ways forward.
     return {

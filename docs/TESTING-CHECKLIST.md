@@ -61,6 +61,24 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Plan limits:** with Claude Code turned on, ask a question, then open Usage > Your plans and the model picker. If Claude Code reported a percentage it shows; otherwise "not available", plus Roundtable's own count for the week.
 - [ ] **Chat footer:** Review ▾ menu (Accept / Accept with rework / Reject / Clear review) and ⋯ (Compare this) work with the keyboard (arrows, Esc).
 
+## 4c. New in v0.99: Agent desk (Team mode)
+
+- [ ] **Agents link:** the sidebar's **Agents** (above History) opens Settings > Agents. Cards: Manager first ("Always active", no Delete), then Research Agent, Reviewer Agent, Career Coach and the rest. Flip an Active switch, change a model, edit and Save the instructions; reopen the page and check they stuck.
+- [ ] **Free path first:** set the Manager and every Active agent to a local model (e.g. Qwen3 8B). Pick **Team (Manager plans it)** in the message box. The line above the box names the Manager's model. Send a question.
+- [ ] "Manager (Qwen3 8B) is planning..." shows with a spinner, then the plan card: each step's agent, model, task and "Why: ...", the cost line ("Free"), and **Run plan** / **Cancel**. Nothing else runs yet.
+- [ ] Edit the plan: change an agent and a model, move a step with ↑ ↓, remove one, add one (no more than 5). Empty the task of a step and press Run: a plain-English message asks for a task.
+- [ ] **Run plan:** each row shows "Manager is calling ... to be the ... Agent..." with a spinner, then a check mark, time, tokens and cost. Click a row: it opens to show the task and what that agent wrote (also while it's still writing). Then "Manager is combining the results..." and the final answer streams in below.
+- [ ] The footer says "Whole team: ..." with the total. Copy copies the final answer only. Switch to another chat and back: the rows and the answer are still there.
+- [ ] **Mixed path:** Research Agent on DeepSeek V4.1 Flash, Reviewer Agent on ChatGPT (gpt-5-mini). The plan card shows an estimated cost before Run. Afterwards, **Usage** shows the step costs; "Save all usage as CSV" lists them as "Agent desk (Manager)" and "Agent desk (agent step)", and the run counts as one question.
+- [ ] **Stop partway** (Stop button or Esc): the current agent keeps what it wrote ("was stopped"), later steps say "skipped", and the footer says "Stopped".
+- [ ] **A failing step:** remove a key (or stop Ollama) used by one step and run a plan. The row says "... failed:" with a plain-English reason and a **Retry step** button. Fix it, press Retry step: finished steps are kept and the run continues.
+- [ ] **Unreadable plan:** with a very small model as the Manager, if the plan can't be read you see "The Manager's plan couldn't be read." with **Try again** and **Write the plan myself**.
+- [ ] **Setting off:** Settings > Agents > "Show the Manager's plan before running" off. A free plan starts right away after planning; a plan with a paid model asks once ("Run the Manager's plan?") with the cost.
+- [ ] **Preview a plan** (Agents page): type a goal. The line under **Preview plan** names the Manager's model and the cost of that one call. Press it, check the plan and reasons, then **Run Workflow**: a new chat opens and runs it (or tick "Add to the open chat").
+- [ ] **Gemini:** connect an AI Studio key (or Gemini CLI in Settings > Subscriptions) and give it to an agent; run a plan that uses it.
+- [ ] **Export:** save the chat as .md: the final answer comes first, then "What each agent did".
+- [ ] **Narrow window** (under 560 px): the plan card's dropdowns stack and nothing overflows.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.
