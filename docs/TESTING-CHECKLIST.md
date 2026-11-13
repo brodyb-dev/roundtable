@@ -104,6 +104,14 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Feedback loop (free path):** everything on Qwen3 8B, with the Reviewer Agent as a step. Before Run, the cost bar has a "... re-run (only if Reviewer Agent asks for changes)" row and "up to". If the Reviewer says VERDICT: REVISE, the checked agent runs once more ("Revising", then "Revised after review"), its first version is under ▾ > "Show the first version", and the feedback arrow turns solid. Usage shows one extra agent call. With VERDICT: AGREE there's no extra call.
 - [ ] **Paid re-run:** put the checked agent on a paid model, turn "Show the plan first" off: the plan still asks before running, because the possible re-run costs money.
 
+## 4f. New in v0.99.7: Board polish
+
+- [ ] **Compare with the mockup** (`Desktop\Gemeni Code\Gemini_Generated_Image_hrqn8shrqn8shrqn.jpg`): compact cards, "Name · Model" and ⌄ on the first line, the status pill and a one-line preview on the second, lots of space between cards, thin connectors with one arrowhead, the Manager card centered with its cost pill.
+- [ ] **While a run goes:** the working card glows in its own color; the arrow into it is blue; every other arrow is light grey. Waiting cards are dimmed. A check that agrees shows a green **Agreed** badge. Light theme too: the grey and blue arrows are easy to see.
+- [ ] **Open a card:** click its head (or Tab to it and press Enter). It shows the focus, task, output and what it hands on; the arrows follow. In a plan that hasn't run, "Select for model" picks the card for a model from the right.
+- [ ] **Agents tab** (right): **✎ Edit** opens the identity dialog: change the name, model, portrait (big tiles) and color, Save Changes; the board updates. Try it with the keyboard only (Tab, arrow keys, Home/End, Enter, Esc).
+- [ ] **+ New Agent:** leaving the name, "What does this agent do?" or Instructions empty shows a plain-English message. Fill them in, Save Changes: the agent appears in the list; **Pull into Team** it and send a task.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.

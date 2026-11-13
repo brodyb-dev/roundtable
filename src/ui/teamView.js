@@ -32,6 +32,7 @@ import { createScroller } from "./streamView.js";
 import { showBanner, showMessage } from "./banner.js";
 import { answerFoot } from "./chatView.js";
 import { set } from "../lib/storage.js";
+import { openIdentityById, openNewAgentDialog } from "./agentIdentity.js";
 
 /** Text the Team tab shows when Send is pressed while a plan waits. */
 const PLAN_WAITING = "Run or cancel the current plan first.";
@@ -515,6 +516,11 @@ function toggleDock() {
   saveSettings({ teamDockOpen: state.settings.teamDockOpen === false }); // remembered; redraws through "settings"
 }
 
+/** Focus a control by its data-focus-key after the next redraw. */
+function refocus(key) {
+  requestAnimationFrame(() => document.querySelector(`[data-focus-key="${CSS.escape(key)}"]`)?.focus());
+}
+
 /** "Step 2: Reviewer Agent" for the selected step, or null. */
 function selectedLabel() {
   const found = findStep(draft.selectedStepId);
@@ -534,6 +540,10 @@ function renderDock() {
       },
       onPullAgent: pullAgent,
       onClose: toggleDock,
+      // ✎ Edit and + New Agent open the identity dialog; Save redraws the tab (through "personas"),
+      // then focus goes back to that agent's Edit button.
+      onEditAgent: (agentId) => openIdentityById(agentId, { onSaved: (a) => refocus(`edit-agent-${a.id}`) }),
+      onNewAgent: () => openNewAgentDialog({ onSaved: (a) => refocus(`edit-agent-${a.id}`) }),
       tab: state.settings.teamDockTab,
       // Saved without redrawing (a redraw would move keyboard focus off the tab).
       onTab: (tab) => {
