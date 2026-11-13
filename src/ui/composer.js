@@ -9,7 +9,7 @@
 // In the Team tab every message is a Team task: the Manager plans first.
 
 import { h, icon, render, announce } from "./dom.js";
-import { state, on, activeChat, currentChatModelId, saveChats, usableModels, saveSettings, setMode } from "../state.js";
+import { state, on, activeChat, currentChatModelId, saveChats, usableModels, saveSettings } from "../state.js";
 import { mentionTargets, mentionAtCursor, mentionMenu, parseMentions } from "../lib/mentions.js";
 import { sortFiles, pictureSrc, filesBlock, looksBinary, fileKind, documentTextCheck, MAX_IMAGES, ACCEPT_ATTRIBUTE } from "../lib/files.js";
 import { extractDocumentText } from "../lib/documents.js";
@@ -46,6 +46,14 @@ let readingBytes = 0; // their total size, for the 500 KB limit
 let mention = null; // { items, index, start, list } while the @ menu is open
 let sendHandler = () => {};
 let sendGuard = () => null; // returns a reason to refuse Send (plain English), or null
+let teamCheck = () => false; // is the open chat a Team chat? (set by chatTeam.js)
+let teamEnter = () => {}; // turns the open chat into a Team chat (set by chatTeam.js)
+
+/** chatTeam.js tells the message box how to know and start team mode (no import loop). */
+export function setTeamCheck(isTeam, enter) {
+  teamCheck = isTeam;
+  if (enter) teamEnter = enter;
+}
 
 /**
  * Let a screen refuse Send before anything happens, e.g. the Team tab while a
@@ -363,9 +371,10 @@ function autoGrow() {
 
 async function onPersonaChange() {
   if (personaSelect.value === TEAM_ID) {
-    // Team runs live in the Team tab. The text in the box stays (it's the same message box).
-    setMode("team");
-    announce("Team tab. Your text is still in the message box.");
+    // Team mode lives in Chat: the open chat becomes a Team chat (a new one if it has messages).
+    // The text in the box stays.
+    await teamEnter();
+    announce("Team mode: the Manager plans your task. Your text is still in the message box.");
     textarea.focus();
     return;
   }
@@ -399,12 +408,12 @@ export function currentPersonaId() {
 /** Redraw the parts that depend on state. */
 function refresh() {
   const isChat = state.mode === "chat";
-  const team = state.mode === "team"; // the Team tab: every message is a Team task
+  const team = isChat && teamCheck(); // a Team chat: every message is a Team task
   form.classList.toggle("wide", state.mode !== "chat");
-  wrap.hidden = !["chat", "compare", "blind", "team"].includes(state.mode);
+  wrap.hidden = !["chat", "compare", "blind"].includes(state.mode);
 
   // Model button: chat only (Compare/Blind choose models per column; Team shows the Manager's model in its card).
-  modelBtn.hidden = !isChat;
+  modelBtn.hidden = !isChat || team;
   personaSelect.hidden = team;
   // The keyboard hint is only needed before the first message.
   hintLine.hidden = Boolean((isChat && activeChat()?.messages?.length) || team);

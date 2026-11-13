@@ -3,7 +3,7 @@
 //      (agent, model, Focus badge, reason), the cost analysis bar and the buttons
 //   2. Agent lanes: one card per step, with its live output and what it hands on
 //   3. Final answer card: the Manager's combined answer and the usual footer
-// The AI calls are made by orchestrationRun.js; teamView.js puts the cards on the page.
+// The AI calls are made by orchestrationRun.js; chatTeam.js puts the cards on the page (in Chat).
 
 import { h, icon, kindChip, announce } from "./dom.js";
 import { state, usableModels, savePersonas } from "../state.js";
@@ -127,7 +127,7 @@ export function checksLine(step, steps) {
  * @param {object[]} steps
  * @param {{selectedStepId?: string, onSelect?: (id) => void, onDropModel?: (stepId, modelId) => void}} opts
  */
-function planList(steps, { selectedStepId, onSelect, onDropModel }) {
+export function planList(steps, { selectedStepId, onSelect, onDropModel }) {
   return h(
     "ol",
     { class: "team-plan", "aria-label": "The plan, in order" },

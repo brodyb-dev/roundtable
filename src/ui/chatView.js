@@ -51,7 +51,7 @@ import { openPopover, closePopover } from "./focus.js";
 import { pictureRow, enablePictureViewer, linkedPictureButton } from "./pictures.js";
 import { fileCardRow } from "./fileCards.js";
 import { storePictures } from "../lib/pictureStore.js";
-import { shorten } from "../lib/orchestrator.js";
+import { initChatTeam, isTeamChat, renderTeamChat, leaveTeamLayout } from "./chatTeam.js";
 
 import { STARTERS, pickStarters } from "../lib/starters.js";
 
@@ -63,9 +63,15 @@ export function initChatView(container, pillParent, { onCompareThis }) {
   viewEl = container;
   compareThis = onCompareThis;
   readingEl = h("div", { class: "reading" });
-  render(viewEl, readingEl);
+  // The chat scrolls on its own; on the right sits "Models & agents" (a slim handle in normal chats).
+  const scrollEl = h("div", { class: "chat-scroll" }, readingEl);
+  const dockEl = h("aside", { class: "team-dock", id: "team-dock", "aria-label": "Models and agents" });
+  const layoutEl = h("div", { class: "chat-layout" }, scrollEl, dockEl);
+  render(viewEl, layoutEl);
   enablePictureViewer(readingEl); // click a picture to see it bigger
-  scroller = createScroller(viewEl, pillParent);
+  scroller = createScroller(scrollEl, pillParent);
+  // Team chats show the board here (chatTeam.js).
+  initChatTeam({ readingEl, scrollEl, layoutEl, dockEl, scroller, renderChat });
   on("activeChat", renderChat);
   on("settings", renderChat); // e.g. token meter turned on
   renderChat();
@@ -75,13 +81,13 @@ export function initChatView(container, pillParent, { onCompareThis }) {
 export function renderChat() {
   if (state.streaming && state.mode === "chat") return; // don't wipe an answer mid-stream
   const chat = activeChat();
-  if (chat?.team) {
-    // Team runs are shown in the Team tab only (v0.99.5), so Chat stays simple.
-    // A v0.99 chat may also hold regular answers: they're shown here, read-only.
-    render(readingEl, h("div", { class: "team-chat-note" }, teamChatNote(chat)), regularMessages(chat));
+  if (isTeamChat(chat)) {
+    // A Team chat: the board, in Chat (v0.99.8).
+    renderTeamChat(chat);
     scroller.toBottom();
     return;
   }
+  leaveTeamLayout(); // a normal chat looks exactly as before
   if (!chat?.messages?.length) {
     render(readingEl, emptyState());
     return;
@@ -120,37 +126,14 @@ export function renderChat() {
   scroller.toBottom();
 }
 
-/** Chat with a Team chat open: say where it is, with a button to go there. */
-/**
- * The regular questions and answers in a Team chat (not the Team runs or their
- * goals), drawn without their action buttons: new messages start a new chat.
- */
-function regularMessages(chat) {
-  const msgs = chat.messages ?? [];
-  // A question followed by a Team run is that run's goal; the Team tab shows it.
-  const goals = new Set(msgs.filter((m, i) => m.role === "user" && msgs[i + 1]?.kind === "orchestration").map((m) => m.id));
-  return msgs
-    .filter((m) => m.kind !== "orchestration" && !goals.has(m.id))
-    .map((m) => {
-      if (m.role === "user") return userBubble(m.content ?? "", chat, m);
-      const el = answerBlock(chat, m, false);
-      el.classList.add("read-only"); // CSS hides its Copy / Retry / Review row
-      return el;
-    });
+/** A user message as Chat draws it (for the Team board's chat). */
+export function userBubbleFor(chat, msg) {
+  return userBubble(msg.content ?? "", chat, msg);
 }
 
-function teamChatNote(chat) {
-  const runs = (chat.messages ?? []).filter((m) => m.kind === "orchestration");
-  return h(
-    "div",
-    { class: "empty" },
-    icon("people"),
-    h("h2", {}, "This is a Team chat"),
-    h("p", {}, runs.length ? `${runs.length} Team ${runs.length === 1 ? "run" : "runs"}, the last one: "${shorten(runs.at(-1).goal, 80)}".` : "It holds Team runs."),
-    h("button", { type: "button", class: "btn btn-primary", onclick: () => setMode("team") }, "Open in Team"),
-    chat.messages?.some((m) => m.role === "assistant" && m.kind !== "orchestration") ? h("p", { class: "faint" }, "Its regular answers are below, read-only.") : null,
-    h("p", { class: "faint" }, "Type a message below to start a new regular chat instead."),
-  );
+/** An answer as Chat draws it (for the Team board's chat). */
+export function answerBlockFor(chat, msg, isLast) {
+  return answerBlock(chat, msg, isLast);
 }
 
 function emptyState() {
@@ -868,8 +851,7 @@ async function ask(text, images = [], files = []) {
     showBanner({ message: "No AI model is ready yet. Start Ollama or add a cloud key.", actionLabel: "Set up models", action: "openSetup" });
     return;
   }
-  // A Team chat open in Chat: a new message starts a new regular chat (Team runs live in the Team tab).
-  let chat = activeChat()?.team ? null : activeChat();
+  let chat = activeChat();
   if (!chat) {
     chat = createChat({ modelId, personaId: currentPersonaId() });
     for (const c of state.chats) delete c.messages; // keep only the open chat's messages in memory
