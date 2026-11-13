@@ -17,7 +17,7 @@ import { h, icon } from "./dom.js";
 import { state } from "../state.js";
 import { modelLabel } from "../lib/providers/index.js";
 import { agentTitle, statusLine, stepEvent } from "../lib/orchestrator.js";
-import { loopLayout, linkWords, boardColumns, layoutForWidth, lookOf, cardTone, arrowStyle } from "../lib/agentLook.js";
+import { loopLayout, linkWords, boardColumns, layoutForWidth, lookOf, cardTone, arrowStyle, roundedPath } from "../lib/agentLook.js";
 import { renderMarkdown } from "./markdown.js";
 import { thinkingPanel } from "./thinking.js";
 import { shownStatus, agentName } from "./orchestrationView.js";
@@ -369,7 +369,8 @@ function aroundTheOutside(a, b, ca, cb, cells, board) {
   if (!blocked) {
     const side = ca.col === cb.col ? sideOf(cb.col) : targetSide;
     const y2 = b.cy + 10;
-    return { d: `M ${edgeX(a, side)} ${y1} H ${marginX(side)} V ${y2} H ${edgeX(b, side)}` };
+    const m = marginX(side);
+    return { d: roundedPath([[edgeX(a, side), y1], [m, y1], [m, y2], [edgeX(b, side), y2]]) };
   }
   // Blocked: own margin, then across the gap under the target's row, then up into its bottom.
   const side = sideOf(ca.col);
@@ -377,7 +378,8 @@ function aroundTheOutside(a, b, ca, cb, cells, board) {
   const gapY = up ? b.bottom + 24 : b.top - 24;
   const x2 = b.cx + 18;
   const y2 = up ? b.bottom : b.top;
-  return { d: `M ${edgeX(a, side)} ${y1} H ${marginX(side)} V ${gapY} H ${x2} V ${y2}` };
+  const m = marginX(side);
+  return { d: roundedPath([[edgeX(a, side), y1], [m, y1], [m, gapY], [x2, gapY], [x2, y2]]) };
 }
 
 /**
@@ -389,10 +391,10 @@ function aroundTheOutside(a, b, ca, cb, cells, board) {
 function returnPath(a, m, cell, board) {
   const boxes = [...board.querySelectorAll(".board-card")].map((el) => boxOf(el, board));
   const marginX = Math.max(6, Math.min(...boxes.map((r) => r.left)) - 22);
-  const into = `V ${m.cy} H ${m.left}`;
-  if (!cell || cell.col === 0) return `M ${a.left} ${a.cy} H ${marginX} ${into}`;
+  const into = [[marginX, m.cy], [m.left, m.cy]];
+  if (!cell || cell.col === 0) return roundedPath([[a.left, a.cy], [marginX, a.cy], ...into]);
   const under = Math.max(...boxes.map((r) => r.bottom)) + 22;
-  return `M ${a.cx} ${a.bottom} V ${under} H ${marginX} ${into}`;
+  return roundedPath([[a.cx, a.bottom], [a.cx, under], [marginX, under], ...into]);
 }
 
 /** An SVG element with attributes. */
