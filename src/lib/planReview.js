@@ -1,5 +1,5 @@
 // planReview.js – the Reviewer's sign-off on the Manager's plan (a switch,
-// off by default: Settings > Agents or the Team tab). Pure functions, so they're tested.
+// off by default: Settings > Agents or the board in Chat). Pure functions, so they're tested.
 //
 // When the switch is on, Send makes one more call after the Manager plans:
 // the Reviewer reads the goal, the plan, the agents and the models (with

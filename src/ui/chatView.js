@@ -295,7 +295,7 @@ function answerBlock(chat, msg, isLast) {
 
 /**
  * The line under an answer: time, tokens and cost, then Copy / Retry / Review / ⋯.
- * Also used under the Manager's final answer in the Team tab (Copy and Review only).
+ * Also used under the Manager's final answer on the board in Chat (Copy and Review only).
  */
 export function answerFoot(chat, msg) {
   const team = msg.kind === "orchestration";

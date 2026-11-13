@@ -151,7 +151,7 @@ export async function previewPlan({ goal, qid, onStart }) {
 }
 
 /**
- * Team tab Send: the question is already in the chat. Ask the Manager for a plan.
+ * Team board Send: the question is already in the chat. Ask the Manager for a plan.
  * @param {{pulledAgentIds?: string[]}} [opts]  agents pulled into the Team before Send
  */
 export async function startTeam(chat, userIndex, { pulledAgentIds = [] } = {}) {
@@ -692,7 +692,7 @@ export async function runWorkflow({ goal, steps, notes, managerModelId, qid, pla
   let chat = intoCurrent && activeChat()?.team ? activeChat() : null;
   if (!chat) {
     chat = createChat({ modelId: managerModelId });
-    chat.team = true; // opens in the Team tab
+    chat.team = true; // opens on the board in Chat
     chat.title = titleFromPrompt(goal);
     for (const c of state.chats) delete c.messages; // keep only the open chat's messages in memory
     state.chats.push(chat);

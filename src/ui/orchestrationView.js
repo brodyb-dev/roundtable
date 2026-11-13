@@ -1,6 +1,6 @@
 // orchestrationView.js – shared pieces of the Agent desk's look: the editable
 // plan card (edit the Manager's plan, see the cost, press Run), the status
-// icon, the "planning..." row, and cost helpers. The Team tab's own cards are
+// icon, the "planning..." row, and cost helpers. The Team board's own cards are
 // in teamCards.js; the code that calls the AIs is in orchestrationRun.js.
 //
 // A Team run is saved in the chat as ONE message:
@@ -260,7 +260,7 @@ export function toMessageSteps(steps) {
   });
 }
 
-// ---------------- Status pieces (used by the Team tab's cards) ----------------
+// ---------------- Status pieces (used by the board in Chat's cards) ----------------
 
 /** The small icon at the start of a status row. */
 export function statusIcon(status) {

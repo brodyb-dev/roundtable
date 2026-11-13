@@ -22,33 +22,118 @@ export const AGENT_ICONS = [
 ];
 
 /**
- * Larger, more detailed portraits of the same 8 characters, used ONLY in the
- * identity dialog's big tiles (everywhere else uses the 20 px sketches above).
- * Our own line art: a 64 x 64 grid, thin strokes in the text color, no fills.
+ * Detailed portraits of the same 8 characters (v0.99.8 redraw): used on the
+ * board cards (48 px), the dock rows (36 px), the Manager node (28 px) and
+ * the identity dialog (72 px). Our own ORIGINAL line art in the spirit of the
+ * owner's mockup: a 64 x 64 grid, strokes in the text color, no fills.
+ * Each one is a head with a face (brows, eyes, nose, mouth or beard), the
+ * shoulders with clothing details, and the character's prop on the right.
  */
 export const AGENT_PORTRAITS = {
-  // A king: crown with jewels, beard, fur collar.
-  king: '<path d="M21 17 23 6l5 6 4-8 4 8 5-6 2 11z"/><path d="M21 17h22"/><circle cx="32" cy="9.5" r=".9"/><circle cx="25" cy="12" r=".7"/><circle cx="39" cy="12" r=".7"/><path d="M22 18c0 6 1 9 3 11M42 18c0 6-1 9-3 11"/><path d="M27 22h3M34 22h3"/><path d="M30 27c1 .8 3 .8 4 0"/><path d="M24 27c1 9 4 12 8 12s7-3 8-12"/><path d="M28 32c2 3 6 3 8 0"/><path d="M12 62c0-12 8-19 20-19s20 7 20 19"/><path d="M18 50c5 4 23 4 28 0"/><circle cx="24" cy="51" r=".8"/><circle cx="32" cy="52.5" r=".8"/><circle cx="40" cy="51" r=".8"/>',
-  // A knight: closed helmet with a visor slit and plume, armored shoulders, a sword.
-  knight: '<path d="M21 30V21c0-8 5-12 11-12s11 4 11 12v9c0 5-5 8-11 8s-11-3-11-8z"/><path d="M23 23h18M32 23v12"/><path d="M26 27h4M34 27h4"/><path d="M32 9c1-5 6-8 12-6-3 1-5 3-6 6"/><path d="M12 62c0-12 8-19 20-19s20 7 20 19"/><path d="M14 52c1-5 5-8 10-8M50 52c-1-5-5-8-10-8"/><path d="M32 43v19"/><path d="M55 6v38M51 44h8M55 44v8"/><circle cx="55" cy="54" r="1.6"/><path d="M53 9l2-3 2 3"/>',
-  // A mage: tall pointed hat with a star, long beard, robe, a staff with an orb.
-  mage: '<path d="M19 23 33 2l3 9 9 12"/><path d="M14 24c7 3 29 3 36 0"/><path d="M31 13l1 2 2 .3-1.5 1.4.4 2.1-1.9-1-1.9 1 .4-2.1L28 15.3l2-.3z"/><path d="M24 25c0 6 3 9 8 9s8-3 8-9"/><path d="M28 28h2M34 28h2"/><path d="M26 32c1 10 3 15 6 17 3-2 5-7 6-17"/><path d="M12 62c0-11 7-18 16-19M52 62c0-11-7-18-16-19"/><path d="M8 14v48"/><circle cx="8" cy="10" r="3.5"/><path d="M3 6l2 2M13 6l-2 2M8 3v2"/>',
-  // A ranger/scout: wide-brim hat with a feather, scarf, quiver strap, a bow.
-  scout: '<path d="M14 19c5-3 31-3 36 0-5 2-31 2-36 0z"/><path d="M23 18c0-7 4-10 9-10s9 3 9 10"/><path d="M41 12c4-5 9-7 12-7-2 3-6 6-11 8"/><path d="M24 20c0 8 3 13 8 13s8-5 8-13"/><path d="M28 24h2M34 24h2"/><path d="M29 29c2 1 4 1 6 0"/><path d="M24 36c5 3 11 3 16 0l-2 5h-12z"/><path d="M12 62c0-12 8-19 20-19s20 7 20 19"/><path d="M20 46l26 15"/><path d="M53 12c8 10 8 30 0 42"/><path d="M53 12v42"/><path d="M48 33h8M54 31l2 2-2 2"/>',
-  // An advisor: neat hair, round glasses, collar, holding a rolled scroll.
-  advisor: '<path d="M20 20c0-8 5-12 10-12s10 4 10 12"/><path d="M20 20c1 9 5 13 10 13s9-4 10-13"/><circle cx="26" cy="21" r="2.6"/><circle cx="34" cy="21" r="2.6"/><path d="M28.6 21h2.8"/><path d="M27 28c2 1.5 4 1.5 6 0"/><path d="M8 62c0-12 9-19 22-19 6 0 11 2 14 5"/><path d="M24 43l6 7 6-7"/><path d="M41 38h15v20H41z"/><path d="M41 38c-2 0-2-3 0-3h15c2 0 2 3 0 3M41 58c-2 0-2 3 0 3h15c2 0 2-3 0-3"/><path d="M44 43h9M44 47h9M44 51h6"/>',
-  // A shield-guard: castle-style helmet with battlements, a big shield with a cross.
-  guardian: '<path d="M20 29V14h4v4h4v-4h4v4h4v-4h4v4h4v11"/><path d="M20 29c0 6 5 9 12 9s12-3 12-9"/><path d="M24 25h16"/><path d="M27 29h3M34 29h3"/><path d="M10 62c0-12 8-19 20-19 4 0 7 1 10 2"/><path d="M38 38l14 4v10c0 6-7 10-7 10s-7-4-7-10z"/><path d="M45 43v17M39 50h12"/>',
-  // A scribe: hair, a collar, an open book, a long quill.
-  scribe: '<path d="M21 18c1-7 5-10 9-10s8 3 9 10"/><path d="M21 18c0 9 4 14 9 14s9-5 9-14"/><path d="M26 21h2M32 21h2"/><path d="M27 27c2 1 4 1 6 0"/><path d="M10 50c0-5 8-8 20-8s20 3 20 8"/><path d="M14 50c6-4 12-4 18 0 6-4 12-4 18 0v10c-6-4-12-4-18 0-6-4-12-4-18 0z"/><path d="M32 50v10"/><path d="M18 54h8M18 57h8M38 54h8"/><path d="M50 14c7 6 6 18-2 26l-3 4"/><path d="M50 14c-3 9-4 18-5 30"/><path d="M47 22l3-1M46 28l4-1M46 34l3-1"/>',
-  // A cartographer: hard hat, a folded map with a route, a compass.
-  cartographer: '<path d="M19 19c0-8 6-12 13-12s13 4 13 12"/><path d="M15 19h34"/><path d="M32 7v12"/><path d="M23 20c0 7 4 11 9 11s9-4 9-11"/><path d="M27 23h3M34 23h3"/><path d="M29 27c2 1 4 1 6 0"/><path d="M14 44c4-6 11-9 18-9s14 3 18 9"/><path d="M8 46l10-4 10 4 10-4v18l-10 3-10-4-10 4z"/><path d="M18 42v17M28 46v17"/><path d="M11 55c3-3 7-2 9-5s5-3 7-1" stroke-dasharray="2 2"/><circle cx="52" cy="28" r="7"/><path d="M52 22l2 6-2 6-2-6z"/><path d="M52 19v2M52 35v2"/>',
+  // The King: a pointed crown with jewels, a curly beard, an ermine collar, a scepter.
+  king: [
+    '<path d="M19 17l-1-9 6 5 5-8 5 8 6-5-1 9"/><path d="M19 17h20v4H19z"/>',
+    '<circle cx="18" cy="7" r="1"/><circle cx="29" cy="4" r="1"/><circle cx="40" cy="7" r="1"/>',
+    '<circle cx="29" cy="19" r="1"/><circle cx="23.5" cy="19" r=".7"/><circle cx="34.5" cy="19" r=".7"/>',
+    '<path d="M20 21c0 4 0 7 1 9M38 21c0 4 0 7-1 9"/>',
+    '<path d="M23.5 24.5c1-1 2.5-1 3.5 0M31 24.5c1-1 2.5-1 3.5 0"/><circle cx="25.2" cy="26.4" r=".6"/><circle cx="32.8" cy="26.4" r=".6"/>',
+    '<path d="M29 26.5v3.5l-1.2 1"/><path d="M24.5 33c2-1.5 3.5-1.5 4.5 0 1-1.5 2.5-1.5 4.5 0"/>',
+    '<path d="M21 30c0 7 3 12 8 13 5-1 8-6 8-13"/><path d="M24 37c1 1 2 1 3 0M31 37c1 1 2 1 3 0M27 40.5c1 1 3 1 4 0"/>',
+    '<path d="M8 62c0-10 6-16 14-18M50 62c0-10-6-16-14-18"/>',
+    '<path d="M13 51c6 4 26 4 32 0"/><circle cx="18" cy="53" r=".8"/><circle cx="24" cy="54.6" r=".8"/><circle cx="30" cy="55" r=".8"/><circle cx="36" cy="54.6" r=".8"/><circle cx="42" cy="53" r=".8"/>',
+    '<path d="M29 56v6"/>',
+    '<path d="M55 17v45"/><circle cx="55" cy="13" r="3"/><path d="M55 6v4M53.3 8h3.4"/><path d="M52 24h6"/>',
+  ].join(""),
+  // The Knight: a great helm with a visor and a plume, layered pauldrons, a long sword.
+  knight: [
+    '<path d="M19 32V20c0-8 5-13 11-13s11 5 11 13v12c0 3-5 6-11 6s-11-3-11-6z"/>',
+    '<path d="M30 7v15"/><path d="M21 22h18M21 25h18"/><path d="M26 28v6M30 28v7M34 28v6"/>',
+    '<path d="M30 7c2-5 8-7 13-5-3 1-5 3-6 5 3-1 6 0 8 2-4 0-7 1-9 3"/>',
+    '<path d="M22 38l-2 5M38 38l2 5"/>',
+    '<path d="M8 62c0-10 5-17 13-19h18c8 2 13 9 13 19"/>',
+    '<path d="M9 52c2-6 6-9 12-9M51 52c-2-6-6-9-12-9"/><path d="M10 57c3-3 7-4 11-4M50 57c-3-3-7-4-11-4"/>',
+    '<path d="M24 44l6 10 6-10"/><path d="M30 54v8"/>',
+    '<path d="M55 3l2 3v34h-4V6z"/><path d="M55 8v29"/><path d="M50 40h10"/><path d="M55 40v8"/><circle cx="55" cy="50" r="1.8"/>',
+  ].join(""),
+  // The Mage: a tall bent hat with a star, a long beard, a robe, a staff with a glowing orb.
+  mage: [
+    '<path d="M18 21l12-19c1 3 1 5 3 7l9 12"/><path d="M12 22c6 3 30 3 36 0-6-2-30-2-36 0z"/><path d="M19 19c5 1.5 17 1.5 22 0"/>',
+    '<path d="M28 9.5l.9 1.9 2 .3-1.5 1.4.4 2-1.8-1-1.8 1 .4-2-1.5-1.4 2-.3z"/>',
+    '<path d="M21 24c0 3 1 5 2 6M39 24c0 3-1 5-2 6"/>',
+    '<path d="M23.5 25.5h4M32.5 25.5h4"/><circle cx="25.5" cy="27.3" r=".6"/><circle cx="34.5" cy="27.3" r=".6"/>',
+    '<path d="M30 27.5v3.5l-1 1"/><path d="M25 33.5c2-1.5 4-1 5 0 1-1 3-1.5 5 0"/>',
+    '<path d="M22 31c0 10 3 18 8 22 5-4 8-12 8-22"/><path d="M27 37c0 5 1 9 3 13M33 37c0 5-1 9-3 13"/>',
+    '<path d="M10 62c0-10 5-16 12-18M50 62c0-10-5-16-12-18"/><path d="M14 54c3 1 5 3 6 8M46 54c-3 1-5 3-6 8"/>',
+    '<path d="M55 14v48"/><circle cx="55" cy="9" r="4"/><path d="M51 12c-1 2 0 4 2 4M59 12c1 2 0 4-2 4"/>',
+    '<path d="M48 3l1.5 1.5M62 3l-1.5 1.5M55 1v1.5"/><path d="M51 34c2-2 6-2 8 0v4c-2 1-6 1-8 0z"/>',
+  ].join(""),
+  // The Ranger/Scout: a wide-brim hat with a feather, a spyglass to one eye, a scarf, a quiver.
+  scout: [
+    '<path d="M10 18c6-3 34-3 40 0-6 3-34 3-40 0z"/><path d="M19 17c0-7 5-11 11-11s11 4 11 11"/><path d="M19 15h22"/>',
+    '<path d="M41 14c3-6 9-10 15-11-2 4-6 8-12 11"/><path d="M46 8l2 2M50 6l1.5 2"/>',
+    '<path d="M21 20c0 7 4 13 9 13s9-6 9-13"/>',
+    '<path d="M23.5 22h4"/><circle cx="25.5" cy="24" r=".7"/><path d="M29 24v4l-1 1"/><path d="M27 30c1.5 1 3.5 1 5 0"/>',
+    '<path d="M33 22l14-4 1 5-14 4z"/><path d="M47 18.5l9-2.5 1 5-9 2.5z"/><path d="M38 20.5l1 5M43 19l1 5"/><path d="M44 26c0 3 2 5 4 5"/>',
+    '<path d="M21 34c5 3 13 3 18 0l1 4c-6 3-14 3-20 0z"/><path d="M23 38l-2 8 4-1 1-6"/>',
+    '<path d="M8 62c0-11 7-18 15-20M52 62c0-11-7-18-15-20"/><path d="M18 44l26 18"/>',
+    '<path d="M12 44L8 34M15 43l-3-10"/><path d="M7 32.5l1-2.5 1.5 2.2M10.5 31.5l1-2.5 1.5 2.2"/>',
+  ].join(""),
+  // The Advisor: neat parted hair, round glasses, a trimmed beard, a suit and tie, a sealed scroll.
+  advisor: [
+    '<path d="M20 20c0-8 5-12 10-12s10 4 10 12"/><path d="M22 14c3-3 9-4 14-1"/>',
+    '<path d="M20 20c0 9 4 14 10 14s10-5 10-14"/><path d="M19.5 21c-2 0-2 4 0 4M40.5 21c2 0 2 4 0 4"/>',
+    '<circle cx="25.5" cy="22" r="3"/><circle cx="34.5" cy="22" r="3"/><path d="M28.5 22h3"/>',
+    '<path d="M30 23v4l-1 1"/><path d="M26 29.5c2-1 3-1 4 0 1-1 2-1 4 0"/><path d="M28 32c1 2 3 2 4 0"/>',
+    '<path d="M6 62c0-11 9-18 20-19h8c5 0 9 2 12 5"/>',
+    '<path d="M24 43l-3 8 6 3M36 43l3 8-6 3"/><path d="M30 44l-1.5 3 1.5 10 1.5-10z"/>',
+    '<path d="M42 34c-2 0-2 3 0 3h14c2 0 2-3 0-3z"/><path d="M42 58c-2 0-2 3 0 3h14c2 0 2-3 0-3z"/><path d="M42 37v21M56 37v21"/>',
+    '<path d="M45 41h8M45 44h8M45 47h8M45 50h5"/><circle cx="52" cy="54" r="1.5"/><path d="M38 50c2-1 4-1 5 1"/>',
+  ].join(""),
+  // The Shield-Guard: a tower helm with battlements, chain mail, a tall shield with a cross.
+  guardian: [
+    '<path d="M19 30V12h4v3h4.5v-3h4.5v3h4.5v-3h4.5v18"/><path d="M19 30c0 5 5 8 11 8s11-3 11-8"/>',
+    '<path d="M19 18h22"/><path d="M22 22h16"/><path d="M30 22v9"/><path d="M24 25.5h3M33 25.5h3"/>',
+    '<path d="M8 62c0-11 7-18 16-20h12c3 1 5 2 7 3"/>',
+    '<path d="M16 50c2 1 4 1 6 0s4-1 6 0M16 54c2 1 4 1 6 0s4-1 6 0M16 58c2 1 4 1 6 0s4-1 6 0"/>',
+    '<path d="M37 40l12-4 12 4v10c0 7-6 11-12 13-6-2-12-6-12-13z"/><path d="M40 42l9-3 9 3v8c0 5-4 8-9 10-5-2-9-5-9-10z"/>',
+    '<path d="M49 41v18M42 48h14"/>',
+  ].join(""),
+  // The Scribe: long hair, a calm face, an open book, a long quill.
+  scribe: [
+    '<path d="M19 22c0-9 5-14 11-14s11 5 11 14c0 6 1 10 3 13-3 1-6 0-8-2"/><path d="M19 22c0 6-1 10-3 13 3 1 6 0 8-2"/>',
+    '<path d="M22 21c0 7 3 12 8 12s8-5 8-12"/><path d="M22 19c3-1 6-4 7-7 2 3 6 6 9 7"/>',
+    '<path d="M24.5 21.2h3M32.5 21.2h3"/><circle cx="26" cy="23.2" r=".6"/><circle cx="34" cy="23.2" r=".6"/>',
+    '<path d="M30 24v3l-1 .8"/><path d="M28 29.5c1.3.8 2.7.8 4 0"/>',
+    '<path d="M10 62c0-10 6-17 14-19h12c8 2 14 9 14 19"/><path d="M25 43l5 5 5-5"/>',
+    '<path d="M14 52c5-3 11-3 16 0 5-3 11-3 16 0v10c-5-3-11-3-16 0-5-3-11-3-16 0z"/><path d="M30 52v10"/>',
+    '<path d="M17 55.5h9M17 58.5h9M34 55.5h9M34 58.5h7"/>',
+    '<path d="M48 40c4-10 9-18 14-22-1 8-5 16-12 22z"/><path d="M48 40l-3 6"/><path d="M52 33l3-1M54 29l4-1M56 25l3-1"/>',
+  ].join(""),
+  // The Cartographer: a pith helmet, a folded map with a dotted route, a compass.
+  cartographer: [
+    '<path d="M18 19c0-8 5-13 12-13s12 5 12 13"/><path d="M14 19c5 2 27 2 32 0"/><path d="M30 6v13"/><path d="M18 16c5 1 19 1 24 0"/>',
+    '<path d="M21 20c0 8 4 13 9 13s9-5 9-13"/>',
+    '<path d="M24.5 22.3h3M32.5 22.3h3"/><circle cx="26" cy="24.3" r=".6"/><circle cx="34" cy="24.3" r=".6"/>',
+    '<path d="M30 25v3l-1 .8"/><path d="M27.5 30c1.5 1 3.5 1 5 0"/>',
+    '<path d="M8 62c0-11 7-18 16-20h12c6 1 10 5 12 9"/><path d="M25 42l5 5 5-5"/>',
+    '<path d="M12 50l9-3 9 3 9-3v13l-9 3-9-3-9 3z"/><path d="M21 47v13M30 50v13"/>',
+    '<path d="M14 58c3-3 6-1 8-4s5-3 7-1 4 2 7 0" stroke-dasharray="1.6 1.8"/><path d="M35 52.5l2 2M37 52.5l-2 2"/>',
+    '<circle cx="54" cy="30" r="7"/><circle cx="54" cy="30" r="5.2"/><path d="M54 25.5l1.8 4.5-1.8 4.5-1.8-4.5z"/>',
+    '<path d="M54 21v-2"/><circle cx="54" cy="17.6" r="1.2"/>',
+  ].join(""),
 };
 
-/** A portrait's SVG text (64 x 64, thin strokes in the text color). Unknown ids get the scribe. */
-export function portraitSvg(iconId) {
+/**
+ * A portrait's SVG text (64 x 64, strokes in the text color). Unknown ids get the scribe.
+ * Smaller portraits need a slightly thicker line to stay visible, so the size
+ * picks the stroke: 72 px 1.25, 48 px 1.6, 36 px 1.9, 28 px 2.2 (in grid units).
+ * @param {string} iconId
+ * @param {number} [size]  the size it's shown at, in CSS pixels
+ */
+export function portraitSvg(iconId, size = 72) {
   const body = AGENT_PORTRAITS[iconId] ?? AGENT_PORTRAITS.scribe;
-  return `<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  const stroke = size >= 64 ? 1.25 : size >= 44 ? 1.6 : size >= 32 ? 1.9 : 2.2;
+  return `<svg viewBox="0 0 64 64" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 }
 
 /**
@@ -214,7 +299,7 @@ export function boardColumns(width) {
 
 /**
  * Board or List for a width: the List below 520 px (cards would be too
- * narrow). The Team tab and the board both call this with the SAME width
+ * narrow). Chat and the board both call this with the SAME width
  * (the canvas's content width), so they always agree.
  * @param {number} width  0 = not on screen yet (then "board")
  * @returns {"board"|"list"}

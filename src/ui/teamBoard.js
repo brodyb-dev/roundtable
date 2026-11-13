@@ -21,7 +21,7 @@ import { loopLayout, linkWords, boardColumns, layoutForWidth, lookOf, cardTone, 
 import { renderMarkdown } from "./markdown.js";
 import { thinkingPanel } from "./thinking.js";
 import { shownStatus, agentName } from "./orchestrationView.js";
-import { agentIconEl, setAccent, openIdentityById } from "./agentIdentity.js";
+import { agentPortraitEl, setAccent, openIdentityById } from "./agentIdentity.js";
 import { dropTarget, handoffText, HANDOFF_PREVIEW } from "./teamCards.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -52,7 +52,8 @@ export function chipFor(step) {
 
 /** The one-line activity: the last ~80 characters written while running, else the step's focus or task. */
 export function activityText(step, liveText = "") {
-  const clean = (t) => String(t ?? "").replace(/\s+/g, " ").trim();
+  // One plain line: markdown marks (** _ ` #) and line breaks are dropped.
+  const clean = (t) => String(t ?? "").replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim();
   if (step.status === "running" || step.status === "revising") {
     const text = clean(liveText);
     return text ? (text.length > 80 ? `...${text.slice(-80)}` : text) : step.status === "revising" ? "Revising after review..." : "Starting...";
@@ -72,7 +73,7 @@ export function activityText(step, liveText = "") {
  * @param {(stepId: string, modelId: string) => void} [opts.onDropModel]
  * @param {() => void} [opts.onRetry]
  * @param {string} [opts.retryCost]
- * @param {() => number} [opts.measure]  the width to lay out by (the Team tab's canvas content width), so the
+ * @param {() => number} [opts.measure]  the width to lay out by (the board in Chat's canvas content width), so the
  *        tab and the board always measure the same thing; defaults to the board's own width
  * @param {() => boolean} [opts.onTooNarrow]  narrower than 520 px: show the List instead. Returns false if it
  *        can't (a run is going); then the board stays, in 1 column
@@ -85,7 +86,6 @@ export function teamBoard(msg, { live, costText, verdictChip = null, selectedSte
   const planned = msg.status === "planned";
   const nameOf = (id) => (id === "manager" ? "Manager" : agentTitle(stepName(steps.find((s) => s.id === id))));
 
-  // The Manager node.
   // The Manager node: a button that opens the Manager panel (model, Reviewer check, costs, Clear team).
   const managerLook = lookOf(state.personas.find((p) => p.manager));
   const manager = h(
@@ -104,7 +104,7 @@ export function teamBoard(msg, { live, costText, verdictChip = null, selectedSte
       goal ? h("span", { class: "board-manager-goal" }, `Task: ${goal}`) : null,
       verdictChip,
     ),
-    agentIconEl(managerLook.icon, managerLook.color, "board-icon"),
+    agentPortraitEl(managerLook.icon, managerLook.color, 28, "board-manager-portrait"), // the King, 28 px
   );
   if (onManager) manager.addEventListener("click", () => onManager(manager));
   setAccent(manager, managerLook.color);
@@ -182,18 +182,30 @@ function stepName(step) {
 }
 
 /**
- * One card on the board. It starts COLLAPSED, like the mockup:
- *   line 1: the 20 px sketch, "Name · Model", and ⌄
- *   line 2: the status pill and a one-line preview (live activity while running)
+ * A second pill, when one word isn't enough (the mockup allows two):
+ * "Fixed" on an agent the Reviewer sent back, "Re-check" on the Reviewer's second look.
+ */
+function secondPill(step) {
+  if (step.status === "done" && step.revisedAfterReview) return { text: "Fixed", cls: "chip-green" };
+  if (step.loopReviewer && step.firstCheck && step.status === "running") return { text: "Re-check", cls: "chip-amber" };
+  return null;
+}
+
+/**
+ * One card on the board (v0.99.8 layout, like the mockup). It starts COLLAPSED:
+ *   the status pill(s) on top, with ⌄ at the right
+ *   the name, then "• model" on a second line, and the 48 px portrait on the right
+ *   a divider, then the one-line activity (live text while running)
  * The whole head is one button (aria-expanded); it opens the card to show the
  * focus, task, reason, links, output and hand-off. A failed card opens by itself (its Retry is inside).
  */
 function boardCard(step, i, { planned, selected, onSelect, onRetry, retryCost, outputs, activities, isLast, onRemove }) {
   const agent = state.personas.find((p) => p.id === step.agentId);
   const look = lookOf(agent ?? { id: step.agentId });
-  const name = agentTitle(stepName(step));
+  const name = stepName(step); // plain, like the mockup ("Researcher")
   const tone = cardTone(step.status, step.verdict);
   const chip = chipFor(step);
+  const second = secondPill(step);
   const drawerId = `board-drawer-${step.id}`;
   const open = openDrawers.has(step.id) || step.status === "failed";
 
@@ -205,12 +217,25 @@ function boardCard(step, i, { planned, selected, onSelect, onRetry, retryCost, o
     { type: "button", class: "board-card-head", "aria-expanded": String(open), "aria-controls": drawerId, "data-focus-key": `card-${step.id}` },
     h(
       "span",
-      { class: "board-line1" },
-      agentIconEl(look.icon, look.color, "board-icon"),
-      h("span", { class: "board-title" }, h("span", { class: "visually-hidden" }, `Step ${i + 1}: `), h("span", { class: "board-name" }, name), h("span", { class: "board-model" }, ` · ${modelLabel(step.modelId)}`)),
+      { class: "board-pills" },
+      h("span", { class: `chip board-chip ${chip.cls}` }, chip.text),
+      second ? h("span", { class: `chip board-chip ${second.cls}` }, second.text) : null,
       icon("chevron", "board-chev"),
     ),
-    h("span", { class: "board-line2" }, h("span", { class: `chip board-chip ${chip.cls}` }, chip.text), activity),
+    h(
+      "span",
+      { class: "board-who" },
+      h(
+        "span",
+        { class: "board-title" },
+        h("span", { class: "visually-hidden" }, `Step ${i + 1}: `),
+        h("span", { class: "board-name" }, name),
+        h("span", { class: "board-model" }, h("span", { "aria-hidden": "true" }, "• "), h("span", { class: "visually-hidden" }, ", model "), modelLabel(step.modelId)),
+      ),
+      agentPortraitEl(look.icon, look.color, 48, "board-portrait"),
+    ),
+    h("span", { class: "board-divider", "aria-hidden": "true" }),
+    activity,
   );
 
   const outputEl = h("div", { class: "md orch-output" });
@@ -310,7 +335,12 @@ function boxOf(el, board) {
  */
 function anchors(a, b, shift = 0) {
   const sameRow = Math.abs(a.cy - b.cy) < (a.bottom - a.top) / 2;
-  if (sameRow) return b.cx > a.cx ? [a.right, a.cy + shift, b.left, b.cy + shift] : [a.left, a.cy + shift, b.right, b.cy + shift];
+  if (sameRow) {
+    // Side by side: one level line through the middle of where the two cards overlap,
+    // so it stays straight even when one card is taller (open, or a longer text).
+    const y = (Math.max(a.top, b.top) + Math.min(a.bottom, b.bottom)) / 2 + shift;
+    return b.cx > a.cx ? [a.right, y, b.left, y] : [a.left, y, b.right, y];
+  }
   return b.cy > a.cy ? [a.cx + shift, a.bottom, b.cx + shift, b.top] : [a.cx + shift, a.top, b.cx + shift, b.bottom];
 }
 

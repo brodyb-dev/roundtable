@@ -946,17 +946,18 @@ select.identity-input option {
 }
 .board-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 320px)); /* cards about 280-320 px wide, like the mockup */
+  justify-content: center;
   align-items: start; /* an open card doesn't stretch its neighbour */
   column-gap: 96px; /* lots of space between cards, for the side-to-side arrows */
-  row-gap: 88px; /* and for the down arrows */
+  row-gap: 96px; /* and for the down arrows */
   width: 100%;
   margin: 0;
   padding: 0 36px; /* margins on both sides: the return line (left) and long feedback arrows */
   list-style: none;
 }
 .team-board[data-columns="1"] .board-grid {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 360px);
   row-gap: 56px;
   padding: 0 40px 0 32px; /* left: the return line to the Manager; right: long feedback arrows */
 }
@@ -1011,7 +1012,7 @@ select.identity-input option {
 /* The head is one button: clicking anywhere on it opens or closes the card. */
 .board-card-head {
   display: grid;
-  gap: 6px;
+  gap: 10px;
   width: 100%;
   padding: var(--s3) var(--s4);
   border: none;
@@ -1024,30 +1025,52 @@ select.identity-input option {
 .board-card-head:focus-visible {
   box-shadow: var(--focus);
 }
-.board-line1,
-.board-line2 {
+/* v0.99.8 card layout (the mockup): pills on top with the chevron, name and model
+   on two lines with the portrait on the right, a divider, then the activity line. */
+.board-pills {
   display: flex;
   align-items: center;
-  gap: var(--s2);
+  gap: var(--s1);
+  min-width: 0;
+}
+.board-pills .board-chev {
+  margin-left: auto;
+}
+.board-who {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
   min-width: 0;
 }
 .board-title {
+  display: grid;
   flex: 1;
   min-width: 0;
+}
+.board-name,
+.board-model {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .board-name {
-  font: 600 var(--t-base) var(--font);
+  font: 600 var(--t-md) var(--font);
 }
 .board-model {
   color: var(--muted);
-  font: var(--t-sm) var(--font);
+  font: var(--t-base) var(--font);
+}
+.agent-portrait {
+  display: inline-flex;
+  flex: none;
+  color: var(--agent); /* the agent's own accent (see .agent-accent) */
+}
+.agent-portrait svg {
+  display: block;
 }
 .icon.board-chev {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   flex: none;
   color: var(--muted);
   transition: transform var(--dur) var(--ease);
@@ -1055,16 +1078,20 @@ select.identity-input option {
 .board-card[data-open="true"] .board-chev {
   transform: rotate(180deg);
 }
-.board-line2 {
-  font: var(--t-sm) var(--font);
+.board-divider {
+  display: block;
+  height: 1px;
+  background: color-mix(in srgb, var(--agent) 30%, var(--divider));
 }
 .board-activity {
-  flex: 1;
+  display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-height: 20px; /* one line even when empty, so closed cards are all the same height */
   color: var(--muted);
+  font: var(--t-sm) var(--font);
 }
 .board-drawer {
   display: grid;
@@ -1100,6 +1127,11 @@ select.identity-input option {
 }
 .board-card-foot {
   padding: 0 var(--s4) var(--s2);
+}
+/* "Select for model" stays small, so the card keeps the mockup's look (it's only shown before Run). */
+.board-select {
+  font: 500 var(--t-xs) var(--font);
+  color: var(--muted);
 }
 .board-select[aria-pressed="true"] {
   color: var(--accent);
@@ -1206,4 +1238,86 @@ button.board-manager:focus-visible {
   overflow-y: auto;
   padding-top: var(--s2);
   border-top: 1px solid var(--divider);
+}
+
+/* v0.99.8: the Manager node's King portrait (28 px) */
+.board-manager-portrait {
+  align-self: center;
+}
+
+/* v0.99.8: dock agent rows like the mockup: portrait, name, + Pull (✎ on hover or focus) */
+.dock-agent {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2);
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+}
+.dock-list:has(.dock-agent) {
+  display: grid;
+  gap: var(--s2);
+}
+.dock-agent-text {
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+.dock-agent .dock-name {
+  font: 600 var(--t-sm) var(--font);
+  overflow-wrap: normal; /* wrap between words only ("Software / Engineer"), never inside one */
+  word-break: normal;
+}
+.dock-agent-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+}
+.dock-icon-btn {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 6px;
+  font: var(--t-sm) var(--font);
+}
+/* ✎ and ⋯ show on hover, or when anything in the row has keyboard focus. They stay in the
+   Tab order: folded to zero width (not display:none, which would take them out of it), so the
+   name gets the room until they're needed. */
+.dock-agent .dock-icon-btn {
+  min-width: 0;
+  width: 0;
+  padding: 0;
+  border-width: 0;
+  overflow: hidden;
+  opacity: 0;
+}
+.dock-agent:hover .dock-icon-btn,
+.dock-agent:focus-within .dock-icon-btn,
+.dock-agent .dock-icon-btn[aria-expanded="true"] {
+  min-width: 28px;
+  width: auto;
+  padding: 0 6px;
+  border-width: 1px;
+  opacity: 1;
+}
+@media (hover: none) {
+  .dock-agent .dock-icon-btn {
+    min-width: 28px; /* touch screens have no hover: always shown */
+    width: auto;
+    padding: 0 6px;
+    border-width: 1px;
+    opacity: 1;
+  }
+}
+.dock-new {
+  margin-top: var(--s2);
+}
+.dock-menu-body {
+  display: grid;
+  gap: 2px;
+  padding: var(--s1);
+}
+.dock-menu-item {
+  justify-content: flex-start;
+  text-align: left;
 }

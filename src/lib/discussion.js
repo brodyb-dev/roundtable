@@ -180,7 +180,7 @@ export function estimateDiscussionCost({ threadTokens, speakerIds, rounds, summa
  * @param {(id: string) => boolean} p.isLocal
  * @returns {{turns: number, pricedTurns: number, costUsd: number, allLocal: boolean, planIds: string[], unknownIds: string[],
  *            calls: {label: string, modelId: string, costUsd: number|null, type: "local"|"plan"|"priced"|"unknown"}[]}}
- *          calls: the same estimate, one row per call (for the Team tab's cost bar)
+ *          calls: the same estimate, one row per call (for the board in Chat's cost bar)
  */
 export function estimateTurnsCost(turns, { priceOf, isLocal }) {
   let costUsd = 0;

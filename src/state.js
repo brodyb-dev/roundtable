@@ -43,9 +43,9 @@ export const DEFAULT_SETTINGS = {
   presets0995Added: false, // the v0.99.5 preset (Code & GIS Architect) was added once
   teamReviewCheck: false, // Team: the Reviewer checks the Manager's plan before it runs (one extra call)
   teamReviewerId: "reviewer", // which agent does that check (the Reviewer Agent preset)
-  teamDockOpen: true, // Team tab: the "Models & agents" column is open (wide windows)
-  teamDockTab: "models", // Team tab: the dock's last tab, "models" or "agents"
-  teamLayout: "board", // Team tab: "board" (cards and arrows) or "list" (lanes)
+  teamDockOpen: true, // Team board: the "Models & agents" column is open (wide windows)
+  teamDockTab: "models", // Team board: the dock's last tab, "models" or "agents"
+  teamLayout: "board", // Team board: "board" (cards and arrows) or "list" (lanes)
 };
 
 export const state = {
@@ -102,7 +102,7 @@ export async function loadState() {
   };
   state.apiKeys = await get("apiKeys", {});
   state.chats = await loadChatIndex();
-  // v0.99.5: chats that used "Team (Manager plans it)" in v0.99 open in the Team tab.
+  // v0.99.5: chats that used "Team (Manager plans it)" in v0.99 open as boards in Chat.
   for (const c of state.chats) if (c.personaId === TEAM_ID) c.team = true;
   state.compares = await get("compares", []);
   await purgeOldTrash(); // items in the Trash for over 30 days are deleted for good

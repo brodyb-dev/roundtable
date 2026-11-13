@@ -1,9 +1,9 @@
-// teamDock.js – the Team tab's right-hand "Models & agents" column, with
+// teamDock.js – the right-hand "Models & agents" column in Chat, with
 // two tabs (Models | Agents, the last one used is remembered) and a « button
 // that folds it away.
 //
 // AI Models: click one to give it to the selected plan step (or drag it onto
-// a step). Agents: "+ Pull into Team" (or drag onto the canvas). Neither ever
+// a step). Agents: "+ Pull" (or drag onto the board). Neither ever
 // calls an AI: they only change the draft plan, and the cost bar updates.
 // On windows narrower than 1100 px the column becomes a drawer (chatTeam.js).
 
@@ -13,7 +13,20 @@ import { providerById } from "../lib/providers/index.js";
 import { priceFor } from "../lib/pricing.js";
 import { brandColor } from "../lib/brand.js";
 import { openServiceSetup } from "./addAi.js";
-import { agentIconFor } from "./agentIdentity.js";
+import { agentPortraitEl } from "./agentIdentity.js";
+import { lookOf } from "../lib/agentLook.js";
+import { openPopover, closePopover } from "./focus.js";
+
+/** The ⋯ menu on an agent row: the same actions as ✎ and + Pull, for keyboard and touch. */
+function rowMenu(anchor, agent, { onEditAgent, onPullAgent }) {
+  const item = (label, action) => h("button", { type: "button", class: "btn-text dock-menu-item", onclick: () => (closePopover(), action()) }, label);
+  openPopover({
+    anchor,
+    label: `${agent.name}: actions`,
+    className: "dock-menu",
+    content: h("div", { class: "dock-menu-body" }, item("Edit name, portrait and color", () => onEditAgent(agent.id)), item("Pull into the Team", () => onPullAgent(agent.id))),
+  });
+}
 
 /** "Free", "Your plan", "Paid · $0.30 / $1.20 per 1M tokens" or "Price unknown". */
 export function priceClass(modelId) {
@@ -75,24 +88,31 @@ export function dockContents({ selectedLabel, onAssignModel, onPullAgent, onClos
   const connect = !hasGemini && gemini ? h("button", { type: "button", class: "btn" }, "Gemini: Connect") : null;
   connect?.addEventListener("click", () => openServiceSetup(gemini, connect));
 
+  // Agent rows, like the mockup: a 36 px portrait, the name, "+ Pull".
+  // ✎ shows on hover or keyboard focus (it's always in the Tab order), and the ⋯ menu has the same actions.
   const agents = state.personas.filter((p) => !p.manager);
-  const agentRows = agents.map((a) =>
-    draggable(
+  const agentRows = agents.map((a) => {
+    const look = lookOf(a);
+    const more = h("button", { type: "button", class: "btn dock-icon-btn dock-more", "aria-label": `More for ${a.name}`, "aria-haspopup": "dialog", "aria-expanded": "false", "data-focus-key": `more-agent-${a.id}` }, h("span", { "aria-hidden": "true" }, "⋯"));
+    more.addEventListener("click", () => rowMenu(more, a, { onEditAgent, onPullAgent }));
+    return draggable(
       h(
         "li",
-        { class: "dock-agent" },
-        h("div", { class: "dock-agent-text" }, h("span", { class: "dock-name" }, agentIconFor(a, "dock-agent-icon"), a.name), a.description ? h("span", { class: "faint" }, a.description) : null),
+        { class: "dock-agent", title: a.description || null },
+        agentPortraitEl(look.icon, look.color, 36, "dock-portrait"),
+        h("span", { class: "dock-agent-text" }, h("span", { class: "dock-name" }, a.name), a.description ? h("span", { class: "visually-hidden" }, `. ${a.description}`) : null),
         h(
-          "div",
+          "span",
           { class: "dock-agent-actions" },
-          h("button", { type: "button", class: "btn dock-edit", "aria-label": `Edit ${a.name}`, "data-focus-key": `edit-agent-${a.id}`, onclick: () => onEditAgent(a.id) }, h("span", { "aria-hidden": "true" }, "✎"), " Edit"),
-          h("button", { type: "button", class: "btn dock-pull", "aria-label": `Pull ${a.name} into the Team`, onclick: () => onPullAgent(a.id) }, icon("plus"), "Pull into Team"),
+          h("button", { type: "button", class: "btn dock-icon-btn dock-edit", "aria-label": `Edit ${a.name}`, title: "Edit name, portrait and color", "data-focus-key": `edit-agent-${a.id}`, onclick: () => onEditAgent(a.id) }, h("span", { "aria-hidden": "true" }, "✎")),
+          more,
+          h("button", { type: "button", class: "btn dock-pull", "aria-label": `Pull ${a.name} into the Team`, onclick: () => onPullAgent(a.id) }, icon("plus"), "Pull"),
         ),
       ),
       "text/x-roundtable-agent",
       a.id,
-    ),
-  );
+    );
+  });
 
   const panels = {
     models: h(
@@ -105,9 +125,10 @@ export function dockContents({ selectedLabel, onAssignModel, onPullAgent, onClos
     agents: h(
       "div",
       { class: "dock-panel", role: "tabpanel", id: "dock-panel-agents", "aria-labelledby": "dock-tab-agents" },
-      h("button", { type: "button", class: "btn dock-new", "data-focus-key": "new-agent", onclick: () => onNewAgent() }, icon("plus"), "New Agent"),
       h("p", { class: "faint dock-hint" }, "Pull an agent in (or drag it onto the board). Nothing is sent to any AI."),
       h("ul", { class: "dock-list" }, agentRows),
+      // + New Agent sits at the bottom of the list (v0.99.8).
+      h("button", { type: "button", class: "btn dock-new", "data-focus-key": "new-agent", onclick: () => onNewAgent() }, icon("plus"), "New Agent"),
     ),
   };
   return [

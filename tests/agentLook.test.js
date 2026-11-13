@@ -1,7 +1,7 @@
 // Tests for agent looks (v0.99.6): icons, accent colors and their contrast.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio, boardColumns, layoutForWidth, cardTone, arrowStyle, ARROW_COLORS } from "../src/lib/agentLook.js";
+import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio, AGENT_PORTRAITS, portraitSvg, boardColumns, layoutForWidth, cardTone, arrowStyle, ARROW_COLORS } from "../src/lib/agentLook.js";
 import { readFileSync } from "node:fs";
 
 test("8 icons and 6 colors, with unique ids", () => {
@@ -111,4 +111,22 @@ test("the Agreed badge text reaches 4.5:1 on its own green tint, in both themes"
   const mix = (fg, bg, a) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(fg.slice(i, i + 2), 16) * a + parseInt(bg.slice(i, i + 2), 16) * (1 - a)).toString(16).padStart(2, "0")).join("");
   assert.ok(contrastRatio("#6ee7b7", mix("#34d399", "#171a21", 0.2)) >= 4.5);
   assert.ok(contrastRatio("#14532d", mix("#34d399", "#ffffff", 0.25)) >= 4.5);
+});
+
+// ---------- v0.99.8: detailed portraits ----------
+
+test("every sketch has a detailed portrait; portraitSvg sizes it and thickens the line when small", () => {
+  for (const i of AGENT_ICONS) {
+    assert.ok(AGENT_PORTRAITS[i.id], `${i.id} has a portrait`);
+    assert.ok((AGENT_PORTRAITS[i.id].match(/M[\d.]|<circle/g) ?? []).length >= 15, `${i.id} is detailed (15+ strokes)`);
+    assert.doesNotMatch(AGENT_PORTRAITS[i.id], /<script|on\w+=|href/i, `${i.id} is plain drawing commands`);
+  }
+  const at = (size) => portraitSvg("king", size);
+  assert.match(at(48), /width="48" height="48"/);
+  assert.match(at(72), /stroke-width="1.25"/);
+  assert.match(at(48), /stroke-width="1.6"/);
+  assert.match(at(36), /stroke-width="1.9"/);
+  assert.match(at(28), /stroke-width="2.2"/);
+  assert.match(at(), /viewBox="0 0 64 64"/);
+  assert.equal(portraitSvg("nobody", 36), portraitSvg("scribe", 36)); // unknown ids get the scribe
 });

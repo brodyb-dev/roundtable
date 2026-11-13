@@ -1,4 +1,4 @@
-// teamCards.js – the cards on the Team tab's canvas (drawing only):
+// teamCards.js – the cards on the board in Chat's canvas (drawing only):
 //   1. Task & Manager card: the goal, the Manager's model, the numbered plan
 //      (agent, model, Focus badge, reason), the cost analysis bar and the buttons
 //   2. Agent lanes: one card per step, with its live output and what it hands on
