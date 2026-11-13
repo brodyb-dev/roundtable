@@ -2,7 +2,7 @@
 // which lines join them, in loop B (v0.99.8). Run with: npm test
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loopLayout, linkWords, arrowStyle, cardTone } from "../src/lib/agentLook.js";
+import { loopLayout, linkWords, arrowStyle, cardTone, roundedPath } from "../src/lib/agentLook.js";
 
 /** n plain steps s1..sn, the last one the loop Reviewer. */
 function plan(n) {
@@ -102,4 +102,32 @@ test("the Reviewer's pills: Passed, or Asked for a fix", () => {
   assert.equal(cardTone("done", "pass").pill.text, "Passed");
   assert.equal(cardTone("done", "fix").pill.text, "Asked for a fix");
   assert.equal(cardTone("ready").pill.text, "Ready");
+});
+
+// v0.99.9: board lines get rounded corners instead of sharp 90° turns.
+
+test("roundedPath: a straight line stays straight (no curves)", () => {
+  assert.equal(roundedPath([[0, 0], [100, 0]]), "M 0 0 L 100 0");
+});
+
+test("roundedPath: each corner becomes a curve that starts and ends 12px from it", () => {
+  const d = roundedPath([[0, 0], [100, 0], [100, 80]]);
+  assert.equal(d, "M 0 0 L 88 0 Q 100 0, 100 12 L 100 80");
+});
+
+test("roundedPath: a short leg shrinks the curve so two corners never overlap", () => {
+  const d = roundedPath([[0, 0], [50, 0], [50, 10], [100, 10]]);
+  // The middle leg is 10px long, so each corner may use only 5px of it.
+  assert.equal(d, "M 0 0 L 45 0 Q 50 0, 50 5 Q 50 10, 55 10 L 100 10");
+});
+
+test("roundedPath: a zero-length leg gives no NaN and keeps the corner sharp", () => {
+  const d = roundedPath([[0, 0], [0, 0], [10, 0]]);
+  assert.ok(!d.includes("NaN"), d);
+  assert.equal(d, "M 0 0 L 10 0");
+});
+
+test("roundedPath: every path ends in a straight piece, so the arrowhead points along it", () => {
+  const d = roundedPath([[0, 0], [100, 0], [100, 30]]);
+  assert.match(d, / L 100 30$/);
 });

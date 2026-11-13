@@ -363,3 +363,42 @@ export const ARROW_COLORS = {
   idle: { dark: "#94a3b8", light: "#64748b" }, // light grey (#94A3B8 is too light for a white page, so light uses a darker grey)
 };
 
+const CORNER = 12; // how round the corners of the board lines are, in pixels
+
+/**
+ * An SVG path through `points` with each corner rounded off (owner request:
+ * no sharp 90° turns).
+ * NEW CONCEPT – "Q cx cy, x y" draws a quadratic curve: it bends toward the
+ * control point (cx, cy) and ends at (x, y). Using the corner itself as the
+ * control point gives a smooth quarter-turn. The line stops CORNER px before
+ * each corner and starts again CORNER px after it (less when a leg is short,
+ * so two corners never overlap).
+ * @param {number[][]} points  [[x, y], ...] with only straight (level or upright) legs
+ */
+export function roundedPath(points, radius = CORNER) {
+  const dist = (p, q) => Math.hypot(q[0] - p[0], q[1] - p[1]);
+  // A point `r` px from p toward q.
+  const toward = (p, q, r) => {
+    const len = dist(p, q) || 1;
+    return [p[0] + ((q[0] - p[0]) * r) / len, p[1] + ((q[1] - p[1]) * r) / len];
+  };
+  let d = `M ${points[0][0]} ${points[0][1]}`;
+  let at = points[0]; // where the pen is now
+  const lineTo = ([x, y]) => {
+    if (x !== at[0] || y !== at[1]) d += ` L ${x} ${y}`; // skip zero-length lines
+    at = [x, y];
+  };
+  for (let i = 1; i < points.length - 1; i++) {
+    const [prev, corner, next] = [points[i - 1], points[i], points[i + 1]];
+    const r = Math.min(radius, dist(prev, corner) / 2, dist(corner, next) / 2);
+    const start = toward(corner, prev, r);
+    const end = toward(corner, next, r);
+    lineTo(start);
+    if (r > 0) {
+      d += ` Q ${corner[0]} ${corner[1]}, ${end[0]} ${end[1]}`;
+      at = end;
+    }
+  }
+  lineTo(points[points.length - 1]);
+  return d;
+}
