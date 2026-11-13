@@ -1,22 +1,23 @@
-// teamBoard.js – the Team tab's Board view (the default; List shows lanes).
+// teamBoard.js – the board in a Team chat (the default; List shows lanes).
 //
-//   Manager node (top)  ─╮
-//     card 1  ──▶  card 2
-//                    │
-//     card 4  ◀──  card 3      (a snake: row 1 left→right, row 2 right→left)
+//    ┌──────── Manager node (top) ◀──╮
+//    │   ╭──────╯                    │ the RETURN line, in the left margin
+//    │  card 1  ──▶  card 2          │
+//    │                 │             │
+//    ╰─ Reviewer ◀──  card 3         │ (a clockwise ring; the Reviewer is last)
 //
 // Each card shows its agent (icon, name, model), a status chip, a one-line
 // activity, and a ▾ button for the full output. The arrows are an SVG drawn
 // over the cards after layout; they're decoration (aria-hidden), and every
 // card also says its links in words ("Gets work from ... · Hands off to ...").
-// Where cards go and which arrows exist comes from boardLayout() in
+// Where cards go and which arrows exist comes from loopLayout() in
 // lib/agentLook.js (tested without a browser).
 
 import { h, icon } from "./dom.js";
 import { state } from "../state.js";
 import { modelLabel } from "../lib/providers/index.js";
 import { agentTitle, statusLine, stepEvent } from "../lib/orchestrator.js";
-import { boardLayout, linkWords, boardColumns, layoutForWidth, lookOf, cardTone, arrowStyle } from "../lib/agentLook.js";
+import { loopLayout, linkWords, boardColumns, layoutForWidth, lookOf, cardTone, arrowStyle } from "../lib/agentLook.js";
 import { renderMarkdown } from "./markdown.js";
 import { thinkingPanel } from "./thinking.js";
 import { shownStatus, agentName } from "./orchestrationView.js";
@@ -136,7 +137,8 @@ export function teamBoard(msg, { live, costText, verdictChip = null, selectedSte
     if (next !== columns) {
       columns = next;
       board.dataset.columns = String(columns);
-      const { cells, edges } = boardLayout(steps, columns);
+      const reviewerStepId = steps.find((s) => s.loopReviewer)?.id ?? null;
+      const { cells, edges } = loopLayout(steps, reviewerStepId, columns, { fixedStepId: msg.loop?.fixedStepId ?? null });
       cells.forEach((cell, i) => {
         cards[i].style.gridRow = String(cell.row + 1);
         cards[i].style.gridColumn = String(cell.col + 1);
@@ -145,7 +147,9 @@ export function teamBoard(msg, { live, costText, verdictChip = null, selectedSte
       board._edges = edges;
       board._cells = new Map(cells.map((c) => [c.id, c])); // step id -> {row, col}, for routing arrows
     }
-    drawArrows(board, svg, board._edges ?? [], steps, board._cells ?? new Map());
+    // The return line turns blue while the Manager writes the final answer.
+    const managerStatus = live && msg.finalStatus === "running" ? "running" : "";
+    drawArrows(board, svg, board._edges ?? [], steps, board._cells ?? new Map(), managerStatus);
   }
 
   // NEW CONCEPT – ResizeObserver calls us whenever the board's size changes
@@ -229,8 +233,12 @@ function boardCard(step, i, { planned, selected, onSelect, onRetry, retryCost, o
     step.reviewNotes ? h("p", { class: "faint orch-task-line" }, `Review notes: ${step.reviewNotes}`) : null,
     step.verdictNote ? h("p", { class: "faint orch-task-line" }, step.verdictNote) : null,
     step.reviseError ? h("p", { class: "faint orch-task-line" }, `The re-run didn't work (${step.reviseError}). This is the first version.`) : null,
+    step.recheckError ? h("p", { class: "faint orch-task-line" }, `The re-check didn't work (${step.recheckError}). This is the first check.`) : null,
     step.thinking ? thinkingPanel(step.thinking) : null,
     outputEl,
+    step.firstCheck
+      ? h("details", { class: "thinking" }, h("summary", {}, icon("chevron"), h("span", { class: "thinking-show" }, "Show the first check"), h("span", { class: "thinking-hide" }, "Hide the first check")), h("div", { class: "thinking-text" }, step.firstCheck.output ?? ""))
+      : null,
     step.previousOutput && step.revisedAfterReview
       ? h("details", { class: "thinking" }, h("summary", {}, icon("chevron"), h("span", { class: "thinking-show" }, "Show the first version"), h("span", { class: "thinking-hide" }, "Hide the first version")), h("div", { class: "thinking-text" }, step.previousOutput))
       : null,
@@ -342,6 +350,21 @@ function aroundTheOutside(a, b, ca, cb, cells, board) {
   return { d: `M ${edgeX(a, side)} ${y1} H ${marginX(side)} V ${gapY} H ${x2} V ${y2}` };
 }
 
+/**
+ * The RETURN line (loop B): from the last card back to the Manager, through the
+ * LEFT margin, into the Manager's left side. A card in the left column leaves
+ * from its left side; a card on the right leaves from its bottom, runs under
+ * the cards, then turns up the margin.
+ */
+function returnPath(a, m, cell, board) {
+  const boxes = [...board.querySelectorAll(".board-card")].map((el) => boxOf(el, board));
+  const marginX = Math.max(6, Math.min(...boxes.map((r) => r.left)) - 22);
+  const into = `V ${m.cy} H ${m.left}`;
+  if (!cell || cell.col === 0) return `M ${a.left} ${a.cy} H ${marginX} ${into}`;
+  const under = Math.max(...boxes.map((r) => r.bottom)) + 22;
+  return `M ${a.cx} ${a.bottom} V ${under} H ${marginX} ${into}`;
+}
+
 /** An SVG element with attributes. */
 function svgEl(tag, attrs) {
   const el = document.createElementNS(SVG_NS, tag);
@@ -368,7 +391,7 @@ function markerFor(defs, prefix, colorKey) {
 }
 
 /** Draw every arrow for the board's current layout. */
-function drawArrows(board, svg, edges, steps, cells) {
+function drawArrows(board, svg, edges, steps, cells, managerStatus = "") {
   // Shrink the overlay first, so its old (wider) size can't make the board look wider than it is.
   svg.setAttribute("width", "0");
   svg.setAttribute("height", "0");
@@ -387,7 +410,9 @@ function drawArrows(board, svg, edges, steps, cells) {
     const a = boxOf(from, board);
     const b = boxOf(to, board);
     let d;
-    if (edge.from === "manager") {
+    if (edge.kind === "return") {
+      d = returnPath(a, b, cells.get(edge.from), board);
+    } else if (edge.from === "manager") {
       // A smooth curve from the Manager's bottom center down to the first card's top center.
       const [x1, y1, x2, y2] = [a.cx, a.bottom, b.cx, b.top];
       const mid = (y1 + y2) / 2;
@@ -405,7 +430,8 @@ function drawArrows(board, svg, edges, steps, cells) {
       }
     }
     // Blue into the agent that's working, grey everywhere else; dashes mark review and feedback links (arrowStyle).
-    const style = arrowStyle(edge.kind, stepOf(edge.to)?.status);
+    const toStatus = edge.to === "manager" ? managerStatus : stepOf(edge.to)?.status;
+    const style = arrowStyle(edge.kind, toStatus);
     const line = svgEl("path", {
       d,
       class: "arrow-line",
@@ -413,7 +439,7 @@ function drawArrows(board, svg, edges, steps, cells) {
       "marker-end": `url(#${markerFor(defs, board.dataset.arrowPrefix, style.color)})`, // the head matches its line
       ...(style.dashed ? { "stroke-dasharray": "5 5" } : {}),
     });
-    const group = svgEl("g", { class: `board-arrow arrow-${edge.kind} arrow-${style.color}${edge.used ? " used" : ""}`, "data-to-status": stepOf(edge.to)?.status ?? "" });
+    const group = svgEl("g", { class: `board-arrow arrow-${edge.kind} arrow-${style.color}${edge.used ? " used" : ""}`, "data-to-status": toStatus ?? "" });
     group.append(line);
     svg.append(group);
   }

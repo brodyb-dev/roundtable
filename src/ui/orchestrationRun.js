@@ -21,6 +21,7 @@ import { categorize } from "../lib/categories.js";
 import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
 import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, needsConfirm, planGoalTokens, recordCall, legacyCalls } from "../lib/orchestrator.js";
 import { checkPrompt, parseVerdict, revisionPrompt, checkTargetIndex, MAX_LOOPS, agentTitle, resetForReplan } from "../lib/orchestrator.js";
+import { reviewerLast, loopCheckPrompt, loopTargetIndex } from "../lib/orchestrator.js";
 import { agentName, managerModelFor, planEstimate, planCostText, toMessageSteps, planProblem } from "./orchestrationView.js";
 import { reviewerPrompt, parseReview } from "../lib/planReview.js";
 import { priceClass } from "./teamDock.js";
@@ -116,14 +117,14 @@ async function planCall({ goal, qid, signal, category, pulledAgentIds = [] }) {
   try {
     const result = await send({
       modelId: managerModelId,
-      messages: [{ role: "user", content: managerPrompt(goal, team, usable, { mustInclude: pulled }) }],
+      messages: [{ role: "user", content: managerPrompt(goal, team, usable, { mustInclude: pulled, reviewer: reviewerAgent() }) }],
       system: manager?.instructions || undefined,
       signal,
       kind: "manager",
       qid,
       category,
     });
-    // A step by the designated Reviewer checks the step before it, unless the Manager said otherwise.
+    // Loop B: the designated Reviewer's step goes last and checks everyone's work.
     const plan = parsePlan(result.text, team, usable.map((m) => m.id), managerModelId, { reviewerId: state.settings.teamReviewerId });
     return { ...plan, managerModelId, stats: statsOf(result) };
   } catch (err) {
@@ -356,6 +357,9 @@ export async function runPlan(chat, msg) {
   msg.callLog ??= legacyCalls(msg); // a stopped step's estimated cost stays counted when the run continues
   // Steps added in the plan card have no id or status yet; finished steps stay as they are.
   msg.steps = msg.steps.map((s) => (s.status === "done" ? s : toMessageSteps([s])[0]));
+  // Loop B: the Reviewer's check runs last, even after the plan was edited (safe to repeat).
+  msg.steps = reviewerLast(msg.steps, state.settings.teamReviewerId);
+  if (msg.steps.some((s) => s.loopReviewer)) msg.loop ??= { status: "none" };
   Object.assign(msg, { status: "running", finalError: undefined });
   if (msg.finalStatus !== "done") Object.assign(msg, { finalStatus: undefined, content: "" }); // a stopped final answer is written again
 
@@ -379,6 +383,7 @@ export async function runPlan(chat, msg) {
       // A checking step reviews an earlier, finished step (and ends with a VERDICT line).
       const j = checkTargetIndex(msg.steps, i);
       const target = j >= 0 && msg.steps[j].status === "done" ? msg.steps[j] : null;
+      const loopCheck = Boolean(step.loopReviewer) && !target; // loop B: the Reviewer checks everyone's work
       step.status = "running";
       block = draw(chat, msg, true);
       announce(statusLine({ type: "step-start", step }, modelLabel, agentName));
@@ -390,7 +395,7 @@ export async function runPlan(chat, msg) {
         const agent = state.personas.find((p) => p.id === step.agentId);
         const result = await send({
           modelId: step.modelId,
-          messages: [{ role: "user", content: target ? checkPrompt(msg.goal, step, target, msg.steps.slice(0, i), agentName) : stepPrompt(msg.goal, step, msg.steps.slice(0, i), agentName), ...attachments }],
+          messages: [{ role: "user", content: promptFor(step, i, target), ...attachments }],
           system: agent?.instructions || undefined,
           onToken: (t) => {
             partial += t;
@@ -410,7 +415,10 @@ export async function runPlan(chat, msg) {
         await saveChats();
         emit("costs");
         announce(statusLine({ type: "step-done", step, stats: step.stats }, modelLabel, agentName));
-        if (target) {
+        if (loopCheck) {
+          const carryOn = await loopB(i, result.text);
+          if (!carryOn) return; // stopped during the fix or the re-check (the "finally" part below still runs)
+        } else if (target) {
           // The feedback loop: on REVISE, the checked step runs once more (at most MAX_LOOPS per run).
           const v = parseVerdict(result.text);
           Object.assign(step, { verdict: v.verdict, reviewNotes: v.notes || undefined, verdictNote: v.unreadable ? "No VERDICT line, so this counts as agree." : undefined });
@@ -452,6 +460,103 @@ export async function runPlan(chat, msg) {
     liveId = null;
     setStreaming(false);
     await finish(chat, msg);
+  }
+
+  /** What a step is asked: its task, a v0.99.6 check of one step, or the loop Reviewer's check of everyone. */
+  function promptFor(step, i, target) {
+    const earlier = msg.steps.slice(0, i);
+    if (target) return checkPrompt(msg.goal, step, target, earlier, agentName);
+    if (step.loopReviewer) return loopCheckPrompt(msg.goal, step, earlier, agentName);
+    return stepPrompt(msg.goal, step, earlier, agentName);
+  }
+
+  /**
+   * Loop B (v0.99.8), after the Reviewer's check (step i):
+   *   PASS (or no readable verdict) -> on to the Manager.
+   *   FIX <agent> -> that agent re-runs ONCE with the notes, the Reviewer checks
+   *   ONCE more, then on to the Manager whatever the second verdict says.
+   * Both extra calls were in the "up to" cost shown before Run.
+   * @returns {Promise<boolean>} false if Stop was pressed (the run ends there)
+   */
+  async function loopB(i, text) {
+    const reviewer = msg.steps[i];
+    const v = parseVerdict(text);
+    const wantsFix = v.verdict === "fix" || v.verdict === "revise";
+    const j = wantsFix ? loopTargetIndex(v.targetName, msg.steps.slice(0, i), agentName) : -1;
+    let note;
+    if (v.unreadable) note = "No VERDICT line, so this counts as PASS.";
+    else if (wantsFix && j < 0) note = v.targetName ? `The Reviewer asked to fix "${v.targetName}", who isn't on this team, so this counts as PASS.` : "The Reviewer asked for a fix without naming an agent, so this counts as PASS.";
+    const fixing = wantsFix && j >= 0 && (msg.loopsUsed ?? 0) < MAX_LOOPS;
+    Object.assign(reviewer, { verdict: fixing ? "fix" : "pass", reviewNotes: v.notes || undefined, verdictNote: note });
+    if (!fixing) {
+      msg.loop = { status: "passed" };
+      return true;
+    }
+    // 1. The fix: the named agent re-runs once (reviseStep keeps its first version).
+    const target = msg.steps[j];
+    msg.loopsUsed = (msg.loopsUsed ?? 0) + 1;
+    msg.loop = { status: "fixing", fixedStepId: target.id };
+    announce(`${agentTitle(agentName(reviewer.agentId))} asked ${agentTitle(agentName(target.agentId))} for a fix`);
+    if (!(await reviseStep(j, v.notes, reviewer))) return false;
+    if (target.reviseError) {
+      msg.loop = { status: "fixed-not-passed", fixedStepId: target.id };
+      return true; // the first version is kept; the Manager writes the answer from it
+    }
+    // 2. The Reviewer's one re-check of the fixed work.
+    reviewer.firstCheck = { output: reviewer.output, notes: reviewer.reviewNotes, targetName: v.targetName, stats: reviewer.stats };
+    reviewer.status = "running";
+    block = draw(chat, msg, true);
+    announce(`${agentTitle(agentName(reviewer.agentId))} checks the fix...`);
+    const stream = block?.outputs[i] ? createStream({ bodyEl: block.outputs[i] }) : null;
+    let partial = "";
+    try {
+      const agent = state.personas.find((p) => p.id === reviewer.agentId);
+      const result = await send({
+        modelId: reviewer.modelId,
+        messages: [{ role: "user", content: loopCheckPrompt(msg.goal, reviewer, msg.steps.slice(0, i), agentName), ...attachments }],
+        system: agent?.instructions || undefined,
+        onToken: (t) => {
+          partial += t;
+          stream?.push(t);
+          block?.onStepText?.(i, partial);
+        },
+        signal: controller.signal,
+        kind: "agent",
+        qid: msg.qid,
+        category,
+      });
+      stream?.finish(result.text);
+      const stats = statsOf(result);
+      recordCall(msg, "agent", stats); // the loop's second extra call
+      const second = parseVerdict(result.text);
+      const passed = second.verdict !== "fix" && second.verdict !== "revise";
+      Object.assign(reviewer, {
+        status: "done",
+        output: result.text,
+        verdict: passed ? "pass" : "fix",
+        reviewNotes: second.notes || undefined,
+        verdictNote: passed ? undefined : "Still asked for a fix after one round; the Manager writes the answer now.",
+      });
+      msg.loop = { status: passed ? "fixed" : "fixed-not-passed", fixedStepId: target.id, recheckStats: stats };
+      await saveChats();
+      emit("costs");
+      announce(passed ? "The fix passed the Reviewer's check" : "The Reviewer still had notes; the Manager writes the answer now");
+      return true;
+    } catch (err) {
+      stream?.fail();
+      emit("costs");
+      Object.assign(reviewer, { status: "done", output: reviewer.firstCheck.output }); // keep the first check
+      msg.loop = { status: "fixed-not-passed", fixedStepId: target.id };
+      if (err.code === "ABORTED") {
+        if (err.estimatedCostUsd) recordCall(msg, "agent", { ms: 0, inputTokens: 0, outputTokens: 0, costUsd: err.estimatedCostUsd, estimated: true });
+        msg.status = "stopped";
+        announce(statusLine({ type: "stopped" }));
+        return false;
+      }
+      reviewer.recheckError = friendlyError(err).message;
+      announce(`The re-check didn't work (${reviewer.recheckError}). The Manager writes the answer now.`);
+      return true;
+    }
   }
 
   /**

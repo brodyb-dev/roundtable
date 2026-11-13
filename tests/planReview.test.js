@@ -111,22 +111,20 @@ test("Usage: the Reviewer's call is its own kind, counted in the run's one quest
   assert.equal(t.totalUsd, 0.002);
 });
 
-test("the Reviewer's revised plan keeps 'checks', and the designated Reviewer checks the step before it", () => {
+test("the Reviewer's revised plan puts the designated Reviewer last (loop B); older plans still show checks", () => {
   const reply = JSON.stringify({
     verdict: "disagree",
     summary: "s",
     issues: ["x"],
     steps: [
+      { agent: "reviewer", model: "ollama:qwen3:8b", task: "Check" },
       { agent: "researcher", model: "ollama:qwen3:8b", task: "Find" },
       { agent: "code-gis-architect", model: "ollama:qwen3:8b", task: "Design" },
-      { agent: "reviewer", model: "ollama:qwen3:8b", task: "Check" }, // no "checks": the default rule applies
     ],
   });
   const r = parseReview(reply, agents, usable, null, { reviewerId: "reviewer" });
-  assert.equal(r.revisedSteps[2].checks, 1); // the architect, just before it
-  const explicit = parseReview(JSON.stringify({ verdict: "disagree", summary: "s", issues: [], steps: [{ agent: "researcher", task: "Find", model: "ollama:qwen3:8b" }, { agent: "code-gis-architect", task: "D", model: "ollama:qwen3:8b" }, { agent: "reviewer", task: "Check", model: "ollama:qwen3:8b", checks: 1 }] }), agents, usable, null, { reviewerId: "reviewer" });
-  assert.equal(explicit.revisedSteps[2].checks, 0); // the Reviewer said step 1
-  // The plan the Reviewer reads shows checks as step numbers.
+  assert.deepEqual(r.revisedSteps.map((s) => [s.agentId, Boolean(s.loopReviewer)]), [["researcher", false], ["code-gis-architect", false], ["reviewer", true]]);
+  // The plan the Reviewer reads still shows an older plan's checks as step numbers.
   const p = reviewerPrompt("G", [{ id: "s1", agentId: "researcher", modelId: "m", task: "Find" }, { id: "s2", agentId: "reviewer", modelId: "m", task: "Check", checks: "s1" }], agents, []);
   assert.match(p, /"checks": 1/);
 });

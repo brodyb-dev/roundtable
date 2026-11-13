@@ -952,13 +952,13 @@ select.identity-input option {
   row-gap: 88px; /* and for the down arrows */
   width: 100%;
   margin: 0;
-  padding: 0 36px; /* margins on both sides for long feedback arrows that go around the cards */
+  padding: 0 36px; /* margins on both sides: the return line (left) and long feedback arrows */
   list-style: none;
 }
 .team-board[data-columns="1"] .board-grid {
   grid-template-columns: minmax(0, 1fr);
   row-gap: 56px;
-  padding: 0 40px 0 0; /* only the right margin: long feedback arrows go around that side */
+  padding: 0 40px 0 32px; /* left: the return line to the Manager; right: long feedback arrows */
 }
 
 /* A card: each agent keeps its own color (--agent); the status sets how strongly it shows (cardTone). */

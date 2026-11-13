@@ -234,7 +234,7 @@ export function costLine(estimate, labelOf = (id) => id, { noun = ["turn", "turn
     // A possible call (the Team's feedback loop) only happens if a reviewing step asks for changes.
     const possible = estimate.calls?.filter((c) => c.possible).length ?? 0;
     const sure = estimate.turns - possible;
-    const turns = `${sure} ${sure === 1 ? noun[0] : noun[1]}${possible ? ` (+${possible} call only if the Reviewer asks for changes)` : ""}`;
+    const turns = `${sure} ${sure === 1 ? noun[0] : noun[1]}${possible ? ` (+${possible} ${possible === 1 ? "call" : "calls"} only if the Reviewer asks for changes)` : ""}`;
     parts.push(`Estimated cost: ${possible ? "up to" : "about"} ${formatUsd(estimate.costUsd, { precise: true })} for ${turns}. The real cost depends on how long the answers are.`);
   }
   for (const id of estimate.planIds) parts.push(`${labelOf(id)} uses your plan: no extra charge, but it counts toward your limits.`);

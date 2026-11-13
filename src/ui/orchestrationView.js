@@ -254,6 +254,7 @@ export function toMessageSteps(steps) {
       ...(s.focus ? { focus: s.focus } : {}),
       ...(s.reason ? { reason: s.reason } : {}),
       ...(checks ? { checks } : {}),
+      ...(s.loopReviewer ? { loopReviewer: true } : {}), // loop B: the Reviewer's check, last
       status: "waiting",
     };
   });

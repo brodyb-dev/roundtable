@@ -19,6 +19,10 @@ import {
   STEP_TOKENS,
   finalPrompt,
   resetForReplan,
+  reviewerLast,
+  loopCheckPrompt,
+  loopTargetIndex,
+  possibleLoop,
 } from "../src/lib/orchestrator.js";
 import { costLine } from "../src/lib/discussion.js";
 
@@ -33,36 +37,52 @@ const nameOf = (id) => agents.find((a) => a.id === id)?.name ?? id;
 
 // ---------- The plan ----------
 
-test("managerPrompt explains the optional 'checks' field", () => {
-  const p = managerPrompt("Goal", agents, []);
-  assert.match(p, /"checks": the number of that earlier step \(1 = the first step\)/);
-  assert.match(p, /"checks": <optional: the number of an earlier step this step reviews>/);
+test("managerPrompt (loop B): the Reviewer goes last; no 'checks' field any more", () => {
+  const p = managerPrompt("Goal", agents, [], { reviewer: { id: "reviewer", name: "Reviewer Agent" } });
+  assert.match(p, /If you use "reviewer" \(Reviewer Agent\), put it LAST/);
+  assert.doesNotMatch(p, /"checks"/);
+  // A Reviewer who isn't on the team isn't mentioned.
+  assert.doesNotMatch(managerPrompt("Goal", agents.slice(0, 2), [], { reviewer: { id: "reviewer", name: "Reviewer Agent" } }), /put it LAST/);
 });
 
-test("parsePlan keeps 'checks' only when it points to an earlier step that was kept", () => {
-  const r = parsePlan(plan([{ agent: "researcher" }, { agent: "architect" }, { agent: "reviewer", checks: 1 }]), agents, usable);
-  assert.deepEqual(r.steps.map((s) => s.checks), [undefined, undefined, 0]); // step 1 is at place 0
-  // Forward, self and out-of-range references are dropped.
-  const bad = parsePlan(plan([{ agent: "researcher", checks: 2 }, { agent: "architect", checks: 2 }, { agent: "reviewer", checks: 9 }]), agents, usable);
-  assert.deepEqual(bad.steps.map((s) => s.checks), [undefined, undefined, undefined]);
-  // A dropped step can't be checked; the numbers still mean the Manager's numbering.
-  const gap = parsePlan(plan([{ agent: "ghost" }, { agent: "researcher" }, { agent: "reviewer", checks: 2 }]), agents, usable);
-  assert.deepEqual(gap.steps.map((s) => [s.agentId, s.checks]), [["researcher", undefined], ["reviewer", 0]]);
-  assert.equal(parsePlan(plan([{ agent: "researcher" }, { agent: "reviewer", checks: 1 }]), agents, usable).steps[1].checks, 0);
-  assert.equal(parsePlan(plan([{ agent: "ghost" }, { agent: "reviewer", checks: 1 }]), agents, usable).steps[0].checks, undefined);
+test("parsePlan (loop B): the designated Reviewer's last step moves to the end, marked loopReviewer", () => {
+  const r = parsePlan(plan([{ agent: "reviewer" }, { agent: "researcher" }, { agent: "architect" }]), agents, usable, null, { reviewerId: "reviewer" });
+  assert.deepEqual(r.steps.map((s) => [s.agentId, Boolean(s.loopReviewer)]), [["researcher", false], ["architect", false], ["reviewer", true]]);
+  assert.match(r.notes.join(" "), /Reviewer was moved to the end/);
+  // Already last: no note. Old "checks" from the Manager are ignored.
+  const last = parsePlan(plan([{ agent: "researcher" }, { agent: "reviewer", checks: 1 }]), agents, usable, null, { reviewerId: "reviewer" });
+  assert.equal(last.notes.length, 0);
+  assert.equal(last.steps[1].checks, undefined);
+  assert.equal(last.steps[1].loopReviewer, true);
+  // Without a designated Reviewer, nothing is marked or moved.
+  const none = parsePlan(plan([{ agent: "reviewer" }, { agent: "researcher" }]), agents, usable);
+  assert.deepEqual(none.steps.map((s) => [s.agentId, s.loopReviewer]), [["reviewer", undefined], ["researcher", undefined]]);
 });
 
-test("parsePlan: the designated Reviewer checks the step before it by default", () => {
-  const r = parsePlan(plan([{ agent: "researcher" }, { agent: "architect" }, { agent: "reviewer" }]), agents, usable, null, { reviewerId: "reviewer" });
-  assert.equal(r.steps[2].checks, 1); // the architect, just before it
-  // As the first step, it has nothing to check.
-  const first = parsePlan(plan([{ agent: "reviewer" }, { agent: "researcher" }]), agents, usable, null, { reviewerId: "reviewer" });
-  assert.equal(first.steps[0].checks, undefined);
-  // The Manager's own choice wins.
-  const chosen = parsePlan(plan([{ agent: "researcher" }, { agent: "architect" }, { agent: "reviewer", checks: 1 }]), agents, usable, null, { reviewerId: "reviewer" });
-  assert.equal(chosen.steps[2].checks, 0);
-  // Without a designated Reviewer, nothing is added.
-  assert.equal(parsePlan(plan([{ agent: "researcher" }, { agent: "reviewer" }]), agents, usable).steps[1].checks, undefined);
+test("reviewerLast: idempotent, keeps finished checks in place, leaves older plans alone", () => {
+  const steps = [{ id: "r", agentId: "reviewer" }, { id: "a", agentId: "researcher" }];
+  const once = reviewerLast(steps, "reviewer");
+  assert.deepEqual(once.map((s) => s.id), ["a", "r"]);
+  assert.deepEqual(reviewerLast(once, "reviewer"), once); // running it again changes nothing
+  assert.equal(steps[0].loopReviewer, undefined); // the input isn't changed
+  // Two Reviewer steps: only the LAST one is the loop's check.
+  const two = reviewerLast([{ id: "r1", agentId: "reviewer" }, { id: "a", agentId: "researcher" }, { id: "r2", agentId: "reviewer" }], "reviewer");
+  assert.deepEqual(two.map((s) => [s.id, Boolean(s.loopReviewer)]), [["r1", false], ["a", false], ["r2", true]]);
+  // The check already ran (Continue after Stop): it stays where it is.
+  const done = reviewerLast([{ id: "r", agentId: "reviewer", status: "done" }, { id: "a", agentId: "researcher" }], "reviewer");
+  assert.deepEqual(done.map((s) => [s.id, Boolean(s.loopReviewer)]), [["r", true], ["a", false]]);
+  // A v0.99.6 plan with "checks" is left exactly as it is.
+  const old = [{ id: "a", agentId: "researcher" }, { id: "r", agentId: "reviewer", checks: "a" }, { id: "b", agentId: "architect" }];
+  assert.equal(reviewerLast(old, "reviewer"), old);
+  // A Reviewer that was changed in Settings: the old mark goes.
+  assert.deepEqual(reviewerLast(once, "architect").map((s) => s.loopReviewer), [undefined, undefined]);
+});
+
+test("parsePlan: a long plan keeps its Reviewer when it's cut to MAX_STEPS", () => {
+  const many = [...Array.from({ length: 6 }, (_, i) => ({ agent: "researcher", task: `T${i + 1}` })), { agent: "reviewer", task: "Check" }];
+  const r = parsePlan(plan(many), agents, usable, null, { reviewerId: "reviewer" });
+  assert.equal(r.steps.length, 5);
+  assert.deepEqual(r.steps.map((s) => s.task), ["T1", "T2", "T3", "T4", "Check"]);
 });
 
 test("checkTargetIndex: only an earlier step, by id", () => {
@@ -247,4 +267,96 @@ test("Re-plan / Try again: the new plan gets its own feedback loop (loopsUsed st
   // So the next run's cost again counts the possible re-run.
   const steps = [{ id: "a", agentId: "researcher", modelId: "api:deepseek/deepseek-v4.1-flash" }, { id: "b", agentId: "reviewer", modelId: "ollama:qwen3:8b", checks: "a" }];
   assert.ok(estimatePlanCost({ steps, goalTokens: 10, managerModelId: "ollama:qwen3:8b", priceOf, isLocal, loopsUsed: msg.loopsUsed ?? 0 }).calls.some((c) => c.possible));
+});
+
+// ---------- Loop B (v0.99.8): the Reviewer last, PASS or FIX <agent> ----------
+
+test("parseVerdict reads PASS and FIX <agent name>, with markdown and separators", () => {
+  assert.deepEqual(parseVerdict("All good.\nVERDICT: PASS"), { verdict: "pass", notes: "" });
+  const fix = parseVerdict("Sources are old.\nVERDICT: FIX Researcher\nUse 2024 sources.");
+  assert.equal(fix.verdict, "fix");
+  assert.equal(fix.targetName, "Researcher");
+  assert.equal(fix.notes, "Use 2024 sources.");
+  assert.equal(parseVerdict("**VERDICT:** FIX **Software Engineer** - add tests").targetName, "Software Engineer");
+  assert.equal(parseVerdict("**VERDICT:** FIX **Software Engineer** - add tests").notes, "add tests");
+  assert.equal(parseVerdict("VERDICT: FIX: Career Strategist").targetName, "Career Strategist");
+  // FIX with no name: the verdict is kept; the runner counts it as PASS (no one to send back).
+  assert.equal(parseVerdict("VERDICT: FIX").targetName, undefined);
+  // The LAST verdict line wins; no line at all is unreadable (PASS for the loop).
+  assert.equal(parseVerdict("VERDICT: FIX Researcher\nOn second thought...\nVERDICT: PASS").verdict, "pass");
+  assert.equal(parseVerdict("Looks fine").unreadable, true);
+  // The older words still work.
+  assert.equal(parseVerdict("VERDICT: REVISE").verdict, "revise");
+});
+
+test("loopTargetIndex matches the agent by name (any case, 'Agent' optional) or id, never the Reviewer", () => {
+  const steps = [
+    { agentId: "researcher" },
+    { agentId: "software-engineer" },
+    { agentId: "reviewer", loopReviewer: true },
+  ];
+  const name = (id) => ({ researcher: "Researcher", "software-engineer": "Software Engineer", reviewer: "Reviewer" })[id];
+  assert.equal(loopTargetIndex("researcher", steps, name), 0);
+  assert.equal(loopTargetIndex("Software Engineer Agent", steps, name), 1);
+  assert.equal(loopTargetIndex("software-engineer", steps, name), 1);
+  assert.equal(loopTargetIndex("Reviewer", steps, name), -1);
+  assert.equal(loopTargetIndex("Ghost", steps, name), -1);
+  assert.equal(loopTargetIndex(undefined, steps, name), -1);
+  // The same agent twice: the latest step is the one to fix.
+  assert.equal(loopTargetIndex("Researcher", [{ agentId: "researcher" }, { agentId: "researcher" }], name), 1);
+});
+
+test("loopCheckPrompt asks for PASS or FIX <agent> and names the agents", () => {
+  const p = loopCheckPrompt("Goal", { task: "Check everything" }, [{ agentId: "researcher", output: "R" }, { agentId: "architect", output: "A" }], nameOf);
+  assert.match(p, /VERDICT: PASS/);
+  assert.match(p, /VERDICT: FIX <agent name>/);
+  assert.match(p, /the agents are: Research Agent, Code & GIS Architect/);
+  assert.match(p, /Your task: Check everything/);
+});
+
+test("possibleLoop: 2 possible calls (the dearest fix + the Reviewer's re-check), none once the check ran", () => {
+  const steps = [
+    { agentId: "researcher", modelId: "ollama:qwen3:8b" },
+    { agentId: "architect", modelId: "api:deepseek/deepseek-v4.1-flash" },
+    { agentId: "reviewer", modelId: "ollama:qwen3:8b", loopReviewer: true },
+  ];
+  const rows = possibleLoop(steps, { goalTokens: 100, priceOf, isLocal, stepLabel: (s) => nameOf(s.agentId) });
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every((r) => r.possible));
+  assert.equal(rows[0].modelId, "api:deepseek/deepseek-v4.1-flash"); // the dearest agent to fix
+  assert.match(rows[0].label, /Code & GIS Architect fix \(only if Reviewer Agent asks for one\)/);
+  assert.match(rows[1].label, /Reviewer Agent re-check/);
+  assert.deepEqual(possibleLoop([...steps.slice(0, 2), { ...steps[2], status: "done" }], { goalTokens: 1, priceOf, isLocal }), []);
+  assert.deepEqual(possibleLoop(steps.slice(0, 2), { goalTokens: 1, priceOf, isLocal }), []); // no Reviewer
+  assert.deepEqual(possibleLoop([steps[2]], { goalTokens: 1, priceOf, isLocal }), []); // nothing to fix
+});
+
+test("the plan's cost includes both possible loop calls: 'up to', the confirm, and the cost line", () => {
+  const steps = [
+    { agentId: "researcher", modelId: "api:deepseek/deepseek-v4.1-flash" },
+    { agentId: "reviewer", modelId: "ollama:qwen3:8b", loopReviewer: true },
+  ];
+  const e = estimatePlanCost({ steps, goalTokens: 100, managerModelId: "ollama:qwen3:8b", priceOf, isLocal, stepLabel: (s) => nameOf(s.agentId) });
+  assert.equal(e.calls.filter((c) => c.possible).length, 2);
+  assert.equal(e.turns, 5); // 2 steps + final + fix + re-check
+  assert.match(shortCost(e), /^up to /);
+  assert.match(costLine(e, (id) => id, { noun: ["AI call", "AI calls"] }), /3 AI calls \(\+2 calls only if the Reviewer asks for changes\)/);
+  // Only local models run for sure, but the possible fix is paid: Run still asks first.
+  const localSure = [{ agentId: "researcher", modelId: "api:deepseek/deepseek-v4.1-flash", status: "done" }, steps[1]];
+  const left = estimatePlanCost({ steps: [steps[1]], allSteps: localSure, goalTokens: 100, managerModelId: "ollama:qwen3:8b", priceOf, isLocal });
+  assert.equal(needsConfirm(left), true);
+  // The loop was used: no more possible calls.
+  const used = estimatePlanCost({ steps: [steps[1]], allSteps: localSure, loopsUsed: 1, goalTokens: 100, managerModelId: "ollama:qwen3:8b", priceOf, isLocal });
+  assert.equal(used.calls.some((c) => c.possible), false);
+});
+
+test("finalPrompt tells the Manager about the fix and the second check; resetForReplan clears the loop", () => {
+  const p = finalPrompt("G", [
+    { id: "a", agentId: "researcher", task: "Find", output: "New", revisedAfterReview: true },
+    { id: "r", agentId: "reviewer", task: "Check", output: "OK now", loopReviewer: true, firstCheck: { output: "Fix it" } },
+  ], nameOf);
+  assert.match(p, /Research Agent \(task: Find\) \(revised after the Reviewer asked for a fix\)/);
+  assert.match(p, /Reviewer Agent \(task: Check\) \(the Reviewer's second check, after the fix\)/);
+  assert.equal(resetForReplan().loop, undefined);
+  assert.ok("loop" in resetForReplan());
 });
