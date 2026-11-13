@@ -163,3 +163,49 @@ export function boardColumns(width) {
 export function layoutForWidth(width) {
   return width > 0 && width < 520 ? "list" : "board";
 }
+
+// ---------------- v0.99.7: how strongly a card and its arrows show (by status) ----------------
+
+/**
+ * A card's tone: each agent keeps ITS OWN accent color; the status changes
+ * how strongly it shows. `border` and `tint` are how much of the agent's color
+ * is used (0 to 1); the pill always says the status in words.
+ * @param {string} status  "waiting" | "running" | "revising" | "done" | "failed" | "stopped" | "skipped"
+ * @param {"agree"|"revise"|null|undefined} [verdict]  a checking step's answer
+ * @returns {{tone: string, border: number|"red", tint: number, glow: boolean, pill: {text: string, kind: "blue"|"amber"|"green"|"agreed"|"red"|"grey"}}}
+ */
+export function cardTone(status, verdict) {
+  if (status === "running" || status === "revising") {
+    return { tone: "active", border: 1, tint: 0.1, glow: true, pill: { text: status === "running" ? "Active" : "Revising", kind: "blue" } };
+  }
+  if (status === "done") {
+    if (verdict === "agree") return { tone: "done", border: 0.7, tint: 0, glow: false, pill: { text: "Agreed", kind: "agreed" } };
+    if (verdict === "revise") return { tone: "done", border: 0.7, tint: 0, glow: false, pill: { text: "Asked for changes", kind: "amber" } };
+    return { tone: "done", border: 0.7, tint: 0, glow: false, pill: { text: "Done", kind: "green" } };
+  }
+  if (status === "failed") return { tone: "failed", border: "red", tint: 0, glow: false, pill: { text: "Failed", kind: "red" } };
+  if (status === "stopped") return { tone: "muted", border: 0.3, tint: 0, glow: false, pill: { text: "Stopped", kind: "grey" } };
+  if (status === "skipped") return { tone: "muted", border: 0.3, tint: 0, glow: false, pill: { text: "Skipped", kind: "grey" } };
+  return { tone: "awaiting", border: 0.45, tint: 0.05, glow: false, pill: { text: "Awaiting", kind: "amber" } }; // waiting, or a plan not run yet
+}
+
+/**
+ * How an arrow is drawn. A handoff arrow follows the card it points INTO:
+ *   - running, revising, done (or failed): solid, in the giving agent's color
+ *   - waiting: thin dashed slate
+ *   - skipped or stopped: dashed, faded to 40%
+ * Review and feedback arrows are dashed amber, and solid once that loop was used.
+ * @param {"handoff"|"review"|"feedback"} kind
+ * @param {string} toStatus  the status of the card the arrow points into
+ * @param {boolean} [used]  a feedback loop that happened
+ * @returns {{color: "agent"|"slate"|"warn", dash: string|null, opacity: number}}
+ */
+export function arrowStyle(kind, toStatus, used = false) {
+  if (kind === "review" || kind === "feedback") return { color: "warn", dash: used ? null : "6 6", opacity: 1 };
+  if (toStatus === "waiting" || toStatus === undefined) return { color: "slate", dash: "4 4", opacity: 1 };
+  if (toStatus === "skipped" || toStatus === "stopped") return { color: "agent", dash: "4 4", opacity: 0.4 };
+  return { color: "agent", dash: null, opacity: 1 };
+}
+
+/** The slate used for arrows into waiting cards: #94A3B8 on dark, a darker slate on light (3:1 on white). */
+export const SLATE_ARROW = { dark: "#94a3b8", light: "#64748b" };

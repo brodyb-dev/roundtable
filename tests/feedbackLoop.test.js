@@ -18,6 +18,7 @@ import {
   MAX_LOOPS,
   STEP_TOKENS,
   finalPrompt,
+  resetForReplan,
 } from "../src/lib/orchestrator.js";
 import { costLine } from "../src/lib/discussion.js";
 
@@ -231,4 +232,19 @@ test("finalPrompt says when a checked step was revised after the review", () => 
   ];
   assert.match(finalPrompt("G", steps, nameOf), /Reviewer Agent \(task: Check\) \(the checked step was revised after this review\):/);
   assert.doesNotMatch(finalPrompt("G", [steps[0], { ...steps[1], verdict: "agree" }], nameOf), /revised after this review/);
+});
+
+test("Re-plan / Try again: the new plan gets its own feedback loop (loopsUsed starts over)", () => {
+  const msg = { qid: "q", loopsUsed: 1, steps: [{ id: "a" }], callLog: [{ kind: "plan", stats: { ms: 1, costUsd: 0.001 } }], review: { status: "agreed" } };
+  Object.assign(msg, resetForReplan());
+  assert.equal(msg.loopsUsed, undefined);
+  assert.deepEqual(msg.steps, []);
+  assert.equal(msg.review, undefined);
+  assert.equal(msg.status, "planning");
+  // What's kept: the question id and the call log (so Usage and the totals stay whole).
+  assert.equal(msg.qid, "q");
+  assert.equal(msg.callLog.length, 1);
+  // So the next run's cost again counts the possible re-run.
+  const steps = [{ id: "a", agentId: "researcher", modelId: "api:deepseek/deepseek-v4.1-flash" }, { id: "b", agentId: "reviewer", modelId: "ollama:qwen3:8b", checks: "a" }];
+  assert.ok(estimatePlanCost({ steps, goalTokens: 10, managerModelId: "ollama:qwen3:8b", priceOf, isLocal, loopsUsed: msg.loopsUsed ?? 0 }).calls.some((c) => c.possible));
 });

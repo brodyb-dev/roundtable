@@ -22,6 +22,9 @@ import { infoDialog } from "./focus.js";
 export function agentIconEl(iconId, colorId, extraClass = "") {
   const span = h("span", { class: `agent-icon agent-accent ${extraClass}`.trim(), "aria-hidden": "true" });
   span.innerHTML = iconSvg(iconId);
+  // The small sketches are always exactly 20 x 20 (also set on the SVG itself, so no CSS can stretch them).
+  span.firstElementChild.setAttribute("width", "20");
+  span.firstElementChild.setAttribute("height", "20");
   setAccent(span, colorId);
   return span;
 }

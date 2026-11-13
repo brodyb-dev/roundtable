@@ -603,10 +603,6 @@
   border-radius: var(--r-md);
   font: 600 var(--t-md) var(--font);
 }
-.identity-preview-icon {
-  width: 28px;
-  height: 28px;
-}
 .identity-heading {
   color: var(--muted);
   font: 500 var(--t-sm) var(--font);
@@ -644,10 +640,6 @@
 .identity-icons button:focus-visible,
 .identity-colors button:focus-visible {
   box-shadow: var(--focus);
-}
-.identity-icons .agent-icon {
-  width: 26px;
-  height: 26px;
 }
 .identity-label {
   font: var(--t-xs) var(--font);
@@ -745,19 +737,58 @@
   color: var(--muted);
 }
 
+/* "Agreed": a solid green badge (emerald 20% behind emerald-300 text on dark; a darker green on light). */
+.chip-agreed {
+  color: #6ee7b7;
+  border-color: transparent;
+  background: rgba(52, 211, 153, 0.2);
+}
+:root[data-theme="light"] .chip-agreed {
+  color: #14532d;
+  background: rgba(52, 211, 153, 0.25);
+}
+
+/* ---------- The board (v0.99.7: compact collapsed cards, like the mockup) ---------- */
 .team-board {
   position: relative; /* the arrows' SVG is placed over the board */
   display: grid;
   justify-items: center;
-  gap: 64px; /* room for the Manager's curved arrow */
-  padding: var(--s3) 0 var(--s4);
+  gap: 72px; /* room for the Manager's curved arrow */
+  padding: var(--s3) 0 var(--s5);
 }
 .board-arrows {
   position: absolute;
   inset: 0;
   pointer-events: none; /* clicks go through to the cards */
   overflow: visible;
+  /* Arrow colors, one per agent accent, for this theme (the same values as ACCENTS in lib/agentLook.js;
+     tests/agentLook.test.js checks they match). --ac-wait is the slate for arrows into waiting cards. */
+  --ac-sky: #38bdf8;
+  --ac-amber: #fbbf24;
+  --ac-emerald: #34d399;
+  --ac-rose: #f472b6;
+  --ac-violet: #a78bfa;
+  --ac-slate: #94a3b8;
+  --ac-wait: #94a3b8;
+  --ac-warn: var(--warn);
 }
+:root[data-theme="light"] .board-arrows {
+  --ac-sky: #0369a1;
+  --ac-amber: #b45309;
+  --ac-emerald: #047857;
+  --ac-rose: #be185d;
+  --ac-violet: #6d28d9;
+  --ac-slate: #475569;
+  --ac-wait: #64748b;
+}
+/* Thin 1.5 px lines; each has exactly one arrowhead (an SVG marker). */
+.arrow-line {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .board-manager {
   position: relative;
   z-index: 1;
@@ -766,25 +797,29 @@
   align-items: center;
   justify-content: center;
   gap: var(--s2);
-  max-width: 560px;
-  padding: var(--s4) var(--s5);
+  max-width: 520px;
+  padding: var(--s3) var(--s4);
   border: 1px solid var(--control-border);
   border-radius: var(--r-lg);
   background: var(--raised);
-  font: var(--t-md) var(--font);
+  font: var(--t-base) var(--font);
 }
 .board-manager-name b {
   font-weight: 600;
 }
+/* Every small sketch is exactly 20 x 20. */
+.agent-icon,
 .board-icon {
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
+  flex: none;
 }
 .board-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 72px; /* room for the side-to-side arrows */
-  row-gap: 64px; /* room for the down arrows */
+  align-items: start; /* an open card doesn't stretch its neighbour */
+  column-gap: 96px; /* lots of space between cards, for the side-to-side arrows */
+  row-gap: 88px; /* and for the down arrows */
   width: 100%;
   margin: 0;
   padding: 0 36px; /* margins on both sides for long feedback arrows that go around the cards */
@@ -792,28 +827,22 @@
 }
 .team-board[data-columns="1"] .board-grid {
   grid-template-columns: minmax(0, 1fr);
-  row-gap: 48px;
+  row-gap: 56px;
   padding: 0 40px 0 0; /* only the right margin: long feedback arrows go around that side */
 }
+
+/* A card: each agent keeps its own color (--agent); the status sets how strongly it shows (cardTone). */
 .board-card {
   position: relative;
   z-index: 1;
-  display: grid;
-  align-content: start;
-  gap: var(--s2);
   min-width: 0;
-  padding: var(--s3) var(--s4);
-  border: 2px solid var(--agent);
+  border: 1.5px solid color-mix(in srgb, var(--agent) 70%, transparent);
   border-radius: var(--r-lg);
   background: var(--surface);
 }
-.team-board .board-card[data-status="waiting"],
-.team-board .board-card[data-status="skipped"] {
-  border-style: dashed;
-}
-/* Active: a soft glow in the agent's color. */
-.board-card[data-status="running"],
-.board-card[data-status="revising"] {
+.board-card[data-tone="active"] {
+  border-color: var(--agent);
+  background: color-mix(in srgb, var(--agent) 10%, var(--surface));
   box-shadow:
     0 0 0 1px var(--agent),
     0 0 18px color-mix(in srgb, var(--agent) 45%, transparent);
@@ -823,14 +852,23 @@
   50% {
     box-shadow:
       0 0 0 1px var(--agent),
-      0 0 28px color-mix(in srgb, var(--agent) 60%, transparent);
+      0 0 26px color-mix(in srgb, var(--agent) 60%, transparent);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .board-card[data-status="running"],
-  .board-card[data-status="revising"] {
+  .board-card[data-tone="active"] {
     animation: none;
   }
+}
+.board-card[data-tone="awaiting"] {
+  border-color: color-mix(in srgb, var(--agent) 45%, transparent);
+  background: color-mix(in srgb, var(--agent) 5%, var(--surface));
+}
+.board-card[data-tone="failed"] {
+  border-color: var(--danger);
+}
+.board-card[data-tone="muted"] {
+  border-color: color-mix(in srgb, var(--agent) 30%, transparent);
 }
 .board-card.selected {
   outline: 2px solid var(--accent);
@@ -840,39 +878,54 @@
   outline: 2px dashed var(--accent);
   outline-offset: 3px;
 }
+/* The head is one button: clicking anywhere on it opens or closes the card. */
 .board-card-head {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: var(--s3) var(--s4);
+  border: none;
+  border-radius: var(--r-lg);
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.board-card-head:focus-visible {
+  box-shadow: var(--focus);
+}
+.board-line1,
+.board-line2 {
   display: flex;
   align-items: center;
   gap: var(--s2);
   min-width: 0;
 }
-.board-pick {
+.board-title {
   flex: 1;
   min-width: 0;
-  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 0;
 }
-.board-pick:disabled {
-  cursor: default;
-  color: var(--text);
+.board-name {
+  font: 600 var(--t-base) var(--font);
 }
 .board-model {
-  font-weight: 400;
+  color: var(--muted);
+  font: var(--t-sm) var(--font);
 }
-.board-toggle .icon {
+.icon.board-chev {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--muted);
   transition: transform var(--dur) var(--ease);
 }
-.board-toggle[aria-expanded="true"] .icon {
+.board-card[data-open="true"] .board-chev {
   transform: rotate(180deg);
 }
-.board-card-status {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  min-width: 0;
+.board-line2 {
   font: var(--t-sm) var(--font);
 }
 .board-activity {
@@ -882,6 +935,23 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
+}
+.board-drawer {
+  display: grid;
+  gap: var(--s2);
+  max-height: 380px;
+  overflow-y: auto;
+  margin: 0 var(--s4) var(--s3);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--divider);
+  font: var(--t-sm) var(--font);
+}
+.board-drawer[hidden] {
+  display: none;
+}
+.board-detail {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .board-links,
 .board-revised {
@@ -898,37 +968,10 @@
   width: 14px;
   height: 14px;
 }
-.board-drawer {
-  max-height: 360px;
-  overflow-y: auto;
-  padding-top: var(--s2);
-  border-top: 1px solid var(--divider);
-  font: var(--t-sm) var(--font);
+.board-card-foot {
+  padding: 0 var(--s4) var(--s2);
 }
-.board-drawer[hidden] {
-  display: none;
-}
-
-/* Arrows: handoffs in the giving agent's color; review and feedback amber and dashed.
-   Both reach 3:1 against the page in both themes (--warn and the accents are checked). */
-.board-arrow path {
-  fill: none;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.board-arrow.agent-accent path {
-  stroke: var(--agent);
-}
-.arrow-review path,
-.arrow-feedback path {
-  stroke: var(--warn);
-}
-.arrow-review .arrow-line,
-.arrow-feedback .arrow-line {
-  stroke-dasharray: 6 6;
-}
-/* A feedback loop that was used turns solid. */
-.arrow-feedback.used .arrow-line {
-  stroke-dasharray: none;
+.board-select[aria-pressed="true"] {
+  color: var(--accent);
+  font-weight: 600;
 }

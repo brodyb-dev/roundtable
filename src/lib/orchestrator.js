@@ -205,6 +205,15 @@ export function stepPrompt(goal, step, earlierSteps, agentName = (id) => id) {
 export const MAX_LOOPS = 1;
 
 /**
+ * The fields a Team message forgets when it's planned again (Re-plan, Try again).
+ * The call log and the question id are kept, so the totals and Usage stay whole.
+ * A new plan gets its own feedback loop, so `loopsUsed` starts over.
+ */
+export function resetForReplan() {
+  return { status: "planning", steps: [], notes: undefined, planError: undefined, review: undefined, originalSteps: undefined, loopsUsed: undefined };
+}
+
+/**
  * The step a checking step reviews: its `checks` (a step id), if that step
  * comes earlier in the plan. Null otherwise (also for a dangling id after edits).
  * @returns {number}  the index of the checked step, or -1
