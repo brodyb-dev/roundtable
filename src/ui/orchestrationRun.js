@@ -20,7 +20,7 @@ import { newId, createChat, titleFromPrompt } from "../lib/chats.js";
 import { categorize } from "../lib/categories.js";
 import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
 import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, needsConfirm, planGoalTokens, recordCall, legacyCalls } from "../lib/orchestrator.js";
-import { checkPrompt, parseVerdict, revisionPrompt, checkTargetIndex, MAX_LOOPS, agentTitle } from "../lib/orchestrator.js";
+import { checkPrompt, parseVerdict, revisionPrompt, checkTargetIndex, MAX_LOOPS, agentTitle, resetForReplan } from "../lib/orchestrator.js";
 import { agentName, managerModelFor, planEstimate, planCostText, toMessageSteps, planProblem } from "./orchestrationView.js";
 import { reviewerPrompt, parseReview } from "../lib/planReview.js";
 import { priceClass } from "./teamDock.js";
@@ -181,7 +181,7 @@ async function planInto(chat, msg) {
   hideBanner();
   const question = questionOf(chat, msg);
   msg.callLog ??= legacyCalls(msg); // earlier calls stay counted after a Re-plan
-  Object.assign(msg, { status: "planning", steps: [], notes: undefined, planError: undefined, review: undefined, originalSteps: undefined, managerModelId: managerModelFor() });
+  Object.assign(msg, resetForReplan(), { managerModelId: managerModelFor() }); // a new plan also gets its own feedback loop
   msg.modelId = msg.managerModelId;
   await saveChats();
   const controller = new AbortController();

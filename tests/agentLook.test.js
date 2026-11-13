@@ -1,7 +1,8 @@
 // Tests for agent looks (v0.99.6): icons, accent colors and their contrast.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio, boardLayout, linkWords, boardColumns, layoutForWidth } from "../src/lib/agentLook.js";
+import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio, boardLayout, linkWords, boardColumns, layoutForWidth, cardTone, arrowStyle, SLATE_ARROW } from "../src/lib/agentLook.js";
+import { readFileSync } from "node:fs";
 
 test("8 icons and 6 colors, with unique ids", () => {
   assert.deepEqual(AGENT_ICONS.map((i) => i.id), ["king", "knight", "mage", "scout", "advisor", "guardian", "scribe", "cartographer"]);
@@ -96,4 +97,52 @@ test("layoutForWidth: one threshold for Board and List (List below 520 px)", () 
   // A step only gets a "review" arrow when the step it checks really comes earlier.
   const { edges } = boardLayout([{ id: "a" }, { id: "b", checks: "gone" }], 2);
   assert.equal(edges[1].kind, "handoff");
+});
+
+// ---------- v0.99.7: card tones and arrow styles ----------
+
+test("cardTone: the agent's own color, at a strength set by the status", () => {
+  assert.deepEqual(cardTone("running"), { tone: "active", border: 1, tint: 0.1, glow: true, pill: { text: "Active", kind: "blue" } });
+  assert.equal(cardTone("revising").pill.text, "Revising");
+  assert.deepEqual(cardTone("waiting"), { tone: "awaiting", border: 0.45, tint: 0.05, glow: false, pill: { text: "Awaiting", kind: "amber" } });
+  assert.deepEqual(cardTone("done", "agree").pill, { text: "Agreed", kind: "agreed" });
+  assert.deepEqual(cardTone("done", "revise").pill, { text: "Asked for changes", kind: "amber" });
+  assert.deepEqual(cardTone("done").pill, { text: "Done", kind: "green" });
+  assert.equal(cardTone("done").border, 0.7);
+  assert.equal(cardTone("failed").border, "red");
+  assert.equal(cardTone("skipped").border, 0.3);
+  assert.equal(cardTone("stopped").pill.kind, "grey");
+  assert.equal(cardTone(undefined).tone, "awaiting"); // a plan not run yet
+});
+
+test("arrowStyle: a handoff follows the card it points into; review and feedback stay amber", () => {
+  assert.deepEqual(arrowStyle("handoff", "running"), { color: "agent", dash: null, opacity: 1 });
+  assert.deepEqual(arrowStyle("handoff", "done"), { color: "agent", dash: null, opacity: 1 });
+  assert.deepEqual(arrowStyle("handoff", "waiting"), { color: "slate", dash: "4 4", opacity: 1 });
+  assert.deepEqual(arrowStyle("handoff", "skipped"), { color: "agent", dash: "4 4", opacity: 0.4 });
+  assert.deepEqual(arrowStyle("review", "running"), { color: "warn", dash: "6 6", opacity: 1 });
+  assert.deepEqual(arrowStyle("feedback", "done", true), { color: "warn", dash: null, opacity: 1 }); // used: solid
+});
+
+test("the arrow colors in team.css match ACCENTS, and the waiting slate reaches 3:1 in both themes", () => {
+  const css = readFileSync(new URL("../src/styles/team.css", import.meta.url), "utf-8");
+  const dark = css.slice(css.indexOf(".board-arrows {"), css.indexOf(":root[data-theme=\"light\"] .board-arrows"));
+  const light = css.slice(css.indexOf(":root[data-theme=\"light\"] .board-arrows"));
+  for (const c of ACCENTS) {
+    assert.match(dark, new RegExp(`--ac-${c.id}: ${c.dark};`), `dark ${c.id}`);
+    assert.match(light, new RegExp(`--ac-${c.id}: ${c.light};`), `light ${c.id}`);
+  }
+  assert.match(dark, new RegExp(`--ac-wait: ${SLATE_ARROW.dark};`));
+  assert.match(light, new RegExp(`--ac-wait: ${SLATE_ARROW.light};`));
+  for (const bg of BACKGROUNDS.dark) assert.ok(contrastRatio(SLATE_ARROW.dark, bg) >= 3);
+  for (const bg of BACKGROUNDS.light) assert.ok(contrastRatio(SLATE_ARROW.light, bg) >= 3, bg);
+  // #94A3B8 itself is too light for a white page, so the light theme uses a darker slate.
+  assert.ok(contrastRatio("#94a3b8", "#ffffff") < 3);
+});
+
+test("the Agreed badge text reaches 4.5:1 on its own green tint, in both themes", () => {
+  // Emerald (#34d399) at 20% over the dark card, and 25% over white, worked out by hand-mixing.
+  const mix = (fg, bg, a) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(fg.slice(i, i + 2), 16) * a + parseInt(bg.slice(i, i + 2), 16) * (1 - a)).toString(16).padStart(2, "0")).join("");
+  assert.ok(contrastRatio("#6ee7b7", mix("#34d399", "#171a21", 0.2)) >= 4.5);
+  assert.ok(contrastRatio("#14532d", mix("#34d399", "#ffffff", 0.25)) >= 4.5);
 });
