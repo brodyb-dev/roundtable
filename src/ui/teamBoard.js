@@ -367,7 +367,6 @@ function drawArrows(board, svg, edges, steps, cells) {
   svg.append(defs);
   const nodeOf = (id) => (id === "manager" ? board.querySelector('[data-node="manager"]') : board.querySelector(`[data-step-id="${CSS.escape(id)}"]`));
   const stepOf = (id) => steps.find((s) => s.id === id);
-  const agentColor = (id) => lookOf(id === "manager" ? state.personas.find((p) => p.manager) : (state.personas.find((p) => p.id === stepOf(id)?.agentId) ?? { id: stepOf(id)?.agentId })).color;
   for (const edge of edges) {
     const from = nodeOf(edge.from);
     const to = nodeOf(edge.to);
@@ -392,17 +391,16 @@ function drawArrows(board, svg, edges, steps, cells) {
         ({ d } = aroundTheOutside(a, b, ca, cb, cells, board));
       }
     }
-    // The style follows the card the arrow points into (arrowStyle in lib/agentLook.js).
-    const style = arrowStyle(edge.kind, stepOf(edge.to)?.status, edge.used);
-    const colorKey = style.color === "agent" ? agentColor(edge.from) : style.color === "slate" ? "wait" : "warn";
+    // Blue into the agent that's working, grey everywhere else; dashes mark review and feedback links (arrowStyle).
+    const style = arrowStyle(edge.kind, stepOf(edge.to)?.status);
     const line = svgEl("path", {
       d,
       class: "arrow-line",
-      style: `stroke: var(--ac-${colorKey})`,
-      "marker-end": `url(#${markerFor(defs, board.dataset.arrowPrefix, colorKey)})`,
-      ...(style.dash ? { "stroke-dasharray": style.dash } : {}),
+      style: `stroke: var(--ac-${style.color})`,
+      "marker-end": `url(#${markerFor(defs, board.dataset.arrowPrefix, style.color)})`, // the head matches its line
+      ...(style.dashed ? { "stroke-dasharray": "5 5" } : {}),
     });
-    const group = svgEl("g", { class: `board-arrow arrow-${edge.kind}${edge.used ? " used" : ""}`, opacity: style.opacity, "data-to-status": stepOf(edge.to)?.status ?? "" });
+    const group = svgEl("g", { class: `board-arrow arrow-${edge.kind} arrow-${style.color}${edge.used ? " used" : ""}`, "data-to-status": stepOf(edge.to)?.status ?? "" });
     group.append(line);
     svg.append(group);
   }

@@ -586,71 +586,198 @@
   align-items: center;
 }
 
-/* The "Edit identity" dialog */
-.identity-form {
+/* ---------- The agent identity dialog ("Edit Agent Identity" / "New Agent") ---------- */
+/* Head and buttons stay put; only the body scrolls when the window is short. */
+.identity-dialog {
+  width: min(720px, 94vw);
+  max-height: 90vh;
+  padding: 0;
+}
+.identity-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.identity-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding: var(--s5) var(--s5) var(--s3);
+}
+.identity-head h2 {
+  margin: 0;
+  font: 600 var(--t-lg) var(--font);
+}
+.identity-head p {
+  margin: var(--s1) 0 0;
+}
+.identity-body {
   display: grid;
+  gap: var(--s5);
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s2) var(--s5) var(--s4);
+}
+.identity-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+  padding: var(--s3) var(--s5);
+  border-top: 1px solid var(--divider);
+}
+/* Two fields side by side, each with its label inside the box as a muted prefix. */
+.identity-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s3);
 }
-.dialog-body:has(.identity-form) {
-  width: min(520px, 92vw);
-}
-.identity-preview {
+.identity-boxfield {
   display: flex;
   align-items: center;
   gap: var(--s2);
-  padding: var(--s2) var(--s3);
-  border: 2px solid var(--agent);
+  min-height: 44px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--control-border);
   border-radius: var(--r-md);
-  font: 600 var(--t-md) var(--font);
+  background: var(--bg);
+  cursor: text;
 }
-.identity-heading {
+.identity-boxfield:focus-within {
+  box-shadow: var(--focus);
+}
+.identity-prefix {
+  flex: none;
   color: var(--muted);
   font: 500 var(--t-sm) var(--font);
 }
-.identity-icons,
-.identity-colors {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--s2);
+.identity-input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  border: none;
+  background: none;
+  color: var(--text);
+  font: 600 var(--t-base) var(--font);
 }
-.identity-colors {
-  grid-template-columns: repeat(6, 1fr);
+.identity-input:focus {
+  outline: none; /* the whole box shows the focus ring */
 }
-.identity-icons button,
-.identity-colors button {
-  display: grid;
-  justify-items: center;
-  gap: var(--s1);
-  padding: var(--s2) var(--s1);
-  border: 1px solid var(--control-border);
-  border-radius: var(--r-md);
+select.identity-input option {
   background: var(--surface);
   color: var(--text);
+}
+.identity-create {
+  display: grid;
+  gap: var(--s3);
+}
+.identity-section h3 {
+  margin: 0;
+  font: 600 var(--t-md) var(--font);
+}
+.identity-section > p {
+  margin: 2px 0 var(--s3);
+  font: var(--t-sm) var(--font);
+}
+/* Portrait tiles: 4 x 2 on desktop, fewer columns when narrow. */
+.identity-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s3);
+}
+.identity-tiles button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--s2);
+  min-height: 120px;
+  padding: var(--s3) var(--s2);
+  border: 1px solid var(--divider);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  color: var(--muted);
   cursor: pointer;
 }
-.identity-icons button:hover,
-.identity-colors button:hover {
-  background: var(--hover);
+.identity-tiles button:hover {
+  border-color: var(--control-border);
+  color: var(--text);
 }
-.identity-icons button[aria-checked="true"],
-.identity-colors button[aria-checked="true"] {
-  border: 2px solid var(--accent);
-  background: var(--accent-tint);
+.identity-tiles button[aria-checked="true"] {
+  border: 2px solid var(--agent);
+  background: color-mix(in srgb, var(--agent) 8%, var(--raised));
+  box-shadow: 0 0 16px color-mix(in srgb, var(--agent) 35%, transparent);
+  color: var(--text);
 }
-.identity-icons button:focus-visible,
-.identity-colors button:focus-visible {
+.identity-tiles button:focus-visible,
+.identity-swatches button:focus-visible {
   box-shadow: var(--focus);
 }
-.identity-label {
-  font: var(--t-xs) var(--font);
+.identity-portrait {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+}
+.identity-portrait svg {
+  width: 72px;
+  height: 72px;
+}
+.identity-tile-label {
+  font: 500 var(--t-sm) var(--font);
   text-align: center;
 }
+/* Color swatches: plain circles; the selected one gets a ring with a gap. */
+.identity-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
+.identity-swatches button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.identity-swatches button[aria-checked="true"] {
+  border-color: var(--text);
+}
 .identity-swatch {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: var(--agent);
-  border: 1px solid var(--control-border);
+}
+@media (max-width: 700px) {
+  .identity-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .identity-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Dock: "+ New Agent" and each agent's ✎ Edit */
+.dock-new {
+  justify-self: start;
+  min-height: 32px;
+  font: 600 var(--t-sm) var(--font);
+}
+.dock-new .icon {
+  width: 14px;
+  height: 14px;
+}
+.dock-agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+.dock-edit {
+  min-height: 28px;
+  font: 500 var(--t-xs) var(--font);
 }
 
 /* Dock: Models | Agents tabs and the « button */
@@ -761,25 +888,14 @@
   inset: 0;
   pointer-events: none; /* clicks go through to the cards */
   overflow: visible;
-  /* Arrow colors, one per agent accent, for this theme (the same values as ACCENTS in lib/agentLook.js;
-     tests/agentLook.test.js checks they match). --ac-wait is the slate for arrows into waiting cards. */
-  --ac-sky: #38bdf8;
-  --ac-amber: #fbbf24;
-  --ac-emerald: #34d399;
-  --ac-rose: #f472b6;
-  --ac-violet: #a78bfa;
-  --ac-slate: #94a3b8;
-  --ac-wait: #94a3b8;
-  --ac-warn: var(--warn);
+  /* Arrow colors (the same values as ARROW_COLORS in lib/agentLook.js; tests/agentLook.test.js checks they
+     match): blue into the agent that's working, light grey everywhere else. */
+  --ac-active: #38bdf8;
+  --ac-idle: #94a3b8;
 }
 :root[data-theme="light"] .board-arrows {
-  --ac-sky: #0369a1;
-  --ac-amber: #b45309;
-  --ac-emerald: #047857;
-  --ac-rose: #be185d;
-  --ac-violet: #6d28d9;
-  --ac-slate: #475569;
-  --ac-wait: #64748b;
+  --ac-active: #0369a1;
+  --ac-idle: #64748b;
 }
 /* Thin 1.5 px lines; each has exactly one arrowhead (an SVG marker). */
 .arrow-line {

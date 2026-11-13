@@ -150,6 +150,16 @@ Owner-approved 2026-11-12, from Gemini's mockup (`Desktop\Gemeni Code\`). Built 
 - [ ] Quick fixes from the v0.99.5 review: the plan is read-only while the Reviewer checks, focus is found again by a stable key (not a button's price text), and the Reviewer's cost is counted the same way everywhere.
 - [x] Tests and build pass (290 JS tests on 2026-11-12, including `tests/agentLook.test.js` and `tests/feedbackLoop.test.js`).
 
+## v0.99.7 – Board polish
+Owner-approved 2026-11-12: bring the Team board closer to the Gemini mockup (`Desktop\Gemeni Code\`). Built 2026-11-12; each item waits on the `reviewer` pass and the owner's test (`docs/TESTING-CHECKLIST.md` section 4f).
+- [ ] **Collapsed cards** like the mockup: line 1 is the 20 px sketch, "Name · Model" and ⌄; line 2 is the status pill and a one-line preview (live activity while running). Clicking the card's head (or Enter) opens it: focus, task, reason, links, output, hand-off, the first version after a revision, Retry, and "Edit identity". A plan that hasn't run has a small "Select for model" button instead of click-to-select.
+- [ ] **Status tones:** each card keeps its agent's own color; the status changes the strength (Active: full color, glow and a 10% tint; Awaiting: dimmed; Done/Agreed: 70%; failed: red; skipped/stopped: faint). A check that agreed gets a green **Agreed** badge.
+- [ ] **Connectors** (owner decision): thin 1.5 px lines, exactly one arrowhead each (an SVG marker in the line's color), from the center of one card's edge to the next. Blue into the agent that's working right now; light grey everywhere else; dashes only mark review and feedback links. Both colors reach 3:1 in both themes.
+- [ ] **Dock Agents tab:** **+ New Agent** at the top, and **✎ Edit** on each agent (with the 20 px sketch).
+- [ ] **Identity dialog** to the owner's target: "Edit Agent Identity" / "New Agent" with ✕, Name and Assigned model side by side (labels inside the boxes; models say "(Local)" or "(your plan)"), large portrait tiles (8 new detailed line-art portraits, used only here), plain round color swatches, Cancel / Save Changes. New Agent also asks what the agent does and its instructions (required, plain-English errors); a new agent is Active and can be pulled into the Team.
+- [ ] Fix: Re-plan / Try again gives the new plan its own feedback loop (loopsUsed starts over).
+- [x] Tests and build pass (302 JS tests on 2026-11-12).
+
 ## v1.0 – Share it
 The owner's device tests come **last**, after everything above is built and reviewed.
 - [ ] Windows installer (.exe), no Python/Node needed (built in v0.9; rebuild it for v0.99)

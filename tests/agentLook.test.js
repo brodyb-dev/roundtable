@@ -1,7 +1,7 @@
 // Tests for agent looks (v0.99.6): icons, accent colors and their contrast.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio, boardLayout, linkWords, boardColumns, layoutForWidth, cardTone, arrowStyle, SLATE_ARROW } from "../src/lib/agentLook.js";
+import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio, boardLayout, linkWords, boardColumns, layoutForWidth, cardTone, arrowStyle, ARROW_COLORS } from "../src/lib/agentLook.js";
 import { readFileSync } from "node:fs";
 
 test("8 icons and 6 colors, with unique ids", () => {
@@ -115,28 +115,33 @@ test("cardTone: the agent's own color, at a strength set by the status", () => {
   assert.equal(cardTone(undefined).tone, "awaiting"); // a plan not run yet
 });
 
-test("arrowStyle: a handoff follows the card it points into; review and feedback stay amber", () => {
-  assert.deepEqual(arrowStyle("handoff", "running"), { color: "agent", dash: null, opacity: 1 });
-  assert.deepEqual(arrowStyle("handoff", "done"), { color: "agent", dash: null, opacity: 1 });
-  assert.deepEqual(arrowStyle("handoff", "waiting"), { color: "slate", dash: "4 4", opacity: 1 });
-  assert.deepEqual(arrowStyle("handoff", "skipped"), { color: "agent", dash: "4 4", opacity: 0.4 });
-  assert.deepEqual(arrowStyle("review", "running"), { color: "warn", dash: "6 6", opacity: 1 });
-  assert.deepEqual(arrowStyle("feedback", "done", true), { color: "warn", dash: null, opacity: 1 }); // used: solid
+test("arrowStyle: blue into the agent that's working, grey everywhere else; dashes only for review and feedback", () => {
+  for (const status of ["running", "revising"]) {
+    assert.deepEqual(arrowStyle("handoff", status), { color: "active", dashed: false });
+    assert.deepEqual(arrowStyle("feedback", status), { color: "active", dashed: true }); // a target re-running
+  }
+  for (const status of ["waiting", "done", "skipped", "stopped", "failed", undefined]) {
+    assert.deepEqual(arrowStyle("handoff", status), { color: "idle", dashed: false }, String(status));
+    assert.deepEqual(arrowStyle("review", status), { color: "idle", dashed: true }, String(status));
+    assert.deepEqual(arrowStyle("feedback", status), { color: "idle", dashed: true }, String(status));
+  }
 });
 
-test("the arrow colors in team.css match ACCENTS, and the waiting slate reaches 3:1 in both themes", () => {
+test("the arrow colors in team.css match ARROW_COLORS, and reach 3:1 on the board in both themes", () => {
   const css = readFileSync(new URL("../src/styles/team.css", import.meta.url), "utf-8");
-  const dark = css.slice(css.indexOf(".board-arrows {"), css.indexOf(":root[data-theme=\"light\"] .board-arrows"));
-  const light = css.slice(css.indexOf(":root[data-theme=\"light\"] .board-arrows"));
-  for (const c of ACCENTS) {
-    assert.match(dark, new RegExp(`--ac-${c.id}: ${c.dark};`), `dark ${c.id}`);
-    assert.match(light, new RegExp(`--ac-${c.id}: ${c.light};`), `light ${c.id}`);
+  const darkStart = css.indexOf(".board-arrows {");
+  const lightStart = css.indexOf(':root[data-theme="light"] .board-arrows');
+  const dark = css.slice(darkStart, lightStart);
+  const light = css.slice(lightStart, css.indexOf("}", lightStart));
+  for (const key of ["active", "idle"]) {
+    assert.match(dark, new RegExp(`--ac-${key}: ${ARROW_COLORS[key].dark};`), `dark ${key}`);
+    assert.match(light, new RegExp(`--ac-${key}: ${ARROW_COLORS[key].light};`), `light ${key}`);
+    for (const bg of BACKGROUNDS.dark) assert.ok(contrastRatio(ARROW_COLORS[key].dark, bg) >= 3, `${key} dark on ${bg}`);
+    for (const bg of BACKGROUNDS.light) assert.ok(contrastRatio(ARROW_COLORS[key].light, bg) >= 3, `${key} light on ${bg}`);
   }
-  assert.match(dark, new RegExp(`--ac-wait: ${SLATE_ARROW.dark};`));
-  assert.match(light, new RegExp(`--ac-wait: ${SLATE_ARROW.light};`));
-  for (const bg of BACKGROUNDS.dark) assert.ok(contrastRatio(SLATE_ARROW.dark, bg) >= 3);
-  for (const bg of BACKGROUNDS.light) assert.ok(contrastRatio(SLATE_ARROW.light, bg) >= 3, bg);
-  // #94A3B8 itself is too light for a white page, so the light theme uses a darker slate.
+  assert.equal(ARROW_COLORS.active.dark, "#38bdf8");
+  assert.equal(ARROW_COLORS.idle.dark, "#94a3b8");
+  // #94A3B8 itself is too light for a white page, so the light theme uses a darker grey.
   assert.ok(contrastRatio("#94a3b8", "#ffffff") < 3);
 });
 

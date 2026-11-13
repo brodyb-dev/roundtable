@@ -45,8 +45,10 @@ function draggable(el, type, value) {
  * @param {() => void} p.onClose  the dock's « button
  * @param {"models"|"agents"} [p.tab]  the tab to show first
  * @param {(tab: string) => void} [p.onTab]  remembers the chosen tab
+ * @param {(agentId: string) => void} [p.onEditAgent]  ✎ Edit: the identity dialog for that agent
+ * @param {() => void} [p.onNewAgent]  + New Agent: the identity dialog in New Agent mode
  */
-export function dockContents({ selectedLabel, onAssignModel, onPullAgent, onClose, tab = "models", onTab = () => {} }) {
+export function dockContents({ selectedLabel, onAssignModel, onPullAgent, onClose, tab = "models", onTab = () => {}, onEditAgent = () => {}, onNewAgent = () => {} }) {
   const models = state.models;
   const modelRows = models.map((m) => {
     const ready = !m.disabled;
@@ -80,7 +82,12 @@ export function dockContents({ selectedLabel, onAssignModel, onPullAgent, onClos
         "li",
         { class: "dock-agent" },
         h("div", { class: "dock-agent-text" }, h("span", { class: "dock-name" }, agentIconFor(a, "dock-agent-icon"), a.name), a.description ? h("span", { class: "faint" }, a.description) : null),
-        h("button", { type: "button", class: "btn dock-pull", "aria-label": `Pull ${a.name} into the Team`, onclick: () => onPullAgent(a.id) }, icon("plus"), "Pull into Team"),
+        h(
+          "div",
+          { class: "dock-agent-actions" },
+          h("button", { type: "button", class: "btn dock-edit", "aria-label": `Edit ${a.name}`, "data-focus-key": `edit-agent-${a.id}`, onclick: () => onEditAgent(a.id) }, h("span", { "aria-hidden": "true" }, "✎"), " Edit"),
+          h("button", { type: "button", class: "btn dock-pull", "aria-label": `Pull ${a.name} into the Team`, onclick: () => onPullAgent(a.id) }, icon("plus"), "Pull into Team"),
+        ),
       ),
       "text/x-roundtable-agent",
       a.id,
@@ -98,6 +105,7 @@ export function dockContents({ selectedLabel, onAssignModel, onPullAgent, onClos
     agents: h(
       "div",
       { class: "dock-panel", role: "tabpanel", id: "dock-panel-agents", "aria-labelledby": "dock-tab-agents" },
+      h("button", { type: "button", class: "btn dock-new", "data-focus-key": "new-agent", onclick: () => onNewAgent() }, icon("plus"), "New Agent"),
       h("p", { class: "faint dock-hint" }, "Pull an agent in (or drag it onto the board). Nothing is sent to any AI."),
       h("ul", { class: "dock-list" }, agentRows),
     ),
