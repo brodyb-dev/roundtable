@@ -20,7 +20,7 @@ import { estimateTurnsCost } from "./discussion.js";
 import { estimateTokens } from "./pricing.js";
 import { filesBlock } from "./files.js";
 
-/** The value of the "Team (Manager plans it)" choice in the message box's agent list. */
+/** The value v0.99 saved as a chat's agent for team mode (now `chat.team` and the Solo | Team switch). */
 export const TEAM_ID = "team";
 
 /** A plan has 1 to MAX_STEPS steps. More would be slow and hard to follow. */

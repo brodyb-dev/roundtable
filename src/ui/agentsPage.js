@@ -52,8 +52,8 @@ export function agentsPage(rerender) {
     h(
       "p",
       { class: "muted" },
-      "An agent is a job description for an AI: a role and some ground rules. Pick one in the message box, type @ and its name, or pick ",
-      h("b", {}, "Team (Manager plans it)"),
+      "An agent is a job description for an AI: a role and some ground rules. Pick one in the message box, type @ and its name, or switch the message box to ",
+      h("b", {}, "Team"),
       " to let the Manager hand the work to several agents.",
     ),
     howItWorks(),
