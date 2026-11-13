@@ -160,6 +160,19 @@ Owner-approved 2026-11-12: bring the Team board closer to the Gemini mockup (`De
 - [ ] Fix: Re-plan / Try again gives the new plan its own feedback loop (loopsUsed starts over).
 - [x] Tests and build pass (302 JS tests on 2026-11-12).
 
+## v0.99.8 – Board in Chat
+Owner-approved 2026-11-12, matched to the owner's two mockups (the board and the identity dialog). Built 2026-11-12; each item waits on the `reviewer` pass and the owner's test (`docs/TESTING-CHECKLIST.md` section 4g).
+- [ ] **The board IS the Chat screen:** no Team tab (and no Ctrl+4). A chat becomes a Team chat when you pull an agent in from the right or pick "Team (Manager plans it)". Old Team chats open in Chat as boards. Normal chats look and work exactly as before (with a slim « handle on the right for "Models & agents").
+- [ ] **A clean canvas:** the Manager node at the top ("Manager: <model>", the King portrait, the estimated cost), the agent nodes in a ring, the lines, and the message box. Pulled agents show as **Ready** nodes before Send, the Reviewer last. Older runs fold to one line; the final answer is a normal answer below the board.
+- [ ] **Manager panel:** click the Manager node (or Tab to it and press Enter): the Manager's model, the plan check (Reviewer switch and picker), "Show the plan before running", the cost of what's left, "Show as list" and "Clear team".
+- [ ] **Plan bar** above the message box while a plan waits: "Plan ready · 4 agents · up to $0.004" with **View plan**, **Edit** (the plan in a dialog), **Run** and **Cancel**. The Reviewer's plan verdict and its three choices show there too.
+- [ ] **Loop B:** the designated Reviewer always goes last and checks everyone's work. It ends with VERDICT: PASS or VERDICT: FIX <agent>. On FIX, a dashed line goes straight to that agent, which re-runs once with the notes; the Reviewer checks once more; then a **return line** takes the work back to the Manager for the final answer (whatever the second verdict). Both possible extra calls are in the "up to" cost before Run, in the confirm, and on Continue/Retry. PASS the first time means no extra calls.
+- [ ] **Lines:** blue into whoever is working (including the return line while the Manager writes the final answer), light grey otherwise; dashes only for the line into the Reviewer and the fix line. Narrow windows: 1 column, with the return line in the left margin.
+- [ ] **Cards like the mockup:** the status pill(s) on top with ⌄, the name and "• model" on two lines, a 48 px portrait on the right in the agent's color, a divider, then the activity line. About 320 px wide with large gaps.
+- [ ] **New detailed portraits** (our own original line art) for all 8 characters, used on the cards (48 px), the dock (36 px), the Manager node (28 px) and the identity dialog (72 px).
+- [ ] **Dock rows:** portrait, name and **+ Pull**; ✎ shows on hover or keyboard focus, and the ⋯ menu has Edit and Pull too. **+ New Agent** sits at the bottom of the list.
+- [x] Tests and build pass (318 JS tests on 2026-11-12, including `tests/loopLayout.test.js`).
+
 ## v1.0 – Share it
 The owner's device tests come **last**, after everything above is built and reviewed.
 - [ ] Windows installer (.exe), no Python/Node needed (built in v0.9; rebuild it for v0.99)

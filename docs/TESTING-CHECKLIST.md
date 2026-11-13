@@ -84,7 +84,7 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 ## 4d. New in v0.99.5: Team workspace and the spend ticker
 
 - [ ] **Ticker (top right):** after a few answers it cycles every 3.5 s: each paid AI's spend this month, your plans, AIs on this PC ("$0.00 (Local)"), then "Total this month". Point at it (or Tab to it): it stops. Click it: Usage opens. With Windows "reduce motion" on (Settings > Accessibility > Visual effects > Animation effects off) it shows only the total.
-- [ ] **Team tab:** Ctrl+4 or the Team button. In Chat, pick "Team (Manager plans it)": you land in Team with your text still in the box. A v0.99 Team chat from the sidebar (tagged "Team") opens in Team.
+- [ ] **Team tab** (replaced in v0.99.8: team mode now lives in Chat, see 4g): Ctrl+4 or the Team button. In Chat, pick "Team (Manager plans it)": you land in Team with your text still in the box. A v0.99 Team chat from the sidebar (tagged "Team") opens in Team.
 - [ ] **Before Send:** the "New task" card shows the Manager's model (change it with the picker; Settings > Agents shows the same), and "Cost before Send" with the planning call.
 - [ ] **Free path:** everything on Qwen3 8B. Send a task: the Task & Manager card shows the numbered plan with Focus badges and reasons, and the cost bar says "Free: runs on this PC". Press **Run team**: each lane shows a spinner, then a check mark with time, tokens and cost. Open a lane: its output, and "Handed to next agent ↓". The final answer card has Copy and Review.
 - [ ] **Models & agents:** click a step's name (it highlights), then a model on the right: the step's model and the cost bar change. Drag a model onto a step: same. Click **+ Pull into Team** on an agent before sending: the Manager includes it. After a plan exists, pull another: a new step appears with its task box focused. Check Usage: none of these added a call.
@@ -111,6 +111,17 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Open a card:** click its head (or Tab to it and press Enter). It shows the focus, task, output and what it hands on; the arrows follow. In a plan that hasn't run, "Select for model" picks the card for a model from the right.
 - [ ] **Agents tab** (right): **✎ Edit** opens the identity dialog: change the name, model, portrait (big tiles) and color, Save Changes; the board updates. Try it with the keyboard only (Tab, arrow keys, Home/End, Enter, Esc).
 - [ ] **+ New Agent:** leaving the name, "What does this agent do?" or Instructions empty shows a plain-English message. Fill them in, Save Changes: the agent appears in the list; **Pull into Team** it and send a task.
+
+## 4g. New in v0.99.8: the board in Chat
+
+- [ ] **Compare with the board mockup** (`Downloads\Gemini_Generated_Image_kyw5ixkyw5ixkyw5.jpg`): no Team tab; the Manager node on top, four cards in a ring, the lines, the message box. Cards: the pill on top with ⌄, the name and "• model" on two lines, the portrait on the right, a divider, the activity line. Dock rows: portrait, name, + Pull.
+- [ ] **Pull 4 agents** (Researcher, Software Engineer, Career Strategist, Reviewer) from the right: 4 **Ready** nodes in a ring, the Reviewer last (bottom-left), a grey return line from it to the Manager's left side. Nothing appears on the Usage page.
+- [ ] **Send a task:** the Plan bar says "Plan ready · 4 agents · ..." (with "up to" for paid models). View plan lists a "fix (only if ...)" and a "re-check" row. Edit opens the plan in a dialog. **Run**: the line into the working card is blue and moves along.
+- [ ] **A FIX:** when the Reviewer names an agent, a dashed blue line goes to it while it re-runs; the Reviewer checks once more; the return line turns blue while the Manager writes; the final answer appears below. Usage lists every call. A task the Reviewer passes the first time has no extra calls.
+- [ ] **Manager panel by keyboard:** Tab to the Manager node, Enter, change the model, tick "Show as list" (the run becomes lanes), Esc returns to the node.
+- [ ] **Narrow window** (below about 760 px): one column, the return line in the left margin; below 1100 px the dock is a drawer.
+- [ ] **Old Team chats** (tagged "Team") open in Chat as boards. **Normal chats** look exactly as before.
+- [ ] **✎ and ⋯ on dock rows** appear on hover and when you Tab into the row; + New Agent is at the bottom. The identity dialog shows the new portraits.
 
 ## 5. Cost tracker vs the real bill
 

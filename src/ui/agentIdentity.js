@@ -45,10 +45,26 @@ export function agentIconFor(agent, extraClass = "") {
   return agentIconEl(look.icon, look.color, extraClass);
 }
 
-/** A big portrait for the dialog's tiles (our own fixed SVG text). */
+/** A big portrait for the dialog's tiles (our own fixed SVG text), 72 px. */
 function portraitEl(iconId) {
   const span = h("span", { class: "identity-portrait", "aria-hidden": "true" });
-  span.innerHTML = portraitSvg(iconId);
+  span.innerHTML = portraitSvg(iconId, 72);
+  return span;
+}
+
+/**
+ * An agent's detailed portrait in its accent color, exactly `size` px square:
+ * 48 on board cards, 36 in the dock, 28 on the Manager node (v0.99.8).
+ * Decoration only (the name is always written next to it), so aria-hidden.
+ * @param {string} iconId
+ * @param {string} colorId
+ * @param {number} size
+ * @param {string} [extraClass]
+ */
+export function agentPortraitEl(iconId, colorId, size, extraClass = "") {
+  const span = h("span", { class: `agent-portrait agent-accent ${extraClass}`.trim(), "aria-hidden": "true" });
+  span.innerHTML = portraitSvg(iconId, size); // our own fixed SVG text, so innerHTML is safe
+  setAccent(span, colorId);
   return span;
 }
 

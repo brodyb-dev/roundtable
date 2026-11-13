@@ -5,8 +5,8 @@
 // Pictures (paperclip, drag-and-drop, or Ctrl+V) wait as thumbnails above the box until sent.
 // Text files (.txt, .md, .csv, and code or data files like .json or .py) wait there as file cards.
 // Picking an agent that has its own model (Settings > Agents) also switches the chat to that model.
-// "Team (Manager plans it)" (Chat only) jumps to the Team tab, keeping what you typed.
-// In the Team tab every message is a Team task: the Manager plans first.
+// "Team (Manager plans it)" (Chat only) turns the chat into a Team chat (the board), keeping what you typed.
+// In the board in Chat every message is a Team task: the Manager plans first.
 
 import { h, icon, render, announce } from "./dom.js";
 import { state, on, activeChat, currentChatModelId, saveChats, usableModels, saveSettings } from "../state.js";
@@ -56,7 +56,7 @@ export function setTeamCheck(isTeam, enter) {
 }
 
 /**
- * Let a screen refuse Send before anything happens, e.g. the Team tab while a
+ * Let a screen refuse Send before anything happens, e.g. the board in Chat while a
  * plan waits for Run or Cancel. The text stays in the box and focus stays there.
  * @param {() => string|null} fn
  */
@@ -444,7 +444,7 @@ function refresh() {
   render(modelBtn, h("span", {}, model ? model.label : "Choose a model"), icon("chevron"));
   modelBtn.setAttribute("aria-label", `Model: ${model ? model.label : "none chosen"}. Change model`);
 
-  // Persona dropdown. "Team" is offered in Chat only; picking it opens the Team tab.
+  // Persona dropdown. "Team" is offered in Chat only; picking it makes it a Team chat.
   const personaId = currentPersonaId();
   const known = state.personas.some((p) => p.id === personaId);
   render(
