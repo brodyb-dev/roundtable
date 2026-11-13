@@ -28,7 +28,7 @@ import { createStream } from "./streamView.js";
 import { showMessage, hideBanner } from "./banner.js";
 import { confirmDialog } from "./focus.js";
 
-let ctx = null; // { readingEl, scroller, renderChat, drawTeamBlock } from teamView.js (the Team tab)
+let ctx = null; // { readingEl, scroller, renderChat, drawTeamBlock } from chatTeam.js (the board in Chat)
 let liveId = null; // the Team message being planned or run right now
 
 /** Is this Team message being planned or run right now? (A full redraw then still shows it as running.) */
@@ -36,7 +36,7 @@ export function isLiveTeamMessage(msgId) {
   return msgId === liveId;
 }
 
-/** Called once by teamView.js with what the Agent desk needs to draw into the Team tab. */
+/** Called once by chatTeam.js with what the Agent desk needs to draw into Chat. */
 export function initOrchestration(context) {
   ctx = context;
 }
@@ -612,7 +612,7 @@ export async function runWorkflow({ goal, steps, notes, managerModelId, qid, pla
   chat.messages.push(msg);
   chat.updatedAt = at;
   await saveChats();
-  setMode("team");
-  emit("activeChat"); // draws the Team tab with the plan
+  setMode("chat");
+  emit("activeChat"); // draws the chat's board with the plan
   await runPlan(chat, msg);
 }

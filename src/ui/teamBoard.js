@@ -77,7 +77,7 @@ export function activityText(step, liveText = "") {
  *        can't (a run is going); then the board stays, in 1 column
  * @returns {{el: HTMLElement, outputs: HTMLElement[], onStepText: (i: number, text: string) => void}}
  */
-export function teamBoard(msg, { live, costText, verdictChip = null, selectedStepId = null, onSelect, onDropModel, onRetry, retryCost, onTooNarrow, measure }) {
+export function teamBoard(msg, { live, costText, verdictChip = null, selectedStepId = null, onSelect, onDropModel, onRetry, retryCost, onTooNarrow, measure, onManager, onRemove, goal = "" }) {
   sweepBoards(); // stop watching boards that were redrawn away
   const runStatus = !live && msg.status === "running" ? "stopped" : msg.status;
   const steps = msg.steps.map((s) => (live ? s : { ...s, status: shownStatus(s.status, runStatus) }));
@@ -85,22 +85,35 @@ export function teamBoard(msg, { live, costText, verdictChip = null, selectedSte
   const nameOf = (id) => (id === "manager" ? "Manager" : agentTitle(stepName(steps.find((s) => s.id === id))));
 
   // The Manager node.
+  // The Manager node: a button that opens the Manager panel (model, Reviewer check, costs, Clear team).
+  const managerLook = lookOf(state.personas.find((p) => p.manager));
   const manager = h(
-    "div",
-    { class: "board-manager agent-accent", "data-node": "manager" },
-    agentIconEl(lookOf(state.personas.find((p) => p.manager)).icon, lookOf(state.personas.find((p) => p.manager)).color, "board-icon"),
-    h("span", { class: "board-manager-name" }, h("b", {}, "Manager: "), modelLabel(msg.managerModelId)),
-    h("span", { class: "chip board-cost" }, costText),
-    verdictChip,
+    onManager ? "button" : "div",
+    {
+      ...(onManager ? { type: "button", "aria-haspopup": "dialog", title: "Manager settings", "data-focus-key": "manager-node" } : {}),
+      class: "board-manager agent-accent",
+      "data-node": "manager",
+      "data-working": String(msg.finalStatus === "running" || msg.status === "planning"),
+    },
+    h(
+      "span",
+      { class: "board-manager-text" },
+      h("span", { class: "board-manager-name" }, h("b", {}, "Manager: "), modelLabel(msg.managerModelId)),
+      h("span", { class: "board-manager-cost" }, costText),
+      goal ? h("span", { class: "board-manager-goal" }, `Task: ${goal}`) : null,
+      verdictChip,
+    ),
+    agentIconEl(managerLook.icon, managerLook.color, "board-icon"),
   );
-  setAccent(manager, lookOf(state.personas.find((p) => p.manager)).color);
+  if (onManager) manager.addEventListener("click", () => onManager(manager));
+  setAccent(manager, managerLook.color);
 
   // The cards.
   const outputs = [];
   const activities = [];
   const grid = h("ol", { class: "board-grid", "aria-label": "Agents, in run order" });
   const cards = steps.map((step, i) => {
-    const card = boardCard(step, i, { planned, selected: selectedStepId === step.id, onSelect, onRetry, retryCost, outputs, activities, isLast: i === steps.length - 1 });
+    const card = boardCard(step, i, { planned, selected: selectedStepId === step.id, onSelect, onRetry, retryCost, outputs, activities, isLast: i === steps.length - 1, onRemove });
     dropTarget(card, "text/x-roundtable-model", (modelId) => onDropModel?.(step.id, modelId));
     return card;
   });
@@ -171,7 +184,7 @@ function stepName(step) {
  * The whole head is one button (aria-expanded); it opens the card to show the
  * focus, task, reason, links, output and hand-off. A failed card opens by itself (its Retry is inside).
  */
-function boardCard(step, i, { planned, selected, onSelect, onRetry, retryCost, outputs, activities, isLast }) {
+function boardCard(step, i, { planned, selected, onSelect, onRetry, retryCost, outputs, activities, isLast, onRemove }) {
   const agent = state.personas.find((p) => p.id === step.agentId);
   const look = lookOf(agent ?? { id: step.agentId });
   const name = agentTitle(stepName(step));
@@ -209,7 +222,7 @@ function boardCard(step, i, { planned, selected, onSelect, onRetry, retryCost, o
     "div",
     { class: "board-drawer", id: drawerId, hidden: !open },
     step.focus ? h("p", { class: "board-detail" }, h("b", {}, "Focus: "), step.focus) : null,
-    h("p", { class: "board-detail" }, h("b", {}, "Task: "), step.task),
+    step.task ? h("p", { class: "board-detail" }, h("b", {}, "Task: "), step.task) : null,
     step.reason ? h("p", { class: "board-detail faint" }, h("b", {}, "Why: "), step.reason) : null,
     h("p", { class: "faint board-links", "aria-hidden": "true" }), // the visible copy; the hidden one below is always read
     step.revisedAfterReview ? h("p", { class: "faint board-revised" }, icon("check"), "Revised after review") : null,
@@ -223,7 +236,7 @@ function boardCard(step, i, { planned, selected, onSelect, onRetry, retryCost, o
       : null,
     handoffBox(step, isLast),
     step.status === "failed" && onRetry ? h("div", {}, h("button", { type: "button", class: "btn orch-retry", onclick: onRetry, "data-focus-key": `retry-step-${step.id}` }, retryCost ? `Retry step (${retryCost})` : "Retry step")) : null,
-    h("div", {}, editIdentity),
+    h("div", { class: "row-actions" }, editIdentity, onRemove ? h("button", { type: "button", class: "btn-text", onclick: () => onRemove(step.id) }, "Remove from team") : null),
   );
 
   const card = h(

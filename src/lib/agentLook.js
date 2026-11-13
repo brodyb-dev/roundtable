@@ -216,6 +216,7 @@ export function cardTone(status, verdict) {
   if (status === "failed") return { tone: "failed", border: "red", tint: 0, glow: false, pill: { text: "Failed", kind: "red" } };
   if (status === "stopped") return { tone: "muted", border: 0.3, tint: 0, glow: false, pill: { text: "Stopped", kind: "grey" } };
   if (status === "skipped") return { tone: "muted", border: 0.3, tint: 0, glow: false, pill: { text: "Skipped", kind: "grey" } };
+  if (status === "ready") return { tone: "awaiting", border: 0.45, tint: 0.05, glow: false, pill: { text: "Ready", kind: "grey" } }; // pulled in, before Send
   return { tone: "awaiting", border: 0.45, tint: 0.05, glow: false, pill: { text: "Awaiting", kind: "amber" } }; // waiting, or a plan not run yet
 }
 

@@ -57,7 +57,7 @@ export const state = {
   personas: [],
   insights: [],
   // what's on screen
-  mode: "chat", // "chat" | "compare" | "blind" | "team" | "history" | "notes" | "usage" | "scoreboard" | "settings"
+  mode: "chat", // "chat" | "compare" | "blind" | "history" | "notes" | "usage" | "scoreboard" | "settings"
   settingsSection: "models",
   activeChatId: null,
   activeCompareId: null, // the saved comparison on the Compare screen, if any

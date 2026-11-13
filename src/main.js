@@ -18,7 +18,7 @@ import { applyAppearance } from "./lib/theme.js";
 import { setShowImages } from "./ui/markdown.js";
 import { initSettings, renderSettings } from "./ui/settings.js";
 import { previewPlan, runWorkflow } from "./ui/orchestrationRun.js";
-import { initTeamView, renderTeam, sendTeam } from "./ui/teamView.js";
+import { sendTeam, isTeamChat } from "./ui/chatTeam.js";
 import { openWizard } from "./ui/wizard.js";
 import { initShortcuts } from "./ui/shortcuts.js";
 import { closeDisagreePanel } from "./ui/disagreePanel.js";
@@ -34,7 +34,6 @@ const VIEWS = {
   chat: { el: $("view-chat"), show: () => {} },
   compare: { el: $("view-compare"), show: renderCompare },
   blind: { el: $("view-blind"), show: renderBlind },
-  team: { el: $("view-team"), show: renderTeam },
   history: { el: $("view-history"), show: renderHistory },
   notes: { el: $("view-notes"), show: renderNotes },
   usage: { el: $("view-usage"), show: renderUsage },
@@ -53,7 +52,7 @@ function showView() {
 function onSend(text, images = [], files = []) {
   if (state.mode === "compare") return runCompare(text, images, files);
   if (state.mode === "blind") return runBlind(text, files); // never pictures here (they'd give away who's who)
-  if (state.mode === "team") return sendTeam(text, images, files); // a Team task: the Manager plans first
+  if (isTeamChat()) return sendTeam(text, images, files); // a Team chat: the Manager plans first
   return sendChat(text, images, files);
 }
 
@@ -89,7 +88,7 @@ function initFileDrop(mainEl) {
     overlay.hidden = true;
     const files = [...e.dataTransfer.files];
     if (!files.length) return;
-    if (!["chat", "compare", "blind", "team"].includes(state.mode)) setMode("chat");
+    if (!["chat", "compare", "blind"].includes(state.mode)) setMode("chat");
     await addComposerFiles(files);
   });
 }
@@ -109,7 +108,7 @@ async function start() {
   hooks.discussFromCompare = discussFromCompare; // "Discuss these answers" in Compare
   hooks.newChat = newChat; // the "Start a new chat" button on "too much to send" errors
   hooks.previewPlan = previewPlan; // Settings > Agents: "Preview plan" (one Manager call)
-  hooks.runWorkflow = runWorkflow; // Settings > Agents: "Run Workflow" runs the checked plan in the Team tab
+  hooks.runWorkflow = runWorkflow; // Settings > Agents: "Run Workflow" runs the checked plan as a board in Chat
   onStorageFull((message) => showMessage(message)); // browser preview only
   hooks.openModelPicker = () => {
     setMode("chat");
@@ -122,7 +121,6 @@ async function start() {
   initChatView($("view-chat"), $("main"), { onCompareThis });
   initCompareView($("view-compare"));
   initBlindView($("view-blind"));
-  initTeamView($("view-team"), $("main"));
   initScoreboard($("view-scoreboard"));
   initHistory($("view-history"));
   initNotes($("view-notes"));

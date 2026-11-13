@@ -5,7 +5,7 @@
 // AI Models: click one to give it to the selected plan step (or drag it onto
 // a step). Agents: "+ Pull into Team" (or drag onto the canvas). Neither ever
 // calls an AI: they only change the draft plan, and the cost bar updates.
-// On windows narrower than 1100 px the column becomes a drawer (teamView.js).
+// On windows narrower than 1100 px the column becomes a drawer (chatTeam.js).
 
 import { h, icon, kindChip } from "./dom.js";
 import { state } from "../state.js";

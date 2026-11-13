@@ -1,4 +1,4 @@
-// topbar.js – mode switch (Chat | Compare | Blind test | Team), private badge, and the
+// topbar.js – mode switch (Chat | Compare | Blind test; team mode lives in Chat), private badge, and the
 // ticker that cycles this month's spend per AI (lines from lib/ticker.js).
 
 import { h, icon, renderKeepingFocus } from "./dom.js";
@@ -84,7 +84,6 @@ const MODES = [
   { id: "chat", label: "Chat", keys: "Control+1" },
   { id: "compare", label: "Compare", keys: "Control+2" },
   { id: "blind", label: "Blind test", keys: "Control+3" },
-  { id: "team", label: "Team", keys: "Control+4" },
 ];
 
 export function initTopbar(header) {
