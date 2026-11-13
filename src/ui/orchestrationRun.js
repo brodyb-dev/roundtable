@@ -9,8 +9,9 @@
 // it as one question.
 //
 // Owner rule: never spend tokens automatically. The planning call happens
-// only when the person presses Send in Team mode (or "Preview plan"), and
-// the steps run only after "Run plan" (or one confirm, see autoRun).
+// only when the person presses Send in a Team chat (or "Preview plan"), and
+// the steps run only after Run on the Plan bar (or one confirm, see autoRun).
+// The cost of every call, including loop B's possible fix and re-check, is shown first.
 
 import { announce } from "./dom.js";
 import { state, usableModels, setStreaming, saveChats, emit, activeChat, setMode } from "../state.js";
@@ -476,6 +477,8 @@ export async function runPlan(chat, msg) {
    *   FIX <agent> -> that agent re-runs ONCE with the notes, the Reviewer checks
    *   ONCE more, then on to the Manager whatever the second verdict says.
    * Both extra calls were in the "up to" cost shown before Run.
+   * msg.loop.status: "passed" | "fixing" (only while the fix runs) | "fixed" (the re-check passed) |
+   * "fixed-not-passed" (still notes, or the fix/re-check failed) | "stopped" (Stop during the fix or re-check).
    * @returns {Promise<boolean>} false if Stop was pressed (the run ends there)
    */
   async function loopB(i, text) {
@@ -497,7 +500,10 @@ export async function runPlan(chat, msg) {
     msg.loopsUsed = (msg.loopsUsed ?? 0) + 1;
     msg.loop = { status: "fixing", fixedStepId: target.id };
     announce(`${agentTitle(agentName(reviewer.agentId))} asked ${agentTitle(agentName(target.agentId))} for a fix`);
-    if (!(await reviseStep(j, v.notes, reviewer))) return false;
+    if (!(await reviseStep(j, v.notes, reviewer))) {
+      msg.loop = { status: "stopped", fixedStepId: target.id }; // Stop during the fix: not "fixing" any more
+      return false;
+    }
     if (target.reviseError) {
       msg.loop = { status: "fixed-not-passed", fixedStepId: target.id };
       return true; // the first version is kept; the Manager writes the answer from it
@@ -545,8 +551,10 @@ export async function runPlan(chat, msg) {
     } catch (err) {
       stream?.fail();
       emit("costs");
-      Object.assign(reviewer, { status: "done", output: reviewer.firstCheck.output }); // keep the first check
-      msg.loop = { status: "fixed-not-passed", fixedStepId: target.id };
+      // Keep the first check. There's no second check, so firstCheck goes (else the final
+      // answer and the card would call the first check "the second check").
+      Object.assign(reviewer, { status: "done", output: reviewer.firstCheck.output, firstCheck: undefined });
+      msg.loop = { status: err.code === "ABORTED" ? "stopped" : "fixed-not-passed", fixedStepId: target.id };
       if (err.code === "ABORTED") {
         if (err.estimatedCostUsd) recordCall(msg, "agent", { ms: 0, inputTokens: 0, outputTokens: 0, costUsd: err.estimatedCostUsd, estimated: true });
         msg.status = "stopped";
@@ -683,8 +691,8 @@ export function teamActions(chat) {
 
 /**
  * "Run Workflow" in Settings > Agents: put the goal and the checked plan in a
- * new Team chat (or the open one, if it's a Team chat) and run it in the Team
- * tab. The plan's cost was shown on the card before this button was pressed.
+ * new Team chat (or the open one, if it's a Team chat) and run it as a board
+ * in Chat. The plan's cost was shown on the card before this button was pressed.
  */
 export async function runWorkflow({ goal, steps, notes, managerModelId, qid, planStats, intoCurrent }) {
   if (state.streaming) return showMessage("Wait for the current answer to finish, then run the workflow.");

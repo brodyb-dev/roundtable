@@ -360,3 +360,36 @@ test("finalPrompt tells the Manager about the fix and the second check; resetFor
   assert.equal(resetForReplan().loop, undefined);
   assert.ok("loop" in resetForReplan());
 });
+
+test("the estimate marks the loop Reviewer the way Run does (an edited plan, a changed Reviewer setting)", () => {
+  // A plan edited to add the Reviewer (no loopReviewer mark yet, and not last).
+  const edited = [
+    { agentId: "reviewer", modelId: "ollama:qwen3:8b" },
+    { agentId: "researcher", modelId: "api:deepseek/deepseek-v4.1-flash" },
+  ];
+  const base = { steps: edited, goalTokens: 100, managerModelId: "ollama:qwen3:8b", priceOf, isLocal, stepLabel: (s) => nameOf(s.agentId) };
+  const e = estimatePlanCost({ ...base, reviewerId: "reviewer" });
+  assert.equal(e.calls.filter((c) => c.possible).length, 2, "the fix and the re-check are counted");
+  assert.match(shortCost(e), /^up to /);
+  assert.equal(needsConfirm(e), true);
+  // Without a reviewerId, only the steps' own marks count (none here).
+  assert.equal(estimatePlanCost(base).calls.some((c) => c.possible), false);
+  // The Reviewer setting changed to the researcher: the loop now belongs to it...
+  const changed = estimatePlanCost({ ...base, reviewerId: "researcher" });
+  assert.match(changed.calls.find((c) => c.possible && /re-check/.test(c.label)).label, /Research Agent re-check/);
+  // ...and turning the Reviewer off (null) drops an old mark, as Run does.
+  const marked = [{ agentId: "researcher", modelId: "ollama:qwen3:8b" }, { agentId: "reviewer", modelId: "ollama:qwen3:8b", loopReviewer: true }];
+  assert.equal(estimatePlanCost({ ...base, steps: marked, reviewerId: null }).calls.some((c) => c.possible), false);
+});
+
+test("finalPrompt doesn't call a failed or stopped re-check 'the second check'", () => {
+  const steps = (reviewer) => [
+    { id: "a", agentId: "researcher", task: "Find", output: "New", revisedAfterReview: true },
+    { id: "r", agentId: "reviewer", task: "Check", output: "First check: fix the Researcher", loopReviewer: true, ...reviewer },
+  ];
+  // The runner clears firstCheck when the re-check fails or is stopped.
+  assert.doesNotMatch(finalPrompt("G", steps({}), nameOf), /second check/);
+  // And even with firstCheck still saved, a re-check error means no second check ran.
+  assert.doesNotMatch(finalPrompt("G", steps({ firstCheck: { output: "x" }, recheckError: "boom" }), nameOf), /second check/);
+  assert.match(finalPrompt("G", steps({ firstCheck: { output: "x" } }), nameOf), /second check, after the fix/);
+});
