@@ -64,7 +64,7 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 ## 4c. New in v0.99: Agent desk (Team mode)
 
 - [ ] **Agents link:** the sidebar's **Agents** (above History) opens Settings > Agents. Cards: Manager first ("Always active", no Delete), then Research Agent, Reviewer Agent, Career Coach and the rest. Flip an Active switch, change a model, edit and Save the instructions; reopen the page and check they stuck.
-- [ ] **Free path first:** set the Manager and every Active agent to a local model (e.g. Qwen3 8B). Pick **Team (Manager plans it)** in the message box. The line above the box names the Manager's model. Send a question.
+- [ ] **Free path first:** set the Manager and every Active agent to a local model (e.g. Qwen3 8B). Click **Team** on the Solo | Team switch in the message box. The line above the box names the Manager's model. Send a question.
 - [ ] "Manager (Qwen3 8B) is planning..." shows with a spinner, then the plan card: each step's agent, model, task and "Why: ...", the cost line ("Free"), and **Run plan** / **Cancel**. Nothing else runs yet.
 - [ ] Edit the plan: change an agent and a model, move a step with ↑ ↓, remove one, add one (no more than 5). Empty the task of a step and press Run: a plain-English message asks for a task.
 - [ ] **Run plan:** each row shows "Manager is calling ... to be the ... Agent..." with a spinner, then a check mark, time, tokens and cost. Click a row: it opens to show the task and what that agent wrote (also while it's still writing). Then "Manager is combining the results..." and the final answer streams in below.
@@ -84,7 +84,7 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 ## 4d. New in v0.99.5: Team workspace and the spend ticker
 
 - [ ] **Ticker (top right):** after a few answers it cycles every 3.5 s: each paid AI's spend this month, your plans, AIs on this PC ("$0.00 (Local)"), then "Total this month". Point at it (or Tab to it): it stops. Click it: Usage opens. With Windows "reduce motion" on (Settings > Accessibility > Visual effects > Animation effects off) it shows only the total.
-- [ ] **Team tab** (replaced in v0.99.8: team mode now lives in Chat, see 4g): Ctrl+4 or the Team button. In Chat, pick "Team (Manager plans it)": you land in Team with your text still in the box. A v0.99 Team chat from the sidebar (tagged "Team") opens in Team.
+- [ ] **Team tab** (replaced in v0.99.8: team mode now lives in Chat, see 4g): Ctrl+4 or the Team button. (The "Team (Manager plans it)" dropdown option no longer exists; v0.99.9 uses the Solo | Team switch, see 4h.) A v0.99 Team chat from the sidebar (tagged "Team") opens in Team.
 - [ ] **Before Send:** the "New task" card shows the Manager's model (change it with the picker; Settings > Agents shows the same), and "Cost before Send" with the planning call.
 - [ ] **Free path:** everything on Qwen3 8B. Send a task: the Task & Manager card shows the numbered plan with Focus badges and reasons, and the cost bar says "Free: runs on this PC". Press **Run team**: each lane shows a spinner, then a check mark with time, tokens and cost. Open a lane: its output, and "Handed to next agent ↓". The final answer card has Copy and Review.
 - [ ] **Models & agents:** click a step's name (it highlights), then a model on the right: the step's model and the cost bar change. Drag a model onto a step: same. Click **+ Pull into Team** on an agent before sending: the Manager includes it. After a plan exists, pull another: a new step appears with its task box focused. Check Usage: none of these added a call.
@@ -122,6 +122,15 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Narrow window** (below about 760 px): one column, the return line in the left margin; below 1100 px the dock is a drawer.
 - [ ] **Old Team chats** (tagged "Team") open in Chat as boards. **Normal chats** look exactly as before.
 - [ ] **✎ and ⋯ on dock rows** appear on hover and when you Tab into the row; + New Agent is at the bottom. The identity dialog shows the new portraits.
+
+## 4h. New in v0.99.9: Solo | Team switch and rounded lines
+
+- [ ] **Find Team:** in Chat, the message box shows a **Solo | Team** switch. The Agent dropdown no longer lists Team. The switch is hidden in Compare and Blind test.
+- [ ] **Team, then Solo on an empty Team chat:** the board appears, your typed text stays. Pull an agent, then click Solo: back to a normal chat, and a note says the pulled agents were removed.
+- [ ] **Solo on a Team chat with runs:** a new empty chat opens, the note says the team chat is saved in History, it is there in the sidebar, and your typed text stays.
+- [ ] **Refusals:** click Solo while a plan waits for Run, or Team or Solo while an answer is written: a plain-English message says what to do, and nothing changes.
+- [ ] **Keyboard / screen reader:** Tab to the switch, Enter or Space toggles it; Narrator reads the mode change (and refusals).
+- [ ] **Rounded lines:** on a board with 4 agents, the long lines around the outside and the return line to the Manager turn with soft curves, not sharp corners. Check at full width and in a narrow window (one column). Arrowheads still point the right way.
 
 ## 5. Cost tracker vs the real bill
 

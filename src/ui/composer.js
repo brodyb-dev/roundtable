@@ -5,7 +5,7 @@
 // Pictures (paperclip, drag-and-drop, or Ctrl+V) wait as thumbnails above the box until sent.
 // Text files (.txt, .md, .csv, and code or data files like .json or .py) wait there as file cards.
 // Picking an agent that has its own model (Settings > Agents) also switches the chat to that model.
-// "Team (Manager plans it)" (Chat only) turns the chat into a Team chat (the board), keeping what you typed.
+// The Solo | Team switch (Chat only) turns the chat into a Team chat (the board) and back, keeping what you typed.
 // In the board in Chat every message is a Team task: the Manager plans first.
 
 import { h, icon, render, announce } from "./dom.js";
@@ -48,19 +48,49 @@ let sendHandler = () => {};
 let sendGuard = () => null; // returns a reason to refuse Send (plain English), or null
 let teamCheck = () => false; // is the open chat a Team chat? (set by chatTeam.js)
 let teamEnter = () => {}; // turns the open chat into a Team chat (set by chatTeam.js)
+let teamLeave = () => {}; // back to a normal chat (set by chatTeam.js)
 let teamSendCost = () => null; // what Send costs in an idle Team chat, e.g. "~$0.001" (set by chatTeam.js)
+let soloBtn, teamBtn, modeSwitch; // the Solo | Team switch (Chat only)
 
 /**
- * chatTeam.js tells the message box how to know and start team mode (no import loop),
+ * chatTeam.js tells the message box how to know, start and leave team mode (no import loop),
  * and what Send would cost (the Manager's plan, plus the Reviewer's check when it's on).
  * @param {() => boolean} isTeam
  * @param {() => Promise<void>} [enter]
+ * @param {() => Promise<void>} [leave]
  * @param {(text: string) => string|null} [sendCost]  null while a plan waits or a run goes
  */
-export function setTeamCheck(isTeam, enter, sendCost) {
+export function setTeamCheck(isTeam, enter, leave, sendCost) {
   teamCheck = isTeam;
   if (enter) teamEnter = enter;
+  if (leave) teamLeave = leave;
   if (sendCost) teamSendCost = sendCost;
+}
+
+/** The Solo | Team switch: Solo = one AI answers; Team = the Manager plans and hands work to agents. */
+async function pickTeamMode(team) {
+  if (team === teamCheck()) return;
+  // Switching chats while an answer is written would unload that chat's messages (see sidebar.js).
+  if (team && state.streaming) return tell("Wait for the answer to finish, or press Stop, then switch to Team.");
+  try {
+    if (team) {
+      await teamEnter();
+      tell("Team mode: the Manager plans your task. Your text is still in the message box.", false);
+    } else {
+      const { ok, message } = await teamLeave();
+      if (message) tell(message, !ok); // a refusal shows a message too; a normal switch is only read aloud
+    }
+  } catch (err) {
+    tell(`Couldn't switch modes: ${err?.message ?? err}. Try again, or restart Roundtable.`);
+  }
+  refresh();
+  textarea.focus();
+}
+
+/** Read a note aloud for screen readers, and also show it on screen when `show` is true. */
+function tell(text, show = true) {
+  if (show) showMessage(text);
+  announce(text);
 }
 
 /**
@@ -118,7 +148,11 @@ export function initComposer(container, onSend) {
   planCheck = h("input", { type: "checkbox" });
   planCheck.addEventListener("change", () => saveSettings({ showTeamPlan: planCheck.checked }));
   planCheckLabel = h("label", { class: "model-check plan-check", hidden: true, title: "Same as Settings > Agents > Show the Manager's plan before running" }, planCheck, h("span", {}, "Show the plan first"));
-  toRow = h("div", { class: "composer-to" }, toLabel, modelBtn, personaSelect, routeEl, planCheckLabel);
+  // Solo | Team: made once too, for the same reason. aria-pressed tells screen readers which is on.
+  soloBtn = h("button", { type: "button", title: "One AI answers", onclick: () => pickTeamMode(false) }, "Solo");
+  teamBtn = h("button", { type: "button", title: "The Manager plans the task and hands it to agents", onclick: () => pickTeamMode(true) }, "Team");
+  modeSwitch = h("div", { class: "segmented team-switch", role: "group", "aria-label": "Solo or Team" }, soloBtn, teamBtn);
+  toRow = h("div", { class: "composer-to" }, modeSwitch, toLabel, modelBtn, personaSelect, routeEl, planCheckLabel);
   attachRow = h("ul", { class: "attach-row", "aria-label": "Files and pictures to send", hidden: true });
   form = h("form", { class: "composer", "aria-label": "Message box" }, attachBtn, promptsBtn, helpBtn, textarea, sendBtn, fileInput);
   hintLine = h(
@@ -378,14 +412,7 @@ function autoGrow() {
 }
 
 async function onPersonaChange() {
-  if (personaSelect.value === TEAM_ID) {
-    // Team mode lives in Chat: the open chat becomes a Team chat (a new one if it has messages).
-    // The text in the box stays.
-    await teamEnter();
-    announce("Team mode: the Manager plans your task. Your text is still in the message box.");
-    textarea.focus();
-    return;
-  }
+  // (Team mode is no longer in this list: it has its own Solo | Team switch.)
   const id = personaSelect.value || null;
   state.draftPersonaId = id;
   const chat = state.mode === "chat" ? activeChat() : null;
@@ -423,9 +450,14 @@ function refresh() {
   // Model button: chat only (Compare/Blind choose models per column; Team shows the Manager's model in its card).
   modelBtn.hidden = !isChat || team;
   personaSelect.hidden = team;
+  // Solo | Team: Chat only (Compare and Blind test have no team mode).
+  modeSwitch.hidden = !isChat;
+  soloBtn.setAttribute("aria-pressed", String(!team));
+  teamBtn.setAttribute("aria-pressed", String(team));
+  toLabel.hidden = team; // in Team mode the switch already says where the message goes
   // The keyboard hint is only needed before the first message.
   hintLine.hidden = Boolean((isChat && activeChat()?.messages?.length) || team);
-  toLabel.textContent = isChat ? "Sending to" : team ? "Team task" : "Agent";
+  toLabel.textContent = isChat ? "Sending to" : "Agent";
   form.classList.toggle("wide-box", !isChat);
   textarea.placeholder = team ? "Describe the task for the team..." : "Message... (type @ to pick an AI or agent)";
 
@@ -454,12 +486,11 @@ function refresh() {
   render(modelBtn, h("span", {}, model ? model.label : "Choose a model"), icon("chevron"));
   modelBtn.setAttribute("aria-label", `Model: ${model ? model.label : "none chosen"}. Change model`);
 
-  // Persona dropdown. "Team" is offered in Chat only; picking it makes it a Team chat.
+  // Persona dropdown (Team mode has its own switch, so it isn't listed here).
   const personaId = currentPersonaId();
   const known = state.personas.some((p) => p.id === personaId);
   render(
     personaSelect,
-    isChat ? h("option", { value: TEAM_ID }, "Team (Manager plans it)") : null,
     h("option", { value: "", selected: !known }, "No agent"),
     state.personas.map((p) => h("option", { value: p.id, selected: p.id === personaId }, p.name)),
   );

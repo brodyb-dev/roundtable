@@ -1,7 +1,7 @@
 // chatTeam.js – team mode inside Chat (v0.99.8: the board IS the Chat screen).
 //
 // A chat is a TEAM chat when `chat.team` is set: you pulled an agent in from
-// the dock, or picked "Team (Manager plans it)" in the message box. Then Chat
+// the dock, or picked "Team" on the Solo | Team switch in the message box. Then Chat
 // shows the board instead of plain bubbles:
 //   - the Manager node at the top (click it for the Manager panel: model,
 //     Reviewer check, "Show the plan first", the cost, Show as list, Clear team)
@@ -99,7 +99,7 @@ export function initChatTeam(p) {
   // While a plan waits for Run or Cancel, Send would plan again without showing that cost: refuse it.
   setSendGuard(() => (state.mode === "chat" && waitingPlan() ? PLAN_WAITING : null));
   // The message box says what Send costs in an idle Team chat (also after a finished run).
-  setTeamCheck(() => isTeamChat(), enterTeam, (text) => (waitingPlan() || teamIsLive() || state.streaming ? null : planningCost(text, teamChat()?.pulledAgentIds ?? [])));
+  setTeamCheck(() => isTeamChat(), enterTeam, leaveTeam, (text) => (waitingPlan() || teamIsLive() || state.streaming ? null : planningCost(text, teamChat()?.pulledAgentIds ?? [])));
 
   for (const event of ["personas", "models"]) on(event, () => state.mode === "chat" && teamChat() && renderChat()); // only boards show agents and models
   // When a plan is cancelled or a run ends, the runner redraws only that run; the Plan bar and dock follow here.
@@ -713,6 +713,35 @@ export async function enterTeam() {
   setMode("chat");
   emit("activeChat");
   return chat;
+}
+
+/**
+ * "Solo" in the message box: back to a normal chat. A Team chat that already has
+ * runs stays as it is (its boards are its history), so a new, empty normal chat
+ * opens instead; an empty Team chat simply turns back into a normal one.
+ * The text in the message box stays either way.
+ * @returns {Promise<{ok: boolean, message: string}>} what to tell the user (shown and read aloud by the caller)
+ */
+export async function leaveTeam() {
+  const chat = activeChat();
+  if (!chat?.team) return { ok: true, message: "" };
+  if (state.streaming) return { ok: false, message: "Wait for the answer to finish, or press Stop, then switch to Solo." };
+  if (waitingPlan()) return { ok: false, message: "Run or cancel the team's plan first, then switch to Solo." };
+  let message;
+  if (chat.messages?.some((m) => m.kind === "orchestration")) {
+    state.activeChatId = null; // a new normal chat starts when you send
+    message = "Solo mode: one AI answers. Your team chat is saved in History.";
+  } else {
+    const hadAgents = chat.pulledAgentIds?.length > 0;
+    chat.team = false;
+    chat.pulledAgentIds = [];
+    await saveChats();
+    message = `Solo mode: one AI answers.${hadAgents ? " The agents you pulled in were removed." : ""}`;
+  }
+  peek = false;
+  setMode("chat");
+  emit("activeChat");
+  return { ok: true, message };
 }
 
 /**
