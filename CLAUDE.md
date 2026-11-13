@@ -20,5 +20,10 @@ Friends who are **not** AI-savvy, often on **low-end Windows computers**.
 - `reviewer` checks each roadmap item before it's ticked off.
 - Keep `README.md` "Available now" and `ROADMAP.md` checkboxes up to date as features land.
 
+## How we fix things (owner guidelines, 2026-11-13)
+- **Agree on the fix list first.** List the planned fixes and get the owner's OK before touching code. For anything visual, show a mockup or preview first.
+- **Me + reviewer.** Claude builds fixes directly (no `software-engineer` agent by default), then the `reviewer` agent checks them before they're called done.
+- **Git:** commit after each fix. Rebuild/install only when the owner wants to try it. Always ask before pushing.
+
 ## Open decisions
 Tracked at the top of `ROADMAP.md`. Ask me before choosing the tech stack or adding a dependency.
