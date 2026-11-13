@@ -49,7 +49,7 @@ export function closePopover() {
  * @param {string} [p.className]
  * @param {boolean} [p.focusFirst=true]  move focus into the popover
  * @param {boolean} [p.trap=true]  keep Tab inside
- * @param {() => void} [p.onClose]
+ * @param {(returnFocus: boolean) => void} [p.onClose]  returnFocus is false when closed by a click elsewhere
  * @returns {() => void} close function
  */
 export function openPopover({ anchor, content, label, className = "", focusFirst = true, trap = true, onClose }) {
@@ -83,7 +83,7 @@ export function openPopover({ anchor, content, label, className = "", focusFirst
     anchor?.setAttribute("aria-expanded", "false");
     openPopoverClose = null;
     if (returnFocus && anchor?.isConnected) anchor.focus();
-    onClose?.();
+    onClose?.(returnFocus); // returnFocus: false when closed by a click elsewhere
   }
   openPopoverClose = close;
   if (focusFirst) box.querySelector(FOCUSABLE)?.focus();

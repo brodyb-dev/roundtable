@@ -381,7 +381,8 @@ export function finalPrompt(goal, steps, agentName = (id) => id) {
       let note = s.verdict === "revise" && target?.revisedAfterReview ? " (the checked step was revised after this review)" : "";
       // Loop B: the agent the Reviewer sent back, and the Reviewer's second look.
       if (s.revisedAfterReview && !s.checks && !steps.some((t) => t.checks === s.id)) note = " (revised after the Reviewer asked for a fix)";
-      if (s.loopReviewer && s.firstCheck) note = " (the Reviewer's second check, after the fix)";
+      // Only a re-check that really ran (a failed or stopped one keeps the first check's text).
+      if (s.loopReviewer && s.firstCheck && !s.recheckError) note = " (the Reviewer's second check, after the fix)";
       return `${agentTitle(agentName(s.agentId))} (task: ${s.task.trim()})${note}:\n${s.output.trim()}`;
     });
   return [
@@ -467,9 +468,13 @@ export function stepEvent(step) {
  * @param {object[]} [p.allSteps]  the whole plan, when `steps` is only what's left (Continue, Retry):
  *        a checked step may be finished already and still be sent back once
  * @param {number} [p.loopsUsed]  feedback loops this run already used (no possible re-run once MAX_LOOPS is reached)
+ * @param {string|null} [p.reviewerId]  the designated Reviewer (Settings). When given, the plan is marked
+ *        with reviewerLast() first, EXACTLY as Run will mark it, so a Reviewer added by editing, pulling or
+ *        changing the setting is always counted. Left out: the steps' own marks are used (tests, old callers).
  * @returns {ReturnType<typeof estimateTurnsCost>}  includes `calls`, one row per call
  */
-export function estimatePlanCost({ steps, goalTokens, managerModelId, instructionTokens = () => 0, priceOf, isLocal, stepLabel = (s) => s.agentId ?? "Step", before = [], allSteps = steps, loopsUsed = 0 }) {
+export function estimatePlanCost({ steps, goalTokens, managerModelId, instructionTokens = () => 0, priceOf, isLocal, stepLabel = (s) => s.agentId ?? "Step", before = [], allSteps = steps, loopsUsed = 0, reviewerId }) {
+  if (reviewerId !== undefined) allSteps = reviewerLast(allSteps, reviewerId); // the same marking runPlan uses
   const turns = steps.map((s, earlier) => ({
     label: stepLabel(s),
     modelId: s.modelId,

@@ -68,6 +68,7 @@ export function planEstimate(steps, goalTokens, managerModelId, before = [], { a
     isLocal,
     stepLabel: (s) => agentTitle(agentName(s.agentId)),
     before, // calls before the steps (the Reviewer's check), each {label, modelId, inputTokens, outputTokens}
+    reviewerId: state.settings.teamReviewerId ?? null, // mark the loop Reviewer the way Run will (edits, pulls, a changed setting)
   });
 }
 

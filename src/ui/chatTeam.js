@@ -98,11 +98,12 @@ export function initChatTeam(p) {
   initOrchestration({ readingEl, scroller: p.scroller, renderChat, drawTeamBlock: drawRun });
   // While a plan waits for Run or Cancel, Send would plan again without showing that cost: refuse it.
   setSendGuard(() => (state.mode === "chat" && waitingPlan() ? PLAN_WAITING : null));
-  setTeamCheck(() => isTeamChat(), enterTeam);
+  // The message box says what Send costs in an idle Team chat (also after a finished run).
+  setTeamCheck(() => isTeamChat(), enterTeam, (text) => (waitingPlan() || teamIsLive() || state.streaming ? null : planningCost(text, teamChat()?.pulledAgentIds ?? [])));
 
-  for (const event of ["personas", "models"]) on(event, () => state.mode === "chat" && renderChat());
+  for (const event of ["personas", "models"]) on(event, () => state.mode === "chat" && teamChat() && renderChat()); // only boards show agents and models
   // When a plan is cancelled or a run ends, the runner redraws only that run; the Plan bar and dock follow here.
-  for (const event of ["chats", "streaming", "activeChat", "mode", "settings"]) on(event, () => (renderPlanBar(), renderDock(), applyDock()));
+  for (const event of ["chats", "streaming", "activeChat", "mode", "settings"]) on(event, () => (renderPlanBar(), renderDock(), applyDock(), refreshManagerPanel?.()));
 }
 
 /** A plan in the open Team chat that waits for Run or Cancel, or null. */
@@ -305,6 +306,38 @@ function unpull(agentId) {
  * @param {object|null} msg  the run, or null for the draft board
  */
 function openManagerPanel(anchor, msg) {
+  const body = h("div", { class: "manager-panel-body" }, managerPanelParts(msg));
+  // Every change saves a setting, which redraws the chat (and the Manager node under the panel).
+  // So the panel redraws its own body too, keeping focus on the same control.
+  refreshManagerPanel = () => {
+    if (!body.isConnected) return;
+    const focusables = [...body.querySelectorAll("button, input, select")];
+    const at = focusables.indexOf(document.activeElement);
+    render(body, managerPanelParts(msg));
+    if (at >= 0) [...body.querySelectorAll("button, input, select")][at]?.focus();
+    // The node was redrawn: the new one says the panel is open.
+    document.querySelector('[data-focus-key="manager-node"]')?.setAttribute("aria-expanded", "true");
+  };
+  openPopover({
+    anchor,
+    label: "Manager settings",
+    className: "manager-panel",
+    content: body,
+    onClose: (returnFocus) => {
+      refreshManagerPanel = null;
+      const node = document.querySelector('[data-focus-key="manager-node"]');
+      node?.setAttribute("aria-expanded", "false");
+      // The anchor may have been redrawn away: focus the Manager node that's on screen now.
+      if (returnFocus && !anchor.isConnected) node?.focus();
+    },
+  });
+}
+
+/** Redraws the open Manager panel (null when it's closed). */
+let refreshManagerPanel = null;
+
+/** What the Manager panel shows, built fresh from the current settings. */
+function managerPanelParts(msg) {
   const chat = teamChat();
   const showPlan = h("input", { type: "checkbox", checked: state.settings.showTeamPlan !== false });
   showPlan.addEventListener("change", () => saveSettings({ showTeamPlan: showPlan.checked }));
@@ -326,22 +359,15 @@ function openManagerPanel(anchor, msg) {
     emit("activeChat");
     announce("Team cleared");
   });
-  openPopover({
-    anchor,
-    label: "Manager settings",
-    className: "manager-panel",
-    content: h(
-      "div",
-      { class: "manager-panel-body" },
-      h("h2", {}, "Manager"),
-      managerRow({ onChange: () => renderChat() }),
-      reviewerControls(),
-      h("label", { class: "model-check" }, showPlan, h("span", {}, "Show the plan before running")),
-      estimate ? costBar(estimate, { title: msg ? "Cost of what's left" : "Cost of Send" }) : null,
-      h("label", { class: "model-check" }, asList, h("span", {}, "Show as list (lanes instead of the board)")),
-      h("div", { class: "row-actions" }, clear),
-    ),
-  });
+  return [
+    h("h2", {}, "Manager"),
+    managerRow({ onChange: () => (renderChat(), refreshManagerPanel?.()) }),
+    reviewerControls(),
+    h("label", { class: "model-check" }, showPlan, h("span", {}, "Show the plan before running")),
+    estimate ? costBar(estimate, { title: msg ? "Cost of what's left" : "Cost of Send" }) : null,
+    h("label", { class: "model-check" }, asList, h("span", {}, "Show as list (lanes instead of the board)")),
+    h("div", { class: "row-actions" }, clear),
+  ];
 }
 
 /** The plan-gate Reviewer switch and picker (the same settings as in Settings > Agents). */

@@ -91,7 +91,7 @@ export function teamBoard(msg, { live, costText, verdictChip = null, selectedSte
   const manager = h(
     onManager ? "button" : "div",
     {
-      ...(onManager ? { type: "button", "aria-haspopup": "dialog", title: "Manager settings", "data-focus-key": "manager-node" } : {}),
+      ...(onManager ? { type: "button", "aria-haspopup": "dialog", "aria-expanded": "false", title: "Manager settings", "data-focus-key": "manager-node" } : {}),
       class: "board-manager agent-accent",
       "data-node": "manager",
       "data-working": String(msg.finalStatus === "running" || msg.status === "planning"),

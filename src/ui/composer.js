@@ -48,11 +48,19 @@ let sendHandler = () => {};
 let sendGuard = () => null; // returns a reason to refuse Send (plain English), or null
 let teamCheck = () => false; // is the open chat a Team chat? (set by chatTeam.js)
 let teamEnter = () => {}; // turns the open chat into a Team chat (set by chatTeam.js)
+let teamSendCost = () => null; // what Send costs in an idle Team chat, e.g. "~$0.001" (set by chatTeam.js)
 
-/** chatTeam.js tells the message box how to know and start team mode (no import loop). */
-export function setTeamCheck(isTeam, enter) {
+/**
+ * chatTeam.js tells the message box how to know and start team mode (no import loop),
+ * and what Send would cost (the Manager's plan, plus the Reviewer's check when it's on).
+ * @param {() => boolean} isTeam
+ * @param {() => Promise<void>} [enter]
+ * @param {(text: string) => string|null} [sendCost]  null while a plan waits or a run goes
+ */
+export function setTeamCheck(isTeam, enter, sendCost) {
   teamCheck = isTeam;
   if (enter) teamEnter = enter;
+  if (sendCost) teamSendCost = sendCost;
 }
 
 /**
@@ -402,7 +410,7 @@ async function onPersonaChange() {
 export function currentPersonaId() {
   const chat = state.mode === "chat" ? activeChat() : null;
   const id = chat ? chat.personaId : state.draftPersonaId;
-  return id === TEAM_ID ? null : id; // v0.99 saved "team" here; Team now has its own tab
+  return id === TEAM_ID ? null : id; // v0.99 saved "team" here; team mode is now `chat.team` (the board in Chat)
 }
 
 /** Redraw the parts that depend on state. */
@@ -433,7 +441,9 @@ function refresh() {
     const check = state.settings.teamReviewCheck ? "the Reviewer checks it, then " : "";
     const next = showPlan ? `${check}you check the plan before it runs` : `${check}plans that use only AIs on this PC run right away; others ask first`;
     const planner = managerModelFor();
-    routeEl.textContent = planner ? `→ The Manager plans on ${findModel(planner)?.label ?? planner}; ${next}` : "→ No AI model is ready for the Manager yet";
+    // The cost of Send, shown first (owner rule), whenever the Team chat is idle.
+    const cost = planner ? teamSendCost(textarea.value) : null;
+    routeEl.textContent = planner ? `→ The Manager plans on ${findModel(planner)?.label ?? planner}${cost ? ` (Send: ${cost})` : ""}; ${next}` : "→ No AI model is ready for the Manager yet";
   } else if (routed) {
     const name = (id) => findModel(id ?? currentChatModelId())?.label ?? "this chat's AI";
     const agent = (id) => (id ? ` as ${state.personas.find((p) => p.id === id)?.name}` : "");
