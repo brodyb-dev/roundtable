@@ -47,7 +47,7 @@ export function reviewerPrompt(goal, steps, agents, models, priceClassOf = () =>
     ...models.map((m) => `- "${m.id}": ${m.label}${priceClassOf(m.id) ? ` (${priceClassOf(m.id)})` : ""}`),
     "",
     "Check: does the plan reach the goal, is each agent right for its task, is each model good enough without costing more than needed, and is anything missing or unneeded?",
-    "If the plan is good, agree. If not, disagree, list the issues, and give a revised plan in the same shape (1 to 5 steps). Keep \"checks\" (the number of the earlier step a step reviews) where it still fits.",
+    "If the plan is good, agree. If not, disagree, list the issues, and give a revised plan in the same shape (1 to 5 steps). If the plan has a Reviewer step, keep it LAST: it checks everyone's work.",
     "Reply with ONLY this JSON, no other text:",
     '{"verdict": "agree" or "disagree", "summary": "<one or two sentences>", "issues": ["<issue>"], "steps": [<the revised plan\'s steps when you disagree, else []>]}',
   ].join("\n");
@@ -61,7 +61,7 @@ export function reviewerPrompt(goal, steps, agents, models, priceClassOf = () =>
  * @param {object[]} agents  agents a plan may use
  * @param {string[]} usableIds  models that can answer right now
  * @param {string|null} [fallbackModelId]
- * @param {{reviewerId?: string|null}} [opts]  the designated Reviewer: in the revised plan, it checks the step before it (like the Manager's plan)
+ * @param {{reviewerId?: string|null}} [opts]  the designated Reviewer: in the revised plan, its step goes last (loop B, like the Manager's plan)
  * @returns {{ok: true, verdict: "agree"|"disagree", summary: string, issues: string[], revisedSteps: object[]|null, notes: string[]} | {ok: false, error: string}}
  */
 export function parseReview(text, agents, usableIds, fallbackModelId = null, { reviewerId = null } = {}) {

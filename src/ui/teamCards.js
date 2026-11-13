@@ -111,8 +111,19 @@ export function managerRow({ onChange, disabled = false } = {}) {
   );
 }
 
+/** A checking step's verdict in words: "Passed", "Asked for a fix: ...", "Agreed (...)". */
+function verdictWords(step) {
+  const notes = step.reviewNotes ? `: ${shorten(step.reviewNotes, 140)}` : "";
+  const why = step.verdictNote ? ` (${step.verdictNote})` : "";
+  if (step.verdict === "revise") return `Asked for changes${notes}`;
+  if (step.verdict === "fix") return `Asked for a fix${notes}${why}`;
+  if (step.verdict === "pass") return `Passed${why}`;
+  return `Agreed${why}`;
+}
+
 /** "Checks: Research Agent (may send it back once)" for a step that reviews an earlier one. */
 export function checksLine(step, steps) {
+  if (step.loopReviewer) return h("p", { class: "faint team-checks" }, "Checks everyone's work last (may send one agent back once for a fix)");
   const target = steps.find((t) => t.id === step.checks);
   if (!target || steps.indexOf(target) >= steps.indexOf(step)) return null;
   return h("p", { class: "faint team-checks" }, `Checks: ${agentTitle(agentName(target.agentId))} (may send it back once for changes)`);
@@ -351,7 +362,8 @@ export function lanes(msg, { live = false, onRetry, retryCost } = {}) {
         h("div", { class: "orch-line team-lane-head" }, statusIcon(step.status), h("span", { class: "orch-text" }, text)),
         focusBadge(step.focus),
         checksLine(saved, msg.steps),
-        step.verdict ? h("p", { class: "faint team-checks" }, step.verdict === "revise" ? `Asked for changes${step.reviewNotes ? `: ${shorten(step.reviewNotes, 140)}` : ""}` : `Agreed${step.verdictNote ? ` (${step.verdictNote})` : ""}`) : null,
+        step.verdict ? h("p", { class: "faint team-checks" }, verdictWords(step)) : null,
+        step.firstCheck ? h("p", { class: "faint team-checks" }, `First check asked ${step.firstCheck.targetName ?? "an agent"} for a fix; this is the second check.`) : null,
         step.revisedAfterReview ? h("p", { class: "faint team-checks" }, "Revised after review") : null,
         step.status === "waiting" || step.status === "skipped" ? null : details,
         step.status === "failed" && onRetry ? h("div", {}, h("button", { type: "button", class: "btn orch-retry", onclick: onRetry, "data-focus-key": `retry-step-${step.id}` }, retryCost ? `Retry step (${retryCost})` : "Retry step")) : null,

@@ -129,7 +129,7 @@ test("parsePlan keeps at most MAX_STEPS steps", () => {
   assert.equal(MAX_STEPS, 5);
   assert.equal(plan.steps.length, MAX_STEPS);
   assert.equal(plan.steps.at(-1).task, "Task 5");
-  assert.match(plan.notes.at(-1), /8 steps; only the first 5/);
+  assert.match(plan.notes.at(-1), /8 steps; only 5 are kept/);
 });
 
 // ---------- Status sentences ----------

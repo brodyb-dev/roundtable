@@ -64,10 +64,11 @@ export function agentSummary(agent) {
  * @param {string} goal  what the person wants
  * @param {{id, name, description?, instructions?, modelId?}[]} agents  the active team (not the Manager)
  * @param {{id: string, label: string, kind?: string}[]} models  models that can answer right now
- * @param {{mustInclude?: {id: string, name: string}[]}} [opts]  agents the person pulled into the Team
+ * @param {{mustInclude?: {id: string, name: string}[], reviewer?: {id: string, name: string} | null}} [opts]
+ *        mustInclude: agents the person pulled into the Team; reviewer: the loop Reviewer (it goes last)
  * @returns {string}
  */
-export function managerPrompt(goal, agents, models, { mustInclude = [] } = {}) {
+export function managerPrompt(goal, agents, models, { mustInclude = [], reviewer = null } = {}) {
   const agentLines = agents.map((a) => `- id "${a.id}": ${a.name}. ${agentSummary(a)}${a.modelId ? ` (usual model: "${a.modelId}")` : ""}`);
   const modelLines = models.map((m) => `- "${m.id}": ${m.label}${m.kind === "local" ? " (free, runs on this PC)" : ""}`);
   return [
@@ -84,9 +85,11 @@ export function managerPrompt(goal, agents, models, { mustInclude = [] } = {}) {
     `Pick 1 to ${MAX_STEPS} steps, in the order they should run. Use as few steps as the goal needs. Prefer free models when they are good enough.`,
     ...(mustInclude.length ? [`You must include these agents, each in at least one step: ${mustInclude.map((a) => `"${a.id}" (${a.name})`).join(", ")}.`] : []),
     "Each step later sees the goal and the results of the earlier steps.",
-    'A step that reviews an earlier step\'s work can say so with "checks": the number of that earlier step (1 = the first step). It may send that step back once for changes.',
+    ...(reviewer && agents.some((a) => a.id === reviewer.id)
+      ? [`If you use "${reviewer.id}" (${reviewer.name}), put it LAST: it checks everyone's work and may send ONE agent back once for a fix.`]
+      : []),
     "Reply with ONLY this JSON, no other text:",
-    '{"steps": [{"agent": "<agent id>", "model": "<model id>", "task": "<what this agent should do, one or two sentences>", "focus": "<what this agent should focus on, a few words>", "reason": "<why this agent and model, one short sentence>", "checks": <optional: the number of an earlier step this step reviews>}]}',
+    '{"steps": [{"agent": "<agent id>", "model": "<model id>", "task": "<what this agent should do, one or two sentences>", "focus": "<what this agent should focus on, a few words>", "reason": "<why this agent and model, one short sentence>"}]}',
   ].join("\n");
 }
 
@@ -126,10 +129,10 @@ export function readJson(text) {
  * @param {string[]} usableIds  models that can answer right now
  * @param {string|null} [fallbackModelId]
  * - Each step gets a Focus (at most FOCUS_MAX characters): the Manager's, else the agent's description.
- * - "checks": kept only if it names an EARLIER step that was kept (it becomes that step's
- *   position in the returned list). A step by the designated Reviewer (`reviewerId`) with
- *   no "checks" checks the step just before it.
- * @returns {{ok: true, steps: {agentId, modelId, task, focus?, reason?}[], notes: string[]} | {ok: false, error: string}}
+ * - The loop Reviewer (v0.99.8): the LAST step by the designated Reviewer (`reviewerId`)
+ *   is moved to the end and marked `loopReviewer: true` (see reviewerLast). It checks
+ *   everyone's work and may send one agent back once. ("checks" from older plans is ignored.)
+ * @returns {{ok: true, steps: {agentId, modelId, task, focus?, reason?, loopReviewer?}[], notes: string[]} | {ok: false, error: string}}
  *          notes: plain-English remarks about anything that was changed
  */
 export function parsePlan(text, agents, usableIds, fallbackModelId = null, { reviewerId = null } = {}) {
@@ -143,9 +146,8 @@ export function parsePlan(text, agents, usableIds, fallbackModelId = null, { rev
     return agents.find((a) => a.id.toLowerCase() === key || a.name.trim().toLowerCase() === key) ?? null;
   };
   const notes = [];
-  const steps = [];
-  const keptAt = new Map(); // the Manager's step number (1, 2...) -> its place in `steps`
-  for (const [n, item] of list.entries()) {
+  let steps = [];
+  for (const item of list) {
     const agent = findAgent(item?.agent ?? item?.agentId);
     if (!agent) {
       notes.push(`Skipped a step for "${item?.agent ?? "?"}", which isn't an active agent.`);
@@ -165,19 +167,42 @@ export function parsePlan(text, agents, usableIds, fallbackModelId = null, { rev
     if (asked && asked !== modelId) notes.push(`${agent.name} uses another model, because the one picked can't answer right now.`);
     const reason = String(item.reason ?? "").trim();
     const focus = shorten(item.focus || agent.description || "", FOCUS_MAX);
-    // "checks": an earlier step this one reviews (kept only if that step was kept).
-    const asked2 = Number(item.checks);
-    let checks = Number.isInteger(asked2) && keptAt.has(asked2) ? keptAt.get(asked2) : null;
-    if (checks === null && agent.id === reviewerId && steps.length) checks = steps.length - 1; // the Reviewer checks the step before it
-    keptAt.set(n + 1, steps.length);
-    steps.push({ agentId: agent.id, modelId, task, ...(focus ? { focus } : {}), ...(reason ? { reason } : {}), ...(checks !== null ? { checks } : {}) });
-  }
-  if (steps.length > MAX_STEPS) {
-    notes.push(`The plan had ${steps.length} steps; only the first ${MAX_STEPS} are kept.`);
-    steps.length = MAX_STEPS; // setting .length cuts the list short
+    steps.push({ agentId: agent.id, modelId, task, ...(focus ? { focus } : {}), ...(reason ? { reason } : {}) });
   }
   if (!steps.length) return { ok: false, error: "The Manager's plan couldn't be read." };
+  // The Reviewer goes last BEFORE cutting to MAX_STEPS, so a long plan keeps its check.
+  const before = steps.map((s) => s.agentId).join();
+  steps = reviewerLast(steps, reviewerId);
+  if (steps.map((s) => s.agentId).join() !== before) notes.push("The Reviewer was moved to the end: it checks everyone's work.");
+  if (steps.length > MAX_STEPS) {
+    notes.push(`The plan had ${steps.length} steps; only ${MAX_STEPS} are kept.`);
+    const last = steps.at(-1);
+    steps = last.loopReviewer ? [...steps.slice(0, MAX_STEPS - 1), last] : steps.slice(0, MAX_STEPS);
+  }
   return { ok: true, steps, notes };
+}
+
+/**
+ * Loop B (v0.99.8): the LAST step by the designated Reviewer moves to the end
+ * of the plan and is marked `loopReviewer: true`; every other step loses that
+ * mark. Steps that already ran stay where they are, so this is safe to call
+ * again before Run, Continue or Retry (rerunning it gives the same order).
+ * Plans from before v0.99.8 (with "checks") are left alone.
+ * Pure function (returns new step objects), so it's tested.
+ * @param {{agentId: string, status?: string, checks?: any, loopReviewer?: boolean}[]} steps
+ * @param {string|null} reviewerId  the designated Reviewer (Settings), or null for none
+ */
+export function reviewerLast(steps, reviewerId) {
+  if (steps.some((s) => s.checks !== undefined && s.checks !== null)) return steps; // an older plan
+  const plain = steps.map(({ loopReviewer, ...rest }) => rest); // drop old marks
+  const at = reviewerId ? plain.findLastIndex((s) => s.agentId === reviewerId) : -1;
+  if (at < 0 || plain[at].status === "done") {
+    // No Reviewer, or its check already ran: keep it marked where it is.
+    if (at >= 0) plain[at] = { ...plain[at], loopReviewer: true };
+    return plain;
+  }
+  const reviewer = { ...plain[at], loopReviewer: true };
+  return [...plain.slice(0, at), ...plain.slice(at + 1), reviewer];
 }
 
 /**
@@ -210,7 +235,7 @@ export const MAX_LOOPS = 1;
  * A new plan gets its own feedback loop, so `loopsUsed` starts over.
  */
 export function resetForReplan() {
-  return { status: "planning", steps: [], notes: undefined, planError: undefined, review: undefined, originalSteps: undefined, loopsUsed: undefined };
+  return { status: "planning", steps: [], notes: undefined, planError: undefined, review: undefined, originalSteps: undefined, loopsUsed: undefined, loop: undefined };
 }
 
 /**
@@ -247,24 +272,74 @@ export function checkPrompt(goal, step, target, earlierSteps, agentName = (id) =
 }
 
 /**
- * Read a checking step's verdict: the LAST "VERDICT: AGREE" or "VERDICT: REVISE"
- * line, in any letter case. The notes are the text after it (or, for REVISE
- * with nothing after it, the text before it). No verdict line counts as AGREE.
+ * Read a checking step's verdict: the LAST "VERDICT: ..." line, in any letter case.
+ *   - Older checks (v0.99.6): AGREE or REVISE.
+ *   - The loop Reviewer (v0.99.8): PASS, or FIX <agent name> (the name is the rest of that line).
+ * The notes are the text after it (or, for REVISE/FIX with nothing after it,
+ * the text before it). No verdict line counts as AGREE (`unreadable`); the
+ * loop treats that as PASS.
  * Pure function, so it's tested.
- * @returns {{verdict: "agree"|"revise", notes: string, unreadable?: true}}
+ * @returns {{verdict: "agree"|"revise"|"pass"|"fix", notes: string, targetName?: string, unreadable?: true}}
  */
 export function parseVerdict(text) {
   const raw = String(text ?? "");
   // NEW CONCEPT – matchAll with the "g" (global) and "i" (any case) flags finds every match; .at(-1) takes the last.
   // [*_`]* allows markdown around the words: **VERDICT:** REVISE, **VERDICT: REVISE**, _Verdict_: agree, `VERDICT: AGREE`.
   // (?![a-z0-9]) = "not followed by a letter or digit" (\b won't do: "_" counts as a word letter in REVISE__).
-  const last = [...raw.matchAll(/[*_`]*VERDICT[*_`]*\s*:\s*[*_`]*\s*(AGREE|REVISE)(?![a-z0-9])[*_`]*/gi)].at(-1);
+  const last = [...raw.matchAll(/[*_`]*VERDICT[*_`]*\s*:\s*[*_`]*\s*(AGREE|REVISE|PASS|FIX)(?![a-z0-9])[*_`]*/gi)].at(-1);
   if (!last) return { verdict: "agree", notes: "", unreadable: true };
   const verdict = last[1].toLowerCase();
+  let rest = raw.slice(last.index + last[0].length);
+  let targetName;
+  if (verdict === "fix") {
+    // "FIX Researcher", "FIX: **Software Engineer** - use newer sources": the name runs to the end of
+    // the line or to a separator (" - ", ":", "."), whichever comes first.
+    rest = rest.replace(/^[ \t]*[:\-–][ \t]*/, ""); // "FIX: Researcher" too
+    const namePart = rest.split("\n")[0].split(/\s[-–]\s|[:.]/)[0];
+    targetName = namePart.replace(/[*_`"'<>]/g, "").trim() || undefined;
+    rest = rest.slice(namePart.length);
+  }
   // Drop a separator on the verdict's own line (" - ", ": "), but keep a list dash on the next line.
-  const after = raw.slice(last.index + last[0].length).replace(/^[ \t]*[:.\-–][ \t]*/, "").trim();
+  const after = rest.replace(/^[ \t]*[:.\-–][ \t]*/, "").trim();
   const before = raw.slice(0, last.index).trim();
-  return { verdict, notes: after || (verdict === "revise" ? before.slice(-1500) : "") };
+  const asksForChanges = verdict === "revise" || verdict === "fix";
+  return { verdict, notes: after || (asksForChanges ? before.slice(-1500) : ""), ...(targetName ? { targetName } : {}) };
+}
+
+/**
+ * What the loop Reviewer is asked (v0.99.8, loop B): the goal, EVERY earlier
+ * result, its own task, and to end with "VERDICT: PASS" or "VERDICT: FIX <agent name>".
+ * @param {string} goal
+ * @param {{task: string}} step  the Reviewer's step
+ * @param {{agentId: string, output?: string}[]} earlierSteps  the steps before it
+ * @param {(id: string) => string} agentName
+ */
+export function loopCheckPrompt(goal, step, earlierSteps, agentName = (id) => id) {
+  const names = [...new Set(earlierSteps.filter((s) => s.output?.trim()).map((s) => agentName(s.agentId)))];
+  return [
+    stepPrompt(goal, step, earlierSteps, agentName),
+    "",
+    "You are the last check before the Manager writes the final answer. Say briefly what is good and what is wrong or missing.",
+    `End your answer with ONE line that is exactly VERDICT: PASS (the work is good enough) or VERDICT: FIX <agent name> (one agent should redo its part${names.length ? `; the agents are: ${names.join(", ")}` : ""}).`,
+    "After a FIX line, write your notes for that agent.",
+  ].join("\n");
+}
+
+/**
+ * The step a "FIX <name>" points to: the latest earlier step whose agent name
+ * matches (any letter case; "Agent" at the end and punctuation don't matter;
+ * the agent id works too). Never the loop Reviewer itself.
+ * Pure function, so it's tested.
+ * @param {string|undefined} targetName  from parseVerdict
+ * @param {{agentId: string, loopReviewer?: boolean}[]} steps  the steps before the Reviewer
+ * @param {(id: string) => string} agentName
+ * @returns {number}  the step's index, or -1 when nothing matches
+ */
+export function loopTargetIndex(targetName, steps, agentName = (id) => id) {
+  const clean = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\bagent\b/g, "").replace(/\s+/g, " ").trim();
+  const wanted = clean(targetName);
+  if (!wanted) return -1;
+  return steps.findLastIndex((s) => !s.loopReviewer && (clean(agentName(s.agentId)) === wanted || clean(s.agentId) === wanted));
 }
 
 /**
@@ -303,7 +378,10 @@ export function finalPrompt(goal, steps, agentName = (id) => id) {
     .map((s) => {
       // A check that asked for changes, after which the checked step was redone: say so, so the Manager reads it right.
       const target = s.checks ? steps.find((t) => t.id === s.checks) : null;
-      const note = s.verdict === "revise" && target?.revisedAfterReview ? " (the checked step was revised after this review)" : "";
+      let note = s.verdict === "revise" && target?.revisedAfterReview ? " (the checked step was revised after this review)" : "";
+      // Loop B: the agent the Reviewer sent back, and the Reviewer's second look.
+      if (s.revisedAfterReview && !s.checks && !steps.some((t) => t.checks === s.id)) note = " (revised after the Reviewer asked for a fix)";
+      if (s.loopReviewer && s.firstCheck) note = " (the Reviewer's second check, after the fix)";
       return `${agentTitle(agentName(s.agentId))} (task: ${s.task.trim()})${note}:\n${s.output.trim()}`;
     });
   return [
@@ -401,8 +479,54 @@ export function estimatePlanCost({ steps, goalTokens, managerModelId, instructio
   if (managerModelId && steps.length) {
     turns.push({ label: "Manager final", modelId: managerModelId, inputTokens: goalTokens + steps.length * STEP_TOKENS, outputTokens: STEP_TOKENS });
   }
-  const rerun = loopsUsed < MAX_LOOPS ? possibleRerun(allSteps, { goalTokens, instructionTokens, priceOf, isLocal, stepLabel }) : null;
-  return estimateTurnsCost([...before, ...turns, ...(rerun ? [rerun] : [])], { priceOf, isLocal });
+  // What the feedback loop MAY add: loop B (v0.99.8) or an older plan's "checks".
+  const opts = { goalTokens, instructionTokens, priceOf, isLocal, stepLabel };
+  let maybe = [];
+  if (loopsUsed < MAX_LOOPS) {
+    maybe = allSteps.some((s) => s.loopReviewer) ? possibleLoop(allSteps, opts) : [possibleRerun(allSteps, opts)].filter(Boolean);
+  }
+  return estimateTurnsCost([...before, ...turns, ...maybe], { priceOf, isLocal });
+}
+
+/**
+ * Loop B's possible calls (v0.99.8), as cost rows marked `possible`:
+ *   1. the fix: the dearest agent the Reviewer could send back re-runs once
+ *      (it reads its first version and the notes);
+ *   2. the Reviewer's one re-check of the fixed work.
+ * Both are in the "up to" total BEFORE Run. None once the Reviewer's check has
+ * run (it said PASS, or the loop was used), or with no loop Reviewer in the plan.
+ * @param {object[]} steps  the WHOLE plan, in order
+ * @returns {object[]}  0 or 2 rows
+ */
+export function possibleLoop(steps, { goalTokens, instructionTokens = () => 0, priceOf, isLocal, stepLabel = (s) => s.agentId ?? "Step" }) {
+  const at = steps.findIndex((s) => s.loopReviewer);
+  if (at < 0 || steps[at].status === "done") return [];
+  const reviewer = steps[at];
+  const fixes = steps.slice(0, at).map((target, j) => ({
+    label: `${stepLabel(target)} fix (only if ${stepLabel(reviewer)} asks for one)`,
+    modelId: target.modelId,
+    inputTokens: goalTokens + instructionTokens(target.agentId) + j * STEP_TOKENS + 2 * STEP_TOKENS, // + its first version + the notes
+    outputTokens: STEP_TOKENS,
+    possible: true,
+  }));
+  if (!fixes.length) return [];
+  const recheck = {
+    label: `${stepLabel(reviewer)} re-check (only after a fix)`,
+    modelId: reviewer.modelId,
+    inputTokens: goalTokens + instructionTokens(reviewer.agentId) + at * STEP_TOKENS,
+    outputTokens: STEP_TOKENS,
+    possible: true,
+  };
+  return [fixes.reduce((best, t) => (costRank(t, priceOf, isLocal) > costRank(best, priceOf, isLocal) ? t : best)), recheck];
+}
+
+/** How a possible call ranks when picking the dearest: unknown price, then the most money, then your plan, then free. */
+function costRank(t, priceOf, isLocal) {
+  if (isLocal(t.modelId)) return 0;
+  const p = priceOf(t.modelId);
+  if (!p) return Infinity;
+  if (p.subscription) return 1e-9;
+  return 1e-6 + (t.inputTokens * p.input + t.outputTokens * p.output) / 1_000_000;
 }
 
 /**
@@ -430,15 +554,7 @@ export function possibleRerun(steps, { goalTokens, instructionTokens = () => 0, 
     });
   });
   if (!candidates.length) return null;
-  // Rank: unknown price, then the most money, then your plan, then free.
-  const rank = (t) => {
-    if (isLocal(t.modelId)) return 0;
-    const p = priceOf(t.modelId);
-    if (!p) return Infinity;
-    if (p.subscription) return 1e-9;
-    return 1e-6 + (t.inputTokens * p.input + t.outputTokens * p.output) / 1_000_000;
-  };
-  return candidates.reduce((best, t) => (rank(t) > rank(best) ? t : best));
+  return candidates.reduce((best, t) => (costRank(t, priceOf, isLocal) > costRank(best, priceOf, isLocal) ? t : best));
 }
 
 /**
