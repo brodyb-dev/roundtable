@@ -173,6 +173,11 @@ Owner-approved 2026-11-12, matched to the owner's two mockups (the board and the
 - [ ] **Dock rows:** portrait, name and **+ Pull**; ✎ shows on hover or keyboard focus, and the ⋯ menu has Edit and Pull too. **+ New Agent** sits at the bottom of the list.
 - [x] Tests and build pass (318 JS tests on 2026-11-12, including `tests/loopLayout.test.js`).
 
+## Fix before 1.0 (logged 2026-11-14, not built yet)
+- [ ] **Gemini "your Google account" no longer works.** Google stopped Google-account sign-in for Gemini CLI on 2026-06-18 for individual accounts (including Google AI Pro/Ultra). Sign-in now fails with "This client is no longer supported for Gemini Code Assist for individuals… migrate to Antigravity" ([Google's release notes](https://docs.cloud.google.com/gemini/docs/codeassist/release-notes), [gemini-cli issue #28229](https://github.com/google-gemini/gemini-cli/issues/28229)). To do:
+  - Remove or relabel the `sub:gemini` option (`src/lib/providers/cli.js`, the Gemini wording in `src/lib/recommended.js`, the `gemini` tool in `src-tauri/src/cli.rs`, README and Settings > Subscriptions). Point people to the free AI Studio key instead.
+  - Look into **Antigravity CLI** (`agy`) as a replacement: can it answer one question non-interactively with streamed output, and do Google's terms allow using it from another app? Ask the owner before building.
+
 ## v1.0 – Share it
 The owner's device tests come **last**, after everything above is built and reviewed.
 - [ ] Windows installer (.exe), no Python/Node needed (built in v0.9; rebuild it for v0.99)
