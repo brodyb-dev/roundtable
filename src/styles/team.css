@@ -1321,3 +1321,23 @@ button.board-manager:focus-visible {
   justify-content: flex-start;
   text-align: left;
 }
+
+/* "Who picks the team?  Manager | Me" under the Manager node (and in the Manager panel). */
+.board-manager-wrap {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: var(--s2);
+}
+.team-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  font: var(--t-sm) var(--font);
+}
+.manager-panel .team-picker {
+  justify-content: flex-start;
+}

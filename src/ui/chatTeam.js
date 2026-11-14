@@ -58,6 +58,53 @@ export function isTeamChat(chat = activeChat()) {
   return Boolean(chat?.team);
 }
 
+/** True when the person picks the team (the "Me" side of "Who picks the team?"); false when the Manager does. */
+function mePicks() {
+  return state.settings.teamPicker === "me";
+}
+
+/** The agents pulled into this chat, but only when the person picks the team (the Manager ignores them otherwise). */
+function pulledFor(chat) {
+  return mePicks() ? (chat?.pulledAgentIds ?? []) : [];
+}
+
+/**
+ * "Who picks the team?  Manager | Me": under the Manager node before Send, and in the Manager panel.
+ * @param {"board"|"panel"} where  keeps the two copies' focus keys apart
+ */
+function pickerSwitch(where) {
+  const choice = (value, label, title) =>
+    h("button", { type: "button", title, "aria-pressed": String(mePicks() === (value === "me")), "data-focus-key": `picker-${where}-${value}`, onclick: () => pickTeamPicker(value, where) }, label);
+  return h(
+    "div",
+    { class: "team-picker" },
+    h("span", { class: "faint", id: `team-picker-${where}` }, "Who picks the team?"),
+    h(
+      "div",
+      { class: "segmented", role: "group", "aria-labelledby": `team-picker-${where}` },
+      choice("manager", "Manager", "The Manager picks the agents and models for you"),
+      choice("me", "Me", "Pick agents and models yourself from the Models & agents panel"),
+    ),
+  );
+}
+
+/**
+ * Switch who picks the team. "Me" opens the Models & agents panel (a drawer in
+ * narrow windows); "Manager" folds it away.
+ * @param {"board"|"panel"|"dock"} where  which control was used, so focus stays near it
+ */
+async function pickTeamPicker(value, where = "board") {
+  if ((value === "me") === mePicks()) return;
+  if (narrow()) drawerOpen = value === "me";
+  // NEW CONCEPT – saveSettings is async (it writes to disk first), and the chat redraws
+  // after it finishes. `await` waits for that, so we focus the NEW button, not the old one.
+  await saveSettings(value === "me" ? { teamPicker: "me", teamDockOpen: true } : { teamPicker: "manager" });
+  if (where === "panel") refreshManagerPanel?.(); // the panel keeps focus on the same button
+  else if (where === "dock") requestAnimationFrame(() => dockEl.querySelector("button")?.focus());
+  else refocus(`picker-board-${value}`);
+  announce(value === "me" ? "You pick the team. Models & agents is open." : "The Manager picks the team when you send.");
+}
+
 /** The open chat, if it's a Team chat. */
 function teamChat() {
   const chat = activeChat();
@@ -99,7 +146,7 @@ export function initChatTeam(p) {
   // While a plan waits for Run or Cancel, Send would plan again without showing that cost: refuse it.
   setSendGuard(() => (state.mode === "chat" && waitingPlan() ? PLAN_WAITING : null));
   // The message box says what Send costs in an idle Team chat (also after a finished run).
-  setTeamCheck(() => isTeamChat(), enterTeam, leaveTeam, (text) => (waitingPlan() || teamIsLive() || state.streaming ? null : planningCost(text, teamChat()?.pulledAgentIds ?? [])));
+  setTeamCheck(() => isTeamChat(), enterTeam, leaveTeam, (text) => (waitingPlan() || teamIsLive() || state.streaming ? null : planningCost(text, pulledFor(teamChat()))));
 
   for (const event of ["personas", "models"]) on(event, () => state.mode === "chat" && teamChat() && renderChat()); // only boards show agents and models
   // When a plan is cancelled or a run ends, the runner redraws only that run; the Plan bar and dock follow here.
@@ -144,7 +191,7 @@ export function renderTeamChat(chat) {
   const latest = runs.at(-1);
   // The draft board: agents pulled for the next task, or an empty Team chat.
   // (Not right after Send: the run's own board takes its place.)
-  const showDraft = Boolean(chat.pulledAgentIds?.length) || !msgs.length;
+  const showDraft = Boolean(pulledFor(chat).length) || !msgs.length;
   const items = msgs.map((m) => {
     if (m.role === "user") return userBubbleFor(chat, m);
     if (m.kind !== "orchestration") return answerBlockFor(chat, m, false);
@@ -244,12 +291,12 @@ function drawRun(chat, msg, _isLast, live) {
 
 /** The board before Send: the Manager node and a Ready node per pulled agent (the Reviewer last). */
 function draftBoard(chat) {
-  const pulled = (chat.pulledAgentIds ?? []).map((id) => state.personas.find((p) => p.id === id)).filter(Boolean);
+  const pulled = pulledFor(chat).map((id) => state.personas.find((p) => p.id === id)).filter(Boolean);
   const reviewerId = state.settings.teamReviewerId;
   // The Reviewer goes last, like in a plan (it checks everyone's work, then hands back to the Manager).
   const ordered = [...pulled.filter((a) => a.id !== reviewerId), ...pulled.filter((a) => a.id === reviewerId)];
   const goal = document.getElementById("composer-input")?.value ?? "";
-  const estimate = planningEstimate(goal, chat.pulledAgentIds ?? [], { withReview: true });
+  const estimate = planningEstimate(goal, pulledFor(chat), { withReview: true });
   const msg = {
     id: "draft",
     status: "draft",
@@ -273,6 +320,7 @@ function draftBoard(chat) {
     onRemove: (stepId) => unpull(stepId.replace(/^draft-/, "")),
     measure: boardWidth,
     onTooNarrow: () => false, // the draft board stays a board (1 column when narrow)
+    managerExtra: pickerSwitch("board"),
   });
   return h(
     "section",
@@ -281,9 +329,11 @@ function draftBoard(chat) {
     h(
       "p",
       { class: "faint team-hint" },
-      pulled.length
-        ? "Type the task below and press Send: the Manager plans first, and nothing runs until you approve the plan."
-        : "Pull agents in from the right (+ Pull), or just type a task below: the Manager picks from the Active team.",
+      !mePicks()
+        ? "Type the task below and press Send: the Manager picks the agents and models, and nothing runs until you approve the plan."
+        : pulled.length
+          ? "Type the task below and press Send: the Manager plans first, and nothing runs until you approve the plan."
+          : "Pull agents in from the right (+ Pull), or just type a task below: the Manager picks from the Active team.",
     ),
   );
 }
@@ -347,7 +397,7 @@ function managerPanelParts(msg) {
   const estimate =
     msg && msg.steps.length && msg.status !== "done"
       ? planEstimate(remainingWork(msg).steps, planGoalTokens(msg.goal), msg.managerModelId, [], { allSteps: msg.steps, loopsUsed: msg.loopsUsed ?? 0 })
-      : planningEstimate(goal, chat?.pulledAgentIds ?? [], { withReview: true });
+      : planningEstimate(goal, pulledFor(chat), { withReview: true });
   const clear = h("button", { type: "button", class: "btn" }, "Clear team");
   clear.addEventListener("click", async () => {
     closePopover();
@@ -361,6 +411,7 @@ function managerPanelParts(msg) {
   });
   return [
     h("h2", {}, "Manager"),
+    pickerSwitch("panel"),
     managerRow({ onChange: () => (renderChat(), refreshManagerPanel?.()) }),
     reviewerControls(),
     h("label", { class: "model-check" }, showPlan, h("span", {}, "Show the plan before running")),
@@ -578,7 +629,7 @@ function planningEstimate(goal, pulledIds = [], { withReview = false } = {}) {
 function dockOpen() {
   if (narrow()) return drawerOpen;
   if (!teamChat()) return peek;
-  return state.settings.teamDockOpen !== false;
+  return mePicks() && state.settings.teamDockOpen !== false; // the Manager picks: the panel stays folded away
 }
 
 function applyDock() {
@@ -589,6 +640,9 @@ function applyDock() {
 }
 
 function toggleDock() {
+  // Opening the panel in a Team chat while the Manager picks means "I'll pick": switch to Me.
+  // (Only when it's closed: Close or Escape on an open drawer must still just close it.)
+  if (teamChat() && !mePicks() && !dockOpen()) return pickTeamPicker("me", "dock");
   if (narrow()) {
     drawerOpen = !drawerOpen;
     renderDock();
@@ -622,7 +676,7 @@ function renderDock() {
   if (state.mode !== "chat") return render(dockEl);
   if (!dockOpen()) {
     // Folded: a slim handle that opens "Models & agents".
-    render(dockEl, h("button", { type: "button", class: "dock-handle", "aria-label": "Show Models & agents", title: "Models & agents", "aria-controls": "team-dock", "aria-expanded": "false", "data-focus-key": "dock-handle", onclick: toggleDock }, icon("people"), h("span", { "aria-hidden": "true" }, "«")));
+    render(dockEl, h("button", { type: "button", class: "dock-handle", "aria-label": teamChat() && !mePicks() ? "Show Models & agents and pick the team yourself" : "Show Models & agents", title: teamChat() && !mePicks() ? "Models & agents (you pick the team)" : "Models & agents", "aria-controls": "team-dock", "aria-expanded": "false", "data-focus-key": "dock-handle", onclick: toggleDock }, icon("people"), h("span", { "aria-hidden": "true" }, "«")));
     return;
   }
   render(
@@ -732,7 +786,7 @@ export async function leaveTeam() {
     state.activeChatId = null; // a new normal chat starts when you send
     message = "Solo mode: one AI answers. Your team chat is saved in History.";
   } else {
-    const hadAgents = chat.pulledAgentIds?.length > 0;
+    const hadAgents = pulledFor(chat).length > 0;
     chat.team = false;
     chat.pulledAgentIds = [];
     await saveChats();
@@ -774,6 +828,7 @@ async function pullAgent(agentId) {
     return;
   }
   if (!chat.pulledAgentIds.includes(agent.id)) chat.pulledAgentIds.push(agent.id);
+  if (!mePicks()) await saveSettings({ teamPicker: "me", teamDockOpen: true }); // pulling an agent in means you're picking
   await saveChats();
   renderChat();
   announce(`${agent.name} pulled into the Team. The Manager will use it.`);
@@ -794,7 +849,7 @@ export async function sendTeam(text, images = [], files = []) {
     return;
   }
   const chat = await enterTeam();
-  if (!teamAgents(state.personas).length && !chat.pulledAgentIds?.length) {
+  if (!teamAgents(state.personas).length && !pulledFor(chat).length) {
     showMessage("No agents are on the team yet. Pull one in from Models & agents, or turn one on in Settings > Agents.");
     return;
   }
@@ -811,8 +866,8 @@ export async function sendTeam(text, images = [], files = []) {
     at: new Date().toISOString(),
   });
   chat.updatedAt = new Date().toISOString();
-  const pulled = chat.pulledAgentIds ?? [];
-  chat.pulledAgentIds = [];
+  const pulled = pulledFor(chat); // the Manager picks: pulled agents are ignored
+  chat.pulledAgentIds = []; // a fresh start after every Send, so old picks never pop back up after a run
   draft.selectedStepId = null;
   planDetailsOpen = false;
   await saveChats();

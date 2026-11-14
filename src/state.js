@@ -43,6 +43,7 @@ export const DEFAULT_SETTINGS = {
   presets0995Added: false, // the v0.99.5 preset (Code & GIS Architect) was added once
   teamReviewCheck: false, // Team: the Reviewer checks the Manager's plan before it runs (one extra call)
   teamReviewerId: "reviewer", // which agent does that check (the Reviewer Agent preset)
+  teamPicker: "manager", // Team: who picks the agents and models, "manager" (simple) or "me" (the Models & agents panel)
   teamDockOpen: true, // Team board: the "Models & agents" column is open (wide windows)
   teamDockTab: "models", // Team board: the dock's last tab, "models" or "agents"
   teamLayout: "board", // Team board: "board" (cards and arrows) or "list" (lanes)
