@@ -446,9 +446,13 @@ function drawArrows(board, svg, edges, steps, cells, managerStatus = "") {
       d = returnPath(a, b, cells.get(edge.from), board);
     } else if (edge.from === "manager") {
       // A smooth curve from the Manager's bottom center down to the first card's top center.
+      // The curve ends a little above the card, then a short straight drop carries the
+      // arrowhead, so both sides of the head show (on a bend, one side lay on the line).
       const [x1, y1, x2, y2] = [a.cx, a.bottom, b.cx, b.top];
-      const mid = (y1 + y2) / 2;
-      d = `M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`;
+      const drop = Math.min(14, (y2 - y1) / 3);
+      const end = y2 - drop;
+      const mid = (y1 + end) / 2;
+      d = `M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${end} L ${x2} ${y2}`;
     } else {
       const shift = edge.kind === "feedback" ? 18 : edge.kind === "review" ? -18 : 0;
       const ca = cells.get(edge.from);
