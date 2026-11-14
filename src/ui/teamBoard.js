@@ -79,7 +79,7 @@ export function activityText(step, liveText = "") {
  *        can't (a run is going); then the board stays, in 1 column
  * @returns {{el: HTMLElement, outputs: HTMLElement[], onStepText: (i: number, text: string) => void}}
  */
-export function teamBoard(msg, { live, costText, verdictChip = null, selectedStepId = null, onSelect, onDropModel, onRetry, retryCost, onTooNarrow, measure, onManager, onRemove, goal = "" }) {
+export function teamBoard(msg, { live, costText, verdictChip = null, selectedStepId = null, onSelect, onDropModel, onRetry, retryCost, onTooNarrow, measure, onManager, onRemove, goal = "", managerExtra = null }) {
   sweepBoards(); // stop watching boards that were redrawn away
   const runStatus = !live && msg.status === "running" ? "stopped" : msg.status;
   const steps = msg.steps.map((s) => (live ? s : { ...s, status: shownStatus(s.status, runStatus) }));
@@ -123,7 +123,10 @@ export function teamBoard(msg, { live, costText, verdictChip = null, selectedSte
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("class", "board-arrows");
   svg.setAttribute("aria-hidden", "true"); // the cards say their links in words
-  const board = h("section", { class: "team-board", "aria-label": "Team board" }, manager, grid);
+  // managerExtra (the "Who picks the team?" switch) sits right under the Manager node. It can't go
+  // inside it, because the node is a button. The arrow down then starts under the switch.
+  const top = managerExtra ? h("div", { class: "board-manager-wrap" }, manager, managerExtra) : manager;
+  const board = h("section", { class: "team-board", "aria-label": "Team board" }, top, grid);
   board.prepend(svg);
 
   /** Put each card in its grid cell, write its link words, and draw the arrows. */
@@ -448,8 +451,9 @@ function drawArrows(board, svg, edges, steps, cells, managerStatus = "") {
       // A smooth curve from the Manager's bottom center down to the first card's top center.
       // The curve ends a little above the card, then a short straight drop carries the
       // arrowhead, so both sides of the head show (on a bend, one side lay on the line).
-      const [x1, y1, x2, y2] = [a.cx, a.bottom, b.cx, b.top];
-      const drop = Math.min(14, (y2 - y1) / 3);
+      const wrap = from.closest(".board-manager-wrap");
+      const [x1, y1, x2, y2] = [a.cx, wrap ? boxOf(wrap, board).bottom : a.bottom, b.cx, b.top];
+      const drop = Math.max(0, Math.min(14, (y2 - y1) / 3)); // never negative, even if the boxes touch
       const end = y2 - drop;
       const mid = (y1 + end) / 2;
       d = `M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${end} L ${x2} ${y2}`;
