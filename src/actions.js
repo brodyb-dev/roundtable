@@ -50,6 +50,12 @@ export async function saveTextFile(fileName, text) {
 
 /** Start Ollama, then wait (up to 20 s) until it answers. Returns true if it's running. */
 export async function startOllamaAndWait() {
+  // Already running (or a second click while it starts)? Don't start another copy.
+  if (await isRunning()) {
+    await refreshModels();
+    hideBanner();
+    return true;
+  }
   try {
     await startOllama();
   } catch (err) {
