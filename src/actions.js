@@ -48,9 +48,17 @@ export async function saveTextFile(fileName, text) {
   }
 }
 
+/** The start that's under way, so a second click waits for it instead of starting another copy. */
+let starting = null;
+
 /** Start Ollama, then wait (up to 20 s) until it answers. Returns true if it's running. */
-export async function startOllamaAndWait() {
-  // Already running (or a second click while it starts)? Don't start another copy.
+export function startOllamaAndWait() {
+  starting ??= startAndWait().finally(() => (starting = null));
+  return starting;
+}
+
+async function startAndWait() {
+  // Already running? Don't start another copy.
   if (await isRunning()) {
     await refreshModels();
     hideBanner();
