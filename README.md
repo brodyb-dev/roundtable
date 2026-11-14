@@ -1,119 +1,100 @@
 # Roundtable
 
-> **Ask once. See what every AI thinks. Spot where they disagree.**
-> Free, private, and runs on your own computer.
+Roundtable is a desktop application for working with several AI models in one place. It sends the same question to multiple models, presents their answers side by side, and highlights where they agree and where they differ. It supports cloud services (such as Claude, ChatGPT and DeepSeek) and free local models through [Ollama](https://ollama.com).
 
-<!-- TODO (v1.0): add a screenshot or GIF here -->
+The application is intended for users who are new to AI and for modest hardware. It does not require a GPU, and it can be used with cloud services only.
 
-**Version 0.9: ready for testing.** Everything planned for 1.0 is built. It's being tested with real AI services before it's shared more widely.
-
-Roundtable is a simple desktop app for chatting with several AI models in one place: cloud models like Claude and DeepSeek, and free local models through [Ollama](https://ollama.com). Instead of trusting one AI's answer, you can put them side by side.
-
-It's built for people who are new to AI, and it runs well on modest computers.
+**Status:** version 0.99.8, in testing. It is not yet published as a release.
 
 ---
 
-## Why not just use ChatGPT in a browser?
+## Purpose
 
-| In a browser tab | In Roundtable |
-|---|---|
-| One AI's opinion | Several AIs answer the same question side by side |
-| You can't tell when it's wrong | A "Where do they disagree?" check flags answers worth double-checking |
-| Needs an account | Local models work with no sign-up |
-| Your chats go to a company's servers | Private mode: nothing leaves your computer |
-| A monthly subscription per service | Pay only for what you use with your own API keys, or use free local models |
+A single AI model can give an answer that is incomplete or wrong, with no indication that anything is missing. Roundtable addresses this by making comparison the default way of working:
+
+- Several models answer the same question, so differences are visible.
+- A disagreement check summarizes where the answers conflict, which marks points worth verifying.
+- Local models run without an account and without sending data off the computer.
+- Cloud services are used with the user's own API keys or existing subscriptions, so the user pays only for what they use.
 
 ---
 
 ## Features
 
-**Available now** (tested with local Ollama models)
-- 💬 **Chat** with saved history, search, rename, export as Markdown, and a **Trash** (Undo right away, Restore later; items are deleted for good after 30 days)
-- 🆚 **Side-by-side compare**: one prompt, 2 to 6 answers, with time and a Local/Cloud label under each. Pick the best answer per category (Best overall, Most accurate, Clearest...), add a model to a finished comparison, combine every answer into one, or hand them to a Roundtable discussion. Finished comparisons are saved in the sidebar with a "Compare" tag
-- 🙈 **Blind taste test**: 2 to 6 answers labeled A, B, C...; vote (or rank 🥇🥈🥉 with 3 or more), then see which model was which. The scoreboard gives 5/3/1 points and shows points per round
-- 🔍 **Where do they disagree?**: a summary of what the models agree on and where they differ
-- 🔒 **Private mode**: local models only, clearly marked
-- 🧭 **Setup wizard**: checks for Ollama and suggests a model that fits your computer's memory
-- 🧩 **Personas**: saved roles like "GIS Analyst," "Editor," or "Explain like I'm new"
-- 📎 **Files as cards**: add up to 4 files per message: text (.txt, .md, .csv), code and data files (.json, .py, .html, .sql and about 40 more types, 200 KB each), and **PDF and Word (.docx)** files up to 25 MB, whose text is read on your PC (500 KB of text per message together) with the paperclip, drag-and-drop or paste. Each shows as a card with its name and size; click the card to read the file. Every AI gets the file's text, and it works in Compare and Blind test too (sending files to the subscription apps is unit-tested; needs owner test with a real subscription)
-- 🖼️ **Your pictures**: attach up to 4 pictures (.png, .jpg, .gif, .webp, up to 10 MB and 40 megapixels each) with the paperclip, drag-and-drop or Ctrl+V. They're shrunk first and, in the desktop app, saved as separate files in Roundtable's data folder. Click one (or press Enter on it) for a bigger view. Claude and Ollama vision models (like `llava` or `gemma3`) get the pictures. Add an AI services get them too; if one refuses, it's asked again with your text only, and Roundtable remembers that until you restart it. DeepSeek and the subscription apps get your text only, and the answer says so
-- 💲 **Running cost tracker**: the top bar cycles through this month's spend per AI and the total, updated after every answer (it pauses when you point at it; click it for the Usage page)
-- 📊 **Usage page**: a short summary first, the full tables behind "More data", "Save all usage as CSV", and a "Your plans" section (plan limits when Claude Code reports them, plus what Roundtable itself sent this week)
-- 🙂 **Plain-English errors** with a button for the next step ("Ollama isn't running" > Start Ollama, "Too much to send" > Start a new chat). Recognizing each cloud service's "too long" or "too large" error text is unit-tested; needs owner test with a real key
-- ⌨️ **Keyboard shortcuts** (Ctrl+/ lists them) and a collapsible sidebar
+### Chat and comparison
+- **Chat** with saved history, search, renaming, Markdown export, and a trash with restore (items are removed permanently after 30 days).
+- **Side-by-side comparison** of 2 to 6 answers to one prompt, with response time and a local/cloud label. Users can pick the best answer per category, add another model to a finished comparison, or combine all answers into one.
+- **Blind test:** answers are labeled A, B, C and the models are revealed after voting. A scoreboard tracks results over time.
+- **Disagreement check:** a summary of what the models agree on and where they differ.
+- **Discussion:** selected models take turns responding to the question and to each other's answers over 1 to 5 rounds. The estimated cost is shown before anything is sent.
 
-**Brought over from AI Hub v0.2 (being tested)**
-- 🗂️ **History**: search every chat (questions and answers), reopen one, or save it as .md or .txt
-- 📝 **Notes**: write down what each AI is good or bad at
-- 🔖 **Saved prompts**: the bookmark next to the message box keeps questions you ask often
-- 🌗 **Light and dark mode**, or match your computer, plus a text-size setting (Settings > Appearance)
-- 🎟️ **Use your subscription** (Settings > Subscriptions, off by default): Claude Pro/Max through Claude Code, ChatGPT Plus/Pro through Codex, or a Google account through Gemini CLI. You install the official app and sign in to it yourself; Roundtable never handles your login. Answers show "Your plan (no extra cost)". This is for personal use on your own PC, and each company's terms apply.
-- 🏷️ **@mentions**: type `@claude @software-engineer write the script @deepseek @researcher find sources` and each AI answers its own part, using that agent
-- ➕ **Add an AI**: Claude, ChatGPT, Gemini and DeepSeek come first, each with "Which way should I connect?" (your plan, an API key, or a free tier). Each service shows 3–4 recommended models (Smartest, Balanced, Fast and cheap, Small) with a price hint, and hides models that aren't for chatting unless you ask. Below that, the long list from AI Hub. Subscriptions (Claude Code, Codex, Gemini CLI), free tiers (Gemini, Groq, OpenRouter, Mistral), pay per question (Claude, ChatGPT, Grok, Perplexity, DeepSeek), and on this PC (Ollama, LM Studio, Jan), plus more services (Together AI, Fireworks, DeepInfra, Cerebras, Hugging Face, NVIDIA, Cohere, Kimi, Qwen). Ollama Cloud models work after signing in with your Ollama account. Each service's model list comes live from the service, with a "Small models only" filter so local AIs get fair matches
-- ✅ **Reviews**: Accept, Accept w/ rework (send a comment, get a v2), or Reject on every answer; Usage shows approval per AI and highlights
-- 🔁 **Discuss / Combine** (from Compare, "Discuss these answers"): pick the AIs and their speaking order (or random), 1–5 rounds; they take turns, each reading your question and every answer so far. Or have one AI combine every answer into a final one. The estimated cost is shown before anything is sent. Each discussion is saved as a file in Documents\Roundtable\Discussions
-- 🧑‍💼 **Agents** (was Personas): Software engineer, Research Agent, Code reviewer, Proofreader and more, from AI Hub v0.2. Each agent can have its own model. The **Agents** link in the sidebar opens them as cards, each with an Active switch, its model and its instructions
-- 👥 **Team mode in Chat (Agent desk, new in v0.99; the board moved into Chat in v0.99.8, being tested)**: click **Team** on the Solo | Team switch in the message box and the chat becomes a board. **Who picks the team?** (under the Manager, or in its panel): **Manager** (the default) lets the Manager choose the agents and AIs for you, with the Models & agents panel tucked away; **Me** opens **Models & agents** on the right so you can pull agents in yourself. The board shows the Manager at the top, your agents in a ring, and the lines between them. Pulled agents wait as **Ready** nodes; nothing is sent until you press Send. The Manager plans which agents and AIs handle your task; a **Plan bar** above the message box shows the plan and its cost ("up to" when the Reviewer might ask for a fix), with View plan, Edit, Run and Cancel. Click the Manager to change its model, turn on the plan check, or show the run as a list. The Reviewer always goes last: it can pass the work or send ONE agent back for a fix (a dashed line), checks once more, and a return line hands everything back to the Manager, who writes the final answer. The line into whoever is working is blue, the rest grey. Each agent has its own detailed portrait and color (edit them with ✎, or create a **New Agent**). Stop keeps what's done, a failed step can be retried, and every call shows up on the Usage page. You can also **Preview a plan** on the Agents page before running it. Presets: Manager, Research Agent, Reviewer Agent, Career Coach and Code & GIS Architect
-- 🏷️ **Real model names everywhere**, e.g. "Claude Opus 5.5 (your plan)" when the subscription app reports which model answered
-- 💭 **Show thinking** on chat answers, Compare columns and discussion turns (hidden in Blind test until you vote)
-- 💾 **Where models are stored**: put Ollama's models on a bigger drive (Settings > Models, or the setup wizard)
+### Agents and team mode
+- **Agents** are saved roles (for example, Research Agent, Software Engineer, Reviewer), each with its own instructions and model.
+- **Team mode** lets a Manager agent plan a task, assign steps to agents and models, and combine the results into a final answer. The plan and its estimated cost are shown for approval before anything runs. By default the Manager chooses the team; users can choose it themselves instead. An optional Reviewer agent checks the work and may send one step back for revision.
 
-**Built, waiting on a test with a real API key or vision model**
-- ☁️ **Connect Claude or DeepSeek** with a guided "Connect" button (sign in, create a key, paste it; Roundtable checks it before saving)
-- 💲 Whether the cost tracker's numbers match each service's own bill
-- 🖼️ Pictures sent to a real vision model (Claude, or an Ollama model like `gemma3`)
+### Files and pictures
+- Text, code, data, PDF and Word files can be attached; their text is extracted on the computer and sent with the question.
+- Pictures can be attached for models that support images.
 
----
+### Cost and usage
+- A running cost tracker shows spending per service for the current month.
+- A usage page summarizes calls, costs and answer reviews, with CSV export.
 
-## Install (Windows)
-
-1. Until v1.0 there's no download page: the installer is `src-tauri\target\release\bundle\nsis\Roundtable_0.9.0_x64-setup.exe` after building (see [Develop](#develop)). Copy it to the PC and double-click it. Windows may warn that the app is from an unknown publisher (it isn't code-signed yet): click **More info**, then **Run anyway**.
-2. *(Optional, for free AI on your PC)* Install [Ollama](https://ollama.com/download).
-3. Open Roundtable from the Start menu. The setup wizard asks how you'd like to use AI and helps you pick a model that fits your computer.
-
-The PC you install on doesn't need Node, Python or anything else. A GitHub release with a download comes with v1.0.
-
-**Minimum computer:** 8 GB RAM for small local models; any PC for cloud-only use.
+### Setup and accessibility
+- A setup wizard checks for Ollama and recommends a local model that fits the computer's memory.
+- More than 20 services can be connected: subscriptions through their official command-line apps (Claude Code, Codex), API keys, free tiers, and local runtimes (Ollama, LM Studio, Jan).
+- Errors are written in plain language with a suggested next step.
+- Light and dark themes, adjustable text size, and keyboard shortcuts.
 
 ---
 
 ## Privacy
 
-- API keys are stored **only on your computer** and are never sent anywhere except the AI provider you chose. They're saved as plain text in Roundtable's data folder on this PC (`%APPDATA%\com.brucietheg.roundtable\api-keys.json` on Windows), so don't share that folder.
-- Chat history is saved locally, and so are the pictures you attach (in a `pictures` folder next to it). Deleting a chat deletes its pictures. There's no Roundtable server and no tracking.
-- In private mode, nothing leaves your machine.
-- Showing pictures from links (in your messages or in answers) loads them from that website, so the website can see your IP address. Turn it off in Settings > Privacy > "Show pictures from links".
+- API keys are stored only on the user's computer, in Roundtable's application data folder, and are sent only to the provider they belong to. They are stored as plain text, so that folder should not be shared.
+- Chat history and attached pictures are stored locally. There is no Roundtable server and no telemetry.
+- Private mode restricts the application to local models, so no data leaves the computer.
+- Displaying pictures from web links loads them from the linking site, which can see the user's IP address. This can be turned off in Settings.
 
 ---
 
-## Built with
+## Future goals
 
-- [Tauri v2](https://v2.tauri.app): a small desktop app shell (Rust underneath, much lighter than Electron)
-- [Vite](https://vite.dev) + plain JavaScript (no framework)
-- Anthropic's official [Claude SDK](https://github.com/anthropics/anthropic-sdk-typescript) for Claude, and direct API calls for DeepSeek and Ollama
+1. **Version 1.0 release:** a downloadable Windows installer published on GitHub, after hands-on testing on a clean Windows installation.
+2. **macOS support:** a Mac build, tested on real hardware.
+3. **Gemini sign-in:** Google ended Google-account sign-in for Gemini CLI on 18 June 2026. Find a supported replacement; until then, Gemini works with a free Google AI Studio key.
+4. **Verification with real services:** confirm cost tracking against providers' bills and test image input with vision models.
+5. **Documentation:** screenshots and a short installation guide.
 
-## Develop
+The detailed plan is in [ROADMAP.md](ROADMAP.md).
 
-You need [Node.js](https://nodejs.org) 20+. The desktop app also needs [Rust](https://www.rust-lang.org/tools/install) and, on Windows, the Microsoft C++ Build Tools ([Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)).
+---
+
+## Installation (Windows)
+
+A downloadable installer will be published with version 1.0. Until then, build the installer from source (see [Development](#development)) and run the generated setup file. Windows may warn that the publisher is unknown, because the application is not yet code-signed.
+
+Ollama is optional and only needed for local models.
+
+**Minimum requirements:** 8 GB of RAM for small local models; any computer for cloud-only use.
+
+---
+
+## Development
+
+Requirements: [Node.js](https://nodejs.org) 20 or later, [Rust](https://www.rust-lang.org/tools/install), and on Windows the Microsoft C++ Build Tools (see the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)).
 
 ```bash
-npm install        # install the JavaScript packages
-npm run dev        # run in your browser at http://localhost:1420 (no Rust needed)
-npm run tauri dev  # run as the desktop app
-npm test           # run the tests
-npm run tauri build  # build the Windows installers (src-tauri/target/release/bundle/)
+npm install          # install dependencies
+npm run dev          # run in a browser at http://localhost:1420 (no Rust needed)
+npm run tauri dev    # run as a desktop application
+npm test             # run the test suite
+npm run tauri build  # build the Windows installers
 ```
 
-In browser mode, settings and API keys are saved in the browser's localStorage. That's for testing only. The desktop app saves them in your app-data folder, never in this project folder.
+**Built with:** [Tauri v2](https://v2.tauri.app), [Vite](https://vite.dev) and plain JavaScript, and Anthropic's [Claude SDK](https://github.com/anthropics/anthropic-sdk-typescript).
 
-## Contributing
-
-Ideas and bug reports are welcome. Open an issue.
+---
 
 ## License
 
 [MIT](LICENSE) © 2026 BrucieTheG
-
----
-
-Made by [BrucieTheG](https://github.com/BrucieTheG)
