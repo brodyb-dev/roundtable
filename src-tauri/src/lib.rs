@@ -38,12 +38,15 @@ fn start_ollama() -> Result<(), String> {
         .stderr(Stdio::null());
 
     // On Windows, don't pop up a black console window for Ollama.
+    // CREATE_NO_WINDOW gives Ollama one hidden console, and the helper programs
+    // it starts (GPU check, model runners) share it. Don't add DETACHED_PROCESS:
+    // Windows then ignores CREATE_NO_WINDOW, Ollama has no console at all, and
+    // every helper opens its own visible window.
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
     match cmd.spawn() {
