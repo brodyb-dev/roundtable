@@ -1,7 +1,24 @@
 # Rework plan: Round Table becomes an agent workspace with a second brain
 
 Source brief: `Downloads\ROUND_TABLE_REWORK.md` (owner, 2026-11-25).
-Status: **Phase 0 (plan). Nothing has been built yet.** The owner answered D1–D4 on 2026-11-25 (section 5). Reviewer pass done; its fixes are folded in.
+Status: **Phase 1 done (2026-11-25, v0.99.9).** The owner answered D1–D4 on 2026-11-25 (section 5). Reviewer passes done; fixes folded in.
+
+---
+
+## Visual direction (owner's reference images, 2026-11-25)
+
+The owner shared four screenshots with the original request (`Downloads\IMG_5181.PNG` to `IMG_5184.PNG`, not copied into the repo because they show other companies' pages). They show the look and feel the brief's text doesn't. Each feature below is built in our own style; nothing is copied.
+
+| Image | What we take from it | Where it lands |
+|---|---|---|
+| **Agent crew cards with live cursors** (IMG_5182) | Each seat is a card: colored icon, name, ROLE in small caps, its current task in one line, and a thin progress bar in its color. While agents work, small colored name tags ("Builder", "Reviewer / 2") sit on the exact file, line or part of the preview they're touching. Panels have a numbered strip header ("01 PLAN", "02 FILES") with a status on the right ("WORKING", "READY"). | Phase 3: seat cards (left column, or a row above the composer when narrow). Phase 4: name tags in the Files viewer and the Preview tab. Phase 6: numbered panel headers. |
+| **Agent loops and graphs diagram** (IMG_5183) | The run is a graph: the Lead routes work, independent tasks fan out in parallel and rejoin at a join step, and the Builder/Reviewer pair is a loop with a visible round count ("round 2 of 3"). A human approval step sits in the flow. | Phase 3: a "Run map" view of the current run, reusing the v0.99.8 board code (nodes, lines, blue line into whoever is working, dashed review loop). |
+| **Clean editorial list** (IMG_5184) | Large, calm type, thin rules between rows, a right arrow on each row, no boxes or shadows. | Phase 6: Projects list, History list, Brain file list and Settings rows, in both themes. This is how the light theme should feel. |
+| **Dark "mission control" dashboard** (IMG_5181) | The brain as a live map: notes and files drawn as dots linked by lines, colored by folder, with the active file highlighted. Numbered panels with a stats strip on top (counts, "READY"/"CLONING 93%"). A skill file shown with its header. A pipeline checklist with a count ("pipeline 0/6"). A terminal-style log ("recv ui/overview.css 10.2 KB"). The idea "your next project should never start from an empty chat". | Phase 2: Brain page gets a **Map** view (SVG, lazy-loaded, capped node count for slow PCs) next to the tree, and skills show their header. Phase 3: Plan tab as a pipeline checklist with "3/6". Phase 5: the thinking log in this terminal style. Phase 4: templates so no project starts empty. |
+
+**Keeping it simple for first-time users:** the dense dashboard look is for the Brain map, the Run map and the log drawer, which people open when they want detail. The main Workspace stays calm: crew cards, the conversation and the plan checklist. Motion (cursor tags, progress bars) follows "reduce motion", and every panel works with Large text.
+
+**Before Phase 3, a clickable mockup** of the Workspace (crew cards, conversation, Plan/Files/Preview, the log drawer) and the Brain map goes to the owner for approval, per the project's "show a mockup first" rule.
 
 ---
 
