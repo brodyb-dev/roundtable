@@ -18,6 +18,8 @@ The owner shared four screenshots with the original request (`Downloads\IMG_5181
 
 **Keeping it simple for first-time users:** the dense dashboard look is for the Brain map, the Run map and the log drawer, which people open when they want detail. The main Workspace stays calm: crew cards, the conversation and the plan checklist. Motion (cursor tags, progress bars) follows "reduce motion", and every panel works with Large text.
 
+**Mockup approved (2026-11-25):** https://claude.ai/artifact/FbFWyvxx8NiL2mpyQz3J8Z (Workspace, Brain, Projects). The owner said "I really like where we are going here". Defaults kept unless the owner says otherwise: crew cards in the left column (a row above the composer on narrow windows), the log drawer closed by default (the brief's rule; the mockup shows it open only for review), and the light theme in the clean list style of the Projects screen.
+
 **Before Phase 3, a clickable mockup** of the Workspace (crew cards, conversation, Plan/Files/Preview, the log drawer) and the Brain map goes to the owner for approval, per the project's "show a mockup first" rule.
 
 ---
