@@ -1,7 +1,7 @@
 // main.js – starts Roundtable: loads saved data, builds each part of the screen,
 // and connects them. Each part lives in its own file in src/ui/.
 
-import { state, on, loadState, refreshModels, setMode } from "./state.js";
+import { state, on, emit, loadState, refreshModels, setMode, saveSettings } from "./state.js";
 import { hooks, runAction, openExternal, checkOllamaAtStartup } from "./actions.js";
 import { initBanner } from "./ui/banner.js";
 import { initSidebar } from "./ui/sidebar.js";
@@ -11,7 +11,8 @@ import { initChatView, sendChat, openDiscussionsFolder, discussFromCompare } fro
 import { initCompareView, renderCompare, runCompare, compareFromChat } from "./ui/compareView.js";
 import { initUsage, renderUsage } from "./ui/usage.js";
 import { initHistory, renderHistory } from "./ui/historyView.js";
-import { initNotes, renderNotes } from "./ui/notesView.js";
+import { initBrain, renderBrain } from "./ui/brainView.js";
+import { migrateOldData } from "./lib/brain/store.js";
 import { applyAppearance } from "./lib/theme.js";
 import { setShowImages } from "./ui/markdown.js";
 import { initSettings, renderSettings } from "./ui/settings.js";
@@ -32,7 +33,7 @@ const VIEWS = {
   chat: { el: $("view-chat"), show: () => {} },
   compare: { el: $("view-compare"), show: renderCompare },
   history: { el: $("view-history"), show: renderHistory },
-  notes: { el: $("view-notes"), show: renderNotes },
+  brain: { el: $("view-brain"), show: () => renderBrain() },
   usage: { el: $("view-usage"), show: renderUsage },
   settings: { el: $("view-settings"), show: renderSettings },
 };
@@ -88,8 +89,28 @@ function initFileDrop(mainEl) {
   });
 }
 
+/**
+ * Once: copy the old Notes, pinned insights and saved prompts into the Brain as files.
+ * The old saved data stays where it was. If it fails, it's tried again next start.
+ */
+async function moveOldDataIntoBrain() {
+  if (state.settings.brainMigrated) return;
+  try {
+    const { moved, skipped } = await migrateOldData();
+    await saveSettings({ brainMigrated: true });
+    if (moved || skipped) {
+      const left = skipped ? ` ${skipped === 1 ? "1 item was" : `${skipped} items were`} left out because ${skipped === 1 ? "it looked" : "they looked"} like a key or password.` : "";
+      state.notice = `Your Notes, pinned answers and saved prompts are now in the Brain (${moved} ${moved === 1 ? "file" : "files"}).${left}`;
+      setTimeout(() => emit("notice"), 0);
+    }
+  } catch (err) {
+    console.warn("Roundtable: couldn't move old notes into the Brain yet.", err);
+  }
+}
+
 async function start() {
   await loadState();
+  await moveOldDataIntoBrain();
   applyAppearance(state.settings);
   setShowImages(state.settings.showImages !== false);
   on("settings", () => {
@@ -116,7 +137,7 @@ async function start() {
   initChatView($("view-chat"), $("main"), { onCompareThis });
   initCompareView($("view-compare"));
   initHistory($("view-history"));
-  initNotes($("view-notes"));
+  initBrain($("view-brain"));
   initUsage($("view-usage"));
   initSettings($("view-settings"));
   initComposer($("composer"), onSend);

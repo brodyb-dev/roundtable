@@ -1,0 +1,505 @@
+// brainView.js – the Brain page: the table's notes (Documents\Round Table Brain).
+//
+//   stats strip:  notes, skills, waiting for your OK, last change, folder
+//   01 Notes:     the file list with search
+//   02 Map/Note:  the map (dots per note, grouped by folder, lit-up notes an AI read)
+//                 or the selected note in a simple editor
+//   03 Waiting for your OK: the review queue (Approve / Edit / Reject with a small diff)
+//   04 Changelog: the newest changes
+//
+// Matches the approved mockup (docs/REWORK_PLAN.md, "Visual direction").
+
+import { h, icon, render, announce, toggle } from "./dom.js";
+import { state, on, saveSettings, emit, setMode } from "../state.js";
+import { listNotes, readNote, writeNote, loadQueue, approveChange, rejectChange, editChange, openInNotepad, forgetReads, readAllNotes, loadSkills } from "../lib/brain/store.js";
+import { applyProposal, diffLines } from "../lib/brain/queue.js";
+import { recentChanges } from "../lib/brain/changelog.js";
+import { layoutMap, findLinks, groupOf } from "../lib/brain/mapLayout.js";
+import { brainLinks } from "./brainSaw.js";
+import { confirmDialog, infoDialog } from "./focus.js";
+import { PROJECT_KINDS, projectFolder, projectFiles } from "../lib/brain/projects.js";
+import { isTauri } from "../lib/http.js";
+
+let viewEl;
+const ui = {
+  files: [], // [{ path, bytes, modified }]
+  texts: new Map(), // path -> text (for search and map links)
+  skills: 0,
+  queue: [],
+  changes: [],
+  selected: "map.md",
+  view: "map", // "map" | "note"
+  query: "",
+  lit: null, // { paths, label } – the notes one AI read, lit up on the map
+  draft: null, // the editor's unsaved text for `selected`, or null
+  editingId: null, // the queue card being edited
+  error: null,
+};
+
+export function initBrain(container) {
+  viewEl = container;
+  brainLinks.show = showInBrain;
+  on("brain", () => {
+    if (state.mode === "brain") renderBrain({ reload: true });
+  });
+}
+
+/** Open the Brain page on one note, with some notes lit up on the map (from a "What it saw" chip). */
+export function showInBrain({ path, lit = null, view = "map" }) {
+  ui.selected = path;
+  ui.lit = lit;
+  ui.view = view;
+  ui.draft = null;
+  setMode("brain");
+}
+
+/** Draw the page. `reload` reads the folder and queue again. */
+export async function renderBrain({ reload = true } = {}) {
+  if (reload) await loadAll();
+  render(viewEl, h("div", { class: "brain" }, statsStrip(), h("div", { class: "brain-cols" }, fileColumn(), mainColumn(), queueColumn())));
+  if (ui.view === "note") drawNoteText();
+}
+
+async function loadAll() {
+  try {
+    ui.files = await listNotes();
+    ui.error = null;
+  } catch (err) {
+    ui.files = [];
+    ui.error = typeof err === "string" ? err : err?.message || "Couldn't open the Brain folder.";
+  }
+  const all = ui.error ? [] : await readAllNotes();
+  ui.texts = new Map(all.map((f) => [f.path, f.text]));
+  ui.skills = (await loadSkills()).length;
+  ui.queue = await loadQueue();
+  ui.changes = recentChanges(ui.texts.get("changelog.md") ?? (await readNote("changelog.md")) ?? "", 30);
+  if (!ui.files.some((f) => f.path === ui.selected)) ui.selected = "map.md";
+}
+
+// ---------- Stats strip ----------
+
+function statsStrip() {
+  const stat = (value, label, extra = "") => h("div", { class: `brain-stat${extra}` }, h("span", { class: "brain-stat-v" }, String(value)), h("span", { class: "brain-stat-l" }, label));
+  const last = ui.changes[0]?.when ?? "None yet";
+  const projects = new Set(ui.files.filter((f) => f.path.startsWith("projects/") && f.path.split("/").length > 2).map((f) => f.path.split("/")[1])).size;
+  const sendSwitch = toggle({
+    label: "Send notes with questions",
+    checked: state.settings.brainInPrompts !== false,
+    onChange: async (on) => {
+      await saveSettings({ brainInPrompts: on });
+      announce(on ? "The AIs get your Brain notes with each question" : "The AIs no longer get your Brain notes");
+    },
+  });
+  return h(
+    "div",
+    { class: "brain-stats" },
+    stat(ui.files.length, "Notes"),
+    stat(ui.skills, "Skills (/commands)"),
+    stat(ui.queue.length, "Waiting for your OK", ui.queue.length ? " brain-stat-warn" : ""),
+    stat(projects, "Projects"),
+    stat(last, "Last change", " brain-stat-wide"),
+    h("div", { class: "brain-stats-end" }, sendSwitch, isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad("") }, icon("folder"), "Open folder") : null),
+  );
+}
+
+// ---------- 01 Notes ----------
+
+function fileColumn() {
+  const search = h("input", { class: "input", type: "search", placeholder: "Search the notes", "aria-label": "Search the notes", value: ui.query });
+  const list = h("div", { class: "brain-files", role: "list" }, fileRows());
+  search.addEventListener("input", () => {
+    ui.query = search.value;
+    render(list, fileRows());
+  });
+  return h(
+    "aside",
+    { class: "brain-col", "aria-label": "Notes" },
+    strip("01", "Notes"),
+    h("div", { class: "brain-search" }, search),
+    ui.error ? h("p", { class: "brain-empty", role: "alert" }, ui.error) : list,
+    h(
+      "div",
+      { class: "brain-files-foot" },
+      h("button", { type: "button", class: "btn", onclick: () => newNote() }, icon("plus"), "New note"),
+      h("button", { type: "button", class: "btn", onclick: newProject }, icon("plus"), "New project"),
+      h("button", { type: "button", class: "btn", onclick: () => (forgetReads(), renderBrain()) }, "Refresh"),
+    ),
+  );
+}
+
+/**
+ * The notes as a folder tree: every folder in the Brain gets a header with its
+ * note count, "Open" (File Explorer) and "+" (a new note inside it), so each
+ * folder is easy to check and edit.
+ */
+function fileRows() {
+  const q = ui.query.trim().toLowerCase();
+  const shown = q ? ui.files.filter((f) => f.path.toLowerCase().includes(q) || (ui.texts.get(f.path) ?? "").toLowerCase().includes(q)) : ui.files;
+  if (!shown.length) return h("p", { class: "brain-empty" }, q ? `No notes match '${ui.query.trim()}'.` : "No notes yet.");
+  const lit = new Set(ui.lit?.paths ?? []);
+  const byFolder = new Map(); // "" = the top of the Brain
+  for (const f of shown) {
+    const folder = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")) : "";
+    if (!byFolder.has(folder)) byFolder.set(folder, []);
+    byFolder.get(folder).push(f);
+  }
+  const folders = [...byFolder.keys()].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
+  return folders.map((folder) => {
+    const depth = folder ? folder.split("/").length : 0;
+    const files = byFolder.get(folder);
+    const head = folder
+      ? h(
+          "div",
+          { class: "brain-folder", style: `--depth:${depth - 1}` },
+          icon("folder"),
+          h("span", { class: "brain-folder-name" }, `${folder}/`),
+          h("span", { class: "faint" }, String(files.length)),
+          h("span", { class: "grow" }),
+          isTauri() ? h("button", { type: "button", class: "btn-text", title: `Open ${folder} in File Explorer`, "aria-label": `Open ${folder} in File Explorer`, onclick: () => openInNotepad(folder) }, "Open") : null,
+          h("button", { type: "button", class: "icon-btn brain-folder-add", title: `New note in ${folder}`, "aria-label": `New note in ${folder}`, onclick: () => newNote(`${folder}/`) }, icon("plus")),
+        )
+      : null;
+    return h(
+      "div",
+      { class: "brain-folder-group", role: "listitem" },
+      head,
+      h(
+        "div",
+        { role: "list", "aria-label": folder ? `${folder} folder` : "Top of the Brain" },
+        files.map((f) =>
+          h(
+            "button",
+            {
+              type: "button",
+              role: "listitem",
+              class: `brain-file${f.path === ui.selected ? " is-on" : ""}`,
+              style: `--depth:${depth}`,
+              "aria-current": f.path === ui.selected ? "true" : null,
+              title: f.path,
+              onclick: () => selectNote(f.path, "note"),
+            },
+            h("span", { class: `brain-dot g-${groupOf(f.path)}${lit.has(f.path) ? " is-lit" : ""}`, "aria-hidden": "true" }),
+            h("span", { class: "brain-file-name" }, f.path.slice(folder ? folder.length + 1 : 0)),
+            lit.has(f.path) ? h("span", { class: "visually-hidden" }, " (read by the AI)") : null,
+          ),
+        ),
+      ),
+    );
+  });
+}
+
+/** "New project": a folder in projects/ with README.md (goal and done checks), decisions.md and progress.md. */
+function newProject() {
+  const name = h("input", { class: "input", type: "text", placeholder: "e.g. Bakery website", "aria-label": "Project name" });
+  const kinds = h(
+    "div",
+    { class: "brain-kinds", role: "radiogroup", "aria-label": "Kind of project" },
+    PROJECT_KINDS.map((k, i) =>
+      h(
+        "label",
+        { class: "brain-kind" },
+        h("input", { type: "radio", name: "brain-kind", value: k.id, checked: i === 0 }),
+        h("span", { class: "brain-kind-text" }, h("b", {}, k.name), h("span", { class: "faint" }, k.brief), h("span", { class: "faint" }, k.checks.length ? `${k.checks.length} done checks` : "You set the done checks")),
+      ),
+    ),
+  );
+  const goal = h("textarea", { class: "input", rows: 3, placeholder: "What should it do? (optional, you can write it later)", "aria-label": "Goal" });
+  const error = h("p", { class: "saw-save-error", role: "alert", hidden: true });
+  const make = h("button", { type: "button", class: "btn btn-primary" }, "Make project");
+  const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
+  const close = infoDialog({
+    title: "New project",
+    content: h(
+      "div",
+      { class: "saw-save" },
+      h("p", { class: "muted" }, "Makes a project folder in the Brain with its goal, done checks, decisions and progress. Every AI working on it reads these, so it never starts from an empty chat."),
+      h("label", { class: "field-label" }, "Name", name),
+      kinds,
+      h("label", { class: "field-label" }, "Goal", goal),
+      error,
+    ),
+    actions: [make, cancel],
+  });
+  setTimeout(() => name.focus(), 0);
+  cancel.addEventListener("click", () => close());
+  make.addEventListener("click", async () => {
+    if (!name.value.trim()) return name.focus();
+    const kind = kinds.querySelector("input:checked")?.value ?? "blank";
+    const folder = projectFolder(name.value);
+    if (ui.files.some((f) => f.path.startsWith(`${folder}/`))) {
+      error.hidden = false;
+      error.textContent = `There's already a project folder called ${folder}. Pick another name.`;
+      return;
+    }
+    for (const f of projectFiles(name.value, kind, goal.value)) {
+      const result = await writeNote(f.path, f.text, { seat: "You", approver: "you", action: "create" });
+      if (!result.ok) {
+        error.hidden = false;
+        error.textContent = result.error;
+        return;
+      }
+    }
+    close();
+    ui.selected = `${folder}/README.md`;
+    ui.view = "note";
+    ui.draft = null;
+    announce(`Made the project ${folder}`);
+  });
+}
+
+async function selectNote(path, view = ui.view) {
+  if (ui.draft !== null && path !== ui.selected) {
+    const leave = await confirmDialog({ title: "Leave without saving?", message: `Your changes to ${ui.selected} aren't saved yet.`, confirmLabel: "Leave without saving", danger: true });
+    if (!leave) return;
+  }
+  ui.selected = path;
+  ui.view = view;
+  ui.draft = null;
+  renderBrain({ reload: false });
+}
+
+/** "New note": ask for a name, then make the file with a heading. */
+function newNote(start = "") {
+  const input = h("input", { class: "input", type: "text", value: typeof start === "string" ? start : "", placeholder: "me/writing-voice.md", "aria-label": "Note name" });
+  const error = h("p", { class: "saw-save-error", role: "alert", hidden: true });
+  const make = h("button", { type: "button", class: "btn btn-primary" }, "Make note");
+  const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
+  const close = infoDialog({
+    title: "New note",
+    content: h("div", { class: "saw-save" }, h("p", { class: "muted" }, "For example projects/bakery.md or me/writing-voice.md. Folders are made for you."), input, error),
+    actions: [make, cancel],
+  });
+  setTimeout(() => input.focus(), 0);
+  cancel.addEventListener("click", () => close());
+  input.addEventListener("keydown", (e) => e.key === "Enter" && make.click());
+  make.addEventListener("click", async () => {
+    const raw = input.value.trim().replace(/\\/g, "/");
+    if (!raw || raw.endsWith("/")) return input.focus();
+    const path = raw.toLowerCase().endsWith(".md") ? raw : `${raw}.md`;
+    if (ui.files.some((f) => f.path === path)) {
+      close();
+      return selectNote(path, "note");
+    }
+    const title = path.split("/").pop().replace(/\.md$/i, "").replace(/[-_]+/g, " ");
+    const result = await writeNote(path, `# ${title}\n\n`, { action: "create" });
+    if (!result.ok) {
+      error.hidden = false;
+      error.textContent = result.error;
+      return;
+    }
+    close();
+    ui.selected = path;
+    ui.view = "note";
+    ui.draft = null;
+    announce(`Made ${path}`);
+  });
+}
+
+// ---------- 02 Map / Note ----------
+
+function mainColumn() {
+  const seg = (id, label) => h("button", { type: "button", class: `brain-seg${ui.view === id ? " is-on" : ""}`, "aria-pressed": String(ui.view === id), onclick: () => ((ui.view = id), renderBrain({ reload: false })) }, label);
+  return h(
+    "section",
+    { class: "brain-col brain-main", "aria-label": ui.view === "map" ? "Map of the notes" : `Note ${ui.selected}` },
+    strip("02", ui.view === "map" ? "Map" : ui.selected, h("span", { class: "brain-segs", role: "group", "aria-label": "View" }, seg("map", "Map"), seg("note", "Note"))),
+    ui.view === "map" ? mapView() : noteView(),
+  );
+}
+
+function mapView() {
+  const links = findLinks([...ui.texts].map(([path, text]) => ({ path, text })));
+  const { nodes, edges, hidden } = layoutMap(
+    ui.files.map((f) => f.path),
+    { links },
+  );
+  const at = new Map(nodes.map((n) => [n.path, n]));
+  const lit = new Set(ui.lit?.paths ?? []);
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 700 520");
+  svg.setAttribute("class", "brain-map-svg");
+  svg.setAttribute("role", "group");
+  svg.setAttribute("aria-label", `Map of ${nodes.length} notes${ui.lit ? `. ${ui.lit.label}: ${[...lit].join(", ")}` : ""}`);
+  const el = (tag, attrs) => {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    return e;
+  };
+  for (const e of edges) {
+    const a = at.get(e.from);
+    const b = at.get(e.to);
+    if (!a || !b) continue;
+    const on = lit.has(e.from) && lit.has(e.to);
+    svg.append(el("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `brain-edge${e.kind === "link" ? " is-link" : ""}${on ? " is-lit" : ""}` }));
+  }
+  const showAllLabels = nodes.length <= 30;
+  for (const n of nodes) {
+    const isLit = lit.has(n.path);
+    const isSel = n.path === ui.selected;
+    const g = el("g", { class: `brain-node g-${n.group}${isLit ? " is-lit" : ""}${isSel ? " is-sel" : ""}`, tabindex: "0", role: "button", "aria-label": `${n.path}${isLit ? ", read by the AI" : ""}. Open` });
+    if (isLit) g.append(el("circle", { cx: n.x, cy: n.y, r: n.r + 6, class: "brain-halo" }));
+    g.append(el("circle", { cx: n.x, cy: n.y, r: isLit ? n.r + 2 : n.r }));
+    if (showAllLabels || isLit || isSel || n.hub) {
+      const label = el("text", { x: n.x, y: n.y + n.r + 16, "text-anchor": "middle" });
+      label.textContent = n.name;
+      g.append(label);
+    }
+    const open = () => selectNote(n.path, "note");
+    g.addEventListener("click", open);
+    g.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        open();
+      }
+    });
+    svg.append(g);
+  }
+  const legend = h(
+    "div",
+    { class: "brain-legend" },
+    [
+      ["map", "map"],
+      ["me", "me"],
+      ["projects", "projects"],
+      ["skills", "skills"],
+      ["learnings", "learnings and corrections"],
+      ["other", "other"],
+    ].map(([g, label]) => h("span", {}, h("span", { class: `brain-dot g-${g}`, "aria-hidden": "true" }), label)),
+  );
+  const litNote = ui.lit
+    ? h("div", { class: "brain-lit-note" }, h("span", { class: "brain-dot is-lit g-map", "aria-hidden": "true" }), `Lit up: ${ui.lit.label} (${ui.lit.paths.length})`, h("button", { type: "button", class: "btn-text", onclick: () => ((ui.lit = null), renderBrain({ reload: false })) }, "Clear"))
+    : h("div", { class: "brain-lit-note faint" }, "Open \"What it saw\" under an answer and click a note to light up what that AI read.");
+  return h("div", { class: "brain-map" }, svg, legend, litNote, hidden ? h("p", { class: "faint" }, `${hidden} more notes aren't drawn, to keep the map quick.`) : null);
+}
+
+function noteView() {
+  const box = h("textarea", { class: "input brain-editor", spellcheck: "true", "aria-label": `Text of ${ui.selected}` });
+  box.addEventListener("input", () => (ui.draft = box.value));
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "s" && e.ctrlKey) {
+      e.preventDefault();
+      saveNote();
+    }
+  });
+  const used = ui.lit?.paths.includes(ui.selected) ? h("span", { class: "brain-chip-static" }, `Read for: ${ui.lit.label}`) : null;
+  return h(
+    "div",
+    { class: "brain-note" },
+    h(
+      "div",
+      { class: "brain-note-bar" },
+      used,
+      h("span", { class: "grow" }),
+      isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad(ui.selected) }, "Open in Notepad") : null,
+      h("button", { type: "button", class: "btn btn-primary", onclick: saveNote, "aria-keyshortcuts": "Control+S" }, "Save"),
+    ),
+    box,
+    h("p", { class: "faint brain-note-hint" }, "Your own edits save right away and are logged in changelog.md. Changes the AIs suggest wait in the queue for your OK."),
+  );
+}
+
+/** Fill the editor after the page is drawn (reads can take a moment). */
+async function drawNoteText() {
+  const box = viewEl.querySelector(".brain-editor");
+  if (!box) return;
+  const path = ui.selected;
+  const text = ui.draft ?? ui.texts.get(path) ?? (await readNote(path)) ?? "";
+  if (ui.selected === path) box.value = text;
+}
+
+async function saveNote() {
+  const box = viewEl.querySelector(".brain-editor");
+  if (!box) return;
+  const result = await writeNote(ui.selected, box.value, { seat: "You", approver: "you", action: "edit" });
+  if (!result.ok) return showError(result.error);
+  ui.draft = null;
+  announce(`Saved ${ui.selected}`);
+}
+
+// ---------- 03 Queue and 04 Changelog ----------
+
+function queueColumn() {
+  const cards = ui.queue.length ? ui.queue.map(queueCard) : h("p", { class: "brain-empty" }, "Nothing waiting. The table only changes these notes after you approve.");
+  const log = ui.changes.length
+    ? h(
+        "ol",
+        { class: "brain-log" },
+        ui.changes.map((c) => h("li", {}, h("span", { class: "faint" }, c.when ?? ""), " ", h("button", { type: "button", class: "btn-text brain-log-file", onclick: () => selectNote(c.file, "note") }, c.file ?? ""), ` ${c.what ?? ""}`)),
+      )
+    : h("p", { class: "brain-empty" }, "No changes yet.");
+  return h(
+    "section",
+    { class: "brain-col brain-side", "aria-label": "Review queue and changelog" },
+    strip("03", "Waiting for your OK", h("span", { class: "brain-count" }, String(ui.queue.length))),
+    h("div", { class: "brain-queue" }, cards),
+    strip("04", "Changelog"),
+    log,
+  );
+}
+
+function queueCard(p) {
+  const verb = p.action === "replace" ? "rewrite" : ui.files.some((f) => f.path === p.file) ? "add to" : "create";
+  const diffEl = h("div", { class: "brain-diff", "aria-label": "What changes" }, h("span", { class: "faint" }, "Loading..."));
+  readNote(p.file).then((current) => {
+    const rows = diffLines(current ?? "", applyProposal(current, p)).filter((r, i, all) => r.type !== "same" || all.length < 40);
+    render(
+      diffEl,
+      rows.slice(0, 60).map((r) => h("div", { class: `diff-${r.type}` }, h("span", { class: "visually-hidden" }, { add: "Added: ", del: "Removed: ", same: "", fold: "" }[r.type]), `${{ add: "+ ", del: "- ", same: "  ", fold: "  ... " }[r.type]}${r.text}`)),
+      rows.length > 60 ? h("div", { class: "faint" }, `... and ${rows.length - 60} more lines`) : null,
+    );
+  });
+  const editing = ui.editingId === p.id;
+  const editBox = editing ? h("textarea", { class: "input", rows: 6, "aria-label": "Edit the suggested text" }) : null;
+  if (editBox) editBox.value = p.text;
+  const busy = (btn, fn) => async () => {
+    btn.disabled = true;
+    await fn();
+    btn.disabled = false;
+  };
+  const approveBtn = h("button", { type: "button", class: "btn btn-primary" }, "Approve");
+  approveBtn.addEventListener(
+    "click",
+    busy(approveBtn, async () => {
+      const result = await approveChange(p.id);
+      if (!result.ok) return showError(result.error);
+      announce(`Approved. ${result.file} updated`);
+    }),
+  );
+  const editBtn = h("button", { type: "button", class: "btn" }, editing ? "Save edit" : "Edit");
+  editBtn.addEventListener("click", async () => {
+    if (!editing) {
+      ui.editingId = p.id;
+      return renderBrain({ reload: false });
+    }
+    const result = await editChange(p.id, { text: editBox.value });
+    if (!result.ok) return showError(result.error);
+    ui.editingId = null;
+    announce("Edit saved. Approve it to write it to the note.");
+  });
+  const rejectBtn = h("button", { type: "button", class: "btn" }, "Reject");
+  rejectBtn.addEventListener("click", async () => {
+    if (ui.editingId === p.id) ui.editingId = null;
+    await rejectChange(p.id);
+    announce("Rejected. The note wasn't changed.");
+  });
+  return h(
+    "article",
+    { class: "brain-card" },
+    h("div", {}, h("b", {}, p.seat), ` wants to ${verb} `, h("span", { class: "mono" }, p.file)),
+    editing ? editBox : diffEl,
+    p.why ? h("p", { class: "faint brain-why" }, p.why) : null,
+    h("div", { class: "row-actions" }, approveBtn, editBtn, rejectBtn),
+  );
+}
+
+// ---------- Bits ----------
+
+function strip(num, label, ...end) {
+  return h("div", { class: "brain-strip" }, h("span", { class: "brain-num", "aria-hidden": "true" }, num), h("span", { class: "brain-strip-label" }, label), h("span", { class: "grow" }), ...end);
+}
+
+function showError(message) {
+  state.notice = message;
+  emit("notice");
+}

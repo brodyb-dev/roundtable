@@ -4,7 +4,7 @@
 //   *        repeat the last question
 //   # text   summarize this chat (text is optional extra instructions)
 //   ^ text   flag a message
-//   ≡ text   pin a key insight to the side panel
+//   ≡ text   pin a key insight to the Brain (learnings.md)
 //
 // The symbol must be followed by a space or be the whole message. That way
 // normal text like "*bold*" or "#hashtag" is left alone.

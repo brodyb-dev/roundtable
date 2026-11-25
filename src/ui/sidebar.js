@@ -1,10 +1,10 @@
-// sidebar.js – chat list, search, and links to Agents / History / Notes / Usage / Insights / Settings.
+// sidebar.js – chat list, search, and links to Agents / History / Brain / Usage / Settings.
 // Collapses to a 56px icon rail (Ctrl+B). In narrow windows it opens over
 // the main area with a dim "scrim" behind it.
 
 import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
 import { saveTextFile, hooks } from "../actions.js";
-import { state, on, emit, saveChats, saveSettings, setMode, saveInsights, openChatById, deleteChats, trashItems, restoreItems, loadCompareData } from "../state.js";
+import { state, on, emit, saveChats, saveSettings, setMode, openChatById, deleteChats, trashItems, restoreItems, loadCompareData } from "../state.js";
 import { get } from "../lib/storage.js";
 import { groupChats, searchChats, chatToMarkdown, fileNameFor } from "../lib/chats.js";
 import { modelLabel } from "../lib/providers/index.js";
@@ -16,9 +16,8 @@ import { showBanner, showMessage } from "./banner.js";
 import { infoDialog } from "./focus.js";
 import { liveItems, trashedItems, isCompare, purgeDate, comparisonToMarkdown, allToMarkdown, TRASH_DAYS } from "../lib/items.js";
 
-let navEl, appEl, scrimEl, searchInput, listEl, insightsEl;
+let navEl, appEl, scrimEl, searchInput, listEl;
 let query = "";
-let showInsights = true; // the Insights link toggles the section
 
 const NARROW = 960;
 export const isNarrow = () => window.innerWidth < NARROW;
@@ -40,9 +39,8 @@ export function initSidebar(nav, app) {
     renderList();
   });
   listEl = h("div", { class: "sb-list" });
-  insightsEl = h("section", { class: "sb-insights", "aria-label": "Key insights" });
 
-  for (const event of ["chats", "activeChat", "mode", "settings", "insights", "settingsSection"]) on(event, renderSidebar);
+  for (const event of ["chats", "activeChat", "mode", "settings", "settingsSection"]) on(event, renderSidebar);
   window.addEventListener("resize", applyLayout);
   renderSidebar();
 }
@@ -129,7 +127,6 @@ export function renderSidebar() {
     open ? searchInput : h("button", { type: "button", class: "sb-link", "aria-label": "Search chats", title: "Search chats", onclick: () => focusSearch() }, icon("search")),
     listEl,
     trashLink(open),
-    state.settings.experiments.insights && showInsights ? insightsEl : null,
     h(
       "button",
       {
@@ -151,32 +148,12 @@ export function renderSidebar() {
         onclick: () => setMode("settings", { settingsSection: "personas" }),
       }),
       linkFor("history", "clock", "History"),
-      linkFor("notes", "note", "Notes"),
+      linkFor("brain", "brain", "Brain"),
       linkFor("usage", "chart", "Usage"),
-        state.settings.experiments.insights
-        ? h(
-            "button",
-            {
-              type: "button",
-              class: "sb-link",
-              "aria-expanded": String(showInsights),
-              "aria-label": open ? null : "Insights",
-              title: open ? null : "Insights",
-              onclick: () => {
-                if (!open) toggleSidebar(true);
-                showInsights = !open || !showInsights;
-                renderSidebar();
-              },
-            },
-            icon("pin"),
-            h("span", { class: "sb-label" }, "Insights"),
-          )
-        : null,
       linkFor("settings", "gear", "Settings", { "aria-keyshortcuts": "Control+,", "aria-current": state.mode === "settings" && !agentsOpen ? "page" : null }),
     ),
   );
   renderList();
-  renderInsights();
 }
 
 /** Chats and saved comparisons that aren't in the Trash. */
@@ -408,39 +385,3 @@ function openTrash() {
   infoDialog({ title: "Trash", content: body });
 }
 
-function renderInsights() {
-  if (!state.settings.experiments.insights) return;
-  if (!state.insights.length) {
-    render(insightsEl, h("h2", { class: "sb-group-label" }, "Key insights"), h("p", { class: "sb-empty" }, "Pin a useful answer by starting a message with ≡."));
-    return;
-  }
-  render(
-    insightsEl,
-    h("h2", { class: "sb-group-label" }, "Key insights"),
-    state.insights.map((pin) => {
-      const source = state.chats.find((c) => c.id === pin.chatId);
-      return h(
-        "div",
-        { class: "insight" },
-        h("p", { title: pin.text }, pin.text),
-        h(
-          "div",
-          { class: "insight-actions" },
-          source ? h("button", { type: "button", class: "btn-text", onclick: () => openChat(source.id) }, `From: ${source.title}`) : h("span", { class: "faint" }, "Chat deleted"),
-          h(
-            "button",
-            {
-              type: "button",
-              class: "btn-text",
-              onclick: async () => {
-                state.insights = state.insights.filter((p) => p.id !== pin.id);
-                await saveInsights();
-              },
-            },
-            "Unpin",
-          ),
-        ),
-      );
-    }),
-  );
-}

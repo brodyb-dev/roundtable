@@ -579,8 +579,8 @@ function privacy() {
       ),
     ),
     row(
-      "Pinned insights",
-      `${state.insights.length} pinned ${state.insights.length === 1 ? "insight" : "insights"}.`,
+      "Old pinned insights",
+      `${state.insights.length} from older versions, already copied to the Brain's learnings.md.`,
       clearButton("Clear insights", {
         title: "Clear all pinned insights?",
         cleared: "every pinned insight",
@@ -592,16 +592,15 @@ function privacy() {
         },
       }),
     ),
-    h("p", { class: "faint" }, "API keys are stored as plain text in Roundtable's data folder on this PC. Disconnect a service under API keys to remove its key."),
+    h("p", { class: "faint" }, "API keys are locked to your Windows account in Roundtable's data folder on this PC. Disconnect a service under API keys to remove its key."),
   ];
 }
 
 // ---------- Experiments ----------
 const EXPERIMENTS = [
   { id: "cache", name: "Answer cache", text: "Ask the same question to the same model and get the earlier answer instantly, for $0. A Re-ask button gets a fresh one." },
-  { id: "symbols", name: "Symbol shortcuts", text: "Start a message with * to repeat, # to summarize, ^ to flag, or ≡ to pin. Shows a cheat sheet as you type." },
+  { id: "symbols", name: "Symbol shortcuts", text: "Start a message with * to repeat, # to summarize, ^ to flag, or ≡ to pin to the Brain. Shows a cheat sheet as you type." },
   { id: "tokenMeter", name: "Token meter", text: "Shows tokens and estimated cost under each answer, and warns when a message is very long." },
-  { id: "insights", name: "Key insights panel", text: "A sidebar section for answers you pin with ≡, kept across chats." },
 ];
 
 function experiments() {

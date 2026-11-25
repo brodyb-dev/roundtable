@@ -7,7 +7,6 @@ import {
   activeChat,
   currentChatModelId,
   saveChats,
-  saveInsights,
   setStreaming,
   personaInstructions,
   usableModels,
@@ -50,6 +49,11 @@ import { IMAGE_URL } from "./markdown.js";
 import { openPopover, closePopover } from "./focus.js";
 import { pictureRow, enablePictureViewer, linkedPictureButton } from "./pictures.js";
 import { fileCardRow } from "./fileCards.js";
+import { notesFor, readNote, writeNote, proposeChange } from "../lib/brain/store.js";
+import { systemWithBrain, promptPicture } from "../lib/brain/context.js";
+import { applyProposal } from "../lib/brain/queue.js";
+import { sawPanel, saveToBrainDialog } from "./brainSaw.js";
+import { hooks } from "../actions.js";
 import { storePictures } from "../lib/pictureStore.js";
 import { initChatTeam, isTeamChat, renderTeamChat, leaveTeamLayout } from "./chatTeam.js";
 
@@ -288,9 +292,29 @@ function answerBlock(chat, msg, isLast) {
     answerHead(msg.servedBy ?? msg.modelId, msg.agentId, msg),
     msg.thinking ? thinkingPanel(msg.thinking) : null,
     body,
+    sawPanel(msg.saw, { who: whoAnswered(msg) }),
   );
   el.append(answerFoot(chat, msg));
   return el;
+}
+
+/** "Researcher (DeepSeek V4.1 Flash)" or just the model's name: who wrote this answer, in words. */
+function whoAnswered(msg) {
+  const model = modelLabel(msg.servedBy ?? msg.modelId);
+  const agent = msg.agentId ? agentName(msg.agentId) : null;
+  return agent ? `${agent} (${model})` : model;
+}
+
+/** "Save to Brain": suggest part of this answer as a note. It waits in the Brain's review queue. */
+function saveAnswerToBrain(chat, msg) {
+  saveToBrainDialog({
+    text: msg.content ?? "",
+    seat: msg.kind === "orchestration" ? "The team" : whoAnswered(msg),
+    seatId: msg.agentId,
+    modelId: msg.servedBy ?? msg.modelId,
+    from: { chatId: chat.id, msgId: msg.id },
+    why: chat.title ? `From the chat "${chat.title}".` : "",
+  });
 }
 
 /**
@@ -336,6 +360,7 @@ export function answerFoot(chat, msg) {
   const more = [
     { label: "Get second opinions", run: () => compareThis(promptBefore(chat, msg), msg.modelId, questionFor(chat, msg)?.images ?? [], questionFor(chat, msg)?.files ?? []) },
     msg.stats?.cached ? { label: "Ask again (fresh answer)", run: () => regenerate(chat, msg, "refresh") } : null,
+    msg.content ? { label: "Save to Brain", run: () => saveAnswerToBrain(chat, msg) } : null,
   ].filter(Boolean);
   const moreBtn = h("button", { type: "button", class: "btn more-btn", "aria-haspopup": "menu", "aria-label": "More actions" }, icon("more"));
   moreBtn.addEventListener("click", () => openMenu(moreBtn, "More actions", more.map((item) => ({ ...item, checked: null }))));
@@ -346,6 +371,7 @@ export function answerFoot(chat, msg) {
     msg.content ? h("button", { type: "button", class: "btn", onclick: () => copyText(msg.content) }, "Copy") : null,
     team ? null : h("button", { type: "button", class: "btn", onclick: () => regenerate(chat, msg, "off") }, "Retry"),
     review.button,
+    team && msg.content ? h("button", { type: "button", class: "btn", onclick: () => saveAnswerToBrain(chat, msg) }, "Save to Brain") : null,
     team ? null : moreBtn,
   );
   return h("div", { class: "answer-foot" }, parts, actions, review.area);
@@ -475,6 +501,7 @@ function reviewControl(chat, msg) {
       onSend: async (comment) => {
         await saveReview("rework", comment);
         await rework(chat, msg, comment);
+        offerRule(msg, comment);
       },
     });
   }
@@ -491,6 +518,24 @@ function reviewControl(chat, msg) {
   }
   draw();
   return { button, area: row };
+}
+
+/**
+ * After a correction: "Save this as a rule?" A yes adds it to the Brain's review
+ * queue for corrections.md, so the table doesn't repeat the mistake.
+ */
+function offerRule(msg, comment) {
+  hooks.saveRule = async () => {
+    const result = await proposeChange({
+      file: "corrections.md",
+      action: "append",
+      text: `- ${new Date().toISOString().slice(0, 10)}: ${comment}`,
+      why: `Your rework note on an answer from ${whoAnswered(msg)}.`,
+      seat: "You",
+    });
+    showBanner(result.ok ? { ok: true, message: "Sent to the Brain's review queue (corrections.md). Approve it there.", actionLabel: "Open Brain", action: "openBrain" } : { message: result.error, actionLabel: null, action: null });
+  };
+  showBanner({ ok: true, message: "Save this as a rule, so the table doesn't make the same mistake again?", actionLabel: "Save as a rule", action: "saveRule" });
 }
 
 /** Send the comment to the same AI and add its new version (v2, v3...) under the old one. */
@@ -941,12 +986,19 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
   const category = chat.messages.slice(0, upToIndex + 1).findLast((m) => m.role === "user" && !m.reworkOf)?.category;
   // Keep the question's pictures when only its text is swapped for this AI's part.
   if (prompt && !messagesOverride && messages.length) messages[messages.length - 1] = { ...messages[messages.length - 1], role: "user", content: prompt };
+  // The Brain: map.md plus the notes that match this question go in the system prompt,
+  // and "What it saw" records everything this AI was sent.
+  const question = messages.at(-1) ?? {};
+  const questionText = typeof question.content === "string" ? question.content : "";
+  const instructions = personaInstructions(agentId ?? chat.personaId);
+  const notes = messagesOverride ? [] : await notesFor(questionText);
+  const saw = promptPicture({ instructions, notes, history: messages.slice(0, -1), question: questionText, files: question.files ?? [], pictures: question.images?.length ?? 0 });
   let ok = false;
   try {
     const result = await send({
       modelId,
       messages,
-      system: personaInstructions(agentId ?? chat.personaId),
+      system: systemWithBrain(instructions, notes),
       onToken: (t) => stream.push(t),
       onThinking,
       signal: controller.signal,
@@ -972,6 +1024,7 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
       // A refusal note isn't a real answer, so it's never sent back to the model.
       refused: result.refused || undefined,
       stats: { ms: result.ms, inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: result.costUsd, cached: result.cached, estimated: result.estimated, subscription: result.subscription || undefined },
+      saw,
       at: new Date().toISOString(),
     };
     saveAnswer(chat, msg, replace, upToIndex);
@@ -989,7 +1042,7 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
     const partial = stream.text();
     if (err.code === "ABORTED" && partial) {
       // Keep what was written before Stop.
-      const msg = { id: newId(), role: "assistant", content: partial, modelId, agentId: agentId || undefined, prompt: prompt || undefined, ...extra, thinking: thinkingText || undefined, stopped: true, estimatedCostUsd: err.estimatedCostUsd, at: new Date().toISOString() };
+      const msg = { id: newId(), role: "assistant", content: partial, modelId, agentId: agentId || undefined, prompt: prompt || undefined, ...extra, thinking: thinkingText || undefined, stopped: true, estimatedCostUsd: err.estimatedCostUsd, saw, at: new Date().toISOString() };
       saveAnswer(chat, msg, replace, upToIndex);
       el.replaceWith(answerBlock(chat, msg, true));
     } else {
@@ -1043,9 +1096,12 @@ async function handleSymbol(text) {
   } else if (type === "pin") {
     const pinText = rest || lastAnswer?.content;
     if (!pinText) return showMessage("Type what to pin after ≡, or get an answer first."), true;
-    state.insights.unshift({ id: newId(), text: pinText, chatId: chat?.id ?? null, at: new Date().toISOString() });
-    await saveInsights();
-    announce(state.settings.experiments.insights ? "Pinned to Insights" : "Pinned. Turn on Key insights in Settings, Experiments to see your pins.");
+    // Your own pin: it goes straight into learnings.md (and the changelog), no review needed.
+    const current = await readNote("learnings.md");
+    const line = `- ${new Date().toISOString().slice(0, 10)}${chat?.title ? ` (${chat.title})` : ""}: ${pinText.trim().replace(/\r?\n/g, "\n  ")}`;
+    const saved = await writeNote("learnings.md", applyProposal(current, { action: "append", text: line }), { seat: "You", approver: "you", action: "append" });
+    if (!saved.ok) return showMessage(saved.error), true;
+    announce("Pinned to the Brain (learnings.md)");
   }
   return true;
 }

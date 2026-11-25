@@ -51,6 +51,8 @@ export const DEFAULT_SETTINGS = {
   teamLayout: "board", // Team board: "board" (cards and arrows) or "list" (lanes)
   rolesAdded: false, // rework: starter agents got their role (lead/reviewer/researcher) and the Builder was added, once
   brainDir: null, // rework: full path of the table's notes folder (Documents\Round Table Brain), set at startup
+  brainInPrompts: true, // Brain page: send the picked notes with each question
+  brainMigrated: false, // the old Notes, pinned insights and saved prompts were copied into the Brain, once
 };
 
 export const state = {
@@ -62,7 +64,7 @@ export const state = {
   personas: [],
   insights: [],
   // what's on screen
-  mode: "chat", // "chat" | "compare" (second opinions) | "history" | "notes" | "usage" | "settings"
+  mode: "chat", // "chat" | "compare" (second opinions) | "history" | "brain" | "usage" | "settings"
   settingsSection: "models",
   activeChatId: null,
   activeCompareId: null, // the saved comparison on the Compare screen, if any
@@ -351,9 +353,9 @@ export function activeChat() {
   return state.chats.find((c) => c.id === state.activeChatId) ?? null;
 }
 
-/** Switch the main area: "chat", "compare", "history", "notes", "usage" or "settings". */
+/** Switch the main area: "chat", "compare", "history", "brain", "usage" or "settings". */
 export function setMode(mode, { settingsSection } = {}) {
-  state.mode = mode;
+  state.mode = mode === "notes" ? "brain" : mode; // the old Notes page is now the Brain
   if (settingsSection) state.settingsSection = settingsSection;
   state.sidebarOverlayOpen = false;
   emit("mode");

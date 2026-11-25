@@ -429,7 +429,11 @@ pub fn run() {
             secrets::protect_text,
             secrets::unprotect_text,
             secrets::secure_keys_file,
-            brain::brain_init
+            brain::brain_init,
+            brain::brain_list,
+            brain::brain_read,
+            brain::brain_write,
+            brain::brain_open
         ])
         .run(tauri::generate_context!())
         .expect("error while running Roundtable");
