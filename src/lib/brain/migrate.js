@@ -10,11 +10,12 @@ const day = (iso) => (iso ? String(iso).slice(0, 10) : "");
 
 /**
  * The files to write.
- * @param {{ notes: {text, createdAt}[], insights: {text, at}[], prompts: {text}[], existing: Set<string>, learnings: string|null, knownKeys?: string[] }} input
+ * @param {{ notes: {text, createdAt}[], insights: {text, at}[], prompts: {text}[], existing: Set<string>, learnings: string|null, skillBodies?: string[], knownKeys?: string[] }} input
+ *   skillBodies = the text of skills already in the Brain, so a prompt moved before isn't copied twice
  * @returns {{ writes: {path, text, action: "create" | "append"}[], skipped: number }}
  *   skipped = items left out because they looked like they held a key or password
  */
-export function planMigration({ notes = [], insights = [], prompts = [], existing = new Set(), learnings = null, knownKeys = [] }) {
+export function planMigration({ notes = [], insights = [], prompts = [], existing = new Set(), learnings = null, skillBodies = [], knownKeys = [] }) {
   const writes = [];
   let skipped = 0;
   const clean = (list) =>
@@ -37,7 +38,9 @@ export function planMigration({ notes = [], insights = [], prompts = [], existin
   }
 
   const used = new Set(existing);
+  const haveSkill = new Set(skillBodies.map((b) => String(b).trim()));
   for (const p of clean(prompts)) {
+    if (haveSkill.has(p.text.trim())) continue; // already moved in
     const words = p.text.trim().split(/\s+/).slice(0, 6).join(" ");
     let name = slug(words, "prompt");
     let path = `skills/${name}.md`;

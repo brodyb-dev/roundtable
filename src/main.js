@@ -46,10 +46,10 @@ function showView() {
 }
 
 /** The composer sends to whichever mode is showing. `images` = attached pictures, `files` = attached text files. */
-function onSend(text, images = [], files = []) {
+function onSend(text, images = [], files = [], opts = {}) {
   if (state.mode === "compare") return runCompare(text, images, files);
   if (isTeamChat()) return sendTeam(text, images, files); // a Team chat: the Manager plans first
-  return sendChat(text, images, files);
+  return sendChat(text, images, files, opts); // opts.fromSkill: the text came from a /skill
 }
 
 /** "Get second opinions" on a chat answer (with the question's pictures and files, if any). */
@@ -96,11 +96,12 @@ function initFileDrop(mainEl) {
 async function moveOldDataIntoBrain() {
   if (state.settings.brainMigrated) return;
   try {
-    const { moved, skipped } = await migrateOldData();
-    await saveSettings({ brainMigrated: true });
-    if (moved || skipped) {
+    const { moved, skipped, failed } = await migrateOldData();
+    if (!failed) await saveSettings({ brainMigrated: true }); // anything that failed is tried again next start
+    if (moved || skipped || failed) {
       const left = skipped ? ` ${skipped === 1 ? "1 item was" : `${skipped} items were`} left out because ${skipped === 1 ? "it looked" : "they looked"} like a key or password.` : "";
-      state.notice = `Your Notes, pinned answers and saved prompts are now in the Brain (${moved} ${moved === 1 ? "file" : "files"}).${left}`;
+      const notYet = failed ? ` ${failed === 1 ? "1 couldn't" : `${failed} couldn't`} be copied yet; Roundtable tries again next time it starts.` : "";
+      state.notice = `Your Notes, pinned answers and saved prompts were copied into the Brain (${moved} ${moved === 1 ? "change" : "changes"}). The originals are kept.${left}${notYet}`;
       setTimeout(() => emit("notice"), 0);
     }
   } catch (err) {

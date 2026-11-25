@@ -100,12 +100,13 @@ const tok = (chars) => Math.ceil(chars / 4);
  *   history = earlier messages (without the question); task = a Team step's handoff text
  * @returns {{ parts: {kind, label, tokens, detail?}[], total: number, notes: {path, why, cut}[] }}
  */
-export function promptPicture({ instructions, notes = [], history = [], question = "", files = [], pictures = 0, task = "" }) {
+export function promptPicture({ instructions, notes = [], history = [], question = "", files = [], pictures = 0, task = "", blocked = [] }) {
   const parts = [];
   const push = (kind, label, chars, detail) => chars > 0 && parts.push({ kind, label, tokens: tok(chars), ...(detail ? { detail } : {}) });
   push("instructions", "Agent instructions", instructions?.length ?? 0);
-  push("brain", notes.length === 1 ? "1 Brain note" : `${notes.length} Brain notes`, notes.reduce((s, n) => s + n.text.length, 0), notes.map((n) => n.path).join(", "));
-  const historyChars = history.reduce((s, m) => s + textLength(m.content), 0);
+  push("brain", notes.length === 1 ? "1 Brain note" : `${notes.length} Brain notes`, brainBlock(notes).length, notes.map((n) => n.path).join(", "));
+  // Earlier messages: their text, attached files, and about 1,000 tokens per picture.
+  const historyChars = history.reduce((s, m) => s + textLength(m.content) + (m.files ?? []).reduce((t, f) => t + (f.text?.length ?? 0), 0) + (m.images?.length ?? 0) * 4000, 0);
   push("history", history.length === 1 ? "1 earlier message" : `${history.length} earlier messages`, historyChars);
   push("task", "Task and earlier results", task.length);
   push("files", files.length === 1 ? `File: ${files[0].name}` : `${files.length} files`, files.reduce((s, f) => s + (f.text?.length ?? 0), 0), files.map((f) => f.name).join(", "));
@@ -115,6 +116,7 @@ export function promptPicture({ instructions, notes = [], history = [], question
     parts,
     total: parts.reduce((s, p) => s + p.tokens, 0),
     notes: notes.map((n) => ({ path: n.path, why: n.why, ...(n.cut ? { cut: true } : {}) })),
+    ...(blocked.length ? { blocked } : {}),
   };
 }
 

@@ -20,6 +20,7 @@ export const MAX_PROPOSAL_CHARS = 8000;
 export function propose(queue, input, { knownKeys = [], now = new Date() } = {}) {
   const file = cleanNotePath(input.file);
   if (!file) return { ok: false, error: `"${input.file}" isn't a note name the Brain can use. Use something like learnings.md or projects/bakery.md.` };
+  if (file.toLowerCase() === "changelog.md") return { ok: false, error: "changelog.md is written by Roundtable itself, so changes can't be suggested for it." };
   const text = String(input.text ?? "").trim();
   if (!text) return { ok: false, error: "There's nothing to save." };
   if (text.length > MAX_PROPOSAL_CHARS) return { ok: false, error: `That's too long for one note change (over ${MAX_PROPOSAL_CHARS.toLocaleString()} characters). Save a shorter summary.` };

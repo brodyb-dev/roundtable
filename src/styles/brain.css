@@ -627,3 +627,8 @@
   gap: 2px;
   font-size: 13px;
 }
+.saw-blocked {
+  margin: 0;
+  font-size: 12px;
+  color: var(--warn);
+}

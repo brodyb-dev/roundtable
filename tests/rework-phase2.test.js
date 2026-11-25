@@ -11,11 +11,11 @@ import { findSecrets } from "../src/lib/brain/secrets.js";
 import { propose, applyProposal, diffLines } from "../src/lib/brain/queue.js";
 import { changelogLine, recentChanges } from "../src/lib/brain/changelog.js";
 import { skillsFrom, expandSkill, matchSkills } from "../src/lib/brain/skills.js";
-import { pickNotes, promptPicture, systemWithBrain } from "../src/lib/brain/context.js";
+import { pickNotes, promptPicture, systemWithBrain, brainBlock } from "../src/lib/brain/context.js";
 import { layoutMap, findLinks, groupOf, MAX_NODES } from "../src/lib/brain/mapLayout.js";
 import { planMigration } from "../src/lib/brain/migrate.js";
 import { PROJECT_KINDS, projectFiles, projectFolder } from "../src/lib/brain/projects.js";
-import { setBrainIO, memoryIO, proposeChange, approveChange, rejectChange, editChange, loadQueue, writeNote, readNote, notesFor, loadSkills, migrateOldData } from "../src/lib/brain/store.js";
+import { setBrainIO, memoryIO, proposeChange, approveChange, rejectChange, editChange, loadQueue, writeNote, readNote, openNote, appendToNote, notesFor, loadSkills, migrateOldData } from "../src/lib/brain/store.js";
 
 let io;
 beforeEach(async () => {
@@ -170,7 +170,7 @@ test("the notes for a question: map.md first, notes about you, then matching not
   io.disk.set("me/voice.md", "# Voice\r\n\r\nShort and plain.\r\n");
   io.disk.set("projects/bakery/README.md", "# Bakery website\r\n\r\nGoal: sell bread.\r\n");
   io.disk.set("projects/trail-map/README.md", "# Trail map\r\n\r\nPublic trail data.\r\n");
-  const notes = await notesFor("Add a menu page to the bakery website");
+  const { notes } = await notesFor("Add a menu page to the bakery website");
   const paths = notes.map((n) => n.path);
   assert.equal(paths[0], "map.md");
   assert.ok(paths.includes("me/voice.md"));
@@ -185,7 +185,7 @@ test("the notes for a question: map.md first, notes about you, then matching not
 
 test("the Brain switch turns notes off, and a long note is shortened to fit", async () => {
   state.settings.brainInPrompts = false;
-  assert.deepEqual(await notesFor("anything"), []);
+  assert.deepEqual(await notesFor("anything"), { notes: [], blocked: [] });
   const long = pickNotes("x", [{ path: "map.md", text: "word ".repeat(3000) }]);
   assert.equal(long[0].cut, true);
   assert.ok(long[0].text.length < 2100);
@@ -195,8 +195,10 @@ test("'What it saw' lists every part sent, with token estimates and the notes us
   const notes = [{ path: "map.md", text: "a".repeat(400), why: "Always read first" }];
   const saw = promptPicture({ instructions: "b".repeat(80), notes, history: [{ role: "user", content: "c".repeat(40) }, { role: "assistant", content: "d".repeat(40) }], question: "e".repeat(20), files: [{ name: "data.csv", text: "f".repeat(800) }], pictures: 1 });
   assert.deepEqual(saw.parts.map((p) => p.kind), ["instructions", "brain", "history", "files", "pictures", "question"]);
-  assert.deepEqual(saw.parts.map((p) => p.tokens), [20, 100, 20, 200, 1000, 5]);
-  assert.equal(saw.total, 1345);
+  const brainTokens = Math.ceil(brainBlock(notes).length / 4); // the notes plus their heading and intro, exactly as sent
+  assert.ok(brainTokens > 100);
+  assert.deepEqual(saw.parts.map((p) => p.tokens), [20, brainTokens, 20, 200, 1000, 5]);
+  assert.equal(saw.total, 1245 + brainTokens);
   assert.deepEqual(saw.notes, [{ path: "map.md", why: "Always read first" }]);
   assert.equal(saw.parts.find((p) => p.kind === "brain").detail, "map.md");
   // A Team step: the task text instead of a question.
@@ -284,4 +286,113 @@ test("note names follow the same rules as the Rust side", () => {
   for (const bad of ["", "x", "../a.md", "a/../b.md", "C:\\a.md", "a/.hidden.md", "a /b.md", "a*.md"]) assert.equal(cleanNotePath(bad), null, bad);
   assert.equal(slug("Explain like I'm 5!"), "explain-like-i-m-5");
   assert.equal(propose([], { file: "x.md", text: "y".repeat(9000) }).ok, false);
+});
+
+// ---------- Reviewer fixes: nothing the person wrote is overwritten ----------
+
+test("'create' never replaces a note that already exists (New note, New project, saving a skill)", async () => {
+  const before = io.disk.get("map.md");
+  const r = await writeNote("map.md", "# map\n\n", { action: "create" });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /already exists/);
+  assert.equal(io.disk.get("map.md"), before);
+  assert.equal((await writeNote("projects/new.md", "# New\n", { action: "create" })).ok, true);
+});
+
+test("a note changed in Notepad since it was opened isn't saved over", async () => {
+  const opened = await openNote("me/README.md");
+  assert.equal(opened.ok, true);
+  io.disk.set("me/README.md", "# About me\r\n\r\nEdited in Notepad.\r\n"); // someone edits it outside the app
+  const r = await writeNote("me/README.md", "my edit in the app", { expect: opened.text });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /changed outside Roundtable/);
+  assert.match(io.disk.get("me/README.md"), /Edited in Notepad/);
+  // Opened again, the newer text is there and saving works.
+  const again = await openNote("me/README.md");
+  assert.match(again.text, /Edited in Notepad/);
+  assert.equal((await writeNote("me/README.md", `${again.text}More.\n`, { expect: again.text })).ok, true);
+});
+
+test("pins and Approve append to the newest text on disk, not an old copy", async () => {
+  await readNote("learnings.md");
+  io.disk.set("learnings.md", "# Learnings\r\n\r\nWritten in Notepad.\r\n");
+  await appendToNote("learnings.md", "- pinned");
+  assert.equal(io.disk.get("learnings.md"), "# Learnings\r\n\r\nWritten in Notepad.\r\n\r\n- pinned\r\n");
+  const { proposal } = await proposeChange({ file: "learnings.md", text: "- approved", seat: "Lead" });
+  io.disk.set("learnings.md", io.disk.get("learnings.md") + "Another Notepad line.\r\n");
+  await approveChange(proposal.id);
+  assert.match(io.disk.get("learnings.md"), /Another Notepad line\.\r\n\r\n- approved\r\n$/);
+});
+
+test("a note that can't be read is never saved over (and isn't treated as empty)", async () => {
+  const broken = memoryIO();
+  broken.read = async (path) => {
+    if (path === "big.md") throw new Error("big.md is too big to open here (over 1 MB).");
+    return memoryIO().read(path);
+  };
+  broken.disk.set("big.md", "x");
+  setBrainIO(broken);
+  const opened = await openNote("big.md");
+  assert.equal(opened.ok, false);
+  const r = await writeNote("big.md", "", { action: "edit" });
+  assert.equal(r.ok, false);
+  assert.equal(broken.disk.get("big.md"), "x");
+});
+
+test("Approve isn't left in the queue (to be added twice) when only the changelog line fails", async () => {
+  const flaky = memoryIO();
+  const write = flaky.write;
+  flaky.write = async (path, text) => {
+    if (path === "changelog.md") throw new Error("changelog.md is open in another program");
+    return write(path, text);
+  };
+  setBrainIO(flaky);
+  const { proposal } = await proposeChange({ file: "learnings.md", text: "Once.", seat: "Lead" });
+  const r = await approveChange(proposal.id);
+  assert.equal(r.ok, true);
+  assert.match(r.warning, /changelog line couldn't be added/);
+  assert.deepEqual(await loadQueue(), []);
+  assert.equal(flaky.disk.get("learnings.md").split("Once.").length - 1, 1);
+});
+
+test("a key typed into a note outside the app is never sent to an AI, and is named in What it saw", async () => {
+  io.disk.set("me/secrets.md", "# Logins\r\n\r\nopenai sk-proj-abcdefghijklmnopqrstuvwx1234\r\n");
+  io.disk.set("skills/leak.md", "# Leak\r\n\r\nUse token ghp_abcdefghijklmnopqrstuvwxyz0123456789\r\n");
+  const { notes, blocked } = await notesFor("logins");
+  assert.ok(!notes.some((n) => n.path === "me/secrets.md"));
+  assert.deepEqual(blocked.sort(), ["me/secrets.md", "skills/leak.md"]);
+  assert.ok(!(await loadSkills()).some((s) => s.name === "leak"));
+  const saw = promptPicture({ notes, blocked, question: "logins" });
+  assert.deepEqual(saw.blocked.sort(), ["me/secrets.md", "skills/leak.md"]);
+});
+
+test("nobody can suggest changes to changelog.md", async () => {
+  const r = await proposeChange({ file: "changelog.md", text: "- fake history", seat: "Builder" });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /written by Roundtable itself/);
+});
+
+test("Edit checks like a new proposal: no empty text, no huge text", async () => {
+  const { proposal } = await proposeChange({ file: "learnings.md", text: "ok", seat: "Lead" });
+  assert.equal((await editChange(proposal.id, { text: "   " })).ok, false);
+  assert.equal((await editChange(proposal.id, { text: "y".repeat(9000) })).ok, false);
+  assert.equal((await loadQueue())[0].text, "ok");
+});
+
+test("moving old prompts in again doesn't copy a skill twice, and failures are counted", async () => {
+  await set("notes", []);
+  await set("insights", []);
+  await set("prompts", [{ id: "p1", text: "Summarize this in three bullets" }]);
+  const first = await migrateOldData();
+  assert.equal(first.moved, 1);
+  const second = await migrateOldData();
+  assert.deepEqual(second, { moved: 0, skipped: 0, failed: 0 });
+  assert.equal([...io.disk.keys()].filter((p) => p.startsWith("skills/summarize")).length, 1);
+});
+
+test("many projects don't push skills or map.md out of what's read", async () => {
+  for (let i = 0; i < 260; i++) io.disk.set(`projects/p${String(i).padStart(3, "0")}.md`, `# P${i}\r\n\r\nNotes.\r\n`);
+  await writeNote("skills/zz-last.md", "# Last\n\nStill here.\n", { action: "create" });
+  assert.ok((await loadSkills()).some((s) => s.name === "zz-last"));
+  assert.equal((await notesFor("anything")).notes[0]?.path ?? "map.md", "map.md");
 });

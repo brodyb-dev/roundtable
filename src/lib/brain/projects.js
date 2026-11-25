@@ -72,7 +72,8 @@ export function projectFiles(name, kindId, goal = "", today = new Date()) {
   const kind = PROJECT_KINDS.find((k) => k.id === kindId) ?? PROJECT_KINDS.at(-1);
   const folder = projectFolder(name);
   const title = String(name).replace(/\s+/g, " ").trim() || "New project";
-  const day = today.toISOString().slice(0, 10);
+  const p2 = (n) => String(n).padStart(2, "0");
+  const day = `${today.getFullYear()}-${p2(today.getMonth() + 1)}-${p2(today.getDate())}`; // local date, like the changelog
   const checks = kind.checks.length ? kind.checks.map((c) => `- [ ] ${c}`).join("\n") : "- [ ] (Write what \"done\" means for this project.)";
   return [
     {

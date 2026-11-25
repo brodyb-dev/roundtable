@@ -83,8 +83,9 @@ function folder() {
 }
 
 // Notes already read, so building a prompt doesn't re-read every file.
-// Cleared after every save and when the Brain page reloads the list.
-const cache = new Map(); // path -> { text, bom, modified }
+// Only used for the many quick reads behind a question (checked against the
+// file's last-change time). Anything that saves reads fresh from disk.
+const cache = new Map(); // path -> { text, modified }
 
 /** The person's saved API keys, so they can be caught if pasted into a note. */
 function knownKeys() {
@@ -93,69 +94,126 @@ function knownKeys() {
 
 // ---------- Reading ----------
 
+const MISSING = "isn't in the notes folder any more";
+
 /** Every note: [{ path, bytes, modified }] (modified = seconds since 1970). */
 export async function listNotes() {
   const rows = await folder().list();
   return rows.map(([path, bytes, modified]) => ({ path, bytes, modified }));
 }
 
-/** One note's text (with "\n" line endings), or null if it doesn't exist. */
-export async function readNote(path, { modified } = {}) {
-  const hit = cache.get(path);
-  if (hit && (modified === undefined || hit.modified === modified)) return hit.text;
+/**
+ * Read a note straight from disk (no cache).
+ * @returns {Promise<{ text, bom } | null>}  null = the note doesn't exist
+ * @throws  when it exists but can't be read (too big, not UTF-8, locked...)
+ */
+async function readFresh(path) {
   try {
-    const { text, bom } = fromDisk(await folder().read(path));
-    cache.set(path, { text, bom, modified });
-    return text;
+    return fromDisk(await folder().read(path));
+  } catch (err) {
+    const message = typeof err === "string" ? err : err?.message ?? "";
+    if (message.includes(MISSING)) return null;
+    throw new Error(message || `Couldn't read ${path}.`);
+  }
+}
+
+/**
+ * Open a note for the editor, always fresh from disk, so edits made in Notepad show up.
+ * @returns {{ ok: true, text, exists } | { ok: false, error }}
+ */
+export async function openNote(path) {
+  try {
+    const got = await readFresh(path);
+    return { ok: true, text: got?.text ?? "", exists: Boolean(got) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+/** One note's text (with "\n" line endings), or null if it doesn't exist or can't be read. Fresh from disk. */
+export async function readNote(path) {
+  try {
+    return (await readFresh(path))?.text ?? null;
   } catch {
     return null;
   }
 }
 
-/** Forget what was read (the Brain page's Refresh, or after Notepad edits). */
+/** Forget what was read (the Brain page's Refresh). */
 export function forgetReads() {
   cache.clear();
 }
 
-/** Open a note in Notepad, or the whole folder when `path` is empty. */
+/** Open a note in Notepad, a folder in File Explorer, or the whole Brain when `path` is empty. */
 export async function openInNotepad(path = "") {
   return folder().open(path);
 }
 
 // ---------- Writing ----------
+// Saves run one at a time, so two at once can't lose a changelog line or a queue entry.
+let chain = Promise.resolve();
+function oneAtATime(fn) {
+  const run = chain.then(fn, fn);
+  chain = run.catch(() => {});
+  return run;
+}
+
+const errorText = (err, fallback) => (typeof err === "string" ? err : err?.message || fallback);
 
 /**
  * Save a note and add a changelog line. Every write in the app goes through here.
  * Keeps the file's BOM if it had one, and always writes Windows line endings.
- * @returns {{ ok: true } | { ok: false, error }}
+ * @param {object} opts
+ *   action: "edit" | "create" | "append" | "replace" | "move". "create" refuses to replace a note that exists.
+ *   expect: the text the editor loaded. If the note changed since (in Notepad), the save is refused.
+ * @returns {{ ok: true, warning? } | { ok: false, error }}
  */
-export async function writeNote(path, text, { seat = "You", approver = "you", action = "edit" } = {}) {
-  const clean = cleanNotePath(path);
-  if (!clean) return { ok: false, error: `"${path}" isn't a note name the Brain can use.` };
-  const secrets = findSecrets(text, knownKeys());
-  if (secrets.length) return { ok: false, error: secretMessage(secrets) };
-  const had = cache.get(clean) ?? (await readRaw(clean));
-  try {
-    await folder().write(clean, toDisk(text, had?.bom ?? false));
-    cache.delete(clean);
-    if (clean !== "changelog.md") await logChange({ file: clean, action: had ? action : "create", seat, approver });
-  } catch (err) {
-    return { ok: false, error: typeof err === "string" ? err : err?.message || "Couldn't save the note." };
-  }
-  emit("brain");
-  return { ok: true };
+export function writeNote(path, text, opts = {}) {
+  return oneAtATime(() => writeNow(path, () => text, opts));
 }
 
-async function readRaw(path) {
+/** Add text to the end of a note (made if missing), from a fresh read. Used by pins, Approve and the move-in. */
+export function appendToNote(path, text, opts = {}) {
+  return oneAtATime(() => writeNow(path, (current) => applyProposal(current, { action: "append", text }), { action: "append", ...opts }));
+}
+
+async function writeNow(path, makeText, { seat = "You", approver = "you", action = "edit", expect } = {}) {
+  const clean = cleanNotePath(path);
+  if (!clean) return { ok: false, error: `"${path}" isn't a note name the Brain can use.` };
+  let had;
   try {
-    return fromDisk(await folder().read(path));
-  } catch {
-    return null;
+    had = await readFresh(clean);
+  } catch (err) {
+    return { ok: false, error: `Not saved, so nothing is lost: ${err.message}` };
   }
+  if (action === "create" && had) return { ok: false, error: `${clean} already exists, so it wasn't replaced. Open it from the list instead.` };
+  if (expect !== undefined && (had?.text ?? "") !== expect) {
+    return { ok: false, error: `${clean} was changed outside Roundtable (maybe in Notepad) since you opened it. Not saved, so nothing is lost. Copy your changes, click the note again to load the newer text, then paste them back in.` };
+  }
+  const text = makeText(had?.text ?? null);
+  const secrets = findSecrets(text, knownKeys());
+  if (secrets.length) return { ok: false, error: secretMessage(secrets) };
+  try {
+    await folder().write(clean, toDisk(text, had?.bom ?? false));
+  } catch (err) {
+    return { ok: false, error: errorText(err, "Couldn't save the note.") };
+  }
+  cache.delete(clean);
+  let warning;
+  if (clean !== "changelog.md") {
+    try {
+      await logChange({ file: clean, action: had ? action : "create", seat, approver });
+    } catch (err) {
+      // The note itself is saved; say so rather than failing (a retry would add the text twice).
+      warning = `Saved ${clean}, but the changelog line couldn't be added (${errorText(err, "unknown problem")}).`;
+    }
+  }
+  emit("brain");
+  return { ok: true, ...(warning ? { warning } : {}) };
 }
 
 async function logChange(entry) {
-  const current = await readRaw("changelog.md");
+  const current = await readFresh("changelog.md");
   await folder().write("changelog.md", toDisk(appendChangelog(current?.text ?? "", changelogLine(entry)), current?.bom ?? false));
   cache.delete("changelog.md");
 }
@@ -170,56 +228,93 @@ export async function loadQueue() {
  * An AI (or the person) suggests a change. Nothing is written yet.
  * @returns {{ ok: true, proposal } | { ok: false, error }}
  */
-export async function proposeChange(input) {
-  const result = propose(await loadQueue(), input, { knownKeys: knownKeys() });
-  if (!result.ok) return result;
-  await set("brainQueue", result.queue);
-  emit("brain");
-  return { ok: true, proposal: result.proposal };
+export function proposeChange(input) {
+  return oneAtATime(async () => {
+    const result = propose(await loadQueue(), input, { knownKeys: knownKeys() });
+    if (!result.ok) return result;
+    await set("brainQueue", result.queue);
+    emit("brain");
+    return { ok: true, proposal: result.proposal };
+  });
 }
 
-/** "Approve": write the change to its note and log it. */
-export async function approveChange(id, { approver = "you" } = {}) {
-  const queue = await loadQueue();
-  const p = queue.find((x) => x.id === id);
-  if (!p) return { ok: false, error: "That change isn't waiting any more." };
-  const current = (await readRaw(p.file))?.text ?? null;
-  const result = await writeNote(p.file, applyProposal(current, p), { seat: p.seat, approver, action: p.action });
-  if (!result.ok) return result;
-  await set("brainQueue", dropProposal(await loadQueue(), id));
-  emit("brain");
-  return { ok: true, file: p.file };
+/** "Approve": write the change to its note (from a fresh read) and log it. */
+export function approveChange(id, { approver = "you" } = {}) {
+  return oneAtATime(async () => {
+    const p = (await loadQueue()).find((x) => x.id === id);
+    if (!p) return { ok: false, error: "That change isn't waiting any more." };
+    const result = await writeNow(p.file, (current) => applyProposal(current, p), { seat: p.seat, approver, action: p.action });
+    if (!result.ok) return result;
+    await set("brainQueue", dropProposal(await loadQueue(), id));
+    emit("brain");
+    return { ...result, file: p.file };
+  });
 }
 
 /** "Reject": drop it. The note is never touched. */
-export async function rejectChange(id) {
-  await set("brainQueue", dropProposal(await loadQueue(), id));
-  emit("brain");
+export function rejectChange(id) {
+  return oneAtATime(async () => {
+    await set("brainQueue", dropProposal(await loadQueue(), id));
+    emit("brain");
+  });
 }
 
 /** "Edit": change the suggested text (or file) before approving. Checked like a new proposal. */
-export async function editChange(id, patch) {
-  if (patch.text !== undefined) {
-    const secrets = findSecrets(patch.text, knownKeys());
-    if (secrets.length) return { ok: false, error: secretMessage(secrets) };
-  }
-  if (patch.file !== undefined && !cleanNotePath(patch.file)) return { ok: false, error: `"${patch.file}" isn't a note name the Brain can use.` };
-  await set("brainQueue", editProposal(await loadQueue(), id, patch));
-  emit("brain");
-  return { ok: true };
+export function editChange(id, patch) {
+  return oneAtATime(async () => {
+    const queue = await loadQueue();
+    const p = queue.find((x) => x.id === id);
+    if (!p) return { ok: false, error: "That change isn't waiting any more." };
+    // Run the same checks as a new proposal (name, empty, length, secrets).
+    const check = propose([], { ...p, ...patch }, { knownKeys: knownKeys() });
+    if (!check.ok) return check;
+    await set("brainQueue", editProposal(queue, id, patch));
+    emit("brain");
+    return { ok: true };
+  });
 }
 
 // ---------- Using the brain ----------
 
-/** Read every note (small ones only), for picking context and skills. */
-async function readAll({ limit = 80, maxBytes = 20_000 } = {}) {
-  const list = (await listNotes()).filter((f) => f.bytes <= maxBytes).slice(0, limit);
-  const out = [];
+/** Which notes to read first when there are many: the ones every question uses, then skills. */
+function readOrder(path) {
+  if (path === "map.md" || path === "corrections.md") return 0;
+  if (path.startsWith("me/")) return 1;
+  if (path.startsWith("skills/")) return 2;
+  return 3;
+}
+
+/**
+ * Read the notes (small ones only), for picking context and skills.
+ * Notes that look like they hold a key or password are left out (and named),
+ * so a key typed into a note in Notepad never reaches an AI.
+ * @returns {{ files: {path, text}[], blocked: string[] }}
+ */
+async function readAll({ limit = 200, maxBytes = 20_000 } = {}) {
+  const list = (await listNotes())
+    .filter((f) => f.bytes <= maxBytes)
+    .sort((a, b) => readOrder(a.path) - readOrder(b.path) || a.path.localeCompare(b.path))
+    .slice(0, limit);
+  const files = [];
+  const blocked = [];
+  const keys = knownKeys();
   for (const f of list) {
-    const text = await readNote(f.path, { modified: f.modified });
-    if (text != null) out.push({ path: f.path, text });
+    const hit = cache.get(f.path);
+    let text = hit && hit.modified === f.modified && f.modified ? hit.text : null;
+    if (text == null) {
+      try {
+        const got = await readFresh(f.path);
+        if (!got) continue;
+        text = got.text;
+        cache.set(f.path, { text, modified: f.modified });
+      } catch {
+        continue; // unreadable (not UTF-8, locked): skip it here; the Brain page says why
+      }
+    }
+    if (findSecrets(text, keys).length) blocked.push(f.path);
+    else files.push({ path: f.path, text });
   }
-  return out;
+  return { files, blocked };
 }
 
 /** True when the brain should be sent with questions (Brain page switch, on by default). */
@@ -227,21 +322,25 @@ export function brainOn() {
   return state.settings.brainInPrompts !== false;
 }
 
-/** The notes to send with a question: [{ path, text, why, cut }]. Empty when the Brain is off or unreadable. */
+/**
+ * The notes to send with a question.
+ * @returns {{ notes: {path, text, why, cut}[], blocked: string[] }}  blocked = notes left out because they look like they hold a key
+ */
 export async function notesFor(question) {
-  if (!brainOn()) return [];
+  if (!brainOn()) return { notes: [], blocked: [] };
   try {
-    return pickNotes(question, await readAll());
+    const { files, blocked } = await readAll();
+    return { notes: pickNotes(question, files), blocked };
   } catch (err) {
     console.warn("Roundtable: couldn't read the Brain for this question.", err);
-    return [];
+    return { notes: [], blocked: [] };
   }
 }
 
-/** Skills (/commands) from skills/*.md. */
+/** Skills (/commands) from skills/*.md (a skill that looks like it holds a key is left out). */
 export async function loadSkills() {
   try {
-    return skillsFrom(await readAll());
+    return skillsFrom((await readAll()).files);
   } catch {
     return [];
   }
@@ -249,32 +348,35 @@ export async function loadSkills() {
 
 /** Every note with its text, for the map's links and search. */
 export async function readAllNotes() {
-  return readAll({ limit: 150 });
+  return (await readAll({ limit: 300 })).files;
 }
 
 // ---------- Moving old data in (once) ----------
 
 /**
  * Move Notes, pinned insights and saved prompts into the brain. The old saved
- * data stays where it was. Runs once (settings.brainMigrated).
- * @returns {{ moved: number, skipped: number }}
+ * data stays where it was. main.js marks it done only when nothing failed.
+ * @returns {{ moved: number, skipped: number, failed: number }}
  */
 export async function migrateOldData() {
   const existing = new Set((await listNotes()).map((f) => f.path));
+  const { files } = await readAll({ limit: 300 });
   const plan = planMigration({
     notes: await get("notes", []),
     insights: await get("insights", []),
     prompts: await get("prompts", []),
     existing,
-    learnings: (await readRaw("learnings.md"))?.text ?? null,
+    learnings: (await readNote("learnings.md")) ?? null,
+    skillBodies: skillsFrom(files).map((s) => s.body),
     knownKeys: knownKeys(),
   });
   let moved = 0;
+  let failed = 0;
+  const seat = "Roundtable (moved from the old version)";
   for (const w of plan.writes) {
-    const current = (await readRaw(w.path))?.text ?? null;
-    const text = w.action === "append" ? applyProposal(current, { action: "append", text: w.text }) : w.text;
-    const result = await writeNote(w.path, text, { seat: "Roundtable (moved from the old version)", approver: "you", action: "move" });
+    const result = w.action === "append" ? await appendToNote(w.path, w.text, { seat, action: "move" }) : await writeNote(w.path, w.text, { seat, action: "create" });
     if (result.ok) moved++;
+    else failed++;
   }
-  return { moved, skipped: plan.skipped };
+  return { moved, skipped: plan.skipped, failed };
 }

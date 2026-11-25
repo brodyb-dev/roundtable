@@ -66,7 +66,10 @@ export function sawPanel(saw, { who = "This AI" } = {}) {
     : null;
   // Always shown (no click to open): the owner wants the data in view.
   const title = h("div", { class: "saw-title" }, "What it saw ", h("span", { class: "faint" }, `about ${fmt(saw.total)} tokens${saw.notes?.length ? ` · ${saw.notes.length} Brain ${saw.notes.length === 1 ? "note" : "notes"}` : ""}`));
-  return h("div", { class: "saw-wrap saw" }, title, bar, legend, chips);
+  const blocked = saw.blocked?.length
+    ? h("p", { class: "saw-blocked" }, `Left out because ${saw.blocked.length === 1 ? "it looks" : "they look"} like ${saw.blocked.length === 1 ? "it holds" : "they hold"} a key or password: ${saw.blocked.join(", ")}. Remove it from the note to use it again.`)
+    : null;
+  return h("div", { class: "saw-wrap saw" }, title, bar, legend, chips, blocked);
 }
 
 /** Just the chips (Team cards show the bar inside the card's detail). */
