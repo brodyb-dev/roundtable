@@ -23,6 +23,7 @@ import { thinkingPanel } from "./thinking.js";
 import { shownStatus, agentName } from "./orchestrationView.js";
 import { agentPortraitEl, setAccent, openIdentityById } from "./agentIdentity.js";
 import { dropTarget, handoffText, HANDOFF_PREVIEW } from "./teamCards.js";
+import { sawPanel } from "./brainSaw.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -264,6 +265,7 @@ function boardCard(step, i, { planned, selected, onSelect, onRetry, retryCost, o
     step.recheckError ? h("p", { class: "faint orch-task-line" }, `The re-check didn't work (${step.recheckError}). This is the first check.`) : null,
     step.thinking ? thinkingPanel(step.thinking) : null,
     outputEl,
+    sawPanel(step.saw, { who: `${name} (${modelLabel(step.modelId)})` }),
     step.firstCheck
       ? h("details", { class: "thinking" }, h("summary", {}, icon("chevron"), h("span", { class: "thinking-show" }, "Show the first check"), h("span", { class: "thinking-hide" }, "Hide the first check")), h("div", { class: "thinking-text" }, step.firstCheck.output ?? ""))
       : null,

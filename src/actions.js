@@ -139,6 +139,12 @@ export async function runAction(action, info = {}) {
     case "undoTrash":
       await hooks.undoTrash?.();
       break;
+    case "saveRule":
+      await hooks.saveRule?.();
+      break;
+    case "openBrain":
+      setMode("brain");
+      break;
     case "retry":
       if (state.lastRetry) state.lastRetry();
       else await refreshModels();

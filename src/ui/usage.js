@@ -1,9 +1,9 @@
 // usage.js – the Usage page: what you spent, on which models, and when.
 // All numbers come from the usage log in lib/costs.js.
 //
-// The page opens with a short summary (four numbers). Everything else (the
-// pie chart, the tables, your questions, the daily chart) sits behind the
-// "More data" button, so the page stays simple until you ask for more.
+// The page shows everything at once: the summary, then the pie chart, the
+// tables, your questions and the daily chart (owner's call, 2026-11-25: no
+// "More data" button, just show the data).
 
 import { planMeterText, roundtableWeekCount, PLAN_USAGE_PAGES } from "../lib/planLimits.js";
 import { CLI_MODELS, planUsage } from "../lib/providers/index.js";
@@ -38,7 +38,6 @@ let sortDescending = true; // per-model table, by cost
 let donutMetric = "tokens"; // the pie chart: "tokens" | "answers" | "cost"
 let questionType = ""; // "Your questions" filter ("" = all types)
 let questionLimit = 25; // rows shown before "Show more"
-let showMore = false; // is "More data" open? Closed at first; remembered while the app is running.
 
 export function initUsage(container) {
   viewEl = container;
@@ -69,9 +68,7 @@ export async function renderUsage() {
 
   const events = filterPeriod(all, period);
   const reviews = filterPeriod(await get("reviews", []), period);
-  // The detailed sections are only built while "More data" is open, so the
-  // default page stays quick on a slow PC (no chats are read for it).
-  const details = showMore && events.length ? await moreData(events, reviews) : null;
+  const details = events.length ? await moreData(events, reviews) : null;
 
   // renderKeepingFocus (not render): the page is rebuilt on every click, and
   // this puts keyboard focus back on the button that was just pressed.
@@ -102,7 +99,7 @@ export async function renderUsage() {
       ),
       events.length ? summaryTiles(usageSummary(events)) : h("p", { class: "page-intro muted" }, "Nothing in this period."),
       plansSection(all),
-      h("div", { class: "usage-actions page-center" }, events.length ? moreButton() : null, exportButton()),
+      h("div", { class: "usage-actions page-center" }, exportButton()),
       details ? h("div", { id: "usage-more", class: "usage-more" }, details) : null,
       h(
         "div",
@@ -129,30 +126,6 @@ function summaryTiles(s) {
     s.mostUsed
       ? tile(modelLabel(s.mostUsed.modelId), `Used most (${formatCount(s.mostUsed.answers)} ${s.mostUsed.answers === 1 ? "answer" : "answers"})`)
       : tile("None yet", "Used most"),
-  );
-}
-
-/**
- * The "More data" button. It opens and closes the detailed sections.
- * NEW CONCEPT – aria-expanded tells screen-reader users whether the part a
- * button controls is open ("true") or closed ("false"). The button's words
- * stay the same; only that state (and the little arrow) changes.
- */
-function moreButton() {
-  return h(
-    "button",
-    {
-      type: "button",
-      class: "btn usage-more-btn",
-      "aria-expanded": String(showMore),
-      "aria-controls": "usage-more",
-      onclick: () => {
-        showMore = !showMore;
-        renderUsage();
-      },
-    },
-    "More data",
-    icon("chevron"),
   );
 }
 

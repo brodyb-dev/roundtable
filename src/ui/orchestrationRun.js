@@ -29,6 +29,8 @@ import { priceClass } from "./teamDock.js";
 import { createStream } from "./streamView.js";
 import { showMessage, hideBanner } from "./banner.js";
 import { confirmDialog } from "./focus.js";
+import { notesFor } from "../lib/brain/store.js";
+import { systemWithBrain, promptPicture } from "../lib/brain/context.js";
 
 let ctx = null; // { readingEl, scroller, renderChat, drawTeamBlock } from chatTeam.js (the board in Chat)
 let liveId = null; // the Team message being planned or run right now
@@ -394,10 +396,14 @@ export async function runPlan(chat, msg) {
       let thinking = "";
       try {
         const agent = state.personas.find((p) => p.id === step.agentId);
+        // The Brain: notes matching the goal and this step's task, and a record of what this agent was sent.
+        const task = promptFor(step, i, target);
+        const notes = await notesFor(`${msg.goal ?? ""} ${step.task ?? ""}`);
+        step.saw = promptPicture({ instructions: agent?.instructions, notes, task, files: attachments.files ?? [], pictures: attachments.images?.length ?? 0 });
         const result = await send({
           modelId: step.modelId,
-          messages: [{ role: "user", content: promptFor(step, i, target), ...attachments }],
-          system: agent?.instructions || undefined,
+          messages: [{ role: "user", content: task, ...attachments }],
+          system: systemWithBrain(agent?.instructions, notes),
           onToken: (t) => {
             partial += t;
             stream?.push(t);

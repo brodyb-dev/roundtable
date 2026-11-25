@@ -25,13 +25,15 @@ import { findModel } from "../lib/providers/index.js";
 import { estimateTokens, priceFor } from "../lib/pricing.js";
 import { formatCount, formatCost } from "../lib/format.js";
 import { get, set } from "../lib/storage.js";
-import { addPrompt, removeById } from "../lib/notes.js";
+import { loadSkills, writeNote } from "../lib/brain/store.js";
+import { expandSkill, matchSkills, skillFileText } from "../lib/brain/skills.js";
+import { slug } from "../lib/brain/paths.js";
 
 const SYMBOL_HELP = [
   { symbol: "*", text: "Repeat last question" },
   { symbol: "#", text: "Summarize this chat" },
   { symbol: "^", text: "Flag this message" },
-  { symbol: "≡", text: "Pin to Insights" },
+  { symbol: "≡", text: "Pin to the Brain" },
 ];
 
 let hintLine; // the "Press Enter to send" line
@@ -117,7 +119,7 @@ export function initComposer(container, onSend) {
   modelBtn = h("button", { type: "button", class: "picker-btn", "aria-haspopup": "dialog", onclick: () => openComposerModelPicker() });
   personaSelect = h("select", { class: "persona-select", "aria-label": "Agent" });
   helpBtn = h("button", { type: "button", class: "icon-btn", "aria-label": "Symbol shortcuts", onclick: () => openCheatSheet() }, icon("help"));
-  promptsBtn = h("button", { type: "button", class: "icon-btn", "aria-label": "Saved prompts", title: "Saved prompts", "aria-haspopup": "dialog", onclick: () => openSavedPrompts() }, icon("bookmark"));
+  promptsBtn = h("button", { type: "button", class: "icon-btn", "aria-label": "Skills (saved prompts)", title: "Skills (saved prompts)", "aria-haspopup": "dialog", onclick: () => openSavedPrompts() }, icon("bookmark"));
   hint = h("p", { class: "composer-hint", hidden: true });
 
   // Paperclip: add text files or pictures (same rules as drag-and-drop). `multiple` allows picking several.
@@ -160,7 +162,9 @@ export function initComposer(container, onSend) {
     { class: "composer-hint-line" },
     "Press ", h("b", {}, "Enter"), " to send · ", h("b", {}, "Shift+Enter"), " for a new line · Type ", h("b", {}, "@"), " to ask a specific AI or agent",
   );
-  render(container, hint, toRow, attachRow, form, hintLine);
+  skillRow = h("div", { class: "skill-row", role: "group", "aria-label": "Skills", hidden: true });
+  render(container, hint, toRow, attachRow, skillRow, form, hintLine);
+  on("brain", () => (skillsLoaded = false)); // a skill may have been added or changed
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -193,6 +197,7 @@ function submit() {
   }
   const images = pending;
   const files = pendingFiles;
+  if (skillRow) skillRow.hidden = true;
   closeCheatSheet();
   closeMention();
   textarea.value = "";
@@ -201,7 +206,7 @@ function submit() {
   drawAttachments();
   autoGrow();
   refresh();
-  sendHandler(text, images, files);
+  withSkill(text).then((full) => sendHandler(full, images, files));
   textarea.focus(); // focus stays in the composer after sending
 }
 
@@ -395,6 +400,7 @@ function onInput() {
   autoGrow();
   refresh();
   checkMention();
+  checkSkills();
   // Typing a lone symbol opens the cheat sheet (only when the experiment is on).
   const symbolsOn = state.settings.experiments.symbols && state.mode === "chat";
   if (symbolsOn && SYMBOL_HELP.some((s) => s.symbol === textarea.value)) openCheatSheet();
@@ -670,22 +676,64 @@ function closeMention() {
   mention = null;
 }
 
-// ----- Saved prompts (ported from AI Hub v0.2) -----
-// Questions you ask often. Click one to put it in the message box.
+// ----- Skills: saved prompts that live in the Brain (skills/*.md) -----
+// Each one is a /command: type "/" to see them, or pick one from the bookmark button.
+
+let skills = []; // loaded from the Brain when needed
+let skillsLoaded = false;
+let skillRow; // suggestions under the box while typing "/..."
+
+async function refreshSkills() {
+  skills = await loadSkills();
+  skillsLoaded = true;
+}
+
+/** While the box holds just "/name", list the matching skills. */
+async function checkSkills() {
+  const text = textarea.value;
+  if (!text.startsWith("/") || /\s/.test(text)) {
+    if (skillRow && !skillRow.hidden) skillRow.hidden = true;
+    return;
+  }
+  if (!skillsLoaded) await refreshSkills();
+  const found = matchSkills(textarea.value, skills);
+  skillRow.hidden = !found.length;
+  render(
+    skillRow,
+    found.map((s) =>
+      h(
+        "button",
+        { type: "button", class: "skill-chip", title: s.body.slice(0, 200), onclick: () => (setComposerText(`/${s.name} `), (skillRow.hidden = true)) },
+        h("b", {}, `/${s.name}`),
+        h("span", { class: "faint" }, ` ${s.title}`),
+      ),
+    ),
+  );
+}
+
+/** "/name rest" -> the skill's instructions plus the rest. Unknown /words are sent as typed. */
+async function withSkill(text) {
+  if (!text.startsWith("/")) return text;
+  if (!skillsLoaded) await refreshSkills();
+  const expanded = expandSkill(text, skills);
+  if (!expanded) return text;
+  announce(`Using the skill /${expanded.skill.name}`);
+  return expanded.text;
+}
 
 async function openSavedPrompts() {
-  let prompts = await get("prompts", []);
+  await refreshSkills();
   const listEl = h("div", { class: "prompt-list" });
-  const saveBtn = h("button", { type: "button", class: "btn", disabled: !textarea.value.trim() }, icon("plus"), "Save what's in the message box");
+  const saveBtn = h("button", { type: "button", class: "btn", disabled: !textarea.value.trim() }, icon("plus"), "Save what's in the message box as a skill");
 
   const draw = () => {
-    if (!prompts.length) {
-      render(listEl, h("p", { class: "muted", style: "margin:0" }, "No saved prompts yet. Type a question you ask often, then save it here."));
+    if (!skills.length) {
+      render(listEl, h("p", { class: "muted", style: "margin:0" }, "No skills yet. Type instructions you use often, then save them here. Each one becomes a /command."));
       return;
     }
     render(
       listEl,
-      prompts.map((p) =>
+      skills.map((s) =>
         h(
           "div",
           { class: "prompt-row" },
@@ -694,43 +742,36 @@ async function openSavedPrompts() {
             {
               type: "button",
               class: "menu-item prompt-use",
-              title: p.text,
+              title: s.body,
               onclick: () => {
                 closePopover();
-                setComposerText(p.text);
+                setComposerText(`/${s.name} `);
               },
             },
-            p.text,
-          ),
-          h(
-            "button",
-            {
-              type: "button",
-              class: "icon-btn",
-              "aria-label": `Remove saved prompt: ${p.text.slice(0, 40)}`,
-              onclick: async () => {
-                prompts = removeById(prompts, p.id);
-                await set("prompts", prompts);
-                draw();
-                saveBtn.focus();
-              },
-            },
-            icon("close"),
+            h("b", {}, `/${s.name}`),
+            ` ${s.title}`,
           ),
         ),
       ),
     );
   };
   saveBtn.addEventListener("click", async () => {
-    prompts = addPrompt(prompts, textarea.value);
-    await set("prompts", prompts);
+    const text = textarea.value.trim();
+    const words = text.split(/\s+/).slice(0, 6).join(" ");
+    let path = `skills/${slug(words, "skill")}.md`;
+    const taken = new Set(skills.map((s) => s.path));
+    for (let n = 2; taken.has(path); n++) path = `skills/${slug(words, "skill")}-${n}.md`;
+    const result = await writeNote(path, skillFileText(words, text), { seat: "You", approver: "you", action: "create" });
+    if (!result.ok) return showMessage(result.error);
+    await refreshSkills();
     draw();
+    announce(`Saved as /${path.slice(7, -3)}`);
   });
   draw();
   openPopover({
     anchor: promptsBtn,
-    label: "Saved prompts",
-    content: h("div", { class: "prompts-pop" }, h("h2", {}, "Saved prompts"), listEl, saveBtn),
+    label: "Skills",
+    content: h("div", { class: "prompts-pop" }, h("h2", {}, "Skills (/commands)"), listEl, saveBtn, h("p", { class: "faint", style: "margin:0" }, "Kept in the Brain's skills folder. Edit or delete them on the Brain page.")),
   });
 }
 

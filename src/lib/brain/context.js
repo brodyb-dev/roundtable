@@ -1,0 +1,125 @@
+// context.js – which brain notes an AI gets with a question, and a picture of
+// everything it was sent ("What it saw").
+//
+// map.md is the front door: every AI reads it first. Notes about you (me/)
+// and corrections.md come along too, then up to MAX_MATCHES other notes whose
+// name or heading shares words with the question. A size budget keeps cost
+// down; the person sees exactly what was included under each answer.
+
+import { topFolder } from "./paths.js";
+
+export const BUDGET_CHARS = 6000; // about 1,500 tokens of notes per question
+export const PER_NOTE_CHARS = 2000;
+export const MAX_MATCHES = 3;
+
+const ALWAYS = ["map.md", "corrections.md"];
+const NEVER = new Set(["changelog.md"]);
+const STOP = new Set("the a an and or of to in on for with is are was be it this that what how why can you me my i do does from at by as about please".split(" "));
+
+/** Lowercase words of 3+ letters, without common filler words. */
+export function wordsOf(text) {
+  return new Set(
+    String(text ?? "")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3 && !STOP.has(w)),
+  );
+}
+
+/** True for starter files nobody has filled in yet (they'd only cost tokens). */
+function isStarterOnly(text) {
+  const body = String(text ?? "")
+    .split("\n")
+    .filter((l) => l.trim() && !l.startsWith("#"));
+  return body.length <= 1 && /^(\(|Your preferences|One folder per|Reusable instructions|What worked|Fixes you made)/.test(body[0] ?? "");
+}
+
+/**
+ * Pick the notes for one question.
+ * @param {string} question
+ * @param {{path, text}[]} files  brain notes (text already read)
+ * @returns {{path, text, why, cut}[]}  in the order they're sent; `cut` = shortened to fit
+ */
+export function pickNotes(question, files, { budget = BUDGET_CHARS } = {}) {
+  const q = wordsOf(question);
+  const usable = files.filter((f) => !NEVER.has(f.path) && topFolder(f.path) !== "skills" && f.text?.trim() && !isStarterOnly(f.text));
+  const chosen = [];
+  const add = (f, why) => chosen.some((c) => c.path === f.path) || chosen.push({ ...f, why });
+  for (const p of ALWAYS) {
+    const f = usable.find((x) => x.path === p);
+    if (f) add(f, p === "map.md" ? "Always read first" : "Always read");
+  }
+  for (const f of usable) if (topFolder(f.path) === "me") add(f, "About you");
+  // Score the rest by words shared with the question (name counts double).
+  const scored = usable
+    .filter((f) => !chosen.some((c) => c.path === f.path))
+    .map((f) => {
+      const nameWords = wordsOf(f.path.replace(/\.md$/i, ""));
+      const heading = f.text.split("\n").find((l) => /^#{1,3}\s/.test(l)) ?? "";
+      const headWords = wordsOf(`${heading} ${f.text.slice(0, 600)}`);
+      const hits = [...q].filter((w) => nameWords.has(w) || headWords.has(w));
+      const score = [...q].reduce((s, w) => s + (nameWords.has(w) ? 2 : 0) + (headWords.has(w) ? 1 : 0), 0);
+      return { f, score, hits };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score || a.f.path.localeCompare(b.f.path))
+    .slice(0, MAX_MATCHES);
+  for (const { f, hits } of scored) add(f, `Matches "${hits.slice(0, 3).join('", "')}"`);
+  // Fit the budget: shorten long notes, drop what doesn't fit (map.md always stays).
+  let left = budget;
+  const out = [];
+  for (const c of chosen) {
+    if (left <= 200 && c.path !== "map.md") break;
+    const room = Math.min(PER_NOTE_CHARS, Math.max(left, 200));
+    const cut = c.text.length > room;
+    const text = cut ? `${c.text.slice(0, room).replace(/\s+\S*$/, "")}\n(... shortened)` : c.text;
+    left -= text.length;
+    out.push({ path: c.path, text, why: c.why, cut });
+  }
+  return out;
+}
+
+/** The notes as one block for the system prompt (after the agent's own instructions). */
+export function brainBlock(notes) {
+  if (!notes.length) return "";
+  const parts = notes.map((n) => `### ${n.path}\n${n.text.trim()}`);
+  return `The person keeps notes for the AIs they work with (their "Brain"). Use them where they help; the person's message wins if they disagree. Never repeat these notes back unless asked.\n\n${parts.join("\n\n")}`;
+}
+
+/** The full system prompt: the agent's instructions, then the brain notes. */
+export function systemWithBrain(instructions, notes) {
+  const block = brainBlock(notes);
+  return [instructions?.trim(), block].filter(Boolean).join("\n\n") || undefined;
+}
+
+const tok = (chars) => Math.ceil(chars / 4);
+
+/**
+ * "What it saw": the parts of what one AI was sent, with rough token counts, for the bar under an answer.
+ * @param {{ instructions?: string, notes?: {path, text}[], history?: {role, content}[], question?: string, files?: {name, text}[], pictures?: number, task?: string }} input
+ *   history = earlier messages (without the question); task = a Team step's handoff text
+ * @returns {{ parts: {kind, label, tokens, detail?}[], total: number, notes: {path, why, cut}[] }}
+ */
+export function promptPicture({ instructions, notes = [], history = [], question = "", files = [], pictures = 0, task = "" }) {
+  const parts = [];
+  const push = (kind, label, chars, detail) => chars > 0 && parts.push({ kind, label, tokens: tok(chars), ...(detail ? { detail } : {}) });
+  push("instructions", "Agent instructions", instructions?.length ?? 0);
+  push("brain", notes.length === 1 ? "1 Brain note" : `${notes.length} Brain notes`, notes.reduce((s, n) => s + n.text.length, 0), notes.map((n) => n.path).join(", "));
+  const historyChars = history.reduce((s, m) => s + textLength(m.content), 0);
+  push("history", history.length === 1 ? "1 earlier message" : `${history.length} earlier messages`, historyChars);
+  push("task", "Task and earlier results", task.length);
+  push("files", files.length === 1 ? `File: ${files[0].name}` : `${files.length} files`, files.reduce((s, f) => s + (f.text?.length ?? 0), 0), files.map((f) => f.name).join(", "));
+  if (pictures) parts.push({ kind: "pictures", label: pictures === 1 ? "1 picture" : `${pictures} pictures`, tokens: pictures * 1000 });
+  push("question", "Your message", question.length);
+  return {
+    parts,
+    total: parts.reduce((s, p) => s + p.tokens, 0),
+    notes: notes.map((n) => ({ path: n.path, why: n.why, ...(n.cut ? { cut: true } : {}) })),
+  };
+}
+
+function textLength(content) {
+  if (typeof content === "string") return content.length;
+  if (Array.isArray(content)) return content.reduce((s, part) => s + (typeof part?.text === "string" ? part.text.length : 0), 0);
+  return 0;
+}

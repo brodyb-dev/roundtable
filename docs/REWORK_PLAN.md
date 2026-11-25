@@ -218,6 +218,12 @@ Done checks:
 5. A brain file saved in Notepad with CRLF line endings and a UTF-8 BOM reads back with the same text, and the app's writes keep CRLF (round-trip test).
 6. An answer that used a brain file shows a chip naming it, and clicking the chip opens that file on the Brain page.
 
+**Phase 2 notes (2026-11-25):**
+- Owner asks, added to Phase 2: (a) **"What it saw"** under every answer and on Team cards: a bar of what that AI was sent (agent instructions, Brain notes, earlier chat, task, files, pictures, your message) with rough token counts, plus a chip per Brain note; a chip opens the Brain map with those notes lit up. (b) **Show the data, no "More" clicks**: "What it saw" is always open, and the Usage page shows every section at once (the "More data" button is gone). (c) **Every Brain folder easy to check and edit**: the note list is a folder tree; each folder has Open (File Explorer) and + (new note in it); notes open in the editor or Notepad. (d) **Project kinds in the Brain**: Website, Python script, Data analysis, Map or GIS project, Small game, Document or report, Blank. "New project" makes `projects/<name>/README.md` (kind, goal, done checks), `decisions.md` and `progress.md`. The real project files (code, preview, export) are Phase 4, using the same kinds.
+- Notes are sent with Chat answers and Team steps (map.md, me/, corrections.md, and up to 3 notes matching the question; about 1,500 tokens at most). The Brain page has a switch to turn this off.
+- The old Notes page became the Brain page. The Key insights panel is gone: the pin shortcut now adds to learnings.md. Saved prompts became skills (`/commands`); the bookmark button lists and saves skills. Old notes, insights and prompts were copied in once; their stores are kept.
+- "Save to Brain" (answer menu, and a button on Team answers) and "Save this as a rule?" (after Rework) only add proposals to the review queue.
+
 ### Phase 3: Workspace, seats and the run loop
 - The Workspace screen (left / center / right / bottom), seats with badges, 4 starter roles, suggested seating with a one-line reason. The existing Discord-style @mentions (`src/lib/mentions.js`) carry over to talk to one seat.
 - The loop: intake (Lead reads `map.md`, asks only needed questions, writes numbered tasks with 3–5 done checks), route (parallel where independent), build/review (cap 3, adjustable), finish (summary, ticked plan, brain proposals).

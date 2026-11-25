@@ -16,6 +16,7 @@ import { renderMarkdown } from "./markdown.js";
 import { thinkingPanel } from "./thinking.js";
 import { planCard, planEstimate, statusIcon, shownStatus, agentName, managerModelInfo } from "./orchestrationView.js";
 import { planDiff } from "../lib/planReview.js";
+import { sawPanel } from "./brainSaw.js";
 
 /** How many characters of a hand-off are shown before "Show all". */
 export const HANDOFF_PREVIEW = 600;
@@ -353,7 +354,7 @@ export function lanes(msg, { live = false, onRetry, retryCost } = {}) {
         "details",
         { class: "orch-detail team-lane-output", open },
         h("summary", {}, icon("chevron", "orch-chevron"), h("span", { class: "orch-text" }, step.status === "running" ? "Live output" : "Output")),
-        h("div", { class: "orch-body" }, h("p", { class: "faint orch-task-line" }, `Task: ${step.task}`), step.thinking ? thinkingPanel(step.thinking) : null, outputEl, handoff(step, i === msg.steps.length - 1)),
+        h("div", { class: "orch-body" }, h("p", { class: "faint orch-task-line" }, `Task: ${step.task}`), step.thinking ? thinkingPanel(step.thinking) : null, outputEl, sawPanel(step.saw, { who: `${agentName(step.agentId)} (${modelLabel(step.modelId)})` }), handoff(step, i === msg.steps.length - 1)),
       );
       details.addEventListener("toggle", () => (details.open ? laneOpen.add(step.id) : laneOpen.delete(step.id)));
       return h(

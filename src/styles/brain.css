@@ -1,0 +1,629 @@
+/* The Brain page, "What it saw" under answers, and /command suggestions.
+   Follows the approved mockup (docs/REWORK_PLAN.md, "Visual direction").
+   Group colors are always paired with words (legend, file names), never color alone. */
+
+:root {
+  --g-map: #7aa7ff;
+  --g-me: #f5b74f;
+  --g-projects: #4fd1c5;
+  --g-skills: #a78bfa;
+  --g-learnings: #f472b6;
+  --g-other: #8a92a0;
+  --saw-instructions: #a78bfa;
+  --saw-brain: #4fd1c5;
+  --saw-history: #8a92a0;
+  --saw-task: #f5b74f;
+  --saw-files: #f472b6;
+  --saw-pictures: #e0a030;
+  --saw-question: #7aa7ff;
+  --diff-add: rgba(74, 222, 128, 0.12);
+  --diff-del: rgba(255, 138, 128, 0.12);
+}
+:root[data-theme="light"] {
+  --g-map: #2456c4;
+  --g-me: #a85f00;
+  --g-projects: #0f766e;
+  --g-skills: #6d28d9;
+  --g-learnings: #be185d;
+  --g-other: #596172;
+  --saw-instructions: #6d28d9;
+  --saw-brain: #0f766e;
+  --saw-history: #8a92a0;
+  --saw-task: #a85f00;
+  --saw-files: #be185d;
+  --saw-pictures: #8a5a00;
+  --saw-question: #2456c4;
+  --diff-add: rgba(22, 101, 52, 0.1);
+  --diff-del: rgba(179, 38, 30, 0.08);
+}
+
+/* ---------- Brain page ---------- */
+.brain {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.brain-stats {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface);
+}
+.brain-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s2) var(--s4);
+  border-right: 1px solid var(--divider);
+}
+.brain-stat-v {
+  font: 600 var(--t-lg) var(--mono);
+}
+.brain-stat-wide .brain-stat-v {
+  font-size: 15px;
+  line-height: 30px;
+}
+.brain-stat-warn .brain-stat-v {
+  color: var(--warn);
+}
+.brain-stat-l {
+  font: 500 11px/16px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.brain-stats-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  flex-wrap: wrap;
+}
+.brain-stats-end .toggle::before {
+  content: "Send notes with questions";
+  margin-right: var(--s2);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.brain-cols {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr) 340px;
+}
+.brain-col {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--divider);
+  overflow: auto;
+}
+.brain-col:last-child {
+  border-right: 0;
+}
+.brain-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 40px;
+  padding: 0 var(--s3);
+  border-bottom: 1px solid var(--divider);
+  font: 500 11px/16px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  z-index: 1;
+}
+.brain-strip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brain-num,
+.brain-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 700;
+}
+.grow {
+  flex: 1;
+}
+.brain-search {
+  padding: var(--s2) var(--s3);
+}
+.brain-search .input {
+  width: 100%;
+}
+.brain-files {
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--s2);
+}
+.brain-file {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 32px;
+  padding: 4px var(--s2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  text-align: left;
+  font: 400 13px/18px var(--mono);
+  color: var(--muted);
+}
+.brain-file:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.brain-file.is-on {
+  background: var(--raised);
+  color: var(--text);
+}
+.brain-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brain-files-foot {
+  display: flex;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  padding: var(--s3);
+  margin-top: auto;
+}
+.brain-empty {
+  color: var(--muted);
+  padding: var(--s3);
+  margin: 0;
+}
+
+.brain-dot {
+  flex: none;
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--g-other);
+}
+.brain-dot.is-lit {
+  box-shadow: 0 0 0 3px var(--accent-tint), 0 0 0 4px var(--accent);
+}
+.g-map { --g: var(--g-map); }
+.g-me { --g: var(--g-me); }
+.g-projects { --g: var(--g-projects); }
+.g-skills { --g: var(--g-skills); }
+.g-learnings { --g: var(--g-learnings); }
+.g-other { --g: var(--g-other); }
+.brain-dot[class*="g-"] {
+  background: var(--g);
+}
+
+.brain-segs {
+  display: inline-flex;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.brain-seg {
+  font: 500 12px/16px var(--font);
+  border: 1px solid var(--control-border);
+  background: transparent;
+  color: var(--muted);
+  padding: 4px 12px;
+  min-height: 28px;
+}
+.brain-seg:first-child {
+  border-radius: var(--r-sm) 0 0 var(--r-sm);
+}
+.brain-seg:last-child {
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  border-left: 0;
+}
+.brain-seg.is-on {
+  background: var(--raised);
+  color: var(--text);
+}
+
+/* The map */
+.brain-map {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: var(--s3);
+  gap: var(--s2);
+  min-height: 360px;
+}
+.brain-map-svg {
+  flex: 1;
+  width: 100%;
+  min-height: 300px;
+  max-height: 70vh;
+}
+.brain-edge {
+  stroke: var(--divider);
+  stroke-width: 1;
+}
+.brain-edge.is-link {
+  stroke: var(--control-border);
+  stroke-dasharray: 3 3;
+}
+.brain-edge.is-lit {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: none;
+}
+.brain-node {
+  cursor: pointer;
+  outline: none;
+}
+.brain-node circle {
+  fill: var(--g);
+}
+.brain-node .brain-halo {
+  fill: var(--accent-tint);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+.brain-node text {
+  fill: var(--muted);
+  font: 400 11px var(--mono);
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 3px;
+}
+.brain-node.is-lit text,
+.brain-node.is-sel text {
+  fill: var(--text);
+}
+.brain-node.is-sel circle:not(.brain-halo) {
+  stroke: var(--text);
+  stroke-width: 2;
+}
+.brain-node:hover circle:not(.brain-halo),
+.brain-node:focus-visible circle:not(.brain-halo) {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.brain-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+  font: 400 12px/16px var(--mono);
+  color: var(--muted);
+}
+.brain-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.brain-lit-note {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+/* A note */
+.brain-note {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  min-height: 0;
+}
+.brain-note-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+.brain-editor {
+  flex: 1;
+  width: 100%;
+  min-height: 320px;
+  resize: vertical;
+  font: 400 13px/20px var(--mono);
+}
+.brain-note-hint {
+  margin: 0;
+  font-size: 12px;
+}
+.brain-chip-static {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--accent-tint);
+  color: var(--text);
+}
+
+/* Queue */
+.brain-queue {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s3);
+}
+.brain-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  font-size: 14px;
+}
+.brain-card .mono,
+.brain-log-file {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.brain-diff {
+  font: 400 12px/18px var(--mono);
+  background: var(--raised);
+  border-radius: var(--r-sm);
+  padding: var(--s2);
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.diff-add {
+  background: var(--diff-add);
+}
+.diff-del {
+  background: var(--diff-del);
+  text-decoration: line-through;
+}
+.diff-fold {
+  color: var(--faint);
+}
+.brain-why {
+  margin: 0;
+  font-size: 12px;
+}
+.brain-log {
+  list-style: none;
+  margin: 0;
+  padding: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font: 400 12px/18px var(--mono);
+  color: var(--muted);
+}
+
+@media (max-width: 1100px) {
+  .brain-cols {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .brain-side {
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--divider);
+  }
+  .brain {
+    overflow: auto;
+  }
+  .brain-cols {
+    flex: none;
+  }
+}
+@media (max-width: 720px) {
+  .brain-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .brain-files {
+    max-height: 240px;
+    overflow: auto;
+  }
+}
+
+/* ---------- What it saw ---------- */
+.saw-wrap {
+  margin-top: var(--s3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.brain-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.brain-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--muted);
+  font: 400 12px/16px var(--mono);
+}
+.brain-chip:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.brain-chip svg {
+  width: 14px;
+  height: 14px;
+  color: var(--saw-brain);
+}
+.saw {
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  gap: 6px;
+}
+.saw-title {
+  font-size: 13px;
+  font-weight: 500;
+}
+.saw-bar {
+  display: flex;
+  height: 12px;
+  gap: 2px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.saw-seg {
+  min-width: 4px;
+  background: var(--saw-c);
+}
+.saw-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  background: var(--saw-c);
+}
+.saw-instructions { --saw-c: var(--saw-instructions); }
+.saw-brain { --saw-c: var(--saw-brain); }
+.saw-history { --saw-c: var(--saw-history); }
+.saw-task { --saw-c: var(--saw-task); }
+.saw-files { --saw-c: var(--saw-files); }
+.saw-pictures { --saw-c: var(--saw-pictures); }
+.saw-question { --saw-c: var(--saw-question); }
+.saw-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--s4);
+  font-size: 12px;
+  color: var(--muted);
+}
+.saw-save {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: min(520px, 80vw);
+}
+.saw-save .field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.saw-save-text {
+  width: 100%;
+  font: 400 13px/20px var(--mono);
+}
+.saw-save-error {
+  color: var(--danger);
+  margin: 0;
+}
+
+/* ---------- /command suggestions ---------- */
+.skill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 0 var(--s2);
+}
+.skill-chip {
+  border: 1px solid var(--control-border);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  padding: 4px 12px;
+  min-height: 32px;
+  font-size: 13px;
+}
+.skill-chip:hover {
+  border-color: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brain-node circle {
+    transition: none;
+  }
+}
+
+/* ---------- Folder tree and New project ---------- */
+.brain-folder-group {
+  display: flex;
+  flex-direction: column;
+}
+.brain-folder {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px var(--s2) 2px calc(var(--s2) + var(--depth, 0) * 12px);
+  margin-top: var(--s2);
+  font: 500 12px/16px var(--mono);
+  color: var(--text);
+}
+.brain-folder svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+.brain-folder-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brain-folder .btn-text {
+  font-size: 12px;
+}
+.brain-folder-add {
+  width: 28px;
+  height: 28px;
+}
+.brain-file {
+  padding-left: calc(var(--s2) + var(--depth, 0) * 12px);
+  width: 100%;
+}
+.brain-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--s2);
+  max-height: 46vh;
+  overflow: auto;
+}
+.brain-kind {
+  display: flex;
+  gap: var(--s2);
+  align-items: flex-start;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+.brain-kind:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+.brain-kind input {
+  margin-top: 4px;
+}
+.brain-kind-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
