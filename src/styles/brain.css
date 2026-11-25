@@ -632,3 +632,19 @@
   font-size: 12px;
   color: var(--warn);
 }
+.brain-file-flag {
+  margin-left: auto;
+  flex: none;
+  font: 500 11px/16px var(--font);
+  color: var(--warn);
+}
+.brain-left-out {
+  margin: var(--s2) var(--s3) 0;
+  padding: var(--s2);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-sm);
+  font-size: 12px;
+}
+.brain-left-out p {
+  margin: 0 0 4px;
+}

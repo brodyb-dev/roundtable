@@ -32,6 +32,8 @@ const ui = {
   query: "",
   lit: null, // { paths, label } – the notes one AI read, lit up on the map
   draft: null, // the editor's unsaved text for `selected`, or null
+  blocked: new Set(), // notes never sent to the AIs because they look like they hold a key
+  unreadable: new Set(), // notes the app can't read (not UTF-8, too big)
   loaded: null, // { path, text } as read from disk when the note was opened (Save checks it's unchanged), or { path, error }
   editingId: null, // the queue card being edited
   error: null,
@@ -47,7 +49,7 @@ export function initBrain(container) {
 
 /** Open the Brain page on one note, with some notes lit up on the map (from a "What it saw" chip). */
 export async function showInBrain({ path, lit = null, view = "map" }) {
-  if (ui.draft !== null && state.mode === "brain") {
+  if (ui.draft !== null) {
     const leave = await confirmDialog({ title: "Leave without saving?", message: `Your changes to ${ui.selected} aren't saved yet.`, confirmLabel: "Leave without saving", danger: true });
     if (!leave) return;
   }
@@ -73,8 +75,10 @@ async function loadAll() {
     ui.files = [];
     ui.error = typeof err === "string" ? err : err?.message || "Couldn't open the Brain folder.";
   }
-  const all = ui.error ? [] : await readAllNotes();
-  ui.texts = new Map(all.map((f) => [f.path, f.text]));
+  const all = ui.error ? { files: [], blocked: [], unreadable: [] } : await readAllNotes();
+  ui.texts = new Map(all.files.map((f) => [f.path, f.text]));
+  ui.blocked = new Set(all.blocked);
+  ui.unreadable = new Set(all.unreadable);
   ui.skills = (await loadSkills()).length;
   ui.queue = await loadQueue();
   ui.changes = recentChanges(ui.texts.get("changelog.md") ?? (await readNote("changelog.md")) ?? "", 30);
@@ -122,6 +126,7 @@ function fileColumn() {
     strip("01", "Notes"),
     h("div", { class: "brain-search" }, search),
     ui.error ? h("p", { class: "brain-empty", role: "alert" }, ui.error) : list,
+    leftOutNote(),
     h(
       "div",
       { class: "brain-files-foot" },
@@ -186,6 +191,8 @@ function fileRows() {
             h("span", { class: `brain-dot g-${groupOf(f.path)}${lit.has(f.path) ? " is-lit" : ""}`, "aria-hidden": "true" }),
             h("span", { class: "brain-file-name" }, f.path.slice(folder ? folder.length + 1 : 0)),
             lit.has(f.path) ? h("span", { class: "visually-hidden" }, " (read by the AI)") : null,
+            ui.blocked.has(f.path) ? h("span", { class: "brain-file-flag", title: "Not sent to the AIs: it looks like it holds a key or password" }, "not sent") : null,
+            ui.unreadable.has(f.path) ? h("span", { class: "brain-file-flag", title: "Roundtable can't open this note (not UTF-8 text, or too big)" }, "can't open") : null,
           ),
         ),
       ),
@@ -250,6 +257,14 @@ function newProject() {
     ui.draft = null;
     announce(`Made the project ${folder}`);
   });
+}
+
+/** Says which notes the AIs never get, and why, so nothing drops out silently. */
+function leftOutNote() {
+  const lines = [];
+  if (ui.blocked.size) lines.push(`Not sent to the AIs because ${ui.blocked.size === 1 ? "it looks" : "they look"} like ${ui.blocked.size === 1 ? "it holds" : "they hold"} a key or password: ${[...ui.blocked].join(", ")}. Remove it from the note to use it again.`);
+  if (ui.unreadable.size) lines.push(`Can't be opened here (not saved as UTF-8, or too big): ${[...ui.unreadable].join(", ")}. In Notepad use File, Save as, Encoding: UTF-8.`);
+  return lines.length ? h("div", { class: "brain-left-out", role: "status" }, lines.map((l) => h("p", {}, l))) : null;
 }
 
 async function selectNote(path, view = ui.view) {
@@ -379,7 +394,8 @@ function mapView() {
 }
 
 function noteView() {
-  const box = h("textarea", { class: "input brain-editor", spellcheck: "true", "aria-label": `Text of ${ui.selected}` });
+  // Off until the note has loaded, so nothing typed early can be saved over it.
+  const box = h("textarea", { class: "input brain-editor", spellcheck: "true", disabled: true, placeholder: "Loading...", "aria-label": `Text of ${ui.selected}` });
   box.addEventListener("input", () => (ui.draft = box.value));
   box.addEventListener("keydown", (e) => {
     if (e.key === "s" && e.ctrlKey) {
@@ -397,14 +413,13 @@ function noteView() {
       used,
       h("span", { class: "grow" }),
       isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad(ui.selected) }, "Open in Notepad") : null,
-      h("button", { type: "button", class: "btn btn-primary brain-save", onclick: saveNote, "aria-keyshortcuts": "Control+S" }, "Save"),
+      h("button", { type: "button", class: "btn btn-primary brain-save", disabled: true, onclick: saveNote, "aria-keyshortcuts": "Control+S" }, "Save"),
     ),
     box,
     h("p", { class: "faint brain-note-hint" }, "Your own edits save right away and are logged in changelog.md. Changes the AIs suggest wait in the queue for your OK."),
   );
 }
 
-/** Fill the editor after the page is drawn (reads can take a moment). */
 /**
  * Fill the editor, always fresh from disk (so edits made in Notepad show up).
  * If the note can't be read (too big, not UTF-8), the editor and Save are turned off,
@@ -432,6 +447,9 @@ async function drawNoteText() {
     return;
   }
   box.value = ui.draft ?? ui.loaded.text;
+  box.disabled = false;
+  box.placeholder = "";
+  if (save) save.disabled = false;
 }
 
 async function saveNote() {

@@ -396,3 +396,12 @@ test("many projects don't push skills or map.md out of what's read", async () =>
   assert.ok((await loadSkills()).some((s) => s.name === "zz-last"));
   assert.equal((await notesFor("anything")).notes[0]?.path ?? "map.md", "map.md");
 });
+
+test("moving prompts in ignores capital letters in names and Windows line endings", () => {
+  const plan = planMigration({
+    prompts: [{ text: "Fix my code" }, { text: "Line one\r\nLine two" }],
+    existing: new Set(["skills/Fix-My-Code.md"]),
+    skillBodies: ["Line one\nLine two"],
+  });
+  assert.deepEqual(plan.writes.map((w) => w.path), ["skills/fix-my-code-2.md"]);
+});

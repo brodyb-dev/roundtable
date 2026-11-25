@@ -297,24 +297,27 @@ async function readAll({ limit = 200, maxBytes = 20_000 } = {}) {
     .slice(0, limit);
   const files = [];
   const blocked = [];
+  const unreadable = [];
   const keys = knownKeys();
   for (const f of list) {
     const hit = cache.get(f.path);
-    let text = hit && hit.modified === f.modified && f.modified ? hit.text : null;
+    // Same last-change time and size: the cached text is current.
+    let text = hit && f.modified && hit.modified === f.modified && hit.bytes === f.bytes ? hit.text : null;
     if (text == null) {
       try {
         const got = await readFresh(f.path);
         if (!got) continue;
         text = got.text;
-        cache.set(f.path, { text, modified: f.modified });
+        cache.set(f.path, { text, modified: f.modified, bytes: f.bytes });
       } catch {
-        continue; // unreadable (not UTF-8, locked): skip it here; the Brain page says why
+        unreadable.push(f.path); // not UTF-8, locked...: the Brain page lists these
+        continue;
       }
     }
     if (findSecrets(text, keys).length) blocked.push(f.path);
     else files.push({ path: f.path, text });
   }
-  return { files, blocked };
+  return { files, blocked, unreadable };
 }
 
 /** True when the brain should be sent with questions (Brain page switch, on by default). */
@@ -346,9 +349,9 @@ export async function loadSkills() {
   }
 }
 
-/** Every note with its text, for the map's links and search. */
+/** Every note with its text (for the map's links and search), plus the ones left out: { files, blocked, unreadable }. */
 export async function readAllNotes() {
-  return (await readAll({ limit: 300 })).files;
+  return readAll({ limit: 300 });
 }
 
 // ---------- Moving old data in (once) ----------

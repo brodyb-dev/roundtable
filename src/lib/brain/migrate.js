@@ -37,16 +37,18 @@ export function planMigration({ notes = [], insights = [], prompts = [], existin
     writes.push({ path: "learnings.md", action: "append", text: `## Pinned insights\n\nAnswers you pinned in older versions of Roundtable.\n\n${body}` });
   }
 
-  const used = new Set(existing);
-  const haveSkill = new Set(skillBodies.map((b) => String(b).trim()));
+  // Windows ignores capital letters in file names, so compare them in lower case.
+  const used = new Set([...existing].map((p) => p.toLowerCase()));
+  const same = (t) => String(t).replace(/\r\n?/g, "\n").trim();
+  const haveSkill = new Set(skillBodies.map(same));
   for (const p of clean(prompts)) {
-    if (haveSkill.has(p.text.trim())) continue; // already moved in
+    if (haveSkill.has(same(p.text))) continue; // already moved in
     const words = p.text.trim().split(/\s+/).slice(0, 6).join(" ");
     let name = slug(words, "prompt");
     let path = `skills/${name}.md`;
-    for (let n = 2; used.has(path); n++) path = `skills/${name}-${n}.md`;
+    for (let n = 2; used.has(path.toLowerCase()); n++) path = `skills/${name}-${n}.md`;
     if (!cleanNotePath(path)) continue;
-    used.add(path);
+    used.add(path.toLowerCase());
     writes.push({ path, action: "create", text: skillFileText(words, p.text) });
   }
   return { writes, skipped };
