@@ -542,6 +542,20 @@ textarea.input {
   background: none;
   font: 500 var(--t-sm) var(--font);
 }
+/* "Back to chat" + "Second opinions" while that screen is open. */
+.topbar-place {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+.topbar-place .btn svg {
+  width: 16px;
+  height: 16px;
+}
+.topbar-title {
+  font-weight: 600;
+}
+
 .topbar-spacer {
   flex: 1;
 }

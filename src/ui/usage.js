@@ -15,7 +15,6 @@ import { findModel, modelLabel } from "../lib/providers/index.js";
 import { formatCount } from "../lib/format.js";
 import { confirmDialog } from "./focus.js";
 import { get } from "../lib/storage.js";
-import { reviewsByModel, approvalScore } from "../lib/reviews.js";
 import { categoryStats } from "../lib/categories.js";
 import { donutSlices } from "../lib/donut.js";
 import { questionRows } from "../lib/questions.js";
@@ -101,7 +100,7 @@ export async function renderUsage() {
           ),
         ),
       ),
-      events.length ? summaryTiles(usageSummary(events, reviews)) : h("p", { class: "page-intro muted" }, "Nothing in this period."),
+      events.length ? summaryTiles(usageSummary(events)) : h("p", { class: "page-intro muted" }, "Nothing in this period."),
       plansSection(all),
       h("div", { class: "usage-actions page-center" }, events.length ? moreButton() : null, exportButton()),
       details ? h("div", { id: "usage-more", class: "usage-more" }, details) : null,
@@ -119,7 +118,7 @@ function tile(value, label) {
   return h("div", { class: "tile" }, h("div", { class: "tile-value" }, value), h("div", { class: "tile-label" }, label));
 }
 
-/** The short summary: spent, questions asked, the AI used most and the AI rated best. */
+/** The short summary: spent, questions asked and the AI used most. */
 function summaryTiles(s) {
   const spentLabel = { month: "Spent this month", "30d": "Spent in the last 30 days", all: "Spent, all time" }[period];
   return h(
@@ -130,9 +129,6 @@ function summaryTiles(s) {
     s.mostUsed
       ? tile(modelLabel(s.mostUsed.modelId), `Used most (${formatCount(s.mostUsed.answers)} ${s.mostUsed.answers === 1 ? "answer" : "answers"})`)
       : tile("None yet", "Used most"),
-    s.bestRated
-      ? tile(modelLabel(s.bestRated.modelId), `Rated best (${s.bestRated.score}% approval, ${s.bestRated.total} reviews)`)
-      : tile("Not rated yet", "Rated best: review a few answers to find out"),
   );
 }
 
@@ -204,7 +200,6 @@ async function moreData(events, reviews) {
     shareDonut(rows),
     highlights(rows, reviews, events),
     modelTable(rows),
-    reviewTable(reviews),
     questionsSection(events, reviews, questions),
     dailyChart(days),
   ];
@@ -219,7 +214,6 @@ function moreTiles(t, reviews) {
     t.cacheCount ? tile(`${formatUsd(t.cacheSavedUsd, { precise: true })} · ${t.cacheCount}`, "Saved by answer cache") : null,
     tile(formatCount(t.freeLocal), "Free local answers"),
     tile(t.questions ? formatCount(Math.round((t.inTok + t.outTok) / t.questions)) : "0", "Average tokens per question"),
-    tile(approvalScore(reviews) === null ? "No reviews" : `${approvalScore(reviews)}%`, `Approval (${formatCount(reviews.length)} reviewed)`),
   );
 }
 
@@ -228,18 +222,8 @@ function highlights(rows, reviews, events) {
   const lines = [];
   const most = [...rows].sort((a, b) => b.answers - a.answers)[0];
   if (most) lines.push(`You use ${modelLabel(most.modelId)} most (${formatCount(most.answers)} answers).`);
-  const byReview = reviewsByModel(reviews).filter((r) => r.total >= 2);
-  if (byReview.length) lines.push(`Highest approval: ${modelLabel(byReview[0].modelId)} (${byReview[0].score}% over ${byReview[0].total} reviews).`);
-  if (byReview.length > 1) {
-    const low = byReview[byReview.length - 1];
-    lines.push(`Lowest approval: ${modelLabel(low.modelId)} (${low.score}%).`);
-  }
   const reworks = reviews.filter((r) => r.review === "rework").length;
   if (reworks) lines.push(`${formatCount(reworks)} ${reworks === 1 ? "answer was" : "answers were"} sent back for rework.`);
-  for (const c of categoryStats(events, reviews).filter((c) => c.best && c.best.total >= 2).slice(0, 3)) {
-    lines.push(`For ${c.category} questions, ${modelLabel(c.best.modelId)} gets approved most (${c.best.score}%).`);
-  }
-  if (!reviews.length) lines.push("Tip: review answers with Accept, Accept w/ rework or Reject to see which AI suits you best.");
   return h("section", { "aria-labelledby": "usage-highlights" }, h("h2", { id: "usage-highlights", class: "section-title" }, "Highlights"), h("ul", { class: "highlights" }, lines.map((l) => h("li", {}, l))));
 }
 
@@ -357,14 +341,14 @@ function questionsSection(events, reviews, questions) {
     h(
       "p",
       { class: "muted", style: "margin-top:0" },
-      "Each question is sorted into a type on this PC. First the totals for each type, then every question with the AIs that answered and how you reviewed them. Click a question to open its chat; click the type under a question in a chat to fix a wrong guess.",
+      "Each question is sorted into a type on this PC. First the totals for each type, then every question with the AIs that answered. Click a question to open its chat; click the type under a question in a chat to fix a wrong guess.",
     ),
     categoryTable(events, reviews),
     questionList(questions),
   );
 }
 
-/** Per question type: how many questions, which AI answers most, which is approved most. */
+/** Per question type: how many questions and which AI answers most. (Rankings were removed in the rework.) */
 function categoryTable(events, reviews) {
   const rows = categoryStats(events, reviews);
   return h(
@@ -375,7 +359,7 @@ function categoryTable(events, reviews) {
           "table",
           { class: "price-table usage-table" },
           h("caption", { class: "usage-caption" }, "By question type"),
-          h("thead", {}, h("tr", {}, ["Question type", "Questions", "Used most", "Approved most"].map((t) => h("th", { scope: "col" }, t)))),
+          h("thead", {}, h("tr", {}, ["Question type", "Questions", "Used most"].map((t) => h("th", { scope: "col" }, t)))),
           h(
             "tbody",
             {},
@@ -386,7 +370,6 @@ function categoryTable(events, reviews) {
                 h("td", {}, c.category),
                 h("td", {}, formatCount(c.questions)),
                 h("td", {}, c.mostUsed ? modelLabel(c.mostUsed) : "–"),
-                h("td", {}, c.best ? `${modelLabel(c.best.modelId)} (${c.best.score}%, ${c.best.total} ${c.best.total === 1 ? "review" : "reviews"})` : "No reviews yet"),
               ),
             ),
           ),
@@ -447,46 +430,6 @@ function questionList(questions) {
     shown.length > questionLimit
       ? h("div", { class: "page-center" }, h("button", { type: "button", class: "btn", onclick: () => ((questionLimit += 25), renderUsage()) }, `Show more (${shown.length - questionLimit} left)`))
       : null,
-  );
-}
-
-/** Accept / rework / reject per AI, best approval first. */
-function reviewTable(reviews) {
-  const rows = reviewsByModel(reviews);
-  return h(
-    "section",
-    { "aria-labelledby": "usage-reviews" },
-    h("h2", { id: "usage-reviews", class: "section-title" }, "Reviews by AI"),
-    rows.length
-      ? h(
-          "table",
-          { class: "price-table usage-table" },
-          h(
-            "thead",
-            {},
-            h(
-              "tr",
-              {},
-              ["AI", "Accept", "Accept w/ rework", "Reject", "Approval"].map((t) => h("th", { scope: "col" }, t)),
-            ),
-          ),
-          h(
-            "tbody",
-            {},
-            rows.map((r) =>
-              h(
-                "tr",
-                {},
-                h("td", {}, modelLabel(r.modelId)),
-                h("td", {}, formatCount(r.accept)),
-                h("td", {}, formatCount(r.rework)),
-                h("td", {}, formatCount(r.reject)),
-                h("td", {}, h("div", { class: "share" }, h("div", { class: "bar", "aria-hidden": "true" }, h("span", { style: `width:${r.score}%` })), `${r.score}%`)),
-              ),
-            ),
-          ),
-        )
-      : h("p", { class: "muted" }, "No reviews in this period yet. Use the Review buttons under each answer."),
   );
 }
 
@@ -600,7 +543,7 @@ function dailyChart(days) {
 async function reset() {
   const ok = await confirmDialog({
     title: "Reset usage?",
-    message: "This deletes the usage history on this PC (totals, per-model numbers and the daily chart). Chats, votes and keys aren't affected. Your bills with Anthropic or DeepSeek don't change.",
+    message: "This deletes the usage history on this PC (totals, per-model numbers and the daily chart). Chats and keys aren't affected. Your bills with Anthropic or DeepSeek don't change.",
     confirmLabel: "Reset usage",
     danger: true,
   });

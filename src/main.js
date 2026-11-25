@@ -9,8 +9,6 @@ import { initTopbar } from "./ui/topbar.js";
 import { initComposer, openComposerModelPicker, addComposerFiles } from "./ui/composer.js";
 import { initChatView, sendChat, openDiscussionsFolder, discussFromCompare } from "./ui/chatView.js";
 import { initCompareView, renderCompare, runCompare, compareFromChat } from "./ui/compareView.js";
-import { initBlindView, renderBlind, runBlind } from "./ui/blindView.js";
-import { initScoreboard, renderScoreboard } from "./ui/scoreboard.js";
 import { initUsage, renderUsage } from "./ui/usage.js";
 import { initHistory, renderHistory } from "./ui/historyView.js";
 import { initNotes, renderNotes } from "./ui/notesView.js";
@@ -33,11 +31,9 @@ const $ = (id) => document.getElementById(id);
 const VIEWS = {
   chat: { el: $("view-chat"), show: () => {} },
   compare: { el: $("view-compare"), show: renderCompare },
-  blind: { el: $("view-blind"), show: renderBlind },
   history: { el: $("view-history"), show: renderHistory },
   notes: { el: $("view-notes"), show: renderNotes },
   usage: { el: $("view-usage"), show: renderUsage },
-  scoreboard: { el: $("view-scoreboard"), show: renderScoreboard },
   settings: { el: $("view-settings"), show: renderSettings },
 };
 
@@ -51,12 +47,11 @@ function showView() {
 /** The composer sends to whichever mode is showing. `images` = attached pictures, `files` = attached text files. */
 function onSend(text, images = [], files = []) {
   if (state.mode === "compare") return runCompare(text, images, files);
-  if (state.mode === "blind") return runBlind(text, files); // never pictures here (they'd give away who's who)
   if (isTeamChat()) return sendTeam(text, images, files); // a Team chat: the Manager plans first
   return sendChat(text, images, files);
 }
 
-/** "Compare this" on a chat answer (with the question's pictures and files, if any). */
+/** "Get second opinions" on a chat answer (with the question's pictures and files, if any). */
 function onCompareThis(prompt, modelId, images = [], files = []) {
   setMode("compare");
   compareFromChat(prompt, modelId, images, files);
@@ -88,7 +83,7 @@ function initFileDrop(mainEl) {
     overlay.hidden = true;
     const files = [...e.dataTransfer.files];
     if (!files.length) return;
-    if (!["chat", "compare", "blind"].includes(state.mode)) setMode("chat");
+    if (!["chat", "compare"].includes(state.mode)) setMode("chat");
     await addComposerFiles(files);
   });
 }
@@ -120,8 +115,6 @@ async function start() {
   initTopbar($("topbar"));
   initChatView($("view-chat"), $("main"), { onCompareThis });
   initCompareView($("view-compare"));
-  initBlindView($("view-blind"));
-  initScoreboard($("view-scoreboard"));
   initHistory($("view-history"));
   initNotes($("view-notes"));
   initUsage($("view-usage"));

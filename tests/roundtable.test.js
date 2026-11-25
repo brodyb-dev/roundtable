@@ -1,7 +1,7 @@
 // Tests for reviews (Accept / rework / Reject) and the roundtable discussion helpers.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { setReview, reviewsByModel, approvalScore } from "../src/lib/reviews.js";
+import { setReview, reviewsByModel } from "../src/lib/reviews.js";
 import { currentThread, turnPrompt, summaryPrompt, discussionMarkdown, discussionFileName, speakerName } from "../src/lib/discussion.js";
 
 test("one review per answer; reviewing again replaces it; null clears it", () => {
@@ -24,8 +24,6 @@ test("approval: accept 1, rework 0.5, reject 0; best AI first", () => {
   ];
   const rows = reviewsByModel(reviews);
   assert.deepEqual(rows.map((r) => [r.modelId, r.score]), [["m3", 100], ["m1", 75], ["m2", 50]]);
-  assert.equal(approvalScore(reviews), 70);
-  assert.equal(approvalScore([]), null);
 });
 
 const chat = {

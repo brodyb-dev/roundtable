@@ -568,7 +568,7 @@ function privacy() {
         clearButton("Clear history", {
           title: "Clear chat history?",
           cleared: "all chats, saved comparisons (including the trash) and all saved answers (answer cache)",
-          kept: "blind-test votes, pinned insights, notes, saved prompts, usage totals, and your keys",
+          kept: "pinned insights, notes, saved prompts, usage totals, and your keys",
           disabled: !state.chats.length && !state.compares.length,
           run: async () => {
             await deleteChats([...state.chats, ...state.compares].map((c) => c.id));
@@ -579,25 +579,12 @@ function privacy() {
       ),
     ),
     row(
-      "Blind-test votes",
-      "The votes behind your scoreboard.",
-      clearButton("Clear votes", {
-        title: "Clear all votes?",
-        cleared: "every blind-test vote (the scoreboard starts over)",
-        kept: "chats, saved answers, pinned insights, usage totals, and your keys",
-        run: async () => {
-          await set("votes", []);
-          emit("votes");
-        },
-      }),
-    ),
-    row(
       "Pinned insights",
       `${state.insights.length} pinned ${state.insights.length === 1 ? "insight" : "insights"}.`,
       clearButton("Clear insights", {
         title: "Clear all pinned insights?",
         cleared: "every pinned insight",
-        kept: "chats, saved answers, votes, usage totals, and your keys",
+        kept: "chats, saved answers, usage totals, and your keys",
         disabled: !state.insights.length,
         run: async () => {
           state.insights = [];

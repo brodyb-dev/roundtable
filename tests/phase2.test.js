@@ -18,7 +18,6 @@ import { parseDisagreeOutput, pickJudgeModel } from "../src/lib/disagree.js";
 import { listPickerModels } from "../src/lib/providers/index.js";
 import { wizardChoices } from "../src/lib/ram.js";
 import { addPullProgress, formatPullProgress } from "../src/lib/providers/ollama.js";
-import { computeScoreboard, voteTotals } from "../src/lib/votes.js";
 import { estimateTokens } from "../src/lib/pricing.js";
 
 test("titleFromPrompt: first line, trimmed, max 40 characters", () => {
@@ -188,16 +187,4 @@ test("pull progress adds up all download parts", () => {
   assert.equal(formatPullProgress(1.2e9, 2e9, 180_000), "1.2 of 2.0 GB, about 2 min left");
   assert.equal(formatPullProgress(1.9e9, 2e9, 30_000), "1.9 of 2.0 GB, less than a minute left");
   assert.equal(formatPullProgress(0, 2e9, 0), "0.0 of 2.0 GB");
-});
-
-test("scoreboard: a model tested against itself counts one round; vote totals", () => {
-  const votes = [
-    { models: ["m", "m"], winner: "m" },
-    { models: ["m", "n"], winner: null },
-  ];
-  assert.deepEqual(computeScoreboard(votes), [
-    { modelId: "m", wins: 1, rounds: 2 },
-    { modelId: "n", wins: 0, rounds: 1 },
-  ]);
-  assert.deepEqual(voteTotals(votes), { total: 2, ties: 1 });
 });

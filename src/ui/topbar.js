@@ -1,4 +1,4 @@
-// topbar.js – mode switch (Chat | Compare | Blind test; team mode lives in Chat), private badge, and the
+// topbar.js – "Back to chat" while in second opinions, the private badge, and the
 // ticker that cycles this month's spend per AI (lines from lib/ticker.js).
 
 import { h, icon, renderKeepingFocus } from "./dom.js";
@@ -80,11 +80,6 @@ setInterval(() => {
   nextTickerLine();
 }, TICKER_MS);
 
-const MODES = [
-  { id: "chat", label: "Chat", keys: "Control+1" },
-  { id: "compare", label: "Compare", keys: "Control+2" },
-  { id: "blind", label: "Blind test", keys: "Control+3" },
-];
 
 export function initTopbar(header) {
   headerEl = header;
@@ -135,13 +130,16 @@ export async function renderTopbar() {
 
   renderKeepingFocus(
     headerEl,
-    h(
-      "div",
-      { class: "segmented", role: "group", "aria-label": "Mode" },
-      MODES.map((m) =>
-        h("button", { type: "button", "aria-pressed": String(state.mode === m.id), "aria-keyshortcuts": m.keys, onclick: () => setMode(m.id) }, m.label),
-      ),
-    ),
+    // Second opinions (the old Compare) isn't a top-level place any more: it's
+    // opened from an answer, so it gets a way back instead of a tab.
+    state.mode === "compare"
+      ? h(
+          "div",
+          { class: "topbar-place" },
+          h("button", { type: "button", class: "btn btn-ghost", "aria-keyshortcuts": "Control+1", onclick: () => setMode("chat") }, icon("chevron-left"), "Back to chat"),
+          h("span", { class: "topbar-title" }, "Second opinions"),
+        )
+      : null,
     badge,
     h("span", { class: "topbar-spacer" }),
     costBtn,
