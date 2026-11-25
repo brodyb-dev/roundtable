@@ -2796,6 +2796,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-http",
  "tauri-plugin-store",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -10,12 +10,14 @@
 // "costs", "insights", "personas", "streaming", "settingsSection".
 
 import { get, set, remove } from "./lib/storage.js";
-import { DEFAULT_PERSONAS, upgradeTeamDefaults, ensureManager, addPresetsOnce, PRESETS_0995 } from "./lib/personas.js";
+import { DEFAULT_PERSONAS, upgradeTeamDefaults, ensureManager, addPresetsOnce, PRESETS_0995, addRoles } from "./lib/personas.js";
+import { isTauri } from "./lib/http.js";
 import { TEAM_ID } from "./lib/orchestrator.js";
 import { getAvailableModels } from "./lib/providers/index.js";
 import { searchableText } from "./lib/chats.js";
 import { deletePicturesIn } from "./lib/pictureStore.js";
 import { expiredTrashIds } from "./lib/items.js";
+import { loadApiKeys, saveApiKeysLocked } from "./lib/secrets.js";
 
 export const DEFAULT_SETTINGS = {
   privateMode: false,
@@ -47,6 +49,8 @@ export const DEFAULT_SETTINGS = {
   teamDockOpen: true, // Team board: the "Models & agents" column is open (wide windows)
   teamDockTab: "models", // Team board: the dock's last tab, "models" or "agents"
   teamLayout: "board", // Team board: "board" (cards and arrows) or "list" (lanes)
+  rolesAdded: false, // rework: starter agents got their role (lead/reviewer/researcher) and the Builder was added, once
+  brainDir: null, // rework: full path of the table's notes folder (Documents\Round Table Brain), set at startup
 };
 
 export const state = {
@@ -101,7 +105,13 @@ export async function loadState() {
     ...saved,
     experiments: { ...DEFAULT_SETTINGS.experiments, ...saved.experiments },
   };
-  state.apiKeys = await get("apiKeys", {});
+  // Keys are saved locked (DPAPI on Windows); old plain keys are moved over once.
+  const keys = await loadApiKeys();
+  state.apiKeys = keys.keys;
+  if (keys.notice) {
+    state.notice = keys.notice;
+    setTimeout(() => emit("notice"), 0); // after the banner is ready
+  }
   state.chats = await loadChatIndex();
   // v0.99.5: chats that used "Team (Manager plans it)" in v0.99 open as boards in Chat.
   for (const c of state.chats) if (c.personaId === TEAM_ID) c.team = true;
@@ -130,6 +140,22 @@ export async function loadState() {
     state.personas = addPresetsOnce(state.personas, PRESETS_0995);
     await set("personas", state.personas);
     await saveSettings({ presets0995Added: true });
+  }
+  // Rework: give the starter agents their role and add the Builder, once by id.
+  if (!state.settings.rolesAdded) {
+    state.personas = addRoles(state.personas);
+    await set("personas", state.personas);
+    await saveSettings({ rolesAdded: true });
+  }
+  // Rework: make the table's notes folder (starter files are never overwritten).
+  if (isTauri()) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const dir = await invoke("brain_init");
+      if (dir !== state.settings.brainDir) await saveSettings({ brainDir: dir });
+    } catch (err) {
+      console.warn("Roundtable: couldn't make the notes folder.", err); // the app works without it for now
+    }
   }
   // There must always be exactly one Manager (it can be edited, not deleted).
   const checked = ensureManager(state.personas);
@@ -285,7 +311,7 @@ async function purgeOldTrash() {
 }
 
 export async function saveApiKeys() {
-  await set("apiKeys", state.apiKeys);
+  await saveApiKeysLocked(state.apiKeys);
   await refreshModels();
 }
 

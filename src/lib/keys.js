@@ -1,5 +1,5 @@
 // keys.js – pure helpers for connecting cloud services (Claude, DeepSeek).
-// The key itself is stored by state.js in the "apiKeys" store, as before.
+// The key itself is saved locked by lib/secrets.js (DPAPI on Windows).
 
 export const SERVICES = {
   claude: {

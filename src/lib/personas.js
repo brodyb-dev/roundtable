@@ -225,3 +225,44 @@ export function ensureManager(personas) {
   const keep = managers[0];
   return personas.map((p) => (p.manager && p !== keep ? { ...p, manager: undefined } : p));
 }
+
+// ---------- Rework (2026-11-25): seats and roles ----------
+// Agents become the roles that sit at the table. Four starter roles:
+//   lead (the old Manager), builder (new), reviewer, researcher.
+// Every other agent is a custom role. Names are NOT changed yet: the renames
+// (Manager -> Lead, ...) come with the new Workspace screen in phase 3.
+
+export const ROLES = ["lead", "builder", "reviewer", "researcher"];
+
+/** The Builder starter role, added once by id. */
+export const BUILDER_PRESET = {
+  id: "builder",
+  name: "Builder",
+  role: "builder",
+  description: "Writes files and runs commands inside the project folder.",
+  instructions:
+    "You build what the plan asks for. Work only inside the project folder. Make small, clear changes, say what you changed and why, and check your work against the task's done checks before you hand it on.",
+  onTeam: true,
+};
+
+/** An agent's role: "lead", "builder", "reviewer", "researcher" or "custom". */
+export function roleOf(agent) {
+  return agent?.role ?? (agent?.manager ? "lead" : "custom");
+}
+
+/**
+ * Give the starter agents their role and add the Builder, once (state.js keeps
+ * a flag). Nothing is removed or renamed. Pure function, returns a NEW list.
+ */
+export function addRoles(personas) {
+  const list = (personas ?? []).map((p) => ({ ...p }));
+  for (const p of list) {
+    if (p.role) continue;
+    if (p.manager || p.id === MANAGER_ID) p.role = "lead";
+    else if (p.id === "reviewer") p.role = "reviewer";
+    else if (p.id === "researcher") p.role = "researcher";
+    else if (p.id === "builder") p.role = "builder";
+  }
+  if (!list.some((p) => p.id === BUILDER_PRESET.id)) list.push(structuredClone(BUILDER_PRESET));
+  return list;
+}

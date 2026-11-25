@@ -2,12 +2,15 @@
 //
 // Almost all logic lives in JavaScript (src/). Rust only does the few things
 // a web page can't: read total RAM, start the Ollama program, open links
-// in the user's normal browser, and save files (exports, discussions, pictures).
+// in the user's normal browser, save files (exports, discussions, pictures),
+// and lock API keys on disk (secrets.rs).
 // Each `#[tauri::command]` function can be called from JS with
 // `invoke("function_name")` from @tauri-apps/api/core.
 
+mod brain;
 mod cli;
 mod ollama_dir;
+mod secrets;
 
 use std::process::{Command, Stdio};
 use sysinfo::System;
@@ -244,7 +247,7 @@ fn picture_path(app: &tauri::AppHandle, file: &str) -> Result<std::path::PathBuf
 const BASE64_LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// Bytes -> base64 text. Every 3 bytes (24 bits) become 4 letters of 6 bits each.
-fn base64_encode(bytes: &[u8]) -> String {
+pub(crate) fn base64_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
@@ -262,7 +265,7 @@ fn base64_encode(bytes: &[u8]) -> String {
 
 /// Base64 text -> bytes. Returns None for anything that isn't valid base64,
 /// including text of an impossible length (e.g. 5 letters) or too much padding.
-fn base64_decode(full: &str) -> Option<Vec<u8>> {
+pub(crate) fn base64_decode(full: &str) -> Option<Vec<u8>> {
     let text = full.trim_end_matches('=');
     let padding = full.len() - text.len();
     if padding > 2 || (padding > 0 && full.len() % 4 != 0) || text.len() % 4 == 1 {
@@ -422,7 +425,11 @@ pub fn run() {
             cli::cli_run,
             cli::cli_stop,
             ollama_dir::ollama_models_info,
-            ollama_dir::set_ollama_models_dir
+            ollama_dir::set_ollama_models_dir,
+            secrets::protect_text,
+            secrets::unprotect_text,
+            secrets::secure_keys_file,
+            brain::brain_init
         ])
         .run(tauri::generate_context!())
         .expect("error while running Roundtable");

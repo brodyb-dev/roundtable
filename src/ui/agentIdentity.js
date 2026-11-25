@@ -1,7 +1,7 @@
 // agentIdentity.js – the agent identity dialog ("Edit Agent Identity" / "New Agent"):
 // name, assigned model, a character portrait and a board accent color, and
 // for a new agent also what it does and its instructions.
-// Opened from Settings > Agents, the Team dock's Agents tab (✎ Edit, + New Agent)
+// Opened from Settings > Agents, the Team dock's Agents tab (pencil Edit, + New Agent)
 // and a board card's details.
 //
 // The portrait and color pickers are radio groups, so a keyboard or
