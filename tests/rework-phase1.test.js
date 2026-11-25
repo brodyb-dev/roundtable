@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { KEYS } from "../src/lib/storage.js";
+import { KEYS, get, set } from "../src/lib/storage.js";
 import { loadKeysWith, saveKeysWith, PLAIN_KEY, LOCKED_KEY, UNLOCK_FAILED } from "../src/lib/secrets.js";
 import { addRoles, roleOf, BUILDER_PRESET, DEFAULT_PERSONAS } from "../src/lib/personas.js";
 
@@ -76,6 +76,26 @@ test("keys: locked keys from another PC give a plain-English message, not a cras
   assert.equal(notice, UNLOCK_FAILED);
 });
 
+test("keys: newer plain keys written by an older build win, and aren't deleted before they're locked", async () => {
+  const io = fakeIo({ [PLAIN_KEY]: KEYS_PLAIN });
+  await loadKeysWith(io); // locked
+  await loadKeysWith(io); // backup deleted
+  const newer = { ...KEYS_PLAIN, groq: "gsk_newkey_1234567890abcd" };
+  await io.set(PLAIN_KEY, newer); // an older Roundtable saved keys the old way
+  assert.deepEqual((await loadKeysWith(io)).keys, newer);
+  assert.deepEqual(io.data.get(PLAIN_KEY), newer, "kept until the lock is confirmed");
+  assert.deepEqual((await loadKeysWith(io)).keys, newer);
+  assert.equal(io.data.has(PLAIN_KEY), false);
+});
+
+test("keys: an unlock failure with a plain backup that can't be locked still returns the keys", async () => {
+  const io = fakeIo({ [LOCKED_KEY]: "d1:fromAnotherPc", [PLAIN_KEY]: KEYS_PLAIN }, { brokenUnlock: true });
+  const { keys, notice } = await loadKeysWith(io);
+  assert.deepEqual(keys, KEYS_PLAIN);
+  assert.equal(notice, null);
+  assert.deepEqual(io.data.get(PLAIN_KEY), KEYS_PLAIN);
+});
+
 test("keys: no keys at all is fine", async () => {
   assert.deepEqual(await loadKeysWith(fakeIo()), { keys: {}, notice: null });
 });
@@ -121,11 +141,55 @@ test("removed screens can't be reached: no Blind test, Scoreboard or Pick the be
   }
 });
 
-test("emoji scan: no emoji or pictographs in src/ (rework rule)", () => {
+test("emoji scan: no emoji or pictographs in src/, docs/, README, ROADMAP or CLAUDE.md (rework rule)", () => {
   // Emoji and pictograph ranges, including medals, plus the variation selector that turns symbols into emoji.
   const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/u;
-  for (const file of filesIn("src").filter((f) => /\.(js|css|html)$/.test(f))) {
+  const files = [
+    ...filesIn("src").filter((f) => /\.(js|css|html)$/.test(f)),
+    ...filesIn("docs").filter((f) => /\.md$/.test(f)),
+    "index.html",
+    "README.md",
+    "ROADMAP.md",
+    "CLAUDE.md",
+  ];
+  for (const file of files) {
     const lines = readFileSync(file, "utf8").split("\n");
     lines.forEach((line, i) => assert.ok(!EMOJI.test(line), `${file}:${i + 1} has an emoji: ${line.trim().slice(0, 80)}`));
   }
+});
+
+// ---------- Opening an old profile ----------
+
+test("an old profile (every store filled) opens with no data lost", async () => {
+  const { loadState, state } = await import("../src/state.js");
+  const old = {
+    settings: { theme: "dark", blindModelIds: ["a", "b"], compareModelIds: ["a"], experiments: { cache: true }, wizardDone: true },
+    apiKeys: { claude: "sk-ant-old-profile-000000" },
+    chats: [{ id: "c1", title: "Hi", updatedAt: "2026-11-01T00:00:00Z" }],
+    "chat:c1": [{ role: "user", content: "Hi" }],
+    votes: [{ models: ["a", "b"], winner: "a" }, { type: "pick", qid: "q1", category: "best", modelId: "a" }],
+    costs: [{ modelId: "a", costUsd: 0.01 }],
+    cache: [{ q: "x" }],
+    insights: [{ id: "i1", text: "pinned" }],
+    notes: [{ id: "n1", text: "a note" }],
+    prompts: [{ id: "p1", text: "a prompt" }],
+    reviews: [{ msgId: "m1", modelId: "a", review: "accept" }],
+    planUsage: { claude: 10 },
+    discussionPrefs: { rounds: 2 },
+    compares: [{ id: "k1", title: "Q" }],
+    "compare:k1": { prompt: "Q", runs: [{ modelId: "a", picks: ["best"] }] },
+  };
+  for (const [key, value] of Object.entries(old)) await set(key, value);
+  await loadState();
+  for (const [key, value] of Object.entries(old)) {
+    if (key === "settings" || key === "chats") continue; // these gain new fields; checked below
+    assert.deepEqual(await get(key), value, `${key} must be unchanged`);
+  }
+  const settings = await get("settings");
+  assert.deepEqual(settings.blindModelIds, ["a", "b"], "old settings fields are kept");
+  assert.deepEqual(settings.compareModelIds, ["a"]);
+  assert.equal(settings.rolesAdded, true);
+  assert.equal((await get("chats"))[0].id, "c1");
+  assert.deepEqual(state.apiKeys, old.apiKeys);
+  assert.ok(state.personas.some((p) => p.id === "builder"));
 });

@@ -98,7 +98,7 @@ Owner requests to add before 1.0. **All built on 2026-11-11** (tests and build p
 - [x] **Choose the speaking order in the Roundtable discussion** (added 2026-11-08): e.g. DeepSeek first, then Claude, then the rest. A small ordered list of the AIs in the discussion dialog, with up/down buttons (keyboard-friendly; drag is optional). The order is used every round and remembered for next time. Option for "Random order each round". Code: `src/lib/discussion.js` and the discussion dialog in `src/ui/chatView.js`.
 - [x] **Blind test with more than 2 models, with medals** (added 2026-11-08). Today it's two answers, A and B (`src/ui/blindView.js`); `src/lib/votes.js` already allows 3 models in a vote.
   - Allow 3 or more models (match Compare's limit, about 6), labeled A, B, C… in random order.
-  - The user ranks them: 🥇 1st, 🥈 2nd, 🥉 3rd (click order or a pick per place). With 2 models it stays a simple "which is better / tie".
+  - The user ranks them: 1st, 2nd, 3rd (click order or a pick per place). With 2 models it stays a simple "which is better / tie".
   - Scoreboard points: **1st = 5, 2nd = 3, 3rd = 1**, 4th and lower = 0. Show medals and total points per model, plus points per round so models that play more rounds don't win just by volume.
   - Keep old votes working: a past 2-model vote counts as 1st = 5 for the winner and 2nd = 3 for the loser (a tie gives both 4), or show old and new results separately. Decide when building.
 - [x] **Choose where Ollama and its models go** (added 2026-11-08). Today Roundtable only links to ollama.com/download; it doesn't install anything itself.
@@ -155,8 +155,8 @@ Owner-approved 2026-11-12: bring the Team board closer to the Gemini mockup (`De
 - [ ] **Collapsed cards** like the mockup: line 1 is the 20 px sketch, "Name · Model" and ⌄; line 2 is the status pill and a one-line preview (live activity while running). Clicking the card's head (or Enter) opens it: focus, task, reason, links, output, hand-off, the first version after a revision, Retry, and "Edit identity". A plan that hasn't run has a small "Select for model" button instead of click-to-select.
 - [ ] **Status tones:** each card keeps its agent's own color; the status changes the strength (Active: full color, glow and a 10% tint; Awaiting: dimmed; Done/Agreed: 70%; failed: red; skipped/stopped: faint). A check that agreed gets a green **Agreed** badge.
 - [ ] **Connectors** (owner decision): thin 1.5 px lines, exactly one arrowhead each (an SVG marker in the line's color), from the center of one card's edge to the next. Blue into the agent that's working right now; light grey everywhere else; dashes only mark review and feedback links. Both colors reach 3:1 in both themes.
-- [ ] **Dock Agents tab:** **+ New Agent** at the top, and **✎ Edit** on each agent (with the 20 px sketch).
-- [ ] **Identity dialog** to the owner's target: "Edit Agent Identity" / "New Agent" with ✕, Name and Assigned model side by side (labels inside the boxes; models say "(Local)" or "(your plan)"), large portrait tiles (8 new detailed line-art portraits, used only here), plain round color swatches, Cancel / Save Changes. New Agent also asks what the agent does and its instructions (required, plain-English errors); a new agent is Active and can be pulled into the Team.
+- [ ] **Dock Agents tab:** **+ New Agent** at the top, and **Edit** (pencil) on each agent (with the 20 px sketch).
+- [ ] **Identity dialog** to the owner's target: "Edit Agent Identity" / "New Agent" with a close (X) button, Name and Assigned model side by side (labels inside the boxes; models say "(Local)" or "(your plan)"), large portrait tiles (8 new detailed line-art portraits, used only here), plain round color swatches, Cancel / Save Changes. New Agent also asks what the agent does and its instructions (required, plain-English errors); a new agent is Active and can be pulled into the Team.
 - [ ] Fix: Re-plan / Try again gives the new plan its own feedback loop (loopsUsed starts over).
 - [x] Tests and build pass (302 JS tests on 2026-11-12).
 
@@ -170,7 +170,7 @@ Owner-approved 2026-11-12, matched to the owner's two mockups (the board and the
 - [ ] **Lines:** blue into whoever is working (including the return line while the Manager writes the final answer), light grey otherwise; dashes only for the line into the Reviewer and the fix line. Narrow windows: 1 column, with the return line in the left margin.
 - [ ] **Cards like the mockup:** the status pill(s) on top with ⌄, the name and "• model" on two lines, a 48 px portrait on the right in the agent's color, a divider, then the activity line. About 320 px wide with large gaps.
 - [ ] **New detailed portraits** (our own original line art) for all 8 characters, used on the cards (48 px), the dock (36 px), the Manager node (28 px) and the identity dialog (72 px).
-- [ ] **Dock rows:** portrait, name and **+ Pull**; ✎ shows on hover or keyboard focus, and the ⋯ menu has Edit and Pull too. **+ New Agent** sits at the bottom of the list.
+- [ ] **Dock rows:** portrait, name and **+ Pull**; the pencil (Edit) shows on hover or keyboard focus, and the ⋯ menu has Edit and Pull too. **+ New Agent** sits at the bottom of the list.
 - [x] Tests and build pass (318 JS tests on 2026-11-12, including `tests/loopLayout.test.js`).
 
 ## Fix before 1.0 (logged 2026-11-14, not built yet)

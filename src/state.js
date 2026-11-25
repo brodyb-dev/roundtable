@@ -311,7 +311,13 @@ async function purgeOldTrash() {
 }
 
 export async function saveApiKeys() {
-  await saveApiKeysLocked(state.apiKeys);
+  try {
+    await saveApiKeysLocked(state.apiKeys);
+  } catch (err) {
+    console.error(err);
+    state.notice = "Roundtable couldn't save your keys, so this change may be lost when the app closes. Try again, or restart Roundtable.";
+    emit("notice");
+  }
   await refreshModels();
 }
 

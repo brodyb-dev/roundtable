@@ -42,29 +42,31 @@ async function lockChecked(keys, { lock, unlock }) {
 export async function loadKeysWith(io) {
   const locked = await io.get(LOCKED_KEY, null);
   const plain = await io.get(PLAIN_KEY, null);
+  let unlocked = null;
   if (locked) {
     try {
-      const keys = JSON.parse(await io.unlock(locked));
-      if (plain !== null) await io.remove(PLAIN_KEY); // the backup from the last start isn't needed any more
-      return { keys, notice: null };
+      unlocked = JSON.parse(await io.unlock(locked));
     } catch {
-      // Can't unlock (another PC or Windows user). Fall back to a backup if there is one.
-      if (hasKeys(plain)) {
-        await io.set(LOCKED_KEY, await lockChecked(plain, io));
-        return { keys: plain, notice: null };
-      }
-      return { keys: {}, notice: UNLOCK_FAILED };
+      unlocked = null; // another PC or Windows user, or a damaged file
     }
   }
+  if (unlocked && plain !== null && JSON.stringify(plain) === JSON.stringify(unlocked)) {
+    await io.remove(PLAIN_KEY); // the backup from the last start matches, so it isn't needed any more
+    return { keys: unlocked, notice: null };
+  }
   if (hasKeys(plain)) {
+    // Plain keys that aren't (yet) the same as the locked ones: the first start after the
+    // update, a backup after an unlock failure, or newer keys saved by an older build.
+    // Lock them, but keep the plain copy until a later start confirms the lock.
     try {
-      await io.set(LOCKED_KEY, await lockChecked(plain, io)); // the plain copy stays until the next start
+      await io.set(LOCKED_KEY, await lockChecked(plain, io));
     } catch {
       // Locking failed: keep working with the plain keys rather than lose them; try again next start.
     }
     return { keys: plain, notice: null };
   }
-  return { keys: {}, notice: null };
+  if (unlocked) return { keys: unlocked, notice: null };
+  return { keys: {}, notice: locked ? UNLOCK_FAILED : null };
 }
 
 /** Pure (given its helpers): save the keys locked. */
@@ -102,7 +104,13 @@ export async function saveApiKeysLocked(keys) {
   cached = { ...keys };
   if (!isTauri()) return set(PLAIN_KEY, keys);
   const io = await tauriIo();
-  await saveKeysWith(keys, io);
+  try {
+    await saveKeysWith(keys, io);
+  } catch (err) {
+    // Locking failed: save them plain rather than lose them. The next start tries to lock them again.
+    console.warn("Roundtable: couldn't lock the keys, saved them unlocked for now.", err);
+    await set(PLAIN_KEY, keys);
+  }
   await io.secureFile();
 }
 

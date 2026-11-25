@@ -183,7 +183,8 @@ Done checks:
 
 **Phase 1 notes (2026-11-25):**
 - Agent names aren't changed yet (Manager still says Manager). The renames (Manager to Lead, Reviewer Agent to Reviewer, Research Agent to Researcher) come with the Workspace screen in Phase 3, so the old board and the new names never appear side by side. Roles are stored now, and the Builder was added.
-- Leftover CSS for the removed screens is cleaned up in Phase 6.
+- Leftover CSS for the removed screens, and old Blind test branches still inside shared code (`columns.js`, `lineup.js`, `composer.js`, `thinking.js`, `chats.js`, `ram.js`), are cleaned up in Phase 6.
+- Reviewer pass (2026-11-25): no must-fix. Should-fixes done: keys are never lost when locking fails (load and save fall back to plain and retry), a failed key save shows a message, newer plain keys from an older build are kept, the Builder isn't Active until Phase 3, an old-profile test, and the emoji scan now covers docs/, README, ROADMAP and CLAUDE.md.
 
 ### Phase 2: The brain and its page
 - Brain folder, `map.md`, the review queue (Approve / Edit / Reject with a small diff), `changelog.md`, secret scan, skills as `/commands`, "Save this as a rule?" after a correction, brain chips on answers.
