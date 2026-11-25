@@ -213,6 +213,7 @@ function submit() {
     sending = true;
     withSkill(text)
       .then((full) => sendHandler(full, images, files, { fromSkill: full !== text }))
+      .catch((err) => console.error("Roundtable: couldn't send.", err))
       .finally(() => (sending = false));
   } else sendHandler(text, images, files);
   textarea.focus(); // focus stays in the composer after sending

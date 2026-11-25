@@ -53,6 +53,7 @@ export const DEFAULT_SETTINGS = {
   brainDir: null, // rework: full path of the table's notes folder (Documents\Round Table Brain), set at startup
   brainInPrompts: true, // Brain page: send the picked notes with each question
   brainMigrated: false, // the old Notes, pinned insights and saved prompts were copied into the Brain, once
+  brainMigrateTries: 0, // how many starts tried that copy (it stops after two)
 };
 
 export const state = {

@@ -97,10 +97,13 @@ async function moveOldDataIntoBrain() {
   if (state.settings.brainMigrated) return;
   try {
     const { moved, skipped, failed } = await migrateOldData();
-    if (!failed) await saveSettings({ brainMigrated: true }); // anything that failed is tried again next start
+    // Anything that failed is tried once more at the next start, then left alone (the originals stay kept).
+    const tries = (state.settings.brainMigrateTries ?? 0) + 1;
+    const lastTry = !failed || tries >= 2;
+    await saveSettings(lastTry ? { brainMigrated: true, brainMigrateTries: tries } : { brainMigrateTries: tries });
     if (moved || skipped || failed) {
       const left = skipped ? ` ${skipped === 1 ? "1 item was" : `${skipped} items were`} left out because ${skipped === 1 ? "it looked" : "they looked"} like a key or password.` : "";
-      const notYet = failed ? ` ${failed === 1 ? "1 couldn't" : `${failed} couldn't`} be copied yet; Roundtable tries again next time it starts.` : "";
+      const notYet = !failed ? "" : lastTry ? ` ${failed === 1 ? "1 couldn't" : `${failed} couldn't`} be copied, so they stay only in the old lists (nothing was lost).` : ` ${failed === 1 ? "1 couldn't" : `${failed} couldn't`} be copied yet; Roundtable tries once more next time it starts.`;
       state.notice = `Your Notes, pinned answers and saved prompts were copied into the Brain (${moved} ${moved === 1 ? "change" : "changes"}). The originals are kept.${left}${notYet}`;
       setTimeout(() => emit("notice"), 0);
     }
