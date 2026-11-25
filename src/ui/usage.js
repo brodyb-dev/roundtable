@@ -161,7 +161,7 @@ async function exportCsv() {
   }
 }
 
-/** Everything behind "More data": the extra numbers, charts and full tables. */
+/** The detailed sections under the summary: the extra numbers, charts and full tables. */
 async function moreData(events, reviews) {
   const totals = summarize(events);
   const rows = perModel(events);

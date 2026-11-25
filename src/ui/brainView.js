@@ -11,7 +11,7 @@
 
 import { h, icon, render, announce, toggle } from "./dom.js";
 import { state, on, saveSettings, emit, setMode } from "../state.js";
-import { listNotes, readNote, writeNote, loadQueue, approveChange, rejectChange, editChange, openInNotepad, forgetReads, readAllNotes, loadSkills } from "../lib/brain/store.js";
+import { listNotes, readNote, openNote, writeNote, loadQueue, approveChange, rejectChange, editChange, openInNotepad, forgetReads, readAllNotes, loadSkills } from "../lib/brain/store.js";
 import { applyProposal, diffLines } from "../lib/brain/queue.js";
 import { recentChanges } from "../lib/brain/changelog.js";
 import { layoutMap, findLinks, groupOf } from "../lib/brain/mapLayout.js";
@@ -32,6 +32,7 @@ const ui = {
   query: "",
   lit: null, // { paths, label } – the notes one AI read, lit up on the map
   draft: null, // the editor's unsaved text for `selected`, or null
+  loaded: null, // { path, text } as read from disk when the note was opened (Save checks it's unchanged), or { path, error }
   editingId: null, // the queue card being edited
   error: null,
 };
@@ -45,7 +46,11 @@ export function initBrain(container) {
 }
 
 /** Open the Brain page on one note, with some notes lit up on the map (from a "What it saw" chip). */
-export function showInBrain({ path, lit = null, view = "map" }) {
+export async function showInBrain({ path, lit = null, view = "map" }) {
+  if (ui.draft !== null && state.mode === "brain") {
+    const leave = await confirmDialog({ title: "Leave without saving?", message: `Your changes to ${ui.selected} aren't saved yet.`, confirmLabel: "Leave without saving", danger: true });
+    if (!leave) return;
+  }
   ui.selected = path;
   ui.lit = lit;
   ui.view = view;
@@ -392,7 +397,7 @@ function noteView() {
       used,
       h("span", { class: "grow" }),
       isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad(ui.selected) }, "Open in Notepad") : null,
-      h("button", { type: "button", class: "btn btn-primary", onclick: saveNote, "aria-keyshortcuts": "Control+S" }, "Save"),
+      h("button", { type: "button", class: "btn btn-primary brain-save", onclick: saveNote, "aria-keyshortcuts": "Control+S" }, "Save"),
     ),
     box,
     h("p", { class: "faint brain-note-hint" }, "Your own edits save right away and are logged in changelog.md. Changes the AIs suggest wait in the queue for your OK."),
@@ -400,19 +405,43 @@ function noteView() {
 }
 
 /** Fill the editor after the page is drawn (reads can take a moment). */
+/**
+ * Fill the editor, always fresh from disk (so edits made in Notepad show up).
+ * If the note can't be read (too big, not UTF-8), the editor and Save are turned off,
+ * so an empty box can never be saved over the real note.
+ */
 async function drawNoteText() {
   const box = viewEl.querySelector(".brain-editor");
   if (!box) return;
   const path = ui.selected;
-  const text = ui.draft ?? ui.texts.get(path) ?? (await readNote(path)) ?? "";
-  if (ui.selected === path) box.value = text;
+  if (ui.draft === null || ui.loaded?.path !== path) {
+    const got = await openNote(path);
+    ui.loaded = got.ok ? { path, text: got.text } : { path, error: got.error };
+  }
+  if (ui.selected !== path) return; // another note was picked meanwhile
+  const save = viewEl.querySelector(".brain-save");
+  if (ui.loaded.error) {
+    box.value = "";
+    box.disabled = true;
+    if (save) save.disabled = true;
+    const why = viewEl.querySelector(".brain-note-hint");
+    if (why) {
+      why.textContent = ui.loaded.error;
+      why.setAttribute("role", "alert");
+    }
+    return;
+  }
+  box.value = ui.draft ?? ui.loaded.text;
 }
 
 async function saveNote() {
   const box = viewEl.querySelector(".brain-editor");
-  if (!box) return;
-  const result = await writeNote(ui.selected, box.value, { seat: "You", approver: "you", action: "edit" });
+  if (!box || box.disabled || ui.loaded?.path !== ui.selected || ui.loaded.error) return;
+  // `expect`: refuse if the note changed on disk (in Notepad) since it was opened here.
+  const result = await writeNote(ui.selected, box.value, { seat: "You", approver: "you", action: "edit", expect: ui.loaded.text });
   if (!result.ok) return showError(result.error);
+  if (result.warning) showError(result.warning);
+  ui.loaded = { path: ui.selected, text: box.value };
   ui.draft = null;
   announce(`Saved ${ui.selected}`);
 }
@@ -463,6 +492,7 @@ function queueCard(p) {
     busy(approveBtn, async () => {
       const result = await approveChange(p.id);
       if (!result.ok) return showError(result.error);
+      if (result.warning) showError(result.warning);
       announce(`Approved. ${result.file} updated`);
     }),
   );

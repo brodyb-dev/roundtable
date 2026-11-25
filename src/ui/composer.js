@@ -180,7 +180,10 @@ export function initComposer(container, onSend) {
   refresh();
 }
 
+let sending = false; // a /skill is being looked up; a second Enter waits for it
+
 function submit() {
+  if (sending) return;
   const text = textarea.value.trim();
   if (adding || readingFiles) {
     // A picture is still being prepared: say so instead of silently doing nothing.
@@ -206,7 +209,12 @@ function submit() {
   drawAttachments();
   autoGrow();
   refresh();
-  withSkill(text).then((full) => sendHandler(full, images, files));
+  if (text.startsWith("/")) {
+    sending = true;
+    withSkill(text)
+      .then((full) => sendHandler(full, images, files, { fromSkill: full !== text }))
+      .finally(() => (sending = false));
+  } else sendHandler(text, images, files);
   textarea.focus(); // focus stays in the composer after sending
 }
 
@@ -758,10 +766,14 @@ async function openSavedPrompts() {
   saveBtn.addEventListener("click", async () => {
     const text = textarea.value.trim();
     const words = text.split(/\s+/).slice(0, 6).join(" ");
-    let path = `skills/${slug(words, "skill")}.md`;
-    const taken = new Set(skills.map((s) => s.path));
-    for (let n = 2; taken.has(path); n++) path = `skills/${slug(words, "skill")}-${n}.md`;
-    const result = await writeNote(path, skillFileText(words, text), { seat: "You", approver: "you", action: "create" });
+    // "create" never replaces a note, so try the next free name if one is taken.
+    let path;
+    let result;
+    for (let n = 1; n <= 20; n++) {
+      path = `skills/${slug(words, "skill")}${n > 1 ? `-${n}` : ""}.md`;
+      result = await writeNote(path, skillFileText(words, text), { seat: "You", approver: "you", action: "create" });
+      if (result.ok || !result.error.includes("already exists")) break;
+    }
     if (!result.ok) return showMessage(result.error);
     await refreshSkills();
     draw();

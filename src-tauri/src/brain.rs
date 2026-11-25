@@ -145,7 +145,11 @@ pub fn read_note(root: &Path, rel: &str) -> Result<String, String> {
         return Err(format!("{rel} is too big to open here (over 1 MB). Open it in Notepad instead."));
     }
     let bytes = std::fs::read(&path).map_err(|e| format!("Couldn't read {rel} ({e})."))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    // Only UTF-8. Converting other encodings "lossily" would swap accented letters for
+    // a replacement mark, and the next save would make that damage permanent.
+    String::from_utf8(bytes).map_err(|_| {
+        format!("{rel} isn't saved as UTF-8 text, so Roundtable won't open it (saving it here could damage some letters). In Notepad use File, Save as, and pick Encoding: UTF-8.")
+    })
 }
 
 /// Save one note (making its folder if needed). The text is written exactly as given.
@@ -179,7 +183,11 @@ pub fn brain_open(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let target = if path.is_empty() {
         root
     } else if path.to_ascii_lowercase().ends_with(".md") {
-        safe_join(&root, &path)?
+        let file = safe_join(&root, &path)?;
+        if !file.is_file() {
+            return Err(format!("{path} isn't in the notes folder any more."));
+        }
+        file
     } else {
         let dir = safe_folder(&root, &path)?;
         if !dir.is_dir() {
@@ -187,8 +195,12 @@ pub fn brain_open(app: tauri::AppHandle, path: String) -> Result<(), String> {
         }
         dir
     };
+    // Full paths on Windows, so a program with the same name in another folder is never run.
     #[cfg(windows)]
-    let program = if target.is_dir() { "explorer" } else { "notepad" };
+    let program = {
+        let windir = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        if target.is_dir() { windir.join("explorer.exe") } else { windir.join("System32").join("notepad.exe") }
+    };
     #[cfg(target_os = "macos")]
     let program = "open";
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -245,6 +257,10 @@ mod tests {
         assert!(paths.contains(&"map.md".to_string()));
         assert!(!paths.iter().any(|p| p.contains(".git") || p.ends_with(".png")));
         assert!(write_note(&root, "../escape.md", "x").is_err());
+        // A note saved as ANSI (Windows-1252: "café" with a lone 0xE9 byte) is refused, not damaged.
+        std::fs::write(root.join("ansi.md"), b"caf\xe9\r\n").unwrap();
+        assert!(read_note(&root, "ansi.md").unwrap_err().contains("UTF-8"));
+        assert_eq!(std::fs::read(root.join("ansi.md")).unwrap(), b"caf\xe9\r\n");
         let _ = std::fs::remove_dir_all(&root);
     }
 

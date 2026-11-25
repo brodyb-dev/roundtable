@@ -32,6 +32,18 @@ import { confirmDialog } from "./focus.js";
 import { notesFor } from "../lib/brain/store.js";
 import { systemWithBrain, promptPicture } from "../lib/brain/context.js";
 
+/**
+ * The Brain for one Team call: the notes matching the goal and the step's task go
+ * in the system prompt, and `saw` records what this agent was sent ("What it saw").
+ */
+async function brainFor(goal, step, agent, task, attachments) {
+  const { notes, blocked } = await notesFor(`${goal ?? ""} ${step.task ?? ""}`);
+  return {
+    system: systemWithBrain(agent?.instructions, notes),
+    saw: promptPicture({ instructions: agent?.instructions, notes, blocked, task, files: attachments.files ?? [], pictures: attachments.images?.length ?? 0 }),
+  };
+}
+
 let ctx = null; // { readingEl, scroller, renderChat, drawTeamBlock } from chatTeam.js (the board in Chat)
 let liveId = null; // the Team message being planned or run right now
 
@@ -398,12 +410,12 @@ export async function runPlan(chat, msg) {
         const agent = state.personas.find((p) => p.id === step.agentId);
         // The Brain: notes matching the goal and this step's task, and a record of what this agent was sent.
         const task = promptFor(step, i, target);
-        const notes = await notesFor(`${msg.goal ?? ""} ${step.task ?? ""}`);
-        step.saw = promptPicture({ instructions: agent?.instructions, notes, task, files: attachments.files ?? [], pictures: attachments.images?.length ?? 0 });
+        const brain = await brainFor(msg.goal, step, agent, task, attachments);
+        step.saw = brain.saw;
         const result = await send({
           modelId: step.modelId,
           messages: [{ role: "user", content: task, ...attachments }],
-          system: systemWithBrain(agent?.instructions, notes),
+          system: brain.system,
           onToken: (t) => {
             partial += t;
             stream?.push(t);
@@ -523,10 +535,13 @@ export async function runPlan(chat, msg) {
     let partial = "";
     try {
       const agent = state.personas.find((p) => p.id === reviewer.agentId);
+      const task = loopCheckPrompt(msg.goal, reviewer, msg.steps.slice(0, i), agentName);
+      const brain = await brainFor(msg.goal, reviewer, agent, task, attachments);
+      reviewer.saw = brain.saw;
       const result = await send({
         modelId: reviewer.modelId,
-        messages: [{ role: "user", content: loopCheckPrompt(msg.goal, reviewer, msg.steps.slice(0, i), agentName), ...attachments }],
-        system: agent?.instructions || undefined,
+        messages: [{ role: "user", content: task, ...attachments }],
+        system: brain.system,
         onToken: (t) => {
           partial += t;
           stream?.push(t);
@@ -589,10 +604,13 @@ export async function runPlan(chat, msg) {
     const stream = outputEl ? createStream({ bodyEl: outputEl }) : null;
     let partial = "";
     try {
+      const task = revisionPrompt(msg.goal, target, notes, msg.steps.slice(0, j), agentName, agentTitle(agentName(checker.agentId)));
+      const brain = await brainFor(msg.goal, target, agent, task, attachments);
+      target.saw = brain.saw; // "What it saw" now shows this new version's input
       const result = await send({
         modelId: target.modelId,
-        messages: [{ role: "user", content: revisionPrompt(msg.goal, target, notes, msg.steps.slice(0, j), agentName, agentTitle(agentName(checker.agentId))), ...attachments }],
-        system: agent?.instructions || undefined,
+        messages: [{ role: "user", content: task, ...attachments }],
+        system: brain.system,
         onToken: (t) => {
           partial += t;
           stream?.push(t);

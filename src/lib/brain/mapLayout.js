@@ -12,7 +12,7 @@ export function groupOf(path) {
   const top = topFolder(path);
   if (top === "me" || top === "projects" || top === "skills") return top;
   if (path === "learnings.md" || path === "corrections.md" || path === "changelog.md") return "learnings";
-  return top ? "other" : "learnings";
+  return "other";
 }
 
 /**

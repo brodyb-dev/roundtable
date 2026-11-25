@@ -49,9 +49,8 @@ import { IMAGE_URL } from "./markdown.js";
 import { openPopover, closePopover } from "./focus.js";
 import { pictureRow, enablePictureViewer, linkedPictureButton } from "./pictures.js";
 import { fileCardRow } from "./fileCards.js";
-import { notesFor, readNote, writeNote, proposeChange } from "../lib/brain/store.js";
+import { notesFor, appendToNote, proposeChange } from "../lib/brain/store.js";
 import { systemWithBrain, promptPicture } from "../lib/brain/context.js";
-import { applyProposal } from "../lib/brain/queue.js";
 import { sawPanel, saveToBrainDialog } from "./brainSaw.js";
 import { hooks } from "../actions.js";
 import { storePictures } from "../lib/pictureStore.js";
@@ -298,6 +297,12 @@ function answerBlock(chat, msg, isLast) {
   return el;
 }
 
+/** Today's date where the person is ("2026-11-25"), not in UTC. */
+function localDay(d = new Date()) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 /** "Researcher (DeepSeek V4.1 Flash)" or just the model's name: who wrote this answer, in words. */
 function whoAnswered(msg) {
   const model = modelLabel(msg.servedBy ?? msg.modelId);
@@ -500,8 +505,8 @@ function reviewControl(chat, msg) {
       required: true,
       onSend: async (comment) => {
         await saveReview("rework", comment);
-        await rework(chat, msg, comment);
-        offerRule(msg, comment);
+        const ok = await rework(chat, msg, comment);
+        if (ok) offerRule(msg, comment); // a failed or stopped rework keeps its error and Retry
       },
     });
   }
@@ -529,7 +534,7 @@ function offerRule(msg, comment) {
     const result = await proposeChange({
       file: "corrections.md",
       action: "append",
-      text: `- ${new Date().toISOString().slice(0, 10)}: ${comment}`,
+      text: `- ${localDay()}: ${comment}`,
       why: `Your rework note on an answer from ${whoAnswered(msg)}.`,
       seat: "You",
     });
@@ -544,7 +549,7 @@ async function rework(chat, msg, comment) {
   chat.messages.push({ id: newId(), role: "user", content: `Rework for ${modelLabel(msg.modelId)}: ${comment}`, reworkOf: msg.id, at: new Date().toISOString() });
   await saveChats();
   emit("activeChat");
-  await answer(chat, {
+  return answer(chat, {
     modelId: msg.modelId,
     agentId: msg.agentId,
     upToIndex: chat.messages.length - 1,
@@ -880,9 +885,10 @@ function attachmentsOf(msg) {
  * @param {{name, mediaType, data}[]} [images]  pictures attached in the composer
  * @param {{name, text}[]} [files]  text files attached in the composer
  */
-export async function sendChat(text, images = [], files = []) {
+export async function sendChat(text, images = [], files = [], { fromSkill = false } = {}) {
   if (state.streaming) return;
-  if (state.settings.experiments.symbols && !images.length && !files.length) {
+  // A /skill's text can start with "*" or "#" (a list or a heading); that's not a symbol command.
+  if (state.settings.experiments.symbols && !fromSkill && !images.length && !files.length) {
     const handled = await handleSymbol(text);
     if (handled) return;
   }
@@ -991,8 +997,11 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
   const question = messages.at(-1) ?? {};
   const questionText = typeof question.content === "string" ? question.content : "";
   const instructions = personaInstructions(agentId ?? chat.personaId);
-  const notes = messagesOverride ? [] : await notesFor(questionText);
-  const saw = promptPicture({ instructions, notes, history: messages.slice(0, -1), question: questionText, files: question.files ?? [], pictures: question.images?.length ?? 0 });
+  // Discussion turns build their own prompt and get no notes; a rework does (corrections.md matters most there).
+  const useBrain = !messagesOverride || extra?.reworkOf;
+  const matchText = messages.slice(-3).map((m) => (typeof m.content === "string" ? m.content : "")).join(" ");
+  const { notes, blocked } = useBrain ? await notesFor(matchText) : { notes: [], blocked: [] };
+  const saw = promptPicture({ instructions, notes, blocked, history: messages.slice(0, -1), question: questionText, files: question.files ?? [], pictures: question.images?.length ?? 0 });
   let ok = false;
   try {
     const result = await send({
@@ -1096,12 +1105,19 @@ async function handleSymbol(text) {
   } else if (type === "pin") {
     const pinText = rest || lastAnswer?.content;
     if (!pinText) return showMessage("Type what to pin after ≡, or get an answer first."), true;
-    // Your own pin: it goes straight into learnings.md (and the changelog), no review needed.
-    const current = await readNote("learnings.md");
-    const line = `- ${new Date().toISOString().slice(0, 10)}${chat?.title ? ` (${chat.title})` : ""}: ${pinText.trim().replace(/\r?\n/g, "\n  ")}`;
-    const saved = await writeNote("learnings.md", applyProposal(current, { action: "append", text: line }), { seat: "You", approver: "you", action: "append" });
-    if (!saved.ok) return showMessage(saved.error), true;
-    announce("Pinned to the Brain (learnings.md)");
+    const line = `- ${localDay()}${chat?.title ? ` (${chat.title})` : ""}: ${pinText.trim().replace(/\r?\n/g, "\n  ")}`;
+    if (rest) {
+      // Words you typed yourself go straight into learnings.md (and the changelog).
+      const saved = await appendToNote("learnings.md", line, { seat: "You", approver: "you" });
+      if (!saved.ok) return showMessage(saved.error), true;
+      if (saved.warning) showMessage(saved.warning);
+      announce("Pinned to the Brain (learnings.md)");
+    } else {
+      // An AI's answer goes through the review queue like any AI change.
+      const result = await proposeChange({ file: "learnings.md", text: line, seat: whoAnswered(lastAnswer), modelId: lastAnswer.modelId, from: { chatId: chat?.id, msgId: lastAnswer.id }, why: "You pinned this answer." });
+      if (!result.ok) return showMessage(result.error), true;
+      showBanner({ ok: true, message: "Pinned answer sent to the Brain's review queue (learnings.md). Approve it there.", actionLabel: "Open Brain", action: "openBrain" });
+    }
   }
   return true;
 }

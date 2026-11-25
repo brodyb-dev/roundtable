@@ -580,7 +580,7 @@ function privacy() {
     ),
     row(
       "Old pinned insights",
-      `${state.insights.length} from older versions, already copied to the Brain's learnings.md.`,
+      `${state.insights.length} from older versions. They were copied to the Brain's learnings.md when you updated (except any that looked like a key). Check there before clearing.`,
       clearButton("Clear insights", {
         title: "Clear all pinned insights?",
         cleared: "every pinned insight",
