@@ -12,9 +12,11 @@
 
 import { isTauri } from "./http.js";
 
-/** The only keys we allow. "votes" (old Blind test votes and picks) and "reviews" are no
- * longer shown, but stay here so every user keeps that data (rework rule: delete nothing). */
-/** The only keys we allow. A typo like get("setings") throws instead of silently returning nothing. */
+/**
+ * The only keys we allow. A typo like get("setings") throws instead of silently returning nothing.
+ * "votes" (old Blind test votes and picks) and "reviews" are no longer shown, but stay here so
+ * every user keeps that data (rework rule: delete nothing). "apiKeysEnc" holds the locked keys.
+ */
 export const KEYS = ["settings", "apiKeys", "chats", "votes", "costs", "cache", "insights", "personas", "notes", "prompts", "reviews", "planUsage", "discussionPrefs", "compares", "apiKeysEnc"];
 
 const DATA_FILE = "roundtable-data.json";

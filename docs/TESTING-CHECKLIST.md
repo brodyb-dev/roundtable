@@ -109,7 +109,7 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Compare with the mockup** (`Desktop\Gemeni Code\Gemini_Generated_Image_hrqn8shrqn8shrqn.jpg`): compact cards, "Name · Model" and ⌄ on the first line, the status pill and a one-line preview on the second, lots of space between cards, thin connectors with one arrowhead, the Manager card centered with its cost pill.
 - [ ] **While a run goes:** the working card glows in its own color; the arrow into it is blue; every other arrow is light grey. Waiting cards are dimmed. A check that agrees shows a green **Agreed** badge. Light theme too: the grey and blue arrows are easy to see.
 - [ ] **Open a card:** click its head (or Tab to it and press Enter). It shows the focus, task, output and what it hands on; the arrows follow. In a plan that hasn't run, "Select for model" picks the card for a model from the right.
-- [ ] **Agents tab** (right): **✎ Edit** opens the identity dialog: change the name, model, portrait (big tiles) and color, Save Changes; the board updates. Try it with the keyboard only (Tab, arrow keys, Home/End, Enter, Esc).
+- [ ] **Agents tab** (right): **Edit** (pencil icon) opens the identity dialog: change the name, model, portrait (big tiles) and color, Save Changes; the board updates. Try it with the keyboard only (Tab, arrow keys, Home/End, Enter, Esc).
 - [ ] **+ New Agent:** leaving the name, "What does this agent do?" or Instructions empty shows a plain-English message. Fill them in, Save Changes: the agent appears in the list; **Pull into Team** it and send a task.
 
 ## 4g. New in v0.99.8: the board in Chat
@@ -121,7 +121,7 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Manager panel by keyboard:** Tab to the Manager node, Enter, change the model, tick "Show as list" (the run becomes lanes), Esc returns to the node.
 - [ ] **Narrow window** (below about 760 px): one column, the return line in the left margin; below 1100 px the dock is a drawer.
 - [ ] **Old Team chats** (tagged "Team") open in Chat as boards. **Normal chats** look exactly as before.
-- [ ] **✎ and ⋯ on dock rows** appear on hover and when you Tab into the row; + New Agent is at the bottom. The identity dialog shows the new portraits.
+- [ ] **Pencil and ⋯ on dock rows** appear on hover and when you Tab into the row; + New Agent is at the bottom. The identity dialog shows the new portraits.
 
 ## 4h. New in v0.99.9: Solo | Team switch and rounded lines
 

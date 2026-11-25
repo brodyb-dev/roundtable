@@ -242,7 +242,7 @@ export const BUILDER_PRESET = {
   description: "Writes files and runs commands inside the project folder.",
   instructions:
     "You build what the plan asks for. Work only inside the project folder. Make small, clear changes, say what you changed and why, and check your work against the task's done checks before you hand it on.",
-  onTeam: true,
+  onTeam: false, // not Active until the Workspace gives it real file tools (rework phase 3)
 };
 
 /** An agent's role: "lead", "builder", "reviewer", "researcher" or "custom". */

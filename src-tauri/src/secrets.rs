@@ -40,6 +40,9 @@ fn dpapi(data: &[u8], lock: bool) -> Result<Vec<u8>, String> {
     if ok == 0 {
         return Err(if lock { "Windows couldn't lock your keys." } else { "Windows couldn't unlock your saved keys. They may have been saved by another Windows user or PC." }.to_string());
     }
+    if output.pbData.is_null() {
+        return Err("Windows gave back no data for your keys.".to_string());
+    }
     let bytes = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
     unsafe { LocalFree(output.pbData as _) };
     Ok(bytes)
