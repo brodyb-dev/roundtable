@@ -774,7 +774,7 @@ select.identity-input option {
   }
 }
 
-/* Dock: "+ New Agent" and each agent's ✎ Edit */
+/* Dock: "+ New Agent" and each agent's pencil Edit */
 .dock-new {
   justify-self: start;
   min-height: 32px;
@@ -1245,7 +1245,7 @@ button.board-manager:focus-visible {
   align-self: center;
 }
 
-/* v0.99.8: dock agent rows like the mockup: portrait, name, + Pull (✎ on hover or focus) */
+/* v0.99.8: dock agent rows like the mockup: portrait, name, + Pull (pencil on hover or focus) */
 .dock-agent {
   display: flex;
   align-items: center;
@@ -1280,7 +1280,7 @@ button.board-manager:focus-visible {
   padding: 0 6px;
   font: var(--t-sm) var(--font);
 }
-/* ✎ and ⋯ show on hover, or when anything in the row has keyboard focus. They stay in the
+/* The pencil and ⋯ show on hover, or when anything in the row has keyboard focus. They stay in the
    Tab order: folded to zero width (not display:none, which would take them out of it), so the
    name gets the room until they're needed. */
 .dock-agent .dock-icon-btn {

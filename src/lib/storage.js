@@ -15,7 +15,7 @@ import { isTauri } from "./http.js";
 /** The only keys we allow. "votes" (old Blind test votes and picks) and "reviews" are no
  * longer shown, but stay here so every user keeps that data (rework rule: delete nothing). */
 /** The only keys we allow. A typo like get("setings") throws instead of silently returning nothing. */
-export const KEYS = ["settings", "apiKeys", "chats", "votes", "costs", "cache", "insights", "personas", "notes", "prompts", "reviews", "planUsage", "discussionPrefs", "compares"];
+export const KEYS = ["settings", "apiKeys", "chats", "votes", "costs", "cache", "insights", "personas", "notes", "prompts", "reviews", "planUsage", "discussionPrefs", "compares", "apiKeysEnc"];
 
 const DATA_FILE = "roundtable-data.json";
 const KEYS_FILE = "api-keys.json";
@@ -36,7 +36,7 @@ function checkKey(key) {
 }
 
 async function tauriStoreFor(key) {
-  const file = key === "apiKeys" ? KEYS_FILE : DATA_FILE;
+  const file = key === "apiKeys" || key === "apiKeysEnc" ? KEYS_FILE : DATA_FILE; // keys (plain backup or locked) get their own file
   if (!openStores.has(file)) {
     const { load } = await import("@tauri-apps/plugin-store");
     openStores.set(file, await load(file, { autoSave: true }));

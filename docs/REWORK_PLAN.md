@@ -175,6 +175,16 @@ Done checks:
 4. The emoji scan (Unicode emoji and pictograph ranges) finds nothing in `src/`, `docs/` or `README.md`.
 5. All existing tests pass (minus tests for removed screens, which are deleted with them).
 
+**Phase 1 result: what moves behind Troubleshooting tools (Phase 5).** These are the diagnostic and testing parts the app has today:
+- Settings > Experiments: Answer cache, Symbol shortcuts, Token meter (Key insights moves to the brain in Phase 2).
+- Settings > Pricing: editing prices by hand (`priceOverrides`); the prices themselves stay visible.
+- Settings > Models: "Let it think first" per model, and Ollama's keep-alive setting.
+- The raw "served by" detail and the stats line under each answer (time, tokens).
+
+**Phase 1 notes (2026-11-25):**
+- Agent names aren't changed yet (Manager still says Manager). The renames (Manager to Lead, Reviewer Agent to Reviewer, Research Agent to Researcher) come with the Workspace screen in Phase 3, so the old board and the new names never appear side by side. Roles are stored now, and the Builder was added.
+- Leftover CSS for the removed screens is cleaned up in Phase 6.
+
 ### Phase 2: The brain and its page
 - Brain folder, `map.md`, the review queue (Approve / Edit / Reject with a small diff), `changelog.md`, secret scan, skills as `/commands`, "Save this as a rule?" after a correction, brain chips on answers.
 - Brain page: tree, simple editor, queue, changelog, search.

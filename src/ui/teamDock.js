@@ -17,7 +17,7 @@ import { agentPortraitEl } from "./agentIdentity.js";
 import { lookOf } from "../lib/agentLook.js";
 import { openPopover, closePopover } from "./focus.js";
 
-/** The ⋯ menu on an agent row: the same actions as ✎ and + Pull, for keyboard and touch. */
+/** The ⋯ menu on an agent row: the same actions as the pencil and + Pull, for keyboard and touch. */
 function rowMenu(anchor, agent, { onEditAgent, onPullAgent }) {
   const item = (label, action) => h("button", { type: "button", class: "btn-text dock-menu-item", onclick: () => (closePopover(), action()) }, label);
   openPopover({
@@ -58,7 +58,7 @@ function draggable(el, type, value) {
  * @param {() => void} p.onClose  the dock's « button
  * @param {"models"|"agents"} [p.tab]  the tab to show first
  * @param {(tab: string) => void} [p.onTab]  remembers the chosen tab
- * @param {(agentId: string) => void} [p.onEditAgent]  ✎ Edit: the identity dialog for that agent
+ * @param {(agentId: string) => void} [p.onEditAgent]  pencil Edit: the identity dialog for that agent
  * @param {() => void} [p.onNewAgent]  + New Agent: the identity dialog in New Agent mode
  */
 export function dockContents({ selectedLabel, onAssignModel, onPullAgent, onClose, tab = "models", onTab = () => {}, onEditAgent = () => {}, onNewAgent = () => {} }) {
@@ -89,7 +89,7 @@ export function dockContents({ selectedLabel, onAssignModel, onPullAgent, onClos
   connect?.addEventListener("click", () => openServiceSetup(gemini, connect));
 
   // Agent rows, like the mockup: a 36 px portrait, the name, "+ Pull".
-  // ✎ shows on hover or keyboard focus (it's always in the Tab order), and the ⋯ menu has the same actions.
+  // The pencil shows on hover or keyboard focus (it's always in the Tab order), and the ⋯ menu has the same actions.
   const agents = state.personas.filter((p) => !p.manager);
   const agentRows = agents.map((a) => {
     const look = lookOf(a);
@@ -104,7 +104,7 @@ export function dockContents({ selectedLabel, onAssignModel, onPullAgent, onClos
         h(
           "span",
           { class: "dock-agent-actions" },
-          h("button", { type: "button", class: "btn dock-icon-btn dock-edit", "aria-label": `Edit ${a.name}`, title: "Edit name, portrait and color", "data-focus-key": `edit-agent-${a.id}`, onclick: () => onEditAgent(a.id) }, h("span", { "aria-hidden": "true" }, "✎")),
+          h("button", { type: "button", class: "btn dock-icon-btn dock-edit", "aria-label": `Edit ${a.name}`, title: "Edit name, portrait and color", "data-focus-key": `edit-agent-${a.id}`, onclick: () => onEditAgent(a.id) }, icon("pencil")),
           more,
           h("button", { type: "button", class: "btn dock-pull", "aria-label": `Pull ${a.name} into the Team`, onclick: () => onPullAgent(a.id) }, icon("plus"), "Pull"),
         ),

@@ -24,6 +24,7 @@ export { CLI_MODELS, OTHER_PLANS, detectApps, openSignIn, planUsage, loadPlanUsa
 import { costFor, priceFor, isLocalModel, estimateStoppedCost } from "../pricing.js";
 import { recordUsage } from "../costs.js";
 import { get } from "../storage.js";
+import { getApiKeys } from "../secrets.js";
 import { AppError } from "../errors.js";
 import { MODEL_CATALOG, describeLocalModel } from "../ram.js";
 import { cacheKey, getCached, putCached } from "../cache.js";
@@ -136,7 +137,7 @@ export function listPickerModels(ollamaModels, settings = {}, apiKeys = {}, { in
  */
 export async function getAvailableModels(settings, apiKeys) {
   settings ??= await get("settings", {}); // ??= means "only if it's null/undefined"
-  apiKeys ??= await get("apiKeys", {});
+  apiKeys ??= await getApiKeys();
   let ollamaModels = [];
   let ollamaRunning = true;
   let ollamaError = null;
@@ -301,13 +302,13 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
       const keepAlive = settings.keepAlive ?? ollama.DEFAULT_KEEP_ALIVE;
       result = await ollama.chatStream(model.name, all, collect, signal, { think, keepAlive, onThinking });
     } else if (model.provider === "compat") {
-      const apiKeys = await get("apiKeys", {});
+      const apiKeys = await getApiKeys();
       const p = providerById(model.service);
       result = await openai.chatStream({ p, apiKey: apiKeys[p.id]?.trim(), model: model.model, messages: toSend, system, onToken: collect, onThinking, signal });
     } else if (model.provider === "cli") {
       result = await cli.chatStream({ model, messages: toSend, system, onToken: collect, onThinking, signal });
     } else {
-      const apiKeys = await get("apiKeys", {});
+      const apiKeys = await getApiKeys();
       const apiKey = apiKeys[model.provider]?.trim();
       const provider = model.provider === "claude" ? claude : deepseek;
       result = await provider.chatStream({ apiKey, model: modelId, messages: toSend, system, onToken: collect, onThinking, signal });
