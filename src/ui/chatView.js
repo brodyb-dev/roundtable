@@ -334,7 +334,7 @@ export function answerFoot(chat, msg) {
   const review = reviewControl(chat, msg);
   // Rare actions live in the ⋯ menu to keep the footer short.
   const more = [
-    { label: "Compare this", run: () => compareThis(promptBefore(chat, msg), msg.modelId, questionFor(chat, msg)?.images ?? [], questionFor(chat, msg)?.files ?? []) },
+    { label: "Get second opinions", run: () => compareThis(promptBefore(chat, msg), msg.modelId, questionFor(chat, msg)?.images ?? [], questionFor(chat, msg)?.files ?? []) },
     msg.stats?.cached ? { label: "Ask again (fresh answer)", run: () => regenerate(chat, msg, "refresh") } : null,
   ].filter(Boolean);
   const moreBtn = h("button", { type: "button", class: "btn more-btn", "aria-haspopup": "menu", "aria-label": "More actions" }, icon("more"));

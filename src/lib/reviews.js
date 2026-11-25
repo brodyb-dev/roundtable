@@ -34,13 +34,6 @@ export function reviewsByModel(reviews) {
     .sort((a, b) => b.score - a.score || b.total - a.total);
 }
 
-/** Pure: the overall approval score, or null with no reviews. */
-export function approvalScore(reviews) {
-  if (!reviews.length) return null;
-  const points = reviews.reduce((sum, r) => sum + (r.review === "accept" ? 1 : r.review === "rework" ? 0.5 : 0), 0);
-  return Math.round((points / reviews.length) * 100);
-}
-
 /** Pure: reviews inside a period, using the same filter as the usage log. */
 export function reviewsSince(reviews, since) {
   return since ? reviews.filter((r) => r.at >= since) : reviews;

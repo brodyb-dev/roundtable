@@ -1,4 +1,4 @@
-// sidebar.js – chat list, search, and links to Agents / History / Notes / Usage / Scoreboard / Insights / Settings.
+// sidebar.js – chat list, search, and links to Agents / History / Notes / Usage / Insights / Settings.
 // Collapses to a 56px icon rail (Ctrl+B). In narrow windows it opens over
 // the main area with a dim "scrim" behind it.
 
@@ -153,8 +153,7 @@ export function renderSidebar() {
       linkFor("history", "clock", "History"),
       linkFor("notes", "note", "Notes"),
       linkFor("usage", "chart", "Usage"),
-      linkFor("scoreboard", "trophy", "Scoreboard"),
-      state.settings.experiments.insights
+        state.settings.experiments.insights
         ? h(
             "button",
             {
@@ -219,7 +218,7 @@ function chatRow(chat) {
     h(
       "button",
       { type: "button", class: "chat-row-title", "aria-current": active ? "page" : null, onclick: () => (compare ? openComparison(chat.id) : openChat(chat.id)) },
-      compare ? h("span", { class: "chip compare-tag" }, "Compare") : null,
+      compare ? h("span", { class: "chip compare-tag" }, "Second opinions") : null,
       chat.team ? h("span", { class: "chip compare-tag" }, "Team") : null,
       chat.title,
     ),
@@ -373,7 +372,7 @@ function openTrash() {
             h(
               "span",
               { class: "trash-title" },
-              isCompare(item) ? h("span", { class: "chip compare-tag" }, "Compare") : null,
+              isCompare(item) ? h("span", { class: "chip compare-tag" }, "Second opinions") : null,
               item.title,
               h("span", { class: "faint" }, ` · deleted for good on ${purgeDate(item).toLocaleDateString()}`),
             ),

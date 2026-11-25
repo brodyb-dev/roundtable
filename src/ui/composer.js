@@ -184,10 +184,6 @@ function submit() {
     return;
   }
   if (!text && !pending.length && !pendingFiles.length) return;
-  if (pending.length && state.mode === "blind") {
-    showMessage("Blind test sends text only, because which AIs can see pictures would give away who's who. Remove the pictures, or use Chat or Compare.");
-    return;
-  }
   const refusal = sendGuard();
   if (refusal) {
     showMessage(refusal);
@@ -445,7 +441,7 @@ function refresh() {
   const isChat = state.mode === "chat";
   const team = isChat && teamCheck(); // a Team chat: every message is a Team task
   form.classList.toggle("wide", state.mode !== "chat");
-  wrap.hidden = !["chat", "compare", "blind"].includes(state.mode);
+  wrap.hidden = !["chat", "compare"].includes(state.mode);
 
   // Model button: chat only (Compare/Blind choose models per column; Team shows the Manager's model in its card).
   modelBtn.hidden = !isChat || team;

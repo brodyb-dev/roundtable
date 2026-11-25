@@ -90,24 +90,15 @@ test("recordUsage fills defaults and keeps at most MAX_EVENTS", async () => {
 
 import { usageSummary } from "../src/lib/usageSummary.js";
 
-test("usageSummary: spend, questions, the AI used most and the AI rated best", () => {
-  const reviews = [
-    { modelId: "claude-opus-5-5", review: "accept" },
-    { modelId: "claude-opus-5-5", review: "rework" },
-    { modelId: "deepseek-chat", review: "reject" },
-    { modelId: "deepseek-chat", review: "reject" },
-    { modelId: "ollama:qwen3:8b", review: "accept" }, // 100%, but one review isn't enough
-  ];
-  const s = usageSummary(events, reviews);
+test("usageSummary: spend, questions and the AI used most (no ranking)", () => {
+  const s = usageSummary(events);
   near(s.totalUsd, 0.531);
   assert.equal(s.estimated, true);
   assert.equal(s.questions, 4); // the judge call isn't a question
   assert.deepEqual(s.mostUsed, { modelId: "claude-haiku-5-5", answers: 2 });
-  assert.deepEqual(s.bestRated, { modelId: "claude-opus-5-5", score: 75, total: 2 });
+  assert.equal("bestRated" in s, false);
 });
 
-test("usageSummary: nothing used and nothing reviewed gives zeros and nulls", () => {
-  assert.deepEqual(usageSummary([], []), { totalUsd: 0, estimated: false, questions: 0, mostUsed: null, bestRated: null });
-  // One review only: not enough to call an AI "rated best".
-  assert.equal(usageSummary(events, [{ modelId: "a", review: "accept" }]).bestRated, null);
+test("usageSummary: nothing used gives zeros and nulls", () => {
+  assert.deepEqual(usageSummary([]), { totalUsd: 0, estimated: false, questions: 0, mostUsed: null });
 });

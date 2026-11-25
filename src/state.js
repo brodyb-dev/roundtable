@@ -7,7 +7,7 @@
 // so every interested part redraws itself. Nobody needs to know who's listening.
 //
 // Events used: "settings", "chats", "activeChat", "mode", "models",
-// "costs", "insights", "personas", "streaming", "votes", "settingsSection".
+// "costs", "insights", "personas", "streaming", "settingsSection".
 
 import { get, set, remove } from "./lib/storage.js";
 import { DEFAULT_PERSONAS, upgradeTeamDefaults, ensureManager, addPresetsOnce, PRESETS_0995 } from "./lib/personas.js";
@@ -58,7 +58,7 @@ export const state = {
   personas: [],
   insights: [],
   // what's on screen
-  mode: "chat", // "chat" | "compare" | "blind" | "history" | "notes" | "usage" | "scoreboard" | "settings"
+  mode: "chat", // "chat" | "compare" (second opinions) | "history" | "notes" | "usage" | "settings"
   settingsSection: "models",
   activeChatId: null,
   activeCompareId: null, // the saved comparison on the Compare screen, if any
@@ -319,7 +319,7 @@ export function activeChat() {
   return state.chats.find((c) => c.id === state.activeChatId) ?? null;
 }
 
-/** Switch the main area: "chat", "compare", "blind", "scoreboard" or "settings". */
+/** Switch the main area: "chat", "compare", "history", "notes", "usage" or "settings". */
 export function setMode(mode, { settingsSection } = {}) {
   state.mode = mode;
   if (settingsSection) state.settingsSection = settingsSection;

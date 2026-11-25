@@ -6,19 +6,17 @@ import { infoDialog, isPopoverOpen, closePopover } from "./focus.js";
 import { toggleSidebar, newChat, focusSearch, isOverlayOpen } from "./sidebar.js";
 import { openComposerModelPicker, isComposerFocused } from "./composer.js";
 import { openDisagree } from "./compareView.js";
-import { castVote } from "./blindView.js";
 import { isDisagreeOpen, closeDisagreePanel } from "./disagreePanel.js";
 
 export const SHORTCUTS = [
   ["Ctrl+N", "New chat"],
   ["Ctrl+B", "Show or hide sidebar"],
   ["Enter / Shift+Enter", "Send / new line (Ctrl+Enter also sends)"],
-  ["Ctrl+1 / 2 / 3", "Chat / Compare / Blind test"],
+  ["Ctrl+1", "Back to chat"],
   ["Ctrl+K", "Search chats"],
   ["Ctrl+M", "Open model picker"],
   ["Ctrl+,", "Settings"],
-  ["Ctrl+D", "Where do they disagree? (in Compare)"],
-  ["A / T / B", "Vote in a blind test (when the message box isn't focused)"],
+  ["Ctrl+D", "Where do they disagree? (in second opinions)"],
   ["Esc", "Stop the answer being written; otherwise close the open popover or panel"],
   ["Ctrl+/", "Show this list"],
 ];
@@ -71,8 +69,6 @@ export function initShortcuts() {
         n: newChat,
         b: () => toggleSidebar(),
         1: () => setMode("chat"),
-        2: () => setMode("compare"),
-        3: () => setMode("blind"),
         k: focusSearch,
         m: () => openComposerModelPicker(),
         ",": () => setMode("settings"),
@@ -87,13 +83,5 @@ export function initShortcuts() {
       return;
     }
 
-    // A / T / B voting: only in Blind test, and never while typing.
-    if (state.mode === "blind" && !typingSomewhere() && !isComposerFocused() && !e.altKey) {
-      const letter = { a: "A", t: "T", b: "B" }[e.key.toLowerCase()];
-      if (letter) {
-        e.preventDefault();
-        castVote(letter);
-      }
-    }
   });
 }

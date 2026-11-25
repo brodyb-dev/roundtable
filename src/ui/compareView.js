@@ -1,6 +1,7 @@
 // compareView.js – Compare: one question, 2 to 6 models answering side by side.
-// After the answers arrive you can pick the best per category (pickBest.js),
-// add one more model, or combine every answer into one (combineCard.js).
+// Reached from "Get second opinions" on a chat answer (and saved ones from History).
+// After the answers arrive you can add one more model, check where they disagree,
+// or combine every answer into one (combineCard.js). Nothing here ranks the AIs.
 
 import { h, icon, render, kindChip, announce } from "./dom.js";
 import { state, on, usableModels, saveSettings, setStreaming, personaInstructions, emit, setMode, saveCompare, loadCompareData } from "../state.js";
@@ -8,13 +9,10 @@ import { findModel, modelLabel } from "../lib/providers/index.js";
 import { compareToMarkdown, fileNameFor, newId } from "../lib/chats.js";
 import { buildColumn, runInColumn, runColumns, runNote, statsText, showThinking, errorBox } from "./columns.js";
 import { MIN_MODELS, MAX_MODELS, letterFor } from "../lib/lineup.js";
-import { categorize } from "../lib/categories.js";
-import { savePick, categoryLabel } from "../lib/winners.js";
 import { renderMarkdown } from "./markdown.js";
 import { openModelPicker } from "./modelPicker.js";
 import { currentPersonaId, focusComposer, clearComposerAttachments } from "./composer.js";
 import { openDisagreePanel } from "./disagreePanel.js";
-import { pickBestRow, syncPickRow } from "./pickBest.js";
 import { createCombineCard } from "./combineCard.js";
 import { runAction, hooks, saveTextFile } from "../actions.js";
 import { pictureRow, enablePictureViewer } from "./pictures.js";
@@ -144,7 +142,6 @@ function buildCompareColumn(modelId, i) {
     col.body.innerHTML = renderMarkdown(run.text); // escaped first, so safe
     col.foot.textContent = statsText(run.stats, run.modelId, run.servedBy);
     showThinking(col, run.thinking);
-    render(col.extra, pickBestRow({ name: `Answer ${letterFor(i)}, ${name}`, picked: run.picks, onToggle: (category) => togglePick(i, category) }));
   } else if (run?.status === "stopped") {
     col.body.innerHTML = renderMarkdown(run.text);
     col.foot.textContent = "Stopped";
@@ -170,13 +167,12 @@ function saveSlots() {
 
 // ---------- Changing the line-up ----------
 
-/** A different model for column i. Its old answer (and picks) no longer apply. */
+/** A different model for column i. Its old answer no longer applies. */
 function changeModel(i, id) {
   if (id === slots[i]) return;
   slots[i] = id;
   saveSlots();
   if (runs[i]) {
-    forgetPicksOf(runs[i]);
     runs[i] = { modelId: id, status: "waiting" };
     closeCombine();
   }
@@ -184,7 +180,6 @@ function changeModel(i, id) {
 }
 
 function removeColumn(i) {
-  forgetPicksOf(runs[i]);
   slots.splice(i, 1);
   runs.splice(i, 1);
   closeCombine();
@@ -283,7 +278,6 @@ function myIntro() {
 /** Ask one column (again): after an error, for an added model, or after a model change. */
 async function runOneColumn(i) {
   if (state.streaming || prompt === null) return;
-  forgetPicksOf(runs[i]);
   runs[i] = { modelId: slots[i], status: "waiting" };
   const controller = new AbortController();
   setStreaming(true, () => controller.abort());
@@ -306,35 +300,9 @@ export function compareFromChat(text, modelId, pictures = [], textFiles = []) {
   runCompare(text, pictures, textFiles);
 }
 
-// ---------- Pick the best ----------
-
 /** The model that really wrote a run's answer (a backup model may have stepped in). */
 function answeredBy(run) {
   return run.servedBy ?? run.modelId;
-}
-
-/** Give a category to column i's answer, or take it back if it already has it. No AI is called. */
-function togglePick(i, category) {
-  const run = runs[i];
-  if (run?.status !== "done") return;
-  const undo = run.picks?.includes(category);
-  // Only one answer can hold a category, so take it away from every answer first.
-  for (const r of runs) if (r?.picks) r.picks = r.picks.filter((c) => c !== category);
-  if (!undo) run.picks = [...(run.picks ?? []), category];
-  // Update the buttons in place (a full redraw would lose keyboard focus).
-  columns.forEach((col, n) => syncPickRow(col.extra, runs[n]?.picks));
-
-  const candidates = runs.filter((r) => r?.status === "done").map(answeredBy);
-  savePick({ qid, category, modelId: undo ? null : answeredBy(run), candidates, questionType: categorize(prompt) }).then(() => emit("votes"));
-  saveComparison(); // the picks are saved with the comparison too
-  const label = categoryLabel(category);
-  announce(undo ? `${label} cleared` : `${label}: ${modelLabel(answeredBy(run))}. Saved to your scoreboard.`);
-}
-
-/** A run is going away (removed, re-asked, model changed): its saved picks go too. */
-function forgetPicksOf(run) {
-  for (const category of run?.picks ?? []) savePick({ qid, category, modelId: null });
-  if (run?.picks?.length) emit("votes");
 }
 
 // ---------- Combine answers ----------
@@ -342,7 +310,7 @@ function forgetPicksOf(run) {
 /** The finished answers with their column letters (A, B, C...), for the judge and the combiner. */
 function finishedAnswers() {
   return runs
-    .map((r, i) => ({ text: r?.text, status: r?.status, modelId: r ? answeredBy(r) : null, picks: r?.picks ?? [], bodyEl: columns[i]?.body, letter: letterFor(i) }))
+    .map((r, i) => ({ text: r?.text, status: r?.status, modelId: r ? answeredBy(r) : null, bodyEl: columns[i]?.body, letter: letterFor(i) }))
     .filter((r) => r.status === "done");
 }
 
@@ -358,8 +326,7 @@ function openCombine() {
   combine = createCombineCard({
     question: questionWithFileNotes(),
     answers: answers.map(({ letter, text, modelId }) => ({ letter, text, modelId })),
-    // Read the picks at the moment of asking, so later clicks still count.
-    getHints: () => finishedAnswers().flatMap((a) => a.picks.map((category) => ({ letter: a.letter, label: categoryLabel(category) }))),
+    getHints: () => [], // "Pick the best" was removed in the rework, so there are no hints
     onClose: () => {
       closeCombine();
       renderCompare();
