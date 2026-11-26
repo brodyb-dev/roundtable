@@ -140,21 +140,6 @@
   min-height: 44px;
   font-size: 15px;
 }
-.td-cols {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  gap: var(--s4, 16px);
-  align-items: start;
-}
-@media (max-width: 860px) {
-  .td-cols {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.td-col {
-  display: grid;
-  gap: var(--s4, 16px);
-}
 .td-block {
   border: 1px solid var(--divider);
   border-radius: var(--r-md);
@@ -333,4 +318,7 @@
 .td-day.is-compact.has-tasks .td-day-n::after {
   content: " •";
   color: var(--accent);
+}
+.td-auto {
+  font-size: 12px;
 }

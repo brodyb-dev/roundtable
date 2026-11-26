@@ -82,8 +82,10 @@ export async function renderBrain({ reload = true } = {}) {
   render(viewEl, h("div", { class: "brain" }, statsStrip(), cols));
   // Drag the column edges to make the notes list or the review queue wider (kept in Settings).
   applyWidths(cols, ["--br-left", "--br-right"]);
-  cols.children[0].append(columnDivider({ container: cols, cssVar: "--br-left", edge: "right", min: 180, max: 520, start: 260, label: "Notes list" }));
-  cols.children[2].append(columnDivider({ container: cols, cssVar: "--br-right", edge: "left", min: 260, max: 760, start: 340, label: "Review queue" }));
+  cols.append(
+    columnDivider({ container: cols, cssVar: "--br-left", edge: "right", min: 180, max: 520, maxShare: 0.3, start: 260, label: "the notes list" }),
+    h("div", { class: "brain-right-divider" }, columnDivider({ container: cols, cssVar: "--br-right", edge: "left", min: 260, max: 760, maxShare: 0.35, start: 340, label: "the review queue" })),
+  );
   if (ui.view === "note") drawNoteText();
 }
 

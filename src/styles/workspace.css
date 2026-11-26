@@ -5,15 +5,19 @@
 
 .ws {
   display: grid;
-  grid-template-columns: var(--ws-left, 250px) minmax(0, 1fr) var(--ws-right, 380px);
+  grid-template-columns: min(var(--ws-left, 250px), 30vw) minmax(0, 1fr) min(var(--ws-right, 380px), 45vw);
+  position: relative; /* the column dividers are placed in here */
   height: 100%;
   min-height: 0;
 }
 .ws.no-right {
-  grid-template-columns: var(--ws-left, 250px) minmax(0, 1fr);
+  grid-template-columns: min(var(--ws-left, 250px), 30vw) minmax(0, 1fr);
 }
-.ws-col {
-  position: relative;
+.ws.no-right .ws-right-divider {
+  display: none;
+}
+.ws-right-divider {
+  display: contents;
 }
 .ws-col {
   min-width: 0;
@@ -31,7 +35,7 @@
 }
 @media (max-width: 1180px) {
   .ws {
-    grid-template-columns: var(--ws-left, 240px) minmax(0, 1fr);
+    grid-template-columns: min(var(--ws-left, 250px), 30vw) minmax(0, 1fr);
   }
   .ws-right {
     grid-column: 1 / -1;
@@ -846,7 +850,7 @@
 }
 /* When the project panel drops below (narrower windows), its divider isn't needed. */
 @media (max-width: 1180px) {
-  .ws-right > .col-divider {
+  .ws-right-divider {
     display: none;
   }
 }
