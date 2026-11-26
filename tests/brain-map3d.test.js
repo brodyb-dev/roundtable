@@ -73,3 +73,15 @@ test("the middle of some notes (for flying to what an AI read)", () => {
   assert.deepEqual(centerOf([{ x: 0, y: 0, z: 0 }, { x: 10, y: -4, z: 2 }]), { x: 5, y: -2, z: 1 });
   assert.deepEqual(centerOf([]), { x: 0, y: 0, z: 0 });
 });
+
+test("Reset view finishes the tilt too, and lands exactly on the goal", async () => {
+  const { easeCamera } = await import("../src/lib/brain/mapLayout3d.js");
+  const cam = { yaw: 1, pitch: 0.2, dist: 620, tx: 0, ty: 0, tz: 0 };
+  const goal = { pitch: -0.25, dist: 620, tx: 0, ty: 0, tz: 0 };
+  let frames = 0;
+  while (!easeCamera(cam, goal, 0.12)) assert.ok(++frames < 200, "it arrives");
+  assert.ok(frames > 10, "a tilt-only reset doesn't stop early");
+  assert.equal(cam.pitch, -0.25);
+  assert.equal(easeCamera(cam, { dist: 300 }, 1), true, "reduced motion jumps straight there");
+  assert.equal(cam.dist, 300);
+});
