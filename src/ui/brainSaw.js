@@ -69,7 +69,19 @@ export function sawPanel(saw, { who = "This AI" } = {}) {
   const blocked = saw.blocked?.length
     ? h("p", { class: "saw-blocked" }, `Left out because ${saw.blocked.length === 1 ? "it looks" : "they look"} like ${saw.blocked.length === 1 ? "it holds" : "they hold"} a key or password: ${saw.blocked.join(", ")}. Remove it from the note to use it again.`)
     : null;
-  return h("div", { class: "saw-wrap saw" }, title, bar, legend, chips, blocked);
+  // Brain changes this AI suggested on its own: they wait in the review queue.
+  const suggested = saw.suggested?.length
+    ? h(
+        "div",
+        { class: "saw-suggested" },
+        saw.suggested.map((s) =>
+          s.ok
+            ? h("p", {}, "Suggested a change to ", h("button", { type: "button", class: "btn-text", onclick: () => brainLinks.show?.({ path: s.file, view: "note" }) }, s.file), ". Waiting for your OK on the Brain page.")
+            : h("p", { class: "saw-blocked" }, `A suggested change to ${s.file} wasn't kept: ${s.error}`),
+        ),
+      )
+    : null;
+  return h("div", { class: "saw-wrap saw" }, title, bar, legend, chips, suggested, blocked);
 }
 
 /** Just the chips (Team cards show the bar inside the card's detail). */

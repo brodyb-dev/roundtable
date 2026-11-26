@@ -36,8 +36,24 @@ const MEMORY_STARTERS = {
 /** A folder kept in memory: same calls as the Rust commands. */
 export function memoryIO(files = MEMORY_STARTERS) {
   const disk = new Map(Object.entries(files));
+  const versions = new Map(); // path -> [{ id, text }] newest first
+  let clock = 1_700_000_000_000;
   return {
     disk,
+    versions,
+    async saveVersion(path, text) {
+      const id = String(clock++);
+      versions.set(path, [{ id, text }, ...(versions.get(path) ?? [])].slice(0, 30));
+      return id;
+    },
+    async listVersions(path) {
+      return (versions.get(path) ?? []).map((v) => [v.id, v.text.length]);
+    },
+    async readVersion(path, id) {
+      const v = (versions.get(path) ?? []).find((x) => x.id === id);
+      if (!v) throw new Error("That earlier version isn't there any more.");
+      return v.text;
+    },
     async list() {
       return [...disk.keys()].sort().map((path) => [path, disk.get(path).length, 0]);
     },
@@ -68,6 +84,18 @@ const tauriIO = {
   async open(path = "") {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke("brain_open", { path });
+  },
+  async saveVersion(path, text) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke("brain_version_save", { path, text });
+  },
+  async listVersions(path) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke("brain_version_list", { path });
+  },
+  async readVersion(path, id) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke("brain_version_read", { path, id });
   },
 };
 
@@ -193,6 +221,15 @@ async function writeNow(path, makeText, { seat = "You", approver = "you", action
   const text = makeText(had?.text ?? null);
   const secrets = findSecrets(text, knownKeys());
   if (secrets.length) return { ok: false, error: secretMessage(secrets) };
+  if (had && had.text === text) return { ok: true }; // nothing changed
+  // Keep the old text first, so any change can be put back (Earlier versions on the Brain page).
+  if (had) {
+    try {
+      await folder().saveVersion(clean, toDisk(had.text, had.bom));
+    } catch (err) {
+      return { ok: false, error: `Not saved, so nothing is lost: the earlier version of ${clean} couldn't be kept (${errorText(err, "unknown problem")}).` };
+    }
+  }
   try {
     await folder().write(clean, toDisk(text, had?.bom ?? false));
   } catch (err) {
@@ -216,6 +253,50 @@ async function logChange(entry) {
   const current = await readFresh("changelog.md");
   await folder().write("changelog.md", toDisk(appendChangelog(current?.text ?? "", changelogLine(entry)), current?.bom ?? false));
   cache.delete("changelog.md");
+}
+
+/**
+ * Add an AI's own Brain suggestions (from suggest.js) to the review queue.
+ * @returns {{ file, ok, error? }[]}  shown under the answer
+ */
+export async function queueSuggestions(suggestions, { seat, seatId, modelId, from, why }) {
+  const out = [];
+  for (const s of suggestions) {
+    const r = await proposeChange({ file: s.file, action: "append", text: s.text, seat, seatId, modelId, from, why });
+    out.push(r.ok ? { file: r.proposal.file, ok: true } : { file: s.file, ok: false, error: r.error });
+  }
+  return out;
+}
+
+// ---------- Earlier versions ----------
+
+/** A note's earlier versions, newest first: [{ id, bytes, at: Date }]. */
+export async function listVersions(path) {
+  try {
+    const rows = await folder().listVersions(path);
+    return rows.map(([id, bytes]) => ({ id, bytes, at: new Date(Number(id)) }));
+  } catch {
+    return [];
+  }
+}
+
+/** The text of one earlier version ("\n" line endings). */
+export async function readVersion(path, id) {
+  return fromDisk(await folder().readVersion(path, id)).text;
+}
+
+/**
+ * "Put this version back": the note gets the earlier text again. The text it had
+ * until now is kept as a version too, so this can be undone the same way.
+ */
+export async function restoreVersion(path, id, { expect } = {}) {
+  let text;
+  try {
+    text = await readVersion(path, id);
+  } catch (err) {
+    return { ok: false, error: errorText(err, "That earlier version couldn't be read.") };
+  }
+  return writeNote(path, text, { seat: "You", approver: "you", action: "restore", expect });
 }
 
 // ---------- The review queue ----------

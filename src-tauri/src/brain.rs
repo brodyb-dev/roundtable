@@ -212,6 +212,80 @@ pub fn brain_open(app: tauri::AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| format!("Couldn't open it ({e})."))
 }
 
+// ---------- Earlier versions ----------
+// Before a note is changed, the app keeps its old text here, in the app's own data
+// folder (not in the Brain, so the AIs never read old copies):
+//   %APPDATA%\com.brucietheg.roundtable\brain-history\<note path>\<time in ms>.md
+// The newest KEEP_VERSIONS are kept per note.
+
+const KEEP_VERSIONS: usize = 30;
+
+fn history_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(|_| "Couldn't find Roundtable's data folder.".to_string())?.join("brain-history"))
+}
+
+/// Save one earlier version of a note. `stamp` is the time in milliseconds (also its id).
+pub fn save_version(hist: &Path, rel: &str, text: &str, stamp: u128) -> Result<String, String> {
+    let dir = safe_join(hist, rel)?; // a folder named like the note, e.g. ...\learnings.md\
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't keep the earlier version ({e})."))?;
+    let mut id = stamp;
+    while dir.join(format!("{id}.md")).exists() {
+        id += 1; // two saves in the same millisecond
+    }
+    std::fs::write(dir.join(format!("{id}.md")), text).map_err(|e| format!("Couldn't keep the earlier version ({e})."))?;
+    let mut ids = list_versions(hist, rel)?;
+    while ids.len() > KEEP_VERSIONS {
+        if let Some((old, _)) = ids.pop() {
+            let _ = std::fs::remove_file(dir.join(format!("{old}.md")));
+        }
+    }
+    Ok(id.to_string())
+}
+
+/// The earlier versions of a note, newest first: (id, size in bytes).
+pub fn list_versions(hist: &Path, rel: &str) -> Result<Vec<(String, u64)>, String> {
+    let dir = safe_join(hist, rel)?;
+    let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(Vec::new()) };
+    let mut out: Vec<(String, u64)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let id = name.strip_suffix(".md")?.to_string();
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            Some((id, e.metadata().map(|m| m.len()).unwrap_or(0)))
+        })
+        .collect();
+    out.sort_by(|a, b| b.0.parse::<u128>().unwrap_or(0).cmp(&a.0.parse::<u128>().unwrap_or(0)));
+    Ok(out)
+}
+
+/// Read one earlier version. The id must be digits only.
+pub fn read_version(hist: &Path, rel: &str, id: &str) -> Result<String, String> {
+    if id.is_empty() || id.len() > 20 || !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("That earlier version isn't there.".to_string());
+    }
+    let bytes = std::fs::read(safe_join(hist, rel)?.join(format!("{id}.md"))).map_err(|_| "That earlier version isn't there any more.".to_string())?;
+    String::from_utf8(bytes).map_err(|_| "That earlier version isn't UTF-8 text.".to_string())
+}
+
+#[tauri::command]
+pub fn brain_version_save(app: tauri::AppHandle, path: String, text: String) -> Result<String, String> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    save_version(&history_root(&app)?, &path, &text, stamp)
+}
+
+#[tauri::command]
+pub fn brain_version_list(app: tauri::AppHandle, path: String) -> Result<Vec<(String, u64)>, String> {
+    list_versions(&history_root(&app)?, &path)
+}
+
+#[tauri::command]
+pub fn brain_version_read(app: tauri::AppHandle, path: String, id: String) -> Result<String, String> {
+    read_version(&history_root(&app)?, &path, &id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +336,27 @@ mod tests {
         assert!(read_note(&root, "ansi.md").unwrap_err().contains("UTF-8"));
         assert_eq!(std::fs::read(root.join("ansi.md")).unwrap(), b"caf\xe9\r\n");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keeps_earlier_versions_newest_first_and_prunes() {
+        let hist = std::env::temp_dir().join(format!("rt-brain-hist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&hist);
+        let a = save_version(&hist, "projects/bakery/README.md", "one", 1000).unwrap();
+        let b = save_version(&hist, "projects/bakery/README.md", "two", 1000).unwrap(); // same millisecond
+        assert_ne!(a, b);
+        let list = list_versions(&hist, "projects/bakery/README.md").unwrap();
+        assert_eq!(list.iter().map(|v| v.0.clone()).collect::<Vec<_>>(), vec![b.clone(), a.clone()]);
+        assert_eq!(read_version(&hist, "projects/bakery/README.md", &a).unwrap(), "one");
+        assert!(read_version(&hist, "projects/bakery/README.md", "../x").is_err());
+        assert!(save_version(&hist, "../x.md", "x", 1).is_err());
+        for i in 0..40 {
+            save_version(&hist, "learnings.md", "x", 5000 + i).unwrap();
+        }
+        assert_eq!(list_versions(&hist, "learnings.md").unwrap().len(), KEEP_VERSIONS);
+        assert_eq!(list_versions(&hist, "learnings.md").unwrap()[0].0, "5039");
+        assert!(list_versions(&hist, "never-saved.md").unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&hist);
     }
 
     #[test]

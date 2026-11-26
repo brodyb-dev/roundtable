@@ -433,7 +433,10 @@ pub fn run() {
             brain::brain_list,
             brain::brain_read,
             brain::brain_write,
-            brain::brain_open
+            brain::brain_open,
+            brain::brain_version_save,
+            brain::brain_version_list,
+            brain::brain_version_read
         ])
         .run(tauri::generate_context!())
         .expect("error while running Roundtable");

@@ -49,7 +49,8 @@ import { IMAGE_URL } from "./markdown.js";
 import { openPopover, closePopover } from "./focus.js";
 import { pictureRow, enablePictureViewer, linkedPictureButton } from "./pictures.js";
 import { fileCardRow } from "./fileCards.js";
-import { notesFor, appendToNote, proposeChange } from "../lib/brain/store.js";
+import { notesFor, appendToNote, proposeChange, brainOn, queueSuggestions } from "../lib/brain/store.js";
+import { takeSuggestions } from "../lib/brain/suggest.js";
 import { systemWithBrain, promptPicture } from "../lib/brain/context.js";
 import { sawPanel, saveToBrainDialog } from "./brainSaw.js";
 import { hooks } from "../actions.js";
@@ -1001,13 +1002,14 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
   const useBrain = !messagesOverride || extra?.reworkOf;
   const matchText = messages.slice(-3).map((m) => (typeof m.content === "string" ? m.content : "")).join(" ");
   const { notes, blocked } = useBrain ? await notesFor(matchText) : { notes: [], blocked: [] };
-  const saw = promptPicture({ instructions, notes, blocked, history: messages.slice(0, -1), question: questionText, files: question.files ?? [], pictures: question.images?.length ?? 0 });
+  const suggest = Boolean(useBrain) && brainOn(); // the AI may suggest Brain changes (they go to the review queue)
+  const saw = promptPicture({ instructions, notes, blocked, suggest, history: messages.slice(0, -1), question: questionText, files: question.files ?? [], pictures: question.images?.length ?? 0 });
   let ok = false;
   try {
     const result = await send({
       modelId,
       messages,
-      system: systemWithBrain(instructions, notes),
+      system: systemWithBrain(instructions, notes, { suggest }),
       onToken: (t) => stream.push(t),
       onThinking,
       signal: controller.signal,
@@ -1016,11 +1018,13 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
       qid,
       category,
     });
-    stream.finish(result.text);
+    // Brain suggestions at the end of the answer are taken out and sent to the review queue.
+    const { text: answerText, suggestions } = suggest ? takeSuggestions(result.text) : { text: result.text, suggestions: [] };
+    stream.finish(answerText);
     const msg = {
       id: newId(),
       role: "assistant",
-      content: result.text,
+      content: answerText,
       modelId,
       agentId: agentId || undefined,
       prompt: prompt || undefined,
@@ -1036,9 +1040,12 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
       saw,
       at: new Date().toISOString(),
     };
+    if (suggestions.length) {
+      saw.suggested = await queueSuggestions(suggestions, { seat: whoAnswered(msg), seatId: msg.agentId, modelId: msg.servedBy ?? modelId, from: { chatId: chat.id, msgId: msg.id }, why: chat.title ? `Suggested while answering in "${chat.title}".` : "" });
+    }
     saveAnswer(chat, msg, replace, upToIndex);
     el.replaceWith(answerBlock(chat, msg, true));
-    announce("Answer finished");
+    announce(saw.suggested?.some((s) => s.ok) ? "Answer finished. It suggested a Brain change, waiting for your OK." : "Answer finished");
     emit("costs");
     if (result.imagesDropped === "too-large") {
       showMessage(`Your pictures were too large for ${modelLabel(result.servedBy ?? modelId)}, so it only got your text. Try fewer or smaller pictures.`);

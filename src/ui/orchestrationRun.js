@@ -29,19 +29,36 @@ import { priceClass } from "./teamDock.js";
 import { createStream } from "./streamView.js";
 import { showMessage, hideBanner } from "./banner.js";
 import { confirmDialog } from "./focus.js";
-import { notesFor } from "../lib/brain/store.js";
+import { notesFor, brainOn, queueSuggestions } from "../lib/brain/store.js";
+import { takeSuggestions } from "../lib/brain/suggest.js";
 import { systemWithBrain, promptPicture } from "../lib/brain/context.js";
 
 /**
  * The Brain for one Team call: the notes matching the goal and the step's task go
  * in the system prompt, and `saw` records what this agent was sent ("What it saw").
  */
-async function brainFor(goal, step, agent, task, attachments) {
+async function brainFor(goal, step, agent, task, attachments, { suggest = false } = {}) {
   const { notes, blocked } = await notesFor(`${goal ?? ""} ${step.task ?? ""}`);
+  suggest = suggest && brainOn();
   return {
-    system: systemWithBrain(agent?.instructions, notes),
-    saw: promptPicture({ instructions: agent?.instructions, notes, blocked, task, files: attachments.files ?? [], pictures: attachments.images?.length ?? 0 }),
+    suggest,
+    system: systemWithBrain(agent?.instructions, notes, { suggest }),
+    saw: promptPicture({ instructions: agent?.instructions, notes, blocked, suggest, task, files: attachments.files ?? [], pictures: attachments.images?.length ?? 0 }),
   };
+}
+
+/**
+ * A Team agent's answer: take out its Brain suggestions (if it was allowed to make them)
+ * and send them to the review queue. Returns the answer without them.
+ */
+async function withSuggestions(brain, text, step, chat, msg) {
+  if (!brain.suggest) return text;
+  const { text: clean, suggestions } = takeSuggestions(text);
+  if (suggestions.length) {
+    const name = agentName(step.agentId) ?? "An agent";
+    brain.saw.suggested = await queueSuggestions(suggestions, { seat: `${name} (${modelLabel(step.modelId)})`, seatId: step.agentId, modelId: step.modelId, from: { chatId: chat.id, msgId: msg.id }, why: `Suggested during the Team run "${String(msg.goal ?? "").slice(0, 80)}".` });
+  }
+  return clean;
 }
 
 let ctx = null; // { readingEl, scroller, renderChat, drawTeamBlock } from chatTeam.js (the board in Chat)
@@ -410,7 +427,8 @@ export async function runPlan(chat, msg) {
         const agent = state.personas.find((p) => p.id === step.agentId);
         // The Brain: notes matching the goal and this step's task, and a record of what this agent was sent.
         const task = promptFor(step, i, target);
-        const brain = await brainFor(msg.goal, step, agent, task, attachments);
+        // Checking steps answer with a VERDICT line, so only the working steps may suggest Brain changes.
+        const brain = await brainFor(msg.goal, step, agent, task, attachments, { suggest: !target && !step.loopReviewer });
         step.saw = brain.saw;
         const result = await send({
           modelId: step.modelId,
@@ -427,8 +445,9 @@ export async function runPlan(chat, msg) {
           qid: msg.qid,
           category,
         });
-        stream?.finish(result.text);
-        Object.assign(step, { status: "done", output: result.text, thinking: result.thinking || thinking || undefined, stats: statsOf(result) });
+        const output = await withSuggestions(brain, result.text, step, chat, msg);
+        stream?.finish(output);
+        Object.assign(step, { status: "done", output, thinking: result.thinking || thinking || undefined, stats: statsOf(result) });
         recordCall(msg, "agent", step.stats);
         // Save after every finished step, so closing the app mid-run keeps the work (and what it cost).
         await saveChats();
@@ -605,7 +624,7 @@ export async function runPlan(chat, msg) {
     let partial = "";
     try {
       const task = revisionPrompt(msg.goal, target, notes, msg.steps.slice(0, j), agentName, agentTitle(agentName(checker.agentId)));
-      const brain = await brainFor(msg.goal, target, agent, task, attachments);
+      const brain = await brainFor(msg.goal, target, agent, task, attachments, { suggest: true });
       target.saw = brain.saw; // "What it saw" now shows this new version's input
       const result = await send({
         modelId: target.modelId,
@@ -621,9 +640,10 @@ export async function runPlan(chat, msg) {
         qid: msg.qid,
         category,
       });
-      stream?.finish(result.text);
+      const output = await withSuggestions(brain, result.text, target, chat, msg);
+      stream?.finish(output);
       const stats = statsOf(result);
-      Object.assign(target, { status: "done", output: result.text, revisedAfterReview: true, revisionStats: stats });
+      Object.assign(target, { status: "done", output, revisedAfterReview: true, revisionStats: stats });
       recordCall(msg, "agent", stats); // the loop's one extra call, in the Usage log and the footer
       await saveChats();
       emit("costs");
