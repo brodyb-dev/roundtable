@@ -127,8 +127,8 @@ function welcome() {
   };
   render(
     card,
-    heading("Ask once. See what every AI thinks."),
-    h("p", {}, "Roundtable lets you chat with several AIs, compare their answers side by side, and spot where they disagree."),
+    heading("Your AI team and second brain."),
+    h("p", {}, "Roundtable helps you finish things: a small team of AIs plans and does the work with you, your notes (the Brain) remember what matters, and the Today page shows the next step. You can still chat with and compare AIs any time."),
     h("p", {}, h("strong", {}, "How would you like to use AI?"), " Pick any that fit you. You can add more later with + Add an AI."),
     h(
       "div",

@@ -124,6 +124,9 @@ export function renderSidebar() {
       icon("plus"),
       h("span", { class: "sb-label" }, "New chat"),
     ),
+    // The places you work in, together at the top (what people use most, not how the app is built).
+    h("div", { class: "sb-places", role: "group", "aria-label": "Places" }, linkFor("today", "sun", "Today"), linkFor("workspace", "table", "Workspace"), linkFor("brain", "brain", "Brain"), linkFor("history", "clock", "History")),
+    open ? h("div", { class: "sb-section", "aria-hidden": "true" }, "Chats") : null,
     open ? searchInput : h("button", { type: "button", class: "sb-link", "aria-label": "Search chats", title: "Search chats", onclick: () => focusSearch() }, icon("search")),
     listEl,
     trashLink(open),
@@ -142,15 +145,11 @@ export function renderSidebar() {
     h(
       "div",
       { class: "sb-foot" },
-      linkFor("today", "sun", "Today"),
-      linkFor("workspace", "table", "Workspace"),
       // Agents: a plain link to Settings > Agents, where every agent is listed.
       linkFor("settings", "people", "Agents", {
         "aria-current": agentsOpen ? "page" : null,
         onclick: () => setMode("settings", { settingsSection: "personas" }),
       }),
-      linkFor("history", "clock", "History"),
-      linkFor("brain", "brain", "Brain"),
       linkFor("usage", "chart", "Usage"),
       linkFor("settings", "gear", "Settings", { "aria-keyshortcuts": "Control+,", "aria-current": state.mode === "settings" && !agentsOpen ? "page" : null }),
     ),
