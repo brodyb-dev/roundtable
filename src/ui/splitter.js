@@ -16,29 +16,41 @@ export function applyWidths(container, vars) {
 }
 
 /**
- * A divider for one column edge.
- * @param {{ container: HTMLElement, cssVar: string, edge: "right"|"left", min: number, max: number, start: number, label: string }} o
- *   edge "right": the divider sits on the column's right edge (dragging right makes it wider)
+ * A divider for one column edge. It's placed in the grid CONTAINER (not inside the
+ * column, which scrolls), at the column's edge: for the first column ("left" panel,
+ * edge "right") it sits `width` from the left; for the last column (edge "left") it
+ * sits `width` from the right. `maxShare` keeps a panel from taking more than that
+ * part of the window (the CSS uses the same min()).
+ * @param {{ container: HTMLElement, cssVar: string, edge: "right"|"left", min: number, max: number, maxShare: number, start: number, label: string }} o
  */
-export function columnDivider({ container, cssVar, edge, min, max, start, label }) {
-  const current = () => parseInt(getComputedStyle(container).getPropertyValue(cssVar), 10) || start;
+export function columnDivider({ container, cssVar, edge, min, max, maxShare = 0.45, start, label }) {
+  const current = () => parseInt(container.style.getPropertyValue(cssVar), 10) || start;
+  let saveTimer = 0;
   const set = (px, save = false) => {
-    const w = Math.round(Math.max(min, Math.min(max, px)));
+    const limit = Math.min(max, Math.max(min, Math.floor(window.innerWidth * maxShare)));
+    const w = Math.round(Math.max(min, Math.min(limit, px)));
     container.style.setProperty(cssVar, `${w}px`);
     handle.setAttribute("aria-valuenow", String(w));
-    if (save) saveSettings({ panelWidths: { ...(state.settings.panelWidths ?? {}), [cssVar]: w } });
+    if (save) {
+      // Saved once things settle (holding an arrow key doesn't save on every repeat).
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => saveSettings({ panelWidths: { ...(state.settings.panelWidths ?? {}), [cssVar]: w } }), 400);
+    }
   };
   const handle = h("div", {
     class: `col-divider is-${edge}`,
+    style: edge === "right" ? `left: calc(min(var(${cssVar}, ${start}px), ${maxShare * 100}vw) - 4px)` : `right: calc(min(var(${cssVar}, ${start}px), ${maxShare * 100}vw) - 4px)`,
     role: "separator",
     tabindex: "0",
     "aria-orientation": "vertical",
-    "aria-label": `${label}: drag, or use the Left and Right arrow keys, to change its width`,
+    "aria-label": `Resize ${label}`,
+    "aria-description": "Drag, or use the Left and Right arrow keys (Shift for bigger steps). Double-click or Home puts it back to its normal width.",
     "aria-valuemin": String(min),
     "aria-valuemax": String(max),
     "aria-valuenow": String(current()),
   });
   handle.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return; // left button only
     e.preventDefault();
     handle.setPointerCapture(e.pointerId);
     const x0 = e.clientX;

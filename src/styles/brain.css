@@ -93,10 +93,11 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: var(--br-left, 260px) minmax(0, 1fr) var(--br-right, 340px);
+  grid-template-columns: min(var(--br-left, 260px), 30vw) minmax(0, 1fr) min(var(--br-right, 340px), 35vw);
+  position: relative; /* the column dividers are placed in here */
 }
-.brain-cols > * {
-  position: relative;
+.brain-right-divider {
+  display: contents;
 }
 .brain-col {
   min-height: 0;
@@ -482,13 +483,13 @@
 
 @media (max-width: 1100px) {
   .brain-cols {
-    grid-template-columns: var(--br-left, 220px) minmax(0, 1fr);
+    grid-template-columns: min(var(--br-left, 260px), 30vw) minmax(0, 1fr);
   }
   .brain-side {
     grid-column: 1 / -1;
     border-top: 1px solid var(--divider);
   }
-  .brain-cols > :last-child > .col-divider {
+  .brain-right-divider {
     display: none;
   }
   .brain {
@@ -498,7 +499,7 @@
     flex: none;
   }
 }
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .brain-cols {
     grid-template-columns: minmax(0, 1fr);
   }

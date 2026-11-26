@@ -171,7 +171,7 @@ const SIZES = [
 const DEFAULT_SIZE = { Calendar: "m", "Your tasks": "m", "What should I do now?": "s", "Morning note": "s", "Next step per project": "s", "Gentle reminders": "m", "Weekly review": "m" };
 const sizeOf = (title) => state.settings.homeSizes?.[title] ?? DEFAULT_SIZE[title] ?? "m";
 
-/** A Home widget: a title, a size menu, and its content. Drag its bottom edge to make it taller. */
+/** A Home widget: a title, a size menu, and its content. Drag its bottom-right corner to change its height (kept). */
 const block = (title, ...children) => {
   const size = sizeOf(title);
   const picker = h("select", { class: "input td-size", "aria-label": `Size of ${title}` }, SIZES.map(([v, l]) => h("option", { value: v, selected: v === size ? true : null }, l)));
@@ -179,8 +179,33 @@ const block = (title, ...children) => {
     await saveSettings({ homeSizes: { ...(state.settings.homeSizes ?? {}), [title]: picker.value } });
     draw();
   });
-  return h("section", { class: `td-block size-${size}`, "aria-label": title }, h("div", { class: "td-block-head" }, h("h2", { class: "td-h2" }, title), picker), ...children);
+  const height = state.settings.homeHeights?.[title];
+  const el = h("section", { class: `td-block size-${size}`, "aria-label": title, "data-widget": title, style: height ? `height:${height}px` : null }, h("div", { class: "td-block-head" }, h("h2", { class: "td-h2" }, title), picker, height ? h("button", { type: "button", class: "btn-text td-auto", title: "Back to its natural height", onclick: () => saveHeight(title, null).then(draw) }, "Auto height") : null), ...children);
+  heightWatch.observe(el);
+  return el;
 };
+
+// A widget dragged taller or shorter (its bottom-right corner) keeps that height.
+// The browser writes the new height on the element itself; it's saved once dragging stops.
+let heightTimer = 0;
+const heightWatch = new ResizeObserver((entries) => {
+  clearTimeout(heightTimer);
+  heightTimer = setTimeout(() => {
+    for (const e of entries) {
+      const el = e.target;
+      const px = parseInt(el.style.height, 10);
+      const title = el.dataset.widget;
+      if (el.isConnected && px && px !== state.settings.homeHeights?.[title]) saveHeight(title, px);
+    }
+  }, 500);
+});
+
+function saveHeight(title, px) {
+  const heights = { ...(state.settings.homeHeights ?? {}) };
+  if (px) heights[title] = px;
+  else delete heights[title];
+  return saveSettings({ homeHeights: heights });
+}
 
 // ---------- Quick capture ----------
 

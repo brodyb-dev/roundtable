@@ -1567,16 +1567,10 @@ kbd {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 8px;
+  width: 8px; /* left or right is set inline, from the column's width */
   z-index: 5;
   cursor: col-resize;
   touch-action: none;
-}
-.col-divider.is-right {
-  right: -4px;
-}
-.col-divider.is-left {
-  left: -4px;
 }
 .col-divider:hover,
 .col-divider:focus-visible {
