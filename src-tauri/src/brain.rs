@@ -174,6 +174,34 @@ pub fn brain_write(app: tauri::AppHandle, path: String, text: String) -> Result<
     write_note(&brain_root(&app)?, &path, &text)
 }
 
+/// Move a note inside the Brain (Tidy up: Archive, or Delete into archive/deleted/).
+/// Never replaces a note: if the new name is taken, " (2)", " (3)"... is added.
+/// Returns the name it ended up with.
+pub fn move_note(root: &Path, from: &str, to: &str) -> Result<String, String> {
+    let src = safe_join(root, from)?;
+    if !src.is_file() {
+        return Err(format!("{from} isn't in the notes folder any more."));
+    }
+    let stem = to.trim_end_matches(".md");
+    for n in 1..100 {
+        let name = if n == 1 { to.to_string() } else { format!("{stem} ({n}).md") };
+        let dest = safe_join(root, &name)?;
+        if !dest.exists() {
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("Couldn't make the folder for {name} ({e})."))?;
+            }
+            std::fs::rename(&src, &dest).map_err(|e| format!("Couldn't move {from} ({e})."))?;
+            return Ok(name.replace('\\', "/"));
+        }
+    }
+    Err(format!("Couldn't find a free name to move {from} to."))
+}
+
+#[tauri::command]
+pub fn brain_move(app: tauri::AppHandle, from: String, to: String) -> Result<String, String> {
+    move_note(&brain_root(&app)?, &from, &to)
+}
+
 /// Open a note in Notepad (Windows), a folder inside the brain in File Explorer,
 /// or the brain folder itself when `path` is empty.
 #[tauri::command]

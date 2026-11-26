@@ -110,6 +110,43 @@ export function takeChanges(answer) {
   return { text: text.replace(/\n{3,}/g, "\n\n").trim(), changes, problems };
 }
 
+/** The "Tidy up" request. `projects`: [{ name, status, modified (date text) }] from the Workspace. */
+export function tidyRequest(projects = []) {
+  return `Go through my whole Brain${projects.length ? " and my Workspace projects" : ""} and help me tidy up. For each note that needs it, suggest ONE of:
+- archive (old or finished, worth keeping but not reading every day): <brain-tidy file="name.md" action="archive">why</brain-tidy>
+- delete (empty, a duplicate, or no longer true): <brain-tidy file="name.md" action="delete">why</brain-tidy>
+- merge two notes that say the same thing: a <brain-change file="keep.md" action="replace"> with the merged text, then delete the other one
+- save as a template (a note or finished project worth reusing): <brain-tidy file="templates/short-name.md" action="template">the template text</brain-tidy>
+Leave alone anything that's fine (say so briefly), never touch map.md's purpose, changelog.md, or anything in archive/. At most ${MAX_CHANGES} suggestions; start with the ones that help most. Give a one-line reason for each.${projects.length ? `\n\nMy Workspace projects:\n${projects.map((p) => `- ${p.name} (${p.status}, last worked on ${p.modified})`).join("\n")}` : ""}`;
+}
+
+const TIDY_BLOCK = /<brain-tidy\s+file\s*=\s*["']([^"'<>]{1,200})["']\s+action\s*=\s*["'](archive|delete|template)["']\s*>([\s\S]*?)<\/brain-tidy>/gi;
+
+/**
+ * Take the Tidy up blocks out of an answer (as well as normal change blocks).
+ * archive/delete -> a move (the reason is kept); template -> a new note under templates/.
+ * @returns {{ text, changes: { file, action, text }[], problems: string[] }}
+ */
+export function takeTidy(answer) {
+  const tidy = [];
+  const problems = [];
+  const rest = String(answer ?? "").replace(TIDY_BLOCK, (_, file, action, body) => {
+    const clean = body.trim();
+    const f = file.trim();
+    if (/^(changelog\.md|map\.md|archive\/)/i.test(f) && action !== "template") {
+      problems.push(`${f} is left as it is: Tidy up doesn't move that one.`);
+      return "";
+    }
+    if (action === "template") tidy.push({ file: f.startsWith("templates/") ? f : `templates/${f.split("/").pop()}`, action: "append", text: clean || "(empty template)" });
+    else tidy.push({ file: f, action, text: clean || (action === "archive" ? "Archived by Tidy up." : "Deleted by Tidy up.") });
+    return "";
+  });
+  const normal = takeChanges(rest);
+  const all = [...tidy, ...normal.changes].slice(0, MAX_CHANGES);
+  if (tidy.length + normal.changes.length > MAX_CHANGES) problems.push(`More than ${MAX_CHANGES} suggestions: the rest were left out. Run Tidy up again after these.`);
+  return { text: normal.text, changes: all, problems: [...problems, ...normal.problems] };
+}
+
 /** The conversation so far as messages for the AI (the newest `keep` turns). */
 export function helperMessages(history, question, keep = 8) {
   return [...history.slice(-keep).map((m) => ({ role: m.role, content: m.text })), { role: "user", content: question }];
