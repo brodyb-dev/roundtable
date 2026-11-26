@@ -332,6 +332,12 @@ fn open_in_files(target: &Path) -> Result<(), String> {
 // "0<TAB>path" if it didn't (Undo deletes it again).
 
 pub fn save_checkpoint(project: &Path, store: &Path, stamp: u128, label: &str, paths: Option<&[String]>) -> Result<String, String> {
+    save_checkpoint_keeping(project, store, stamp, label, paths, None)
+}
+
+/// Like save_checkpoint; `keep` is a checkpoint the clean-up of old ones must not remove
+/// (the one being restored right now).
+fn save_checkpoint_keeping(project: &Path, store: &Path, stamp: u128, label: &str, paths: Option<&[String]>, keep: Option<&str>) -> Result<String, String> {
     // Two checkpoints in the same millisecond get different ids.
     let mut stamp = stamp;
     while store.join(stamp.to_string()).exists() {
@@ -366,7 +372,7 @@ pub fn save_checkpoint(project: &Path, store: &Path, stamp: u128, label: &str, p
         }
     }
     std::fs::write(dir.join("index.txt"), index).map_err(|e| format!("Couldn't save a checkpoint ({e})."))?;
-    prune_checkpoints(store);
+    prune_checkpoints(store, keep);
     Ok(id)
 }
 
@@ -378,9 +384,11 @@ fn checkpoint_ids(store: &Path) -> Vec<String> {
     ids
 }
 
-fn prune_checkpoints(store: &Path) {
+fn prune_checkpoints(store: &Path, keep: Option<&str>) {
     for old in checkpoint_ids(store).into_iter().skip(KEEP_CHECKPOINTS) {
-        let _ = std::fs::remove_dir_all(store.join(old));
+        if Some(old.as_str()) != keep {
+            let _ = std::fs::remove_dir_all(store.join(old));
+        }
     }
 }
 
@@ -414,7 +422,7 @@ pub fn restore_checkpoint(project: &Path, store: &Path, id: &str) -> Result<Vec<
     let all = kind == "all";
     // Save how things are now, before changing anything.
     let now_paths: Option<Vec<String>> = if all { None } else { Some(entries.iter().map(|e| e.1.clone()).collect()) };
-    save_checkpoint(project, store, now_ms(), &format!("Undo of: {label}"), now_paths.as_deref())?;
+    save_checkpoint_keeping(project, store, now_ms(), &format!("Undo of: {label}"), now_paths.as_deref(), Some(id))?;
     let mut kept = std::collections::HashSet::new();
     let mut changed = Vec::new();
     for (flag, rel) in &entries {
@@ -678,6 +686,10 @@ pub fn git_safety_args(empty_hooks_dir: &Path) -> Vec<String> {
         "core.fsmonitor=false".to_string(),
         "-c".to_string(),
         "credential.helper=".to_string(),
+        "-c".to_string(),
+        "commit.gpgSign=false".to_string(),
+        "-c".to_string(),
+        "tag.gpgSign=false".to_string(),
     ];
     if cfg!(windows) {
         args.push("-c".to_string());
@@ -686,11 +698,37 @@ pub fn git_safety_args(empty_hooks_dir: &Path) -> Vec<String> {
     args
 }
 
-/// Stop button: end a running command.
+/// Settings in a project's own Git files that make git start other programs
+/// (filters, signing programs, SSH commands, included config files...). An AI could
+/// have written them, so git commands are refused while any are there.
+/// Returns the plain-words reason, or None when the project is fine.
+pub fn git_config_risk(project: &Path) -> Option<String> {
+    const RISKY: &[&str] = &["[filter", "[gpg", "sshcommand", "program", "askpass", "[include", "textconv", "driver", "[credential", "pager", "editor", "[alias", "[core \"", "worktree"];
+    let config = std::fs::read_to_string(project.join(".git").join("config")).unwrap_or_default().to_ascii_lowercase();
+    if let Some(hit) = RISKY.iter().find(|k| config.contains(*k)) {
+        return Some(format!("This project's Git settings (.git\\config) contain \"{hit}\", which can make Git start other programs, so Roundtable won't run git here. Remove that part of .git\\config (or delete the .git folder to start fresh), then try again."));
+    }
+    for name in [".gitattributes", ".git/info/attributes"] {
+        let attrs = std::fs::read_to_string(project.join(name)).unwrap_or_default().to_ascii_lowercase();
+        if attrs.contains("filter=") || attrs.contains("diff=") || attrs.contains("merge=") {
+            return Some(format!("This project's {name} asks Git to run a filter program, so Roundtable won't run git here. Remove the filter, diff or merge lines, then try again."));
+        }
+    }
+    None
+}
+
+/// Runs the person stopped (so the result says "Stopped." rather than an exit code).
+fn stopped_runs() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    static STOPPED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    STOPPED.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+/// Stop button: end a running command and everything it started.
 #[tauri::command]
 pub fn project_run_stop(run_id: String) {
     if let Some(child) = runs().lock().unwrap().get_mut(&run_id) {
-        let _ = child.kill();
+        stopped_runs().lock().unwrap().insert(run_id.clone());
+        crate::cli::kill_tree(child);
     }
 }
 
@@ -718,8 +756,13 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
     })?;
     let mut cmd = Command::new(exe);
     if program == "git" {
-        let hooks = std::env::temp_dir().join("roundtable-no-git-hooks");
-        let _ = std::fs::create_dir_all(&hooks);
+        if let Some(reason) = git_config_risk(&project) {
+            return Err(reason);
+        }
+        // An empty hooks folder in Roundtable's own data, emptied before each use.
+        let hooks = app.path().app_data_dir().map_err(|_| "Couldn't find Roundtable's data folder.".to_string())?.join("no-git-hooks");
+        let _ = std::fs::remove_dir_all(&hooks);
+        std::fs::create_dir_all(&hooks).map_err(|e| format!("Couldn't prepare git ({e})."))?;
         cmd.args(git_safety_args(&hooks));
     }
     cmd.args(&args).current_dir(&project).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -733,15 +776,20 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
     let mut stdout = child.stdout.take().ok_or("Couldn't read the output.")?;
     let mut stderr = child.stderr.take().ok_or("Couldn't read the output.")?;
     runs().lock().unwrap().insert(run_id.clone(), child);
-    let out_reader = std::thread::spawn(move || {
+    // The output is read on two helper threads. They hand it over through a channel,
+    // so if a program the command started keeps the output open (a dev server), we
+    // stop waiting after a few seconds instead of waiting forever.
+    let (out_tx, out_rx) = std::sync::mpsc::channel();
+    let (err_tx, err_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut s = Vec::new();
         let _ = stdout.read_to_end(&mut s);
-        s
+        let _ = out_tx.send(s);
     });
-    let err_reader = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         let mut s = Vec::new();
         let _ = stderr.read_to_end(&mut s);
-        s
+        let _ = err_tx.send(s);
     });
     let started = std::time::Instant::now();
     let code = loop {
@@ -750,10 +798,13 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
         match child.try_wait() {
             Ok(Some(status)) => {
                 map.remove(&run_id);
-                break status.code().unwrap_or(-3); // no code: it was stopped
+                if stopped_runs().lock().unwrap().remove(&run_id) {
+                    break -3; // the person pressed Stop
+                }
+                break status.code().unwrap_or(-1);
             }
             Ok(None) if started.elapsed() > COMMAND_TIME_LIMIT => {
-                let _ = child.kill();
+                crate::cli::kill_tree(child);
                 let _ = child.wait();
                 map.remove(&run_id);
                 break -2;
@@ -768,8 +819,9 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
             }
         }
     };
-    let mut text = String::from_utf8_lossy(&out_reader.join().unwrap_or_default()).into_owned();
-    let err = String::from_utf8_lossy(&err_reader.join().unwrap_or_default()).into_owned();
+    let wait = Duration::from_secs(5);
+    let mut text = String::from_utf8_lossy(&out_rx.recv_timeout(wait).unwrap_or_default()).into_owned();
+    let err = String::from_utf8_lossy(&err_rx.recv_timeout(wait).unwrap_or_default()).into_owned();
     if !err.trim().is_empty() {
         text.push_str(&err);
     }
@@ -924,11 +976,45 @@ mod tests {
     }
 
     #[test]
+    fn git_settings_that_run_programs_are_refused() {
+        let p = temp("gitrisk");
+        assert!(git_config_risk(&p).is_none(), "no .git folder is fine");
+        std::fs::create_dir_all(p.join(".git")).unwrap();
+        std::fs::write(p.join(".git/config"), "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n\turl = https://github.com/a/b.git\n").unwrap();
+        assert!(git_config_risk(&p).is_none(), "a normal config is fine");
+        for bad in ["[filter \"x\"]\n\tclean = evil", "[gpg]\n\tprogram = evil", "[core]\n\tsshCommand = evil", "[include]\n\tpath = ../x"] {
+            std::fs::write(p.join(".git/config"), bad).unwrap();
+            assert!(git_config_risk(&p).is_some(), "{bad}");
+        }
+        std::fs::write(p.join(".git/config"), "[core]\n").unwrap();
+        std::fs::write(p.join(".gitattributes"), "*.html filter=evil\n").unwrap();
+        assert!(git_config_risk(&p).is_some());
+        let _ = std::fs::remove_dir_all(&p);
+    }
+
+    #[test]
+    fn restoring_the_oldest_checkpoint_keeps_it() {
+        let p = temp("prune");
+        let store = temp("prune-store");
+        write_file(&p, "a.txt", "first").unwrap();
+        let oldest = save_checkpoint(&p, &store, 1000, "first", Some(&["a.txt".to_string()])).unwrap();
+        for i in 0..(KEEP_CHECKPOINTS as u128 - 1) {
+            save_checkpoint(&p, &store, 2000 + i, "later", Some(&["a.txt".to_string()])).unwrap();
+        }
+        write_file(&p, "a.txt", "changed").unwrap();
+        restore_checkpoint(&p, &store, &oldest).unwrap();
+        assert_eq!(read_file(&p, "a.txt").unwrap(), "first");
+        let _ = std::fs::remove_dir_all(&p);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
     fn git_ignores_hooks_planted_in_the_project() {
         let args = git_safety_args(Path::new("C:/empty"));
         assert!(args.windows(2).any(|w| w[0] == "-c" && w[1].starts_with("core.hooksPath=")));
         assert!(args.contains(&"core.fsmonitor=false".to_string()));
         assert!(args.contains(&"credential.helper=".to_string()), "a project's own credential program is dropped");
+        assert!(args.contains(&"commit.gpgSign=false".to_string()));
     }
 
     #[test]

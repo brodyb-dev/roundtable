@@ -9,6 +9,9 @@
   height: 100%;
   min-height: 0;
 }
+.ws.no-right {
+  grid-template-columns: minmax(230px, 270px) minmax(0, 1fr);
+}
 .ws-col {
   min-width: 0;
   min-height: 0;

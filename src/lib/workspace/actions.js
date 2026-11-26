@@ -61,7 +61,7 @@ export function parseCommand(line) {
 /** True for commands that install things (they always ask, and say so). */
 export function isInstall({ program, args }) {
   const a = args.map((x) => x.toLowerCase());
-  if (program === "npm") return ["install", "i", "ci", "add"].includes(a[0]);
+  if (program === "npm") return ["install", "i", "ci", "add", "exec", "x", "create", "init", "update", "up", "upgrade", "audit"].includes(a[0]);
   if (program === "python" || program === "py") return a.includes("pip") && a.includes("install");
   return false;
 }
@@ -116,6 +116,11 @@ export function takeActions(answer) {
       if (!parsed) problems.push(`"${command}" wasn't run: only ${ALLOWED_PROGRAMS.join(", ")} can run in a project.`);
       else add({ type: "run", command, ...parsed });
     }
+    return "";
+  });
+  // A command too long to be one (over 500 characters) isn't run: say so.
+  text = text.replace(/<rt-run>[\s\S]{501,}?<\/rt-run>/gi, () => {
+    problems.push("A command over 500 characters long wasn't run. Ask for a shorter one.");
     return "";
   });
   // A file block cut off (Stop, or the answer hit its length limit): drop it, and say so.

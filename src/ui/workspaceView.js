@@ -42,7 +42,6 @@ const ws = {
   draft: "",
   previewPage: null,
   controller: null, // aborts the AI answer being written (Stop)
-  preview: null, // { key, frame }: the Preview frame, kept between redraws so it doesn't reload
 };
 
 export function initWorkspace(container) {
@@ -63,22 +62,40 @@ export async function renderWorkspace({ reload = true } = {}) {
   draw();
 }
 
+// The three columns are made once and filled in separately. The right column is only
+// redrawn when what it shows changed, so the Preview page isn't reloaded on every redraw.
+let cols = null;
+function columns() {
+  if (cols && viewEl.contains(cols.root)) return cols;
+  const left = h("aside", { class: "ws-col ws-left", "aria-label": "Projects and your table" });
+  const center = h("section", { class: "ws-col ws-center" });
+  const right = h("section", { class: "ws-col ws-right", "aria-label": "Project panel" });
+  cols = { root: h("div", { class: "ws" }, left, center, right), left, center, right, key: null };
+  render(viewEl, cols.root);
+  return cols;
+}
+
+/** What the right column shows, as text: when it's the same, the column is left alone. */
+function panelKey(p) {
+  const run = p.run;
+  return JSON.stringify([p.folder, ws.panel, ws.busy, ws.files, ws.checkpoints.length, ws.openFile?.path, ws.openFile?.text?.length, ws.previewPage, ws.previewBump, p.limit, p.cap, p.spentTotal, p.undone?.length, run?.status, run?.spent, run?.taskIndex, run?.plan?.tasks?.map((t) => [t.state, t.round, t.lastReview?.map((c) => c.pass)])]);
+}
+
 function draw() {
   if (!viewEl) return;
   const p = ws.project;
-  const old = viewEl.querySelector(".ws-msgs");
+  const c = columns();
+  const old = c.center.querySelector(".ws-msgs");
   const atBottom = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 60;
-  renderKeepingFocus(
-    viewEl,
-    h(
-      "div",
-      { class: "ws" },
-      h("aside", { class: "ws-col ws-left", "aria-label": "Projects and your table" }, projectList(), p ? seatList(p) : null),
-      h("section", { class: "ws-col ws-center", "aria-label": p ? `Conversation: ${p.name}` : "Workspace" }, p ? conversation(p) : welcome()),
-      p ? h("section", { class: "ws-col ws-right", "aria-label": "Project panel" }, projectPanel(p)) : null,
-    ),
-  );
-  const list = viewEl.querySelector(".ws-msgs");
+  c.root.classList.toggle("no-right", !p);
+  renderKeepingFocus(c.left, projectList(), p ? seatList(p) : null);
+  c.center.setAttribute("aria-label", p ? `Conversation: ${p.name}` : "Workspace");
+  renderKeepingFocus(c.center, p ? conversation(p) : welcome());
+  c.right.hidden = !p;
+  const key = p ? panelKey(p) : null;
+  if (p && key !== c.key) renderKeepingFocus(c.right, projectPanel(p));
+  c.key = key;
+  const list = c.center.querySelector(".ws-msgs");
   if (list && atBottom) list.scrollTop = list.scrollHeight;
 }
 
@@ -278,7 +295,7 @@ function conversation(p) {
     "div",
     { class: "ws-conv" },
     strip("03", p.name, h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run))),
-    h("div", { class: "ws-msgs", role: "log", "aria-live": "polite" }, msgs, actionBar(p)),
+    h("div", { class: "ws-msgs", role: "log", "aria-live": "polite", "aria-busy": ws.live ? "true" : null }, msgs, actionBar(p)),
     statusStrip(p),
     composer(p),
   );
@@ -298,6 +315,7 @@ function updateLive() {
   if (liveTimer) return;
   liveTimer = setTimeout(() => {
     liveTimer = 0;
+    if (!ws.live) return; // the answer already finished
     const box = viewEl?.querySelector(".ws-msg.is-live .ws-msg-text");
     if (!box) return draw(); // the bubble isn't on screen yet
     const list = viewEl.querySelector(".ws-msgs");
@@ -538,7 +556,7 @@ function runSettings(p) {
     { class: "ws-pad ws-run-settings" },
     h("label", {}, "Stop and ask past $", limit, h("span", { class: "faint" }, " per run")),
     h("label", {}, "Review rounds per task: ", cap),
-    h("p", { class: "faint" }, "Both apply to the next plan. Local AIs and your subscription plans cost nothing here; AIs with no known price aren't counted."),
+    h("p", { class: "faint" }, "The limit applies to the next plan and to each Continue; rounds apply to the next plan. Local AIs and your subscription plans cost nothing here; AIs with no known price aren't counted."),
   );
 }
 
@@ -585,10 +603,12 @@ function filesTab(p) {
     if (!last) return;
     const ok = await confirmDialog({ title: "Undo the last change?", message: `Puts the files back as they were before "${last[1]}" (${last[2]} ${last[2] === 1 ? "file" : "files"}).`, confirmLabel: "Undo" });
     if (!ok) return;
-    if (await restore(p, last[0])) {
-      p.undone = [...(p.undone ?? []), last[0]].slice(-100);
-      await saveProject(p);
-    }
+    step(async () => {
+      if (await restore(p, last[0])) {
+        p.undone = [...(p.undone ?? []), last[0]].slice(-100);
+        await saveProject(p);
+      }
+    });
   };
   return [
     strip("05", "Files", h("span", { class: "faint" }, `${ws.files.length}`)),
@@ -636,7 +656,16 @@ function timelineDialog(p) {
     const when = /^\d{13}$/.test(id) ? new Date(Number(id)).toLocaleString() : "";
     return h("li", { class: "ws-cp" }, h("span", {}, h("b", {}, label), h("span", { class: "faint" }, ` · ${count} ${count === 1 ? "file" : "files"}${when ? ` · ${when}` : ""}`)), h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: async () => {
       const ok = await confirmDialog({ title: "Go back to this checkpoint?", message: `Puts back the files as they were before "${label}". Later changes to those files are undone.`, confirmLabel: "Go back" });
-      if (ok) (close(), restore(p, id));
+      if (!ok) return;
+      close();
+      step(async () => {
+        if (await restore(p, id)) {
+          // This change and every later one count as undone, so "Undo last change" keeps going back.
+          const later = ws.checkpoints.filter(([cid]) => cid.length > id.length || (cid.length === id.length && cid >= id)).map(([cid]) => cid);
+          p.undone = [...new Set([...(p.undone ?? []), ...later])].slice(-100);
+          await saveProject(p);
+        }
+      });
     } }, "Go back"));
   });
   const close = infoDialog({ title: "Checkpoints", content: h("div", {}, h("p", { class: "muted" }, "Taken before every change the table made. Newest first."), h("ul", { class: "ws-plain" }, rows)), actions: [h("button", { type: "button", class: "btn", onclick: () => close() }, "Close")] });
@@ -681,7 +710,8 @@ function pushDialog(p) {
       const out = [];
       for (const args of steps) {
         const [code, text] = await files.run("git", args);
-        out.push(`git ${args.filter((a) => !a.startsWith("user.")).join(" ")} -> ${code === 0 ? "OK" : `exit code ${code}`}${text.trim() ? `\n${text.trim().slice(0, 600)}` : ""}`);
+        const shown = args.filter((a, i) => !(a === "-c" || args[i - 1] === "-c"));
+        out.push(`git ${shown.join(" ")} -> ${code === 0 ? "OK" : `exit code ${code}`}${text.trim() ? `\n${text.trim().slice(0, 600)}` : ""}`);
         if (code !== 0) break;
       }
       p.messages.push({ id: `g${Date.now()}`, from: "app", kind: "note", text: `Push to GitHub (approved by you):\n\n\`\`\`\n${out.join("\n\n")}\n\`\`\``, at: new Date().toISOString() });
@@ -696,11 +726,7 @@ function previewTab(p) {
   if (!pages.length) return [strip("06", "Preview"), h("p", { class: "faint ws-pad" }, "Nothing to preview yet. Pages (.html files) show here once the Builder makes them. For a Python script, ask @Builder to run it.")];
   const current = ws.previewPage && pages.includes(ws.previewPage) ? ws.previewPage : pages.includes("index.html") ? "index.html" : pages[0];
   const url = projectIO().previewUrl(p.folder, current);
-  // Same page and same files as last time: keep the frame, so it doesn't reload on every redraw.
-  const key = `${p.folder}/${current}/${ws.files.map((f) => `${f[0]}:${f[1]}:${f[2]}`).join("|")}/${ws.previewBump ?? 0}`;
-  if (ws.preview?.key === key) return [strip("06", "Preview", h("button", { type: "button", class: "btn-text", onclick: () => ((ws.previewBump = (ws.previewBump ?? 0) + 1), draw()) }, "Reload")), h("div", { class: "ws-pad ws-preview-tools" }, previewPicker(pages, current)), ws.preview.frame];
   const frame = h("iframe", { class: "ws-preview", title: `Preview of ${current}`, sandbox: "allow-scripts allow-forms", ...(url ? { src: `${url}?t=${Date.now()}` } : {}) });
-  ws.preview = { key, frame };
   if (!url) {
     // Browser preview of the app: show the page's own text in a locked-down frame.
     projectIO()
