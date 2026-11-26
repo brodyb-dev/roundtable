@@ -138,6 +138,17 @@ export function parseSteps(text, max = 12) {
   return steps.map((s) => shorten(String(s), 160)).filter(Boolean).slice(0, max);
 }
 
+/** The morning note: a short, kind plan for today from what's due and waiting. */
+export function morningPrompt(tasks, projects, reminders = []) {
+  const mine = tasks.slice(0, 12).map((t) => `- ${t.title} (${t.project}${t.due ? `, ${dueText(t.due)}` : ""})`).join("\n");
+  return `Write the person a short morning note (5 lines at most), warm but not gushing.
+Their tasks:
+${mine || "(none waiting on them)"}
+Their projects: ${projects.map((p) => p.name).join(", ") || "(none yet)"}
+${reminders.length ? `Reminders: ${reminders.join(" ")}\n` : ""}
+Say what matters most today (one or two things, late or due-soon ones first), suggest the very first small step, and end with one encouraging line. Plain words, no lists longer than 3 items.`;
+}
+
 /** The weekly review: what moved, what's stuck, next week's three steps. */
 export function weeklyPrompt(projects, tasks) {
   const rows = projects.map((p) => `- ${p.name} (${p.status ?? ""}): ${nextStep(p)}`).join("\n");

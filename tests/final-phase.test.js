@@ -103,3 +103,32 @@ test("private notes are never sent to an AI", async () => {
   const { notes } = await notesFor("money health savings notes");
   assert.ok(!notes.some((n) => n.path === "private/money.md" || n.path === "me/health.md"));
 });
+
+test("find notes by meaning: closest notes first, only changed notes processed again, falls back cleanly", async () => {
+  const { meaningMatches, cosine, fingerprint } = await import("../src/lib/brain/meaning.js");
+  const { pickNotes } = await import("../src/lib/brain/context.js");
+  // A stand-in model: trip-ish words point one way, money-ish words another.
+  const topics = [["trip", "vacation", "hotel", "flight"], ["budget", "money", "cost", "savings"], ["code", "python", "script"]];
+  let processed = 0;
+  const embedFn = async (texts) => texts.map((t) => (processed++, topics.map((words) => words.filter((w) => t.toLowerCase().includes(w)).length + 0.01)));
+  const memory = new Map();
+  const store = { get: async (k, d) => memory.get(k) ?? d, set: async (k, v) => memory.set(k, v) };
+  const files = [{ path: "projects/italy/README.md", text: "# Italy vacation\nhotel and flight ideas" }, { path: "money.md", text: "# Savings\nmonthly budget" }, { path: "tools.md", text: "# Python script notes" }];
+  const hits = await meaningMatches("where should we stay on the trip", files, { embedFn, store });
+  assert.equal(hits[0].path, "projects/italy/README.md");
+  assert.ok(!hits.some((h) => h.path === "tools.md"));
+  processed = 0;
+  await meaningMatches("hotel", files, { embedFn, store });
+  assert.equal(processed, 1, "only the question is processed when no note changed");
+  assert.equal(Math.round(cosine([1, 0], [1, 0]) * 100), 100);
+  assert.notEqual(fingerprint("a"), fingerprint("b"));
+  const picked = pickNotes("unrelated words", [{ path: "map.md", text: "# Map\nhi" }, ...files], { prefer: ["money.md"] });
+  assert.deepEqual(picked.map((n) => [n.path, n.why]).slice(0, 2), [["map.md", "Always read first"], ["money.md", "Close in meaning"]]);
+});
+
+test("the morning note prompt puts late and due tasks in", async () => {
+  const { morningPrompt } = await import("../src/lib/today.js");
+  const p = morningPrompt([{ title: "Pay rent", project: "Home", due: "2026-01-01" }], [{ name: "Home" }], ["learnings.md hasn't changed"]);
+  assert.match(p, /Pay rent \(Home, \d+ days late\)/);
+  assert.match(p, /5 lines at most/);
+});

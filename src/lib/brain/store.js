@@ -18,6 +18,7 @@ import { propose, dropProposal, editProposal, applyProposal } from "./queue.js";
 import { changelogLine, appendChangelog } from "./changelog.js";
 import { skillsFrom } from "./skills.js";
 import { pickNotes } from "./context.js";
+import { meaningMatches, MAX_MEANING } from "./meaning.js";
 import { planMigration } from "./migrate.js";
 
 // ---------- Where the files are ----------
@@ -459,7 +460,12 @@ export async function notesFor(question) {
   if (!brainOn()) return { notes: [], blocked: [] };
   try {
     const { files, blocked } = await readAll();
-    return { notes: pickNotes(question, files), blocked };
+    let prefer = [];
+    if (state.settings.brainMeaning) {
+      // "Find notes by meaning" (Brain page): free, on this PC; falls back to words if Ollama isn't there.
+      prefer = await meaningMatches(question, files).then((m) => m.slice(0, MAX_MEANING).map((x) => x.path)).catch(() => []);
+    }
+    return { notes: pickNotes(question, files, { prefer }), blocked };
   } catch (err) {
     console.warn("Roundtable: couldn't read the Brain for this question.", err);
     return { notes: [], blocked: [] };

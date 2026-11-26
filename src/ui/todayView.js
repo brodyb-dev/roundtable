@@ -22,6 +22,8 @@ import { markYoursDone } from "../lib/workspace/loop.js";
 import { callCost } from "../lib/workspace/costGuard.js";
 import { progressLine } from "../lib/today.js";
 import { proposeChange } from "../lib/brain/store.js";
+import { morningPrompt } from "../lib/today.js";
+import { infoDialog } from "./focus.js";
 import { yourTasks, nextStep, pickForNow, nudges, inboxItems, captureLine, toIcs, weeklyPrompt, dueText } from "../lib/today.js";
 import { appendToNote, readNote, listNotes, loadQueue, queueSuggestions } from "../lib/brain/store.js";
 import { takeSuggestions, SUGGEST_HOW } from "../lib/brain/suggest.js";
@@ -33,6 +35,27 @@ import { showInBrain } from "./brainView.js";
 
 let viewEl;
 const tv = { projects: [], rows: [], tasks: [], notes: [], waitingOk: 0, inbox: 0, pick: null, review: null, busy: false };
+
+/** Quick capture from anywhere (Ctrl+Shift+N): one box, saved to inbox.md. */
+export function openQuickCapture() {
+  const box = h("input", { class: "input", type: "text", placeholder: "A thought, a to-do or a link", "aria-label": "Quick capture" });
+  const save = h("button", { type: "button", class: "btn btn-primary" }, "Save to inbox");
+  const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
+  const close = infoDialog({ title: "Quick capture", content: h("div", {}, h("p", { class: "muted" }, "Saved to inbox.md in your Brain. Sort it later from the Today page."), box), actions: [save, cancel] });
+  const go = async () => {
+    const text = box.value.trim();
+    if (!text) return box.focus();
+    const r = await appendToNote("inbox.md", captureLine(text), { seat: "You", approver: "you" });
+    if (!r.ok) return showMessage(r.error);
+    close();
+    announce("Saved to your inbox");
+    if (state.mode === "today") renderToday();
+  };
+  save.addEventListener("click", go);
+  cancel.addEventListener("click", () => close());
+  box.addEventListener("keydown", (e) => e.key === "Enter" && go());
+  setTimeout(() => box.focus(), 0);
+}
 
 export function initToday(container) {
   viewEl = container;
@@ -83,7 +106,7 @@ function draw() {
       { class: "td" },
       h("header", { class: "td-head" }, h("h1", {}, hello), h("p", { class: "muted" }, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))),
       capture(),
-      h("div", { class: "td-cols" }, h("div", { class: "td-col" }, tasksBlock(), whatNow()), h("div", { class: "td-col" }, projectsBlock(), reminders(), weekly())),
+      h("div", { class: "td-cols" }, h("div", { class: "td-col" }, morning(), tasksBlock(), whatNow()), h("div", { class: "td-col" }, projectsBlock(), reminders(), weekly())),
       settingsRow(),
     ),
   );
@@ -206,6 +229,34 @@ function reminders() {
   const list = nudges({ projects: tv.rows, notes: tv.notes, waitingOk: tv.waitingOk, inbox: tv.inbox });
   if (!list.length) return null;
   return block("Gentle reminders", h("ul", { class: "td-nudges" }, list.map((n) => h("li", {}, n))));
+}
+
+// ---------- Morning note (an AI call: its cost is shown first) ----------
+
+function morning() {
+  const models = usableModels();
+  const modelId = models.some((m) => m.id === state.settings.weeklyModel) ? state.settings.weeklyModel : models[0]?.id;
+  const go = async () => {
+    if (!modelId) return showMessage("Add an AI first (+ Add an AI), then the morning note can be written.");
+    const prompt = morningPrompt(tv.tasks, tv.projects, nudges({ projects: tv.rows, notes: tv.notes, waitingOk: tv.waitingOk, inbox: tv.inbox }));
+    const cost = callCost(modelId, prompt, "summary");
+    if (cost) {
+      const ok = await confirmDialog({ title: "Write a morning note?", message: `${modelLabel(modelId)} reads your tasks and writes a short plan for today. Cost: ${cost === null ? "unknown" : `about $${cost.toFixed(4)}`}.`, confirmLabel: "Write it" });
+      if (!ok) return;
+    }
+    tv.morning = { text: "Writing..." };
+    draw();
+    try {
+      const res = await send({ modelId, system: "You are a kind, practical coach inside the Roundtable app.", messages: [{ role: "user", content: prompt }], kind: "chat" });
+      tv.morning = { text: res.text, at: new Date().toDateString() };
+    } catch (err) {
+      tv.morning = { text: friendlyError(err).message };
+    }
+    draw();
+  };
+  const body = h("div", { class: "md td-review" });
+  if (tv.morning) body.innerHTML = renderMarkdown(tv.morning.text);
+  return block("Morning note", tv.morning ? body : h("p", { class: "muted" }, `A short plan for today from your tasks${modelId ? `, written by ${modelLabel(modelId)}` : ""}.`), h("div", { class: "td-row" }, h("button", { type: "button", class: "btn", disabled: modelId ? null : true, onclick: go }, tv.morning ? "Write a new one" : "Write my morning note")));
 }
 
 // ---------- Weekly review ----------
