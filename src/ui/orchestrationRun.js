@@ -30,7 +30,7 @@ import { createStream } from "./streamView.js";
 import { showMessage, hideBanner } from "./banner.js";
 import { confirmDialog } from "./focus.js";
 import { notesFor, brainOn, queueSuggestions } from "../lib/brain/store.js";
-import { takeSuggestions } from "../lib/brain/suggest.js";
+import { takeSuggestions, withoutSuggestions } from "../lib/brain/suggest.js";
 import { systemWithBrain, promptPicture } from "../lib/brain/context.js";
 
 /**
@@ -469,7 +469,7 @@ export async function runPlan(chat, msg) {
       } catch (err) {
         stream?.fail();
         emit("costs"); // a stopped paid step still records an estimated cost
-        step.output = partial || undefined;
+        step.output = withoutSuggestions(partial) || undefined; // a cut-off suggestion is dropped, never queued
         step.thinking = thinking || undefined;
         if (err.code === "ABORTED") {
           // Stop: keep what this agent wrote; the steps after it are skipped.

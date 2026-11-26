@@ -107,7 +107,7 @@ export function promptPicture({ instructions, notes = [], history = [], question
   const parts = [];
   const push = (kind, label, chars, detail) => chars > 0 && parts.push({ kind, label, tokens: tok(chars), ...(detail ? { detail } : {}) });
   push("instructions", "Agent instructions", instructions?.length ?? 0);
-  push("brain", notes.length === 1 ? "1 Brain note" : `${notes.length} Brain notes`, brainBlock(notes).length + (suggest ? SUGGEST_HOW.length : 0), [notes.map((n) => n.path).join(", "), suggest ? "how to suggest a Brain change" : ""].filter(Boolean).join("; "));
+  push("brain", notes.length ? (notes.length === 1 ? "1 Brain note" : `${notes.length} Brain notes`) : "How to suggest a Brain change", brainBlock(notes).length + (suggest ? SUGGEST_HOW.length : 0), [notes.map((n) => n.path).join(", "), suggest ? "how to suggest a Brain change" : ""].filter(Boolean).join("; "));
   // Earlier messages: their text, attached files, and about 1,000 tokens per picture.
   const historyChars = history.reduce((s, m) => s + textLength(m.content) + (m.files ?? []).reduce((t, f) => t + (f.text?.length ?? 0), 0) + (m.images?.length ?? 0) * 4000, 0);
   push("history", history.length === 1 ? "1 earlier message" : `${history.length} earlier messages`, historyChars);

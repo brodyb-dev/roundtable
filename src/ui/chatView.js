@@ -50,7 +50,7 @@ import { openPopover, closePopover } from "./focus.js";
 import { pictureRow, enablePictureViewer, linkedPictureButton } from "./pictures.js";
 import { fileCardRow } from "./fileCards.js";
 import { notesFor, appendToNote, proposeChange, brainOn, queueSuggestions } from "../lib/brain/store.js";
-import { takeSuggestions } from "../lib/brain/suggest.js";
+import { takeSuggestions, withoutSuggestions } from "../lib/brain/suggest.js";
 import { systemWithBrain, promptPicture } from "../lib/brain/context.js";
 import { sawPanel, saveToBrainDialog } from "./brainSaw.js";
 import { hooks } from "../actions.js";
@@ -1019,7 +1019,10 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
       category,
     });
     // Brain suggestions at the end of the answer are taken out and sent to the review queue.
-    const { text: answerText, suggestions } = suggest ? takeSuggestions(result.text) : { text: result.text, suggestions: [] };
+    // A saved (cached) answer already queued its suggestions the first time.
+    const taken = suggest ? takeSuggestions(result.text) : { text: result.text, suggestions: [] };
+    const answerText = taken.text;
+    const suggestions = result.cached ? [] : taken.suggestions;
     stream.finish(answerText);
     const msg = {
       id: newId(),
@@ -1058,7 +1061,7 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
     const partial = stream.text();
     if (err.code === "ABORTED" && partial) {
       // Keep what was written before Stop.
-      const msg = { id: newId(), role: "assistant", content: partial, modelId, agentId: agentId || undefined, prompt: prompt || undefined, ...extra, thinking: thinkingText || undefined, stopped: true, estimatedCostUsd: err.estimatedCostUsd, saw, at: new Date().toISOString() };
+      const msg = { id: newId(), role: "assistant", content: suggest ? withoutSuggestions(partial) : partial, modelId, agentId: agentId || undefined, prompt: prompt || undefined, ...extra, thinking: thinkingText || undefined, stopped: true, estimatedCostUsd: err.estimatedCostUsd, saw, at: new Date().toISOString() };
       saveAnswer(chat, msg, replace, upToIndex);
       el.replaceWith(answerBlock(chat, msg, true));
     } else {

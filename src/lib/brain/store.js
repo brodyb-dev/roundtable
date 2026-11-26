@@ -223,7 +223,11 @@ async function writeNow(path, makeText, { seat = "You", approver = "you", action
   if (secrets.length) return { ok: false, error: secretMessage(secrets) };
   if (had && had.text === text) return { ok: true }; // nothing changed
   // Keep the old text first, so any change can be put back (Earlier versions on the Brain page).
-  if (had) {
+  // Not when the old text holds a key (say, one just removed in Notepad): copying it would keep the key.
+  let versionWarning;
+  if (had && findSecrets(had.text, knownKeys()).length) {
+    versionWarning = `The earlier text of ${clean} wasn't kept as a version, because it looked like it held a key or password.`;
+  } else if (had) {
     try {
       await folder().saveVersion(clean, toDisk(had.text, had.bom));
     } catch (err) {
@@ -246,7 +250,8 @@ async function writeNow(path, makeText, { seat = "You", approver = "you", action
     }
   }
   emit("brain");
-  return { ok: true, ...(warning ? { warning } : {}) };
+  const note = [versionWarning, warning].filter(Boolean).join(" ");
+  return { ok: true, ...(note ? { warning: note } : {}) };
 }
 
 async function logChange(entry) {
@@ -313,6 +318,7 @@ export function proposeChange(input) {
   return oneAtATime(async () => {
     const result = propose(await loadQueue(), input, { knownKeys: knownKeys() });
     if (!result.ok) return result;
+    if (result.duplicate) return { ok: true, proposal: result.proposal, duplicate: true };
     await set("brainQueue", result.queue);
     emit("brain");
     return { ok: true, proposal: result.proposal };

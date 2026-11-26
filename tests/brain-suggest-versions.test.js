@@ -25,7 +25,7 @@ test("suggestions are taken out of the answer, at most two", () => {
   assert.equal(suggestions.length, MAX_SUGGESTIONS);
   assert.deepEqual(suggestions[0], { file: "learnings.md", text: "- Short menus sell better." });
   assert.equal(suggestions[1].file, "projects/bakery/progress.md");
-  assert.deepEqual(takeSuggestions("No tags here."), { text: "No tags here.", suggestions: [] });
+  assert.deepEqual(takeSuggestions("No tags here."), { text: "No tags here.", suggestions: [], leftOut: 0 });
   assert.deepEqual(takeSuggestions('<brain-suggest file="a.md">   </brain-suggest>Done').suggestions, []);
 });
 
@@ -106,4 +106,44 @@ test("if the earlier version can't be kept, the note isn't changed", async () =>
 
 test("the restore changelog line reads plainly", () => {
   assert.match(changelogLine({ file: "a.md", action: "restore", at: new Date(2026, 10, 25, 9, 5) }), /\| a\.md \| put an earlier version back by You \| approved by you$/);
+});
+
+// ---------- Reviewer fixes ----------
+
+test("answers without suggestions are never changed (code keeps its blank lines)", () => {
+  const python = "def a():\n    pass\n\n\ndef b():\n    pass\n\n\n";
+  assert.equal(takeSuggestions(python).text, python);
+});
+
+test("only blocks at the very end are taken; one in the middle (an AI explaining the format) stays", () => {
+  const explain = 'You can write:\n<brain-suggest file="learnings.md">- x</brain-suggest>\nand the app queues it.';
+  assert.deepEqual(takeSuggestions(explain), { text: explain, suggestions: [], leftOut: 0 });
+  const three = 'Done.\n<brain-suggest file="a.md">1</brain-suggest>\n<brain-suggest file="b.md">2</brain-suggest>\n<brain-suggest file="c.md">3</brain-suggest>';
+  const r = takeSuggestions(three);
+  assert.equal(r.text, "Done.");
+  assert.deepEqual(r.suggestions.map((s) => s.file), ["a.md", "b.md"]);
+  assert.equal(r.leftOut, 1);
+});
+
+test("a cut-off suggestion (Stop, or the answer ran out of room) is removed and never queued", () => {
+  const cut = 'The plan is ready.\n\n<brain-suggest file="learnings.md">\n- half a thou';
+  assert.deepEqual(takeSuggestions(cut), { text: "The plan is ready.", suggestions: [], leftOut: 0 });
+  assert.equal(takeSuggestions("Use the <brain-suggest tag carefully.").text, "Use the <brain-suggest tag carefully.");
+});
+
+test("the same suggestion twice (a cached or repeated answer) is queued once", async () => {
+  const s = [{ file: "learnings.md", text: "- once" }];
+  await queueSuggestions(s, { seat: "Lead" });
+  const again = await queueSuggestions(s, { seat: "Lead" });
+  assert.equal(again[0].ok, true);
+  assert.equal((await loadQueue()).length, 1);
+});
+
+test("an old version holding a key isn't kept, but the cleaned note still saves", async () => {
+  io.disk.set("me/README.md", "# About me\r\n\r\nkey sk-proj-abcdefghijklmnopqrstuvwx1234\r\n");
+  const r = await writeNote("me/README.md", "# About me\n\nNo key now.\n");
+  assert.equal(r.ok, true);
+  assert.match(r.warning, /wasn't kept as a version/);
+  assert.equal((await listVersions("me/README.md")).length, 0);
+  assert.match(io.disk.get("me/README.md"), /No key now/);
 });

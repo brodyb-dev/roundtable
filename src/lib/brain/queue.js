@@ -26,6 +26,9 @@ export function propose(queue, input, { knownKeys = [], now = new Date() } = {})
   if (text.length > MAX_PROPOSAL_CHARS) return { ok: false, error: `That's too long for one note change (over ${MAX_PROPOSAL_CHARS.toLocaleString()} characters). Save a shorter summary.` };
   const secrets = findSecrets(`${text}\n${input.why ?? ""}`, knownKeys);
   if (secrets.length) return { ok: false, error: secretMessage(secrets) };
+  // The same change already waiting (a repeated or cached answer): keep the one there.
+  const twin = queue.find((p) => p.file === file && p.text === text);
+  if (twin) return { ok: true, queue, proposal: twin, duplicate: true };
   if (queue.length >= MAX_QUEUE) return { ok: false, error: `${MAX_QUEUE} changes are already waiting for your OK. Approve or reject some on the Brain page first.` };
   const proposal = {
     id: newId(),
