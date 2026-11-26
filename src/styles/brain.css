@@ -319,6 +319,69 @@
   font-size: 13px;
 }
 
+/* The 3D map (brainMap3d.js): a canvas you can drag, with a bar under it */
+.brain-3d {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-height: 0;
+}
+.brain-3d-stage {
+  position: relative;
+  flex: 1;
+  min-height: 320px;
+  max-height: 70vh;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md, 12px);
+  background: var(--bg);
+  overflow: hidden;
+  touch-action: none; /* let drags turn the map instead of scrolling the page */
+  cursor: grab;
+}
+.brain-3d-stage:active {
+  cursor: grabbing;
+}
+.brain-3d-stage:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.brain-3d-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
+.brain-3d-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+.brain-3d-caption {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  min-width: 0;
+  font-size: 13px;
+}
+.brain-3d-sel-name {
+  font: 500 12px/16px var(--mono);
+  overflow-wrap: anywhere;
+}
+.brain-3d-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  flex: 1;
+  justify-content: flex-end;
+}
+.brain-3d-controls .btn[aria-pressed="true"] {
+  background: var(--accent-tint);
+  border-color: var(--accent);
+}
+
 /* A note */
 .brain-note {
   flex: 1;

@@ -2,7 +2,8 @@
 //
 //   stats strip:  notes, skills, waiting for your OK, last change, folder
 //   01 Notes:     the file list with search
-//   02 Map/Note:  the map (dots per note, grouped by folder, lit-up notes an AI read)
+//   02 3D/Flat/Note: the map (dots per note, grouped by folder, lit-up notes an AI read),
+//                 in 3D (brainMap3d.js) or flat (SVG, every note can be tabbed to),
 //                 or the selected note in a simple editor
 //   03 Waiting for your OK: the review queue (Approve / Edit / Reject with a small diff)
 //   04 Changelog: the newest changes
@@ -16,6 +17,8 @@ import { listNotes, readNote, openNote, writeNote, loadQueue, approveChange, rej
 import { applyProposal, diffLines } from "../lib/brain/queue.js";
 import { recentChanges } from "../lib/brain/changelog.js";
 import { layoutMap, findLinks, groupOf } from "../lib/brain/mapLayout.js";
+import { layoutMap3d } from "../lib/brain/mapLayout3d.js";
+import { map3d, stopMap3d } from "./brainMap3d.js";
 import { brainLinks } from "./brainSaw.js";
 import { confirmDialog, infoDialog } from "./focus.js";
 import { PROJECT_KINDS, projectFolder, projectFiles } from "../lib/brain/projects.js";
@@ -30,6 +33,7 @@ const ui = {
   changes: [],
   selected: "map.md",
   view: "map", // "map" | "note"
+  mapStyle: "3d", // "3d" | "flat" (which map "map" shows)
   query: "",
   lit: null, // { paths, label } – the notes one AI read, lit up on the map
   draft: null, // the editor's unsaved text for `selected`, or null
@@ -45,6 +49,9 @@ export function initBrain(container) {
   brainLinks.show = showInBrain;
   on("brain", () => {
     if (state.mode === "brain") renderBrain({ reload: true });
+  });
+  on("mode", () => {
+    if (state.mode !== "brain") stopMap3d(); // no drawing while the page is hidden
   });
 }
 
@@ -64,6 +71,7 @@ export async function showInBrain({ path, lit = null, view = "map" }) {
 /** Draw the page. `reload` reads the folder and queue again. */
 export async function renderBrain({ reload = true } = {}) {
   if (reload) await loadAll();
+  stopMap3d(); // the old canvas is about to go; a new one starts if the map is shown
   render(viewEl, h("div", { class: "brain" }, statsStrip(), h("div", { class: "brain-cols" }, fileColumn(), mainColumn(), queueColumn())));
   if (ui.view === "note") drawNoteText();
 }
@@ -319,13 +327,66 @@ function newNote(start = "") {
 // ---------- 02 Map / Note ----------
 
 function mainColumn() {
-  const seg = (id, label) => h("button", { type: "button", class: `brain-seg${ui.view === id ? " is-on" : ""}`, "aria-pressed": String(ui.view === id), onclick: () => ((ui.view = id), renderBrain({ reload: false })) }, label);
+  // The three view buttons: 3D map, flat map, or the note's text.
+  const current = ui.view === "note" ? "note" : ui.mapStyle;
+  const pickView = (id) => {
+    if (id === "note") ui.view = "note";
+    else (ui.view = "map"), (ui.mapStyle = id);
+    renderBrain({ reload: false });
+  };
+  const seg = (id, label) => h("button", { type: "button", class: `brain-seg${current === id ? " is-on" : ""}`, "aria-pressed": String(current === id), onclick: () => pickView(id) }, label);
   return h(
     "section",
     { class: "brain-col brain-main", "aria-label": ui.view === "map" ? "Map of the notes" : `Note ${ui.selected}` },
-    strip("02", ui.view === "map" ? "Map" : ui.selected, h("span", { class: "brain-segs", role: "group", "aria-label": "View" }, seg("map", "Map"), seg("note", "Note"))),
-    ui.view === "map" ? mapView() : noteView(),
+    strip("02", ui.view === "map" ? "Map" : ui.selected, h("span", { class: "brain-segs", role: "group", "aria-label": "View" }, seg("3d", "3D"), seg("flat", "Flat"), seg("note", "Note"))),
+    ui.view === "map" ? (ui.mapStyle === "3d" ? map3dView() : mapView()) : noteView(),
   );
+}
+
+/** The 3D map. Clicking a note selects it (no page redraw, so the view stays smooth); "Open note" opens it. */
+function map3dView() {
+  const links = findLinks([...ui.texts].map(([path, text]) => ({ path, text })));
+  const { nodes, edges, hidden } = layoutMap3d(ui.files.map((f) => f.path), { links });
+  const canvas = map3d({
+    nodes,
+    edges,
+    lit: new Set(ui.lit?.paths ?? []),
+    litLabel: ui.lit?.label ?? "",
+    selected: ui.selected,
+    onSelect: (path) => {
+      if (ui.draft !== null) return; // keep an unsaved draft's note selected; Open asks first
+      ui.selected = path;
+      for (const row of viewEl.querySelectorAll(".brain-file")) {
+        const on = row.title === path;
+        row.classList.toggle("is-on", on);
+        if (on) row.setAttribute("aria-current", "true");
+        else row.removeAttribute("aria-current");
+      }
+    },
+    onOpen: (path) => selectNote(path, "note"),
+  });
+  return h("div", { class: "brain-map" }, canvas, mapLegend(), litNote(), hidden ? h("p", { class: "faint" }, `${hidden} more notes aren't drawn, to keep the map quick.`) : null);
+}
+
+function mapLegend() {
+  return h(
+    "div",
+    { class: "brain-legend" },
+    [
+      ["map", "map"],
+      ["me", "me"],
+      ["projects", "projects"],
+      ["skills", "skills"],
+      ["learnings", "learnings and corrections"],
+      ["other", "other"],
+    ].map(([g, label]) => h("span", {}, h("span", { class: `brain-dot g-${g}`, "aria-hidden": "true" }), label)),
+  );
+}
+
+function litNote() {
+  return ui.lit
+    ? h("div", { class: "brain-lit-note" }, h("span", { class: "brain-dot is-lit g-map", "aria-hidden": "true" }), `Lit up: ${ui.lit.label} (${ui.lit.paths.length})`, h("button", { type: "button", class: "btn-text", onclick: () => ((ui.lit = null), renderBrain({ reload: false })) }, "Clear"))
+    : h("div", { class: "brain-lit-note faint" }, "Open \"What it saw\" under an answer and click a note to light up what that AI read.");
 }
 
 function mapView() {
@@ -376,22 +437,7 @@ function mapView() {
     });
     svg.append(g);
   }
-  const legend = h(
-    "div",
-    { class: "brain-legend" },
-    [
-      ["map", "map"],
-      ["me", "me"],
-      ["projects", "projects"],
-      ["skills", "skills"],
-      ["learnings", "learnings and corrections"],
-      ["other", "other"],
-    ].map(([g, label]) => h("span", {}, h("span", { class: `brain-dot g-${g}`, "aria-hidden": "true" }), label)),
-  );
-  const litNote = ui.lit
-    ? h("div", { class: "brain-lit-note" }, h("span", { class: "brain-dot is-lit g-map", "aria-hidden": "true" }), `Lit up: ${ui.lit.label} (${ui.lit.paths.length})`, h("button", { type: "button", class: "btn-text", onclick: () => ((ui.lit = null), renderBrain({ reload: false })) }, "Clear"))
-    : h("div", { class: "brain-lit-note faint" }, "Open \"What it saw\" under an answer and click a note to light up what that AI read.");
-  return h("div", { class: "brain-map" }, svg, legend, litNote, hidden ? h("p", { class: "faint" }, `${hidden} more notes aren't drawn, to keep the map quick.`) : null);
+  return h("div", { class: "brain-map" }, svg, mapLegend(), litNote(), hidden ? h("p", { class: "faint" }, `${hidden} more notes aren't drawn, to keep the map quick.`) : null);
 }
 
 function noteView() {
