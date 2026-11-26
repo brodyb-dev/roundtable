@@ -35,7 +35,7 @@ const PERIODS = [
 let viewEl;
 let period = "month";
 let sortDescending = true; // per-model table, by cost
-let donutMetric = "tokens"; // the pie chart: "tokens" | "answers" | "cost"
+const donutMetric = "tokens"; // the pie chart shows tokens (owner request, 2026-11-26)
 let questionType = ""; // "Your questions" filter ("" = all types)
 let questionLimit = 25; // rows shown before "Show more"
 
@@ -97,15 +97,9 @@ export async function renderUsage() {
           ),
         ),
       ),
-      events.length ? summaryTiles(usageSummary(events)) : h("p", { class: "page-intro muted" }, "Nothing in this period."),
-      plansSection(all),
-      h("div", { class: "usage-actions page-center" }, exportButton()),
+      events.length ? summaryStrip(usageSummary(events), summarize(events), events) : h("p", { class: "page-intro muted" }, "Nothing in this period."),
       details ? h("div", { id: "usage-more", class: "usage-more" }, details) : null,
-      h(
-        "div",
-        { class: "page-center" },
-        h("button", { type: "button", class: "btn", onclick: reset }, "Reset usage..."),
-      ),
+      h("div", { class: "usage-actions page-center" }, exportButton(), h("button", { type: "button", class: "btn", onclick: reset }, "Reset usage...")),
     ),
   );
 }
@@ -113,6 +107,24 @@ export async function renderUsage() {
 /** One big number (or name) with a muted label underneath. */
 function tile(value, label) {
   return h("div", { class: "tile" }, h("div", { class: "tile-value" }, value), h("div", { class: "tile-label" }, label));
+}
+
+/** Every headline number in one calm strip (no big boxes). */
+function summaryStrip(s, t, events) {
+  const spentLabel = { month: "Spent this month", "30d": "Spent, last 30 days", all: "Spent, all time" }[period];
+  const cell = (value, label) => h("div", { class: "us-cell" }, h("span", { class: "us-value" }, value), h("span", { class: "us-label" }, label));
+  return h(
+    "div",
+    { class: "us-strip", role: "group", "aria-label": "Summary" },
+    cell(money(s.totalUsd, s.estimated), spentLabel),
+    cell(formatCount(s.questions), "Questions"),
+    cell(formatCount(events.length), "AI calls"),
+    cell(`${formatCount(t.inTok)} / ${formatCount(t.outTok)}`, "Tokens in / out"),
+    cell(formatCount(t.freeLocal), "Free local answers"),
+    cell(t.questions ? formatCount(Math.round((t.inTok + t.outTok) / t.questions)) : "0", "Tokens per question"),
+    t.cacheCount ? cell(formatUsd(t.cacheSavedUsd, { precise: true }), `Saved by the answer cache (${t.cacheCount})`) : null,
+    s.mostUsed ? cell(modelLabel(s.mostUsed.modelId), "Used most") : null,
+  );
 }
 
 /** The short summary: spent, questions asked and the AI used most. */
@@ -169,12 +181,12 @@ async function moreData(events, reviews) {
   const days = perDay(events, period);
   const questions = filterPeriod(questionRows(await loadChatsWithMessages()), period);
   return [
-    moreTiles(totals, reviews),
-    shareDonut(rows),
-    highlights(rows, reviews, events),
-    modelTable(rows),
-    questionsSection(events, reviews, questions),
+    shareDonut(rows), // tokens by AI
+    modelTable(rows), // cost and tokens per AI
+    questionsSection(events, reviews, questions), // questions and categories
+    kindTable(events), // where the calls came from
     dailyChart(days),
+    recentTable(events), // the raw records, newest first
   ];
 }
 
@@ -234,7 +246,7 @@ function shareDonut(rows) {
       h("button", { type: "button", "aria-pressed": String(m.id === donutMetric), onclick: () => ((donutMetric = m.id), renderUsage()) }, m.label),
     ),
   );
-  const head = h("div", { class: "row-actions", style: "justify-content:space-between" }, h("h2", { id: "usage-share", class: "section-title", style: "margin:0" }, "Share by AI"), switcher);
+  const head = h("h2", { id: "usage-share", class: "section-title" }, "Tokens by AI");
   if (!total) {
     return h("section", { "aria-labelledby": "usage-share" }, head, h("p", { class: "muted" }, metric.id === "cost" ? "Nothing spent in this period. Local AIs and your plan are free here." : "Nothing to show yet."));
   }
@@ -424,7 +436,7 @@ function modelTable(rows) {
   return h(
     "section",
     { "aria-labelledby": "usage-models" },
-    h("h2", { id: "usage-models", class: "section-title" }, "By model"),
+    h("h2", { id: "usage-models", class: "section-title" }, "Cost and tokens by AI"),
     h(
       "table",
       { class: "price-table usage-table" },
@@ -459,6 +471,69 @@ function modelTable(rows) {
             h("td", {}, h("div", { class: "share" }, h("div", { class: "bar", "aria-hidden": "true" }, h("span", { style: `width:${pct}%` })), `${pct}%`)),
           );
         }),
+      ),
+    ),
+  );
+}
+
+/** Plain names for where a call came from. */
+const KIND_NAMES = { chat: "Chat", compare: "Second opinions (compare)", blind: "Blind test (old)", judge: "Combine / judge", manager: "Team: manager", reviewer: "Team: plan check", agent: "Workspace and Team agents", discussion: "Discussion" };
+
+/** Calls, tokens and cost per kind of use (chat, Workspace, compare...). */
+function kindTable(events) {
+  const by = new Map();
+  for (const e of events) {
+    const k = e.kind ?? "chat";
+    const r = by.get(k) ?? { kind: k, calls: 0, inTok: 0, outTok: 0, cost: 0 };
+    r.calls++;
+    r.inTok += e.inTok ?? 0;
+    r.outTok += e.outTok ?? 0;
+    r.cost += e.costUsd ?? 0;
+    by.set(k, r);
+  }
+  const rows = [...by.values()].sort((a, b) => b.calls - a.calls);
+  return h(
+    "section",
+    { "aria-labelledby": "usage-kinds" },
+    h("h2", { id: "usage-kinds", class: "section-title" }, "Where the calls came from"),
+    h("table", { class: "price-table usage-table" }, h("thead", {}, h("tr", {}, ["Use", "Calls", "Tokens in", "Tokens out", "Cost"].map((c) => h("th", { scope: "col" }, c)))), h("tbody", {}, rows.map((r) => h("tr", {}, h("td", {}, KIND_NAMES[r.kind] ?? r.kind), h("td", {}, formatCount(r.calls)), h("td", {}, formatCount(r.inTok)), h("td", {}, formatCount(r.outTok)), h("td", {}, r.cost ? formatUsd(r.cost, { precise: true }) : "Free"))))),
+  );
+}
+
+/** The newest usage records, as they're saved (the full list is in the CSV export). */
+function recentTable(events) {
+  const rows = [...events].reverse().slice(0, 40);
+  const when = (iso) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return h(
+    "section",
+    { "aria-labelledby": "usage-recent" },
+    h("h2", { id: "usage-recent", class: "section-title" }, "Recent calls"),
+    h("p", { class: "muted" }, `The newest ${rows.length} of ${formatCount(events.length)} in this period. "Save all usage as CSV" below has every record.`),
+    h(
+      "div",
+      { class: "us-scroll" },
+      h(
+        "table",
+        { class: "price-table usage-table" },
+        h("thead", {}, h("tr", {}, ["When", "AI", "Use", "Category", "Tokens in", "Tokens out", "Cost", "Notes"].map((c) => h("th", { scope: "col" }, c)))),
+        h(
+          "tbody",
+          {},
+          rows.map((e) =>
+            h(
+              "tr",
+              {},
+              h("td", {}, when(e.at)),
+              h("td", {}, modelLabel(e.servedBy ?? e.modelId)),
+              h("td", {}, KIND_NAMES[e.kind] ?? e.kind ?? "Chat"),
+              h("td", {}, e.category ?? ""),
+              h("td", {}, formatCount(e.inTok ?? 0)),
+              h("td", {}, formatCount(e.outTok ?? 0)),
+              h("td", {}, e.costUsd ? money(e.costUsd, e.estimated) : "Free"),
+              h("td", { class: "faint" }, [e.cached ? "from the answer cache" : "", e.estimated ? "estimated" : ""].filter(Boolean).join(", ")),
+            ),
+          ),
+        ),
       ),
     ),
   );

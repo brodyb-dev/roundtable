@@ -125,7 +125,7 @@ export function renderSidebar() {
       h("span", { class: "sb-label" }, "New chat"),
     ),
     // The places you work in, together at the top (what people use most, not how the app is built).
-    h("div", { class: "sb-places", role: "group", "aria-label": "Places" }, linkFor("today", "sun", "Today"), linkFor("workspace", "table", "Workspace"), linkFor("brain", "brain", "Brain"), linkFor("history", "clock", "History")),
+    h("div", { class: "sb-places", role: "group", "aria-label": "Places" }, linkFor("today", "home", "Home"), linkFor("workspace", "table", "Workspace"), linkFor("brain", "brain", "Brain"), linkFor("history", "clock", "History")),
     open ? h("div", { class: "sb-section", "aria-hidden": "true" }, "Chats") : null,
     open ? searchInput : h("button", { type: "button", class: "sb-link", "aria-label": "Search chats", title: "Search chats", onclick: () => focusSearch() }, icon("search")),
     listEl,

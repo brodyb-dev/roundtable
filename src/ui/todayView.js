@@ -22,7 +22,7 @@ import { markYoursDone } from "../lib/workspace/loop.js";
 import { callCost } from "../lib/workspace/costGuard.js";
 import { progressLine } from "../lib/today.js";
 import { proposeChange } from "../lib/brain/store.js";
-import { morningPrompt, suggestNow } from "../lib/today.js";
+import { morningPrompt, suggestNow, monthGrid } from "../lib/today.js";
 import { infoDialog } from "./focus.js";
 import { yourTasks, nextStep, pickForNow, nudges, inboxItems, captureLine, toIcs, weeklyPrompt, dueText } from "../lib/today.js";
 import { appendToNote, readNote, listNotes, loadQueue, queueSuggestions } from "../lib/brain/store.js";
@@ -34,14 +34,14 @@ import { openFocus } from "./focusSession.js";
 import { showInBrain } from "./brainView.js";
 
 let viewEl;
-const tv = { projects: [], rows: [], tasks: [], notes: [], waitingOk: 0, inbox: 0, pick: null, review: null, busy: false };
+const tv = { projects: [], rows: [], tasks: [], notes: [], waitingOk: 0, inbox: 0, pick: null, review: null, busy: false, month: null, day: null };
 
 /** Quick capture from anywhere (Ctrl+Shift+N): one box, saved to inbox.md. */
 export function openQuickCapture() {
   const box = h("input", { class: "input", type: "text", placeholder: "A thought, a to-do or a link", "aria-label": "Quick capture" });
   const save = h("button", { type: "button", class: "btn btn-primary" }, "Save to inbox");
   const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
-  const close = infoDialog({ title: "Quick capture", content: h("div", {}, h("p", { class: "muted" }, "Saved to inbox.md in your Brain. Sort it later from the Today page."), box), actions: [save, cancel] });
+  const close = infoDialog({ title: "Quick capture", content: h("div", {}, h("p", { class: "muted" }, "Saved to inbox.md in your Brain. Sort it later from Home."), box), actions: [save, cancel] });
   let saving = false;
   const go = async () => {
     const text = box.value.trim();
@@ -108,11 +108,55 @@ function draw() {
     h(
       "div",
       { class: "td" },
-      h("header", { class: "td-head" }, h("h1", {}, hello), h("p", { class: "muted" }, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))),
+      h(
+        "header",
+        { class: "td-head" },
+        h("div", {}, h("p", { class: "td-kick" }, "HOME"), h("h1", {}, hello), h("p", { class: "muted" }, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }))),
+        h("div", { class: "td-head-stats" }, stat(tv.tasks.length, tv.tasks.length === 1 ? "task for you" : "tasks for you"), stat(tv.tasks.filter((t) => t.days !== null && t.days <= 0).length, "due or late"), stat(tv.projects.length, tv.projects.length === 1 ? "project" : "projects")),
+      ),
       capture(),
-      h("div", { class: "td-cols" }, h("div", { class: "td-col" }, morning(), tasksBlock(), whatNow()), h("div", { class: "td-col" }, projectsBlock(), reminders(), weekly())),
+      h("div", { class: "td-cols" }, h("div", { class: "td-col" }, calendar(), tasksBlock(), weekly()), h("div", { class: "td-col" }, whatNow(), morning(), projectsBlock(), reminders())),
       settingsRow(),
     ),
+  );
+}
+
+const stat = (n, label) => h("div", { class: "td-stat" }, h("span", { class: "td-stat-n" }, String(n)), h("span", { class: "td-stat-l" }, label));
+
+// ---------- Calendar: what's due, by day ----------
+
+function calendar() {
+  const now = new Date();
+  const shown = tv.month ?? { y: now.getFullYear(), m: now.getMonth() };
+  const grid = monthGrid(shown.y, shown.m, tv.tasks, now);
+  const move = (by) => {
+    const d = new Date(shown.y, shown.m + by, 1);
+    tv.month = { y: d.getFullYear(), m: d.getMonth() };
+    tv.day = null;
+    draw();
+  };
+  const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const cells = grid.weeks.flat().map((d) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: `td-day${d.inMonth ? "" : " is-out"}${d.isToday ? " is-today" : ""}${d.tasks.length ? " has-tasks" : ""}${tv.day === d.date ? " is-on" : ""}`,
+        "aria-label": `${new Date(`${d.date}T12:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}${d.isToday ? ", today" : ""}: ${d.tasks.length ? `${d.tasks.length} ${d.tasks.length === 1 ? "task" : "tasks"} due` : "nothing due"}`,
+        "aria-pressed": tv.day === d.date ? "true" : "false",
+        onclick: () => ((tv.day = tv.day === d.date ? null : d.date), draw()),
+      },
+      h("span", { class: "td-day-n" }, String(d.day)),
+      d.tasks.slice(0, 2).map((t) => h("span", { class: "td-day-task" }, t.title)),
+      d.tasks.length > 2 ? h("span", { class: "td-day-more" }, `+${d.tasks.length - 2} more`) : null,
+    ),
+  );
+  const picked = tv.day ? tv.tasks.filter((t) => t.due === tv.day) : null;
+  return block(
+    "Calendar",
+    h("div", { class: "td-cal-head" }, h("button", { type: "button", class: "icon-btn", "aria-label": "Previous month", onclick: () => move(-1) }, icon("chevron-left")), h("b", { class: "td-cal-title" }, grid.label), h("button", { type: "button", class: "icon-btn", "aria-label": "Next month", onclick: () => move(1) }, icon("chevron-right")), h("span", { class: "grow" }), tv.month ? h("button", { type: "button", class: "btn-text", onclick: () => ((tv.month = null), (tv.day = null), draw()) }, "Today") : null),
+    h("div", { class: "td-cal", role: "group", "aria-label": `Calendar, ${grid.label}` }, names.map((n) => h("span", { class: "td-dow", "aria-hidden": "true" }, n)), cells),
+    picked ? (picked.length ? h("ul", { class: "td-tasks" }, picked.map(taskRow)) : h("p", { class: "muted" }, "Nothing due that day.")) : h("p", { class: "faint" }, tv.tasks.some((t) => t.due) ? "Click a day to see what's due." : "Tasks the Lead gives you with a due date show up here."),
   );
 }
 
@@ -148,19 +192,18 @@ function tasksBlock() {
   }
   return block(
     "Your tasks",
-    h(
-      "ul",
-      { class: "td-tasks" },
-      tv.tasks.map((t) =>
-        h(
-          "li",
-          { class: `td-task${t.days !== null && t.days < 0 ? " is-late" : ""}` },
-          h("div", { class: "td-task-main" }, h("b", {}, t.title), h("span", { class: "faint" }, ` · ${t.project}${t.due ? ` · ${dueText(t.due)}` : ""}${t.waiting ? " · the table is waiting on this" : ""}`)),
-          h("div", { class: "td-task-btns" }, h("button", { type: "button", class: "btn", "aria-label": `Mark done: ${t.title}`, onclick: () => markDone(t) }, "Mark done"), h("button", { type: "button", class: "btn", "aria-label": `Focus 25 minutes on: ${t.title}`, onclick: () => focus(t) }, "Focus 25 min"), h("button", { type: "button", class: "btn-text", "aria-label": `Open the project ${t.project}`, onclick: () => openWorkspaceProject(t.folder) }, "Open")),
-        ),
-      ),
-    ),
-    tv.tasks.some((t) => t.due) ? h("button", { type: "button", class: "btn-text", onclick: exportCalendar }, "Add due dates to my calendar (.ics file)") : null,
+    h("ul", { class: "td-tasks" }, tv.tasks.map(taskRow)),
+    tv.tasks.some((t) => t.due) ? h("button", { type: "button", class: "btn-text", onclick: exportCalendar }, "Add due dates to my calendar app (.ics file)") : null,
+  );
+}
+
+/** One of your tasks, with its buttons (used by the list and the calendar's day view). */
+function taskRow(t) {
+  return h(
+    "li",
+    { class: `td-task${t.days !== null && t.days < 0 ? " is-late" : ""}` },
+    h("div", { class: "td-task-main" }, h("b", {}, t.title), h("span", { class: "faint" }, ` · ${t.project}${t.due ? ` · ${dueText(t.due)}` : ""}${t.waiting ? " · the table is waiting on this" : ""}`)),
+    h("div", { class: "td-task-btns" }, h("button", { type: "button", class: "btn", "aria-label": `Mark done: ${t.title}`, onclick: () => markDone(t) }, "Mark done"), h("button", { type: "button", class: "btn", "aria-label": `Focus 25 minutes on: ${t.title}`, onclick: () => focus(t) }, "Focus 25 min"), h("button", { type: "button", class: "btn-text", "aria-label": `Open the project ${t.project}`, onclick: () => openWorkspaceProject(t.folder) }, "Open")),
   );
 }
 
@@ -319,5 +362,5 @@ function weekly() {
 function settingsRow() {
   const box = h("input", { type: "checkbox", checked: state.settings.todayFirst !== false ? true : null });
   box.addEventListener("change", () => saveSettings({ todayFirst: box.checked }));
-  return h("label", { class: "td-setting faint" }, box, " Open this page when Roundtable starts");
+  return h("label", { class: "td-setting faint" }, box, " Open Home when Roundtable starts");
 }
