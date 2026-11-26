@@ -602,9 +602,12 @@ function queueColumn() {
 }
 
 function queueCard(p) {
-  const verb = p.action === "replace" ? "rewrite" : ui.files.some((f) => f.path === p.file) ? "add to" : "create";
-  const diffEl = h("div", { class: "brain-diff", "aria-label": "What changes" }, h("span", { class: "faint" }, "Loading..."));
-  readNote(p.file).then((current) => {
+  const move = p.action === "archive" || p.action === "delete";
+  const verb = p.action === "archive" ? "archive" : p.action === "delete" ? "delete" : p.action === "replace" ? "rewrite" : ui.files.some((f) => f.path === p.file) ? "add to" : "create";
+  const diffEl = move
+    ? h("p", { class: "brain-move" }, p.action === "archive" ? `The whole note moves to archive/${p.file}. It stays on your PC and can be moved back.` : `The whole note moves to archive/deleted/${p.file}. Nothing is erased: you can move it back, or remove it for good in File Explorer.`, h("br"), h("span", { class: "faint" }, `Reason: ${p.text}`))
+    : h("div", { class: "brain-diff", "aria-label": "What changes" }, h("span", { class: "faint" }, "Loading..."));
+  if (!move) readNote(p.file).then((current) => {
     const rows = diffLines(current ?? "", applyProposal(current, p)).filter((r, i, all) => r.type !== "same" || all.length < 40);
     render(
       diffEl,
@@ -630,7 +633,7 @@ function queueCard(p) {
       announce(`Approved. ${result.file} updated`);
     }),
   );
-  const editBtn = h("button", { type: "button", class: "btn" }, editing ? "Save edit" : "Edit");
+  const editBtn = h("button", { type: "button", class: "btn", hidden: move ? true : null }, editing ? "Save edit" : "Edit");
   editBtn.addEventListener("click", async () => {
     if (!editing) {
       ui.editingId = p.id;
@@ -651,7 +654,7 @@ function queueCard(p) {
     "article",
     { class: "brain-card" },
     h("div", {}, h("b", {}, p.seat), ` wants to ${verb} `, h("span", { class: "mono" }, p.file)),
-    editing ? editBox : diffEl,
+    editing && !move ? editBox : diffEl,
     p.why ? h("p", { class: "faint brain-why" }, p.why) : null,
     h("div", { class: "row-actions" }, approveBtn, editBtn, rejectBtn),
   );

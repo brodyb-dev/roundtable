@@ -231,7 +231,8 @@ export async function markYoursDone(project, deps, n, note = "") {
   task.state = "passed";
   project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== n), { n, seat: "You", text: note.trim() || `Done: ${task.title}` }];
   say(project, deps, { from: "you", kind: "done", text: `Done: task ${n}, "${task.title}"${note.trim() ? `. ${note.trim()}` : ""}` });
-  if (project.run.status === "waiting") return runPlan(project, deps);
+  // Only carry on when this was the task the run waited on and the AIs are available (the Workspace).
+  if (project.run.status === "waiting" && deps.ask && !project.run.plan.tasks.some((t) => t.state === "yours")) return runPlan(project, deps);
   return saveNow(project, deps);
 }
 

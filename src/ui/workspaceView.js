@@ -19,7 +19,8 @@ import { listProjects, createProject, loadProject, saveProject, filesFor, stopCo
 import { intake, runPlan, messageSeat, markYoursDone } from "../lib/workspace/loop.js";
 import { howItWorks, taskFlow } from "../lib/workspace/plan.js";
 import { estimateRun } from "../lib/workspace/costGuard.js";
-import { breakdownPrompt, parseSteps, STEP_SIZES, dueText } from "../lib/today.js";
+import { breakdownPrompt, parseSteps, STEP_SIZES, dueText, progressLine } from "../lib/today.js";
+import { proposeChange } from "../lib/brain/store.js";
 import { openFocus } from "./focusSession.js";
 import { progressText } from "../lib/workspace/plan.js";
 import { readAllNotes } from "../lib/brain/store.js";
@@ -135,10 +136,14 @@ function projectList() {
   );
 }
 
+/** The project open in the Workspace (the Today page sends its ticks there, so two copies never overwrite each other). */
+export const workspaceFolder = () => ws.project?.folder ?? null;
+
 /** Open a project in the Workspace from elsewhere (the Today page). `doneTask`: ask to tick that task done. */
 export async function openWorkspaceProject(folder, { doneTask = null } = {}) {
   setMode("workspace");
   await openProject(folder);
+  if (ws.project?.folder !== folder) return; // the table is busy with another project
   const t = doneTask && ws.project?.run?.plan?.tasks.find((x) => x.n === doneTask);
   if (t) doneDialog(ws.project, t);
 }
@@ -323,12 +328,18 @@ function oneGoal() {
   const start = async () => {
     const goal = box.value.trim();
     if (!goal) return box.focus();
+    if (go.disabled) return; // already starting
     go.disabled = true;
-    const { seats } = suggestSeating(usableModels());
-    const name = goal.length > 40 ? `${goal.slice(0, 40).replace(/\s+\S*$/, "")}` : goal;
-    const project = await createProject({ name, kind: "blank", goal, seats, writeBrainNote: (path, text) => writeNote(path, text, { seat: "You", approver: "you", action: "create" }) });
-    ws.projects = await listProjects();
-    await openProject(project.folder);
+    try {
+      const { seats } = suggestSeating(usableModels());
+      const name = goal.length > 40 ? `${goal.slice(0, 40).replace(/\s+\S*$/, "")}` : goal;
+      const project = await createProject({ name, kind: "blank", goal, seats, writeBrainNote: (path, text) => writeNote(path, text, { seat: "You", approver: "you", action: "create" }) });
+      ws.projects = await listProjects();
+      await openProject(project.folder);
+    } catch (err) {
+      go.disabled = false;
+      showMessage(`Couldn't start the project: ${err?.message ?? err}. Check that your Documents folder can be written to, then try again.`);
+    }
   };
   go.addEventListener("click", start);
   box.addEventListener("keydown", (e) => e.key === "Enter" && start());
@@ -487,6 +498,11 @@ function composer(p) {
       return step(() => intake(p, deps(p), { answers: text }));
     }
     // A new request: it becomes the goal for the next plan.
+    if (p.run?.status === "waiting") {
+      ws.draft = text;
+      draw();
+      return showMessage('The table is waiting on your task. Press "Mark done" (you can add a note there), or start your message with @Builder or another seat\'s name to talk to one seat.');
+    }
     if (p.run?.plan && ["ready", "paused", "stopped", "stuck"].includes(p.run.status)) {
       return confirmDialog({ title: "Start a new plan?", message: "This replaces the current plan with a new one for this request. Files the table already made are kept. To talk to one seat without replanning, start the message with @Builder (or another seat's name).", confirmLabel: "New plan" }).then((ok) => {
         if (!ok) return (ws.draft = text), draw();
@@ -534,7 +550,8 @@ function planTaskEditor(p, t) {
     h("div", { class: "ws-task-who" },
       h("label", {}, "Done by ", pick("Done by", t.seat, doers, (v) => {
         t.seat = v;
-        if (t.checker === v) t.checker = v === "you" ? "none" : "reviewer";
+        if (v === "you") t.checker = "none";
+        else if (t.checker === v || !t.checker || t.checker === "none") t.checker = p.seats.find((s) => s.role !== "lead" && s.modelId && s.role !== v && s.role === "reviewer")?.role ?? p.seats.find((s) => s.role !== "lead" && s.modelId && s.role !== v)?.role ?? "none";
       })),
       h("label", {}, " checked by ", pick("Checked by", t.checker ?? "none", [...checkers, ...(t.seat === "you" ? ["none"] : [])], (v) => (t.checker = v))),
       t.uses?.length ? h("span", { class: "faint" }, ` · builds on ${t.uses.join(" and ")}`) : null,
@@ -564,7 +581,9 @@ function focusOn(p, t) {
   openFocus({
     title: t.title,
     project: p.name,
-    onEnd: ({ done, note }) => {
+    onEnd: async ({ done, note }) => {
+      // What got done goes to the project's progress notes in the Brain, as a suggestion you approve.
+      if (note) await proposeChange({ file: `projects/${p.folder}/progress.md`, action: "append", text: progressLine(note, t.title), seat: "You (focus session)", from: p.name, why: "From a focus session" });
       if (done) return step(() => markYoursDone(p, deps(p), t.n, note));
       if (note) {
         p.messages.push({ id: `f${Date.now()}`, from: "you", kind: "focus", text: `Focus session on task ${t.n}: ${note}`, at: new Date().toISOString() });
@@ -599,6 +618,7 @@ function breakDown(p, t) {
       if (!steps.length) return showMessage("The AI didn't give any steps. Try again or pick another AI for the Lead.");
       const tasks = p.run.plan.tasks;
       const at = tasks.indexOf(t);
+      if (at === -1) return showMessage("That task isn't in the plan any more.");
       const parts = steps.map((title, i) => ({ ...t, title, n: 0, state: t.state === "yours" && i === 0 ? "yours" : "todo", round: 0, lastReview: undefined, checks: i === steps.length - 1 ? t.checks : [`Done: ${title}`], uses: i === 0 ? t.uses : [] }));
       tasks.splice(at, 1, ...parts);
       // Number the tasks again and point "builds on" at the last step of a split task.
@@ -958,14 +978,15 @@ function runMapTab(p) {
   const items = [node("Lead", run?.plan ? "planned the tasks" : run?.status === "planning" ? "planning..." : "plans and routes", "n-lead")];
   for (const t of tasks) {
     items.push(arrow(working === t));
-    const seat = p.seats.find((s) => s.role === t.seat)?.name ?? t.seat;
+    const seat = seatName(p, t.seat);
+    const checker = t.checker && t.checker !== "none" && t.seat !== "you" ? seatName(p, t.checker) : null;
     items.push(
       h(
         "div",
         { class: `ws-node-pair t-${t.state}` },
         node(`${t.n}. ${seat}`, t.title, working === t && t.state === "working" ? "is-active" : ""),
         h("div", { class: `ws-loop${t.round ? " is-on" : ""}`, "aria-hidden": "true" }),
-        node("Reviewer", t.state === "passed" ? `passed${t.round > 1 ? ` in round ${t.round}` : ""}` : t.round ? `round ${t.round} of ${run.cap}` : "checks it", working === t && t.state === "review" ? "is-active" : ""),
+        checker ? node(checker, t.state === "passed" ? `passed${t.round > 1 ? ` in round ${t.round}` : ""}` : t.round ? `round ${t.round} of ${run.cap}` : "checks it", working === t && t.state === "review" ? "is-active" : "") : node(t.seat === "you" ? "You tick it done" : "No checker", t.state === "passed" ? "done" : t.state === "yours" ? "waiting on you" : "", t.state === "yours" ? "is-active" : ""),
       ),
     );
   }
