@@ -294,7 +294,7 @@ Done checks:
 
 ### Phase 7: The final release (combined): a second brain that helps finish things, then docs
 
-The owner's goal (2026-11-26): "use this project to help me complete things in my life that I seem to have trouble with ... almost my second brain." So the last phase adds the owner's Workspace ideas and the features below, then the docs. Build order is top to bottom; each item gets a mockup first where it's visual. Rules that still hold: nothing spends AI tokens without showing the cost first, everything new is opt-in, no telemetry, no new dependencies without asking.
+The owner's goal (2026-11-26): "use this project to help me complete things in my life that I seem to have trouble with ... almost my second brain." So the last phase adds the owner's Workspace ideas and the features below (A to F), then the docs. Build order is top to bottom; each item gets a mockup first where it's visual. Rules that still hold: nothing spends AI tokens without showing the cost first, everything new is opt-in, no telemetry, no new dependencies without asking.
 
 **A. The owner's Workspace ideas (2026-11-26)**
 1. Spending limit default about **$1** per run (was $0.50).
@@ -318,6 +318,15 @@ The owner's goal (2026-11-26): "use this project to help me complete things in m
 13. **Gentle nudges (free, local):** "This project hasn't moved in 14 days", "learnings.md hasn't changed in 2 months", "3 suggestions are waiting". Computed from file dates, no AI. Shown on Today, never as pop-ups.
 14. **Search by meaning (optional):** if Ollama is running, a small local embedding model (for example nomic-embed-text) lets the Brain pick notes by meaning, not just matching words. Free and private; falls back to today's word matching. Uses Ollama's API, so no new library.
 15. **Make a template from a finished project:** its plan, seats and done checks become a starter for next time ("never start from an empty chat").
+
+**F. Cleaning up, staying in control (owner idea + ideas from the sources, 2026-11-26)**
+16. **"Tidy up" review (owner's idea):** the person picks any AI they have (ChatGPT, Claude, a local model...) to go through the Brain and the projects folder and suggest, for each note or project: **Keep**, **Archive** (moved to `archive/`, still searchable), **Delete** (to Roundtable's trash, recoverable for 30 days), **Merge** (two notes that say the same thing), or **Save as template** (a finished project or a note worth reusing). Every suggestion goes to the review queue with the reason; nothing moves until the person approves it, and emptying the trash early always asks again. Scope: only the Brain folder and Documents\Round Table Projects, never the rest of the PC. Notes that look like they hold a key are skipped. The cost is shown before it starts; a local AI does it for free.
+17. **"What should I do now?"**: the person says how much time and energy they have ("30 minutes, tired"); the app picks ONE task from their open You-tasks that fits (free, from saved data; an AI pick is optional and shows its cost).
+18. **Answers cite their notes:** the Brain helper and the Lead show which notes they used as chips you can click (the Lead already does this), so you can check where something came from.
+19. **Coach mode (optional):** instead of doing a task for you, the AI asks you to do the first part and checks in after. The sources warn that AI doing all the thinking can weaken the skills a person wants to build.
+20. **Private notes:** mark a note or folder "never send to AIs" (for example health or money notes); it stays searchable on the PC but is never put in a prompt.
+21. **Due dates to your calendar:** export You-tasks with due dates as a calendar file (.ics) that Outlook, Google Calendar or the phone can import. No account or connection needed.
+22. **One goal at a time on first run:** the first-run setup asks for ONE thing the person wants to get done and starts there, instead of showing every feature.
 
 **E. Docs (as before)**
 - Rewrite `README.md` (formal and simple, no emojis, per the owner's rule), `ROADMAP.md`, `CLAUDE.md` (the main feature is no longer comparison) and `docs/TESTING-CHECKLIST.md`.
