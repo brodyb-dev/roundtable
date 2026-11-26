@@ -690,6 +690,8 @@ pub fn git_safety_args(empty_hooks_dir: &Path) -> Vec<String> {
         "commit.gpgSign=false".to_string(),
         "-c".to_string(),
         "tag.gpgSign=false".to_string(),
+        "-c".to_string(),
+        "safe.bareRepository=explicit".to_string(),
     ];
     if cfg!(windows) {
         args.push("-c".to_string());
@@ -698,12 +700,21 @@ pub fn git_safety_args(empty_hooks_dir: &Path) -> Vec<String> {
     args
 }
 
-/// Git settings Roundtable allows in a project's own .git\config: exactly what
-/// `git init`, a GitHub remote and a branch create. Anything else (filters, url
-/// rewrites, protocols, external diff tools, signing or SSH programs, includes...)
-/// could make git start a program an AI planted, so git isn't run at all then.
+// ---------- Git ----------
+// Git never uses a .git folder inside the project (an AI with file access could
+// have planted settings there that start programs). Each project gets its own
+// repository in Roundtable's data folder instead:
+//   %APPDATA%\com.brucietheg.roundtable\git\<project>\
+// and every git command runs with --git-dir=<that> --work-tree=<the project>.
+// Its settings only change through git commands the person approved, and they're
+// checked against an allowlist before every run, in case one of those added
+// something risky ("git config core.sshCommand ...").
+
+/// Settings allowed in Roundtable's own repository config: exactly what `git init`,
+/// an https remote and a branch create.
 const GIT_ALLOWED: &[(&str, &[&str])] = &[
-    ("core", &["repositoryformatversion", "filemode", "bare", "logallrefupdates", "symlinks", "ignorecase", "precomposeunicode", "autocrlf"]),
+    // "worktree" is the project folder `git init --work-tree` records (Roundtable passes its own anyway).
+    ("core", &["repositoryformatversion", "filemode", "bare", "logallrefupdates", "worktree", "symlinks", "ignorecase", "precomposeunicode", "autocrlf"]),
     ("remote", &["url", "pushurl", "fetch"]),
     ("branch", &["remote", "merge", "rebase"]),
     ("user", &["name", "email"]),
@@ -711,59 +722,29 @@ const GIT_ALLOWED: &[(&str, &[&str])] = &[
     ("extensions", &["objectformat"]),
 ];
 
-/// Built-in diff and merge drivers (they're part of Git, no program is started).
-const GIT_BUILTIN_DRIVERS: &[&str] = &[
-    "ada", "bash", "bibtex", "cpp", "csharp", "css", "dts", "elixir", "fortran", "fountain", "golang", "html", "java", "kotlin", "markdown", "matlab", "objc", "pascal", "perl", "php", "python", "ruby", "rust", "scheme", "tex", "union", "text", "binary", "lfs",
-];
-
-/// Why a project's own Git settings aren't safe to run git with, or None when they are.
-pub fn git_config_risk(project: &Path) -> Option<String> {
-    let git = project.join(".git");
-    if git.is_file() {
-        return Some("This project's .git is a link to another folder, so Roundtable won't run git here. Delete the .git file to start fresh, then try again.".to_string());
+/// Why Roundtable's repository for a project isn't safe to run git with, or None.
+pub fn git_dir_risk(git_dir: &Path) -> Option<String> {
+    let fix = format!("Delete the folder {} to start this project's Git history fresh, then try again.", git_dir.to_string_lossy());
+    if git_dir.join("commondir").exists() {
+        return Some(format!("This project's Git data points to another folder, so Roundtable won't run git. {fix}"));
     }
-    if let Ok(config) = std::fs::read_to_string(git.join("config")) {
-        if let Some(problem) = git_config_problem(&config) {
-            return Some(format!("This project's Git settings (.git\\config) contain {problem}, which Roundtable doesn't allow because it can make Git start other programs. Remove it from .git\\config (or delete the .git folder to start fresh), then try again."));
+    match std::fs::read(git_dir.join("config")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => Some(format!("Couldn't read this project's Git settings ({e}). {fix}")),
+        Ok(bytes) => {
+            // Any byte that isn't plain text makes the file unreadable here, so it's refused (git would still read it).
+            let Ok(text) = String::from_utf8(bytes) else { return Some(format!("This project's Git settings aren't plain text, so Roundtable won't run git. {fix}")) };
+            git_config_problem(&text).map(|problem| format!("This project's Git settings contain {problem}, which can make Git start other programs (an approved \"git config\" command may have added it), so Roundtable won't run git. {fix}"))
         }
     }
-    // .gitattributes anywhere in the project, plus .git\info\attributes.
-    let mut files = vec![git.join("info").join("attributes")];
-    let mut stack = vec![project.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { continue };
-            if meta.is_dir() && !CHECKPOINT_SKIP.contains(&name.as_str()) && !meta.file_type().is_symlink() {
-                stack.push(entry.path());
-            } else if name == ".gitattributes" {
-                files.push(entry.path());
-            }
-        }
-    }
-    for file in files {
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
-        for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-            for attr in line.split_whitespace().skip(1) {
-                let Some((key, value)) = attr.split_once('=') else { continue };
-                let key = key.to_ascii_lowercase();
-                if ["filter", "diff", "merge"].contains(&key.as_str()) && !GIT_BUILTIN_DRIVERS.contains(&value.to_ascii_lowercase().as_str()) {
-                    let shown = file.strip_prefix(project).unwrap_or(&file).to_string_lossy().into_owned();
-                    return Some(format!("{shown} asks Git to use \"{key}={value}\", which can start another program, so Roundtable won't run git here. Remove that line, then try again."));
-                }
-            }
-        }
-    }
-    None
 }
 
-/// Check .git\config text against GIT_ALLOWED. Returns a description of the first
+/// Check git config text against GIT_ALLOWED. Returns a description of the first
 /// setting that isn't allowed (like "[url ...] insteadof"), or None.
 pub fn git_config_problem(config: &str) -> Option<String> {
     let mut section = String::new();
     for raw in config.lines() {
-        let line = raw.trim();
+        let mut line = raw.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
             continue;
         }
@@ -781,7 +762,11 @@ pub fn git_config_problem(config: &str) -> Option<String> {
             if !GIT_ALLOWED.iter().any(|(name, _)| *name == section) {
                 return Some(format!("[{inner}]"));
             }
-            continue;
+            // Git also reads a setting written on the same line, after the "]".
+            line = line[close + 1..].trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
         }
         let key = line.split(|c: char| c == '=' || c.is_whitespace()).next().unwrap_or("").to_ascii_lowercase();
         let allowed = GIT_ALLOWED.iter().find(|(name, _)| *name == section).map(|(_, keys)| keys.contains(&key.as_str())).unwrap_or(false);
@@ -796,6 +781,11 @@ pub fn git_config_problem(config: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The arguments that point git at Roundtable's own repository for this project.
+pub fn git_location_args(git_dir: &Path, project: &Path) -> Vec<String> {
+    vec![format!("--git-dir={}", git_dir.to_string_lossy()), format!("--work-tree={}", project.to_string_lossy())]
 }
 
 /// Runs the person stopped (so the result says "Stopped." rather than an exit code).
@@ -837,13 +827,18 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
     })?;
     let mut cmd = Command::new(exe);
     if program == "git" {
-        if let Some(reason) = git_config_risk(&project) {
+        let data = app.path().app_data_dir().map_err(|_| "Couldn't find Roundtable's data folder.".to_string())?;
+        // Roundtable's own repository for this project (never the project's .git folder).
+        let git_dir = data.join("git").join(&folder);
+        if let Some(reason) = git_dir_risk(&git_dir) {
             return Err(reason);
         }
+        std::fs::create_dir_all(data.join("git")).map_err(|e| format!("Couldn't prepare git ({e})."))?;
         // An empty hooks folder in Roundtable's own data, emptied before each use.
-        let hooks = app.path().app_data_dir().map_err(|_| "Couldn't find Roundtable's data folder.".to_string())?.join("no-git-hooks");
+        let hooks = data.join("no-git-hooks");
         let _ = std::fs::remove_dir_all(&hooks);
         std::fs::create_dir_all(&hooks).map_err(|e| format!("Couldn't prepare git ({e})."))?;
+        cmd.args(git_location_args(&git_dir, &project));
         cmd.args(git_safety_args(&hooks));
     }
     cmd.args(&args).current_dir(&project).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -1058,12 +1053,7 @@ mod tests {
 
     #[test]
     fn git_settings_that_run_programs_are_refused() {
-        let p = temp("gitrisk");
-        assert!(git_config_risk(&p).is_none(), "no .git folder is fine");
-        std::fs::create_dir_all(p.join(".git")).unwrap();
-        std::fs::write(p.join(".git/config"), "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n\turl = https://github.com/a/b.git\n").unwrap();
-        assert!(git_config_risk(&p).is_none(), "a normal config is fine");
-        for bad in [
+        let bad = [
             "[filter \"x\"]\n\tclean = evil",
             "[gpg]\n\tprogram = evil",
             "[core]\n\tsshCommand = evil",
@@ -1073,22 +1063,41 @@ mod tests {
             "[core]\n\tgitProxy = evil",
             "[remote \"o\"]\n\turl = ../other\n\tuploadpack = evil",
             "[core]\n\tpager = \\\n evil",
-        ] {
-            std::fs::write(p.join(".git/config"), bad).unwrap();
-            assert!(git_config_risk(&p).is_some(), "{bad}");
+            "[remote \"origin\"] url = C:/x/repo",
+            "[remote \"origin\"] receivepack = evil.exe",
+            "[core] sshCommand = evil",
+            "[extensions]\n\tworktreeConfig = true",
+        ];
+        for b in bad {
+            assert!(git_config_problem(b).is_some(), "{b}");
         }
         // A normal repo: git init's settings, a GitHub remote with words like "editor" in it, a branch.
-        std::fs::write(p.join(".git/config"), "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tsymlinks = false\n\tignorecase = true\n[remote \"origin\"]\n\turl = https://github.com/you/map-editor.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"pager-fix\"]\n\tremote = origin\n\tmerge = refs/heads/pager-fix\n").unwrap();
-        assert!(git_config_risk(&p).is_none(), "{:?}", git_config_risk(&p));
-        std::fs::write(p.join(".gitattributes"), "# *.x filter=commented\n*.py diff=python\n*.md diff=markdown\n*.sln merge=union\n*.psd filter=lfs diff=lfs merge=lfs -text\n").unwrap();
-        assert!(git_config_risk(&p).is_none(), "built-in drivers and LFS are fine");
-        std::fs::create_dir_all(p.join("site")).unwrap();
-        std::fs::write(p.join("site/.gitattributes"), "*.html diff=evil\n").unwrap();
-        assert!(git_config_risk(&p).is_some(), "a .gitattributes in a subfolder is checked too");
-        let _ = std::fs::remove_dir_all(p.join(".git"));
-        std::fs::write(p.join(".git"), "gitdir: C:/elsewhere\n").unwrap();
-        assert!(git_config_risk(&p).is_some(), "a .git file pointing elsewhere is refused");
-        let _ = std::fs::remove_dir_all(&p);
+        let normal = "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n\tsymlinks = false\n\tignorecase = true\n[remote \"origin\"]\n\turl = https://github.com/you/map-editor.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"pager-fix\"]\n\tremote = origin\n\tmerge = refs/heads/pager-fix\n[core] # a comment after a header\n";
+        assert!(git_config_problem(normal).is_none(), "{:?}", git_config_problem(normal));
+        // Exactly what `git --git-dir=... --work-tree=... init` writes on Windows.
+        let from_git_init = r#"[core]
+	repositoryformatversion = 0
+	filemode = false
+	bare = false
+	logallrefupdates = true
+	worktree = C:/Users/x/Documents/Round Table Projects/site
+	symlinks = false
+	ignorecase = true
+"#;
+        assert!(git_config_problem(from_git_init).is_none(), "{:?}", git_config_problem(from_git_init));
+        // Roundtable's own repository folder.
+        let dir = temp("gitdir");
+        assert!(git_dir_risk(&dir.join("not-made-yet")).is_none(), "no repository yet is fine");
+        std::fs::write(dir.join("config"), normal).unwrap();
+        assert!(git_dir_risk(&dir).is_none());
+        std::fs::write(dir.join("config"), b"[core]\n# \xff\n\tsshCommand = evil\n").unwrap();
+        assert!(git_dir_risk(&dir).is_some(), "a config that isn't plain text is refused");
+        std::fs::write(dir.join("config"), normal).unwrap();
+        std::fs::write(dir.join("commondir"), "../elsewhere").unwrap();
+        assert!(git_dir_risk(&dir).is_some(), "a commondir pointing elsewhere is refused");
+        let args = git_location_args(&dir, Path::new("C:/proj"));
+        assert!(args[0].starts_with("--git-dir=") && args[1] == "--work-tree=C:/proj");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1114,6 +1123,7 @@ mod tests {
         assert!(args.contains(&"core.fsmonitor=false".to_string()));
         assert!(args.contains(&"credential.helper=".to_string()), "a project's own credential program is dropped");
         assert!(args.contains(&"commit.gpgSign=false".to_string()));
+        assert!(args.contains(&"safe.bareRepository=explicit".to_string()));
     }
 
     #[test]

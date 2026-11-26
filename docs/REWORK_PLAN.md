@@ -231,6 +231,7 @@ Done checks:
 - **Cap and spending limit are per project** (the Plan tab), not in Settings. No "Always allow <command>": every command asks.
 - **Codex is chat-only:** `--sandbox workspace-write` still lets it run commands, which D4 rules out. Revisit after a hand check on Windows. Claude Code runs with `acceptEdits`, file tools only, `--setting-sources user`.
 - Files: Preview lives in `project_fs.rs` (no `preview.rs`); there is no `toolLoop.js` or `checkpoints.js`. Checkpoints also run before every approved command, and an Undo saves a checkpoint of its own first, so it can be undone.
+- **Git uses Roundtable's own repository per project** (`%APPDATA%\com.brucietheg.roundtable\git\<project>`, passed with `--git-dir` and `--work-tree`), never a `.git` folder inside the project, so settings an AI might plant there are never read. That repository's config is checked against an allowlist before every git run, hooks point to an empty folder, and signing, fsmonitor and project credential programs are switched off.
 - To check by hand in the desktop app: Preview loads (CSP), a preview page can't see `window.__TAURI_INTERNALS__`, a zip opens in Explorer, Claude Code agent mode edits files in a project, and a push to a private test repo.
 
 ### Phase 3: Workspace, seats and the run loop

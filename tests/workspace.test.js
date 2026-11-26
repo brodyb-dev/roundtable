@@ -328,3 +328,10 @@ test("second review: an @message over the limit is refused without pausing, Stop
   const ctx = await fileContext(filesFor(project.folder), 24000, "Add prices to menu.html");
   assert.ok(ctx.shown.has("menu.html"));
 });
+
+test("fourth review: npm commands after leading options are still recognized", () => {
+  assert.equal(gateFor({ type: "run", command: "npm --prefix . install x", ...parseCommand("npm --prefix . install x") }).kind, "install");
+  assert.equal(gateFor({ type: "run", command: "npm -g i x", ...parseCommand("npm -g i x") }).kind, "install");
+  assert.equal(gateFor({ type: "run", command: "npm --otp 1 publish", ...parseCommand("npm --otp 1 publish") }).kind, "push");
+  assert.equal(gateFor({ type: "run", command: "npm test", ...parseCommand("npm test") }).kind, "run");
+});

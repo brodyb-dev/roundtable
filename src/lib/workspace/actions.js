@@ -61,9 +61,18 @@ export function parseCommand(line) {
 /** True for commands that install things (they always ask, and say so). */
 export function isInstall({ program, args }) {
   const a = args.map((x) => x.toLowerCase());
+  if (program === "npm") a.splice(0, a.length, ...a.slice(npmCommandAt(a)));
   if (program === "npm") return ["install", "i", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "add", "ci", "clean-install", "ic", "install-clean", "isntall-clean", "it", "install-test", "cit", "clean-install-test", "sit", "exec", "x", "create", "init", "innit", "update", "up", "upgrade", "udpate", "audit", "rebuild", "rb", "link", "ln"].includes(a[0]);
   if (program === "python" || program === "py") return a.includes("pip") && a.includes("install");
   return false;
+}
+
+/** Where npm's command is, after leading options ("npm --prefix . install x" -> 2). */
+export function npmCommandAt(args) {
+  const withValue = ["--prefix", "--otp", "--registry", "--userconfig", "--cache", "-w", "--workspace", "-C"];
+  let i = 0;
+  while (i < args.length && args[i].startsWith("-")) i += withValue.includes(args[i]) && !args[i].includes("=") ? 2 : 1;
+  return i;
 }
 
 /** git's subcommand, after any global options ("git -c a=b -C x push" -> "push"). */
@@ -83,7 +92,7 @@ export function gitSubcommand(args) {
 /** True for commands that reach other computers (git push/pull/fetch/clone..., npm publish). */
 export function isPush({ program, args }) {
   if (program === "git") return ["push", "pull", "fetch", "clone", "remote", "ls-remote", "submodule", "send-email", "request-pull"].includes(gitSubcommand(args));
-  if (program === "npm") return ["publish", "login", "adduser", "unpublish", "deprecate", "owner", "access"].includes((args[0] ?? "").toLowerCase());
+  if (program === "npm") return ["publish", "login", "adduser", "unpublish", "deprecate", "owner", "access"].includes((args[npmCommandAt(args)] ?? "").toLowerCase());
   return false;
 }
 
