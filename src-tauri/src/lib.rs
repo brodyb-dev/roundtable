@@ -116,7 +116,7 @@ fn open_external(url: String) -> Result<(), String> {
 }
 
 /// The file endings an export may have. Anything else becomes ".md".
-const SAFE_EXTENSIONS: [&str; 3] = ["md", "txt", "csv"];
+const SAFE_EXTENSIONS: [&str; 4] = ["md", "txt", "csv", "ics"]; // ics: a calendar file (plain text) from the Today page
 
 /// Splits a file name into (stem, ending). The ending is kept only if it is
 /// on the short list above; otherwise the whole name is the stem and the

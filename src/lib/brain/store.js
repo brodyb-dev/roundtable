@@ -392,6 +392,15 @@ export function editChange(id, patch) {
 // ---------- Using the brain ----------
 
 /** Which notes to read first when there are many: the ones every question uses, then skills. */
+/**
+ * Private notes are never sent to an AI: anything in a private/ folder, or a note
+ * whose first lines say "private: true" (or "Private: yes").
+ */
+export function isPrivateNote(path, text = "") {
+  if (/^private\//i.test(path) || /\/private\//i.test(path)) return true;
+  return /^\s*private\s*:\s*(true|yes)\s*$/im.test(String(text).split(/\r?\n/).slice(0, 5).join("\n"));
+}
+
 function readOrder(path) {
   if (path === "map.md" || path === "corrections.md") return 0;
   if (path.startsWith("me/")) return 1;
@@ -411,6 +420,7 @@ async function readAll({ limit = 200, maxBytes = 20_000 } = {}) {
     .sort((a, b) => readOrder(a.path) - readOrder(b.path) || a.path.localeCompare(b.path))
     .slice(0, limit);
   const files = [];
+  const privateNotes = [];
   const blocked = [];
   const unreadable = [];
   const keys = knownKeys();
@@ -430,9 +440,10 @@ async function readAll({ limit = 200, maxBytes = 20_000 } = {}) {
       }
     }
     if (findSecrets(text, keys).length) blocked.push(f.path);
+    else if (isPrivateNote(f.path, text)) privateNotes.push(f.path);
     else files.push({ path: f.path, text });
   }
-  return { files, blocked, unreadable };
+  return { files, blocked, unreadable, private: privateNotes };
 }
 
 /** True when the brain should be sent with questions (Brain page switch, on by default). */

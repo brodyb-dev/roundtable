@@ -8,7 +8,8 @@ import { state, usableModels, saveSettings } from "../state.js";
 import { send, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
 import { confirmDialog } from "./focus.js";
-import { helperSystem, takeChanges, helperMessages, STARTERS } from "../lib/brain/helper.js";
+import { helperSystem, takeChanges, takeTidy, tidyRequest, helperMessages, STARTERS } from "../lib/brain/helper.js";
+import { listProjects } from "../lib/workspace/projects.js";
 import { readAllNotes, proposeChange, approveChange } from "../lib/brain/store.js";
 import { callCost } from "../lib/workspace/costGuard.js";
 import { estimateTokens } from "../lib/pricing.js";
@@ -42,7 +43,12 @@ export function brainHelper({ selected, onChanged }) {
   }
   box.addEventListener("input", updateCost);
 
-  async function ask(question) {
+  async function ask(question, { tidy = false } = {}) {
+    if (tidy) {
+      // Tidy up: the request lists the Workspace projects too (names, status, last worked on).
+      const projects = await listProjects().catch(() => []);
+      question = tidyRequest(projects.map((p) => ({ name: p.name, status: p.status, modified: p.modified ? new Date(p.modified * 1000).toLocaleDateString() : "unknown" })));
+    }
     const q = question.trim();
     if (!q || chat.busy || !picker.value) return;
     chat.busy = true;
@@ -54,7 +60,8 @@ export function brainHelper({ selected, onChanged }) {
     draw();
     try {
       const { files, blocked } = await readAllNotes();
-      const { system } = helperSystem({ files, question: q, selected, blocked });
+      const { system, sent } = helperSystem({ files, question: q, selected, blocked });
+      chat.read = sent;
       const res = await send({
         modelId: picker.value,
         system,
@@ -63,14 +70,14 @@ export function brainHelper({ selected, onChanged }) {
         signal: chat.controller.signal,
         onToken: (t) => ((chat.live += t), drawLive()),
       });
-      const { text, changes, problems } = takeChanges(res.text);
+      const { text, changes, problems } = tidy ? takeTidy(res.text) : takeChanges(res.text);
       const proposals = [];
       for (const c of changes) {
         const r = await proposeChange({ file: c.file, action: c.action, text: c.text, seat: "Brain helper", modelId: picker.value, from: "Brain helper", why: shortWhy(q) });
         if (r.ok) proposals.push({ id: r.proposal.id, file: r.proposal.file, action: r.proposal.action });
         else problems.push(`${c.file}: ${r.error}`);
       }
-      chat.history.push({ role: "assistant", text: text || (proposals.length ? "Here are my suggested changes." : "(no answer)"), modelId: picker.value, cost: res.costUsd, proposals, problems });
+      chat.history.push({ role: "assistant", text: text || (proposals.length ? "Here are my suggested changes." : "(no answer)"), modelId: picker.value, cost: res.costUsd, proposals, problems, read: chat.read });
       if (proposals.length) {
         announce(`${proposals.length} suggested ${proposals.length === 1 ? "change is" : "changes are"} waiting for your OK`);
         onChanged();
@@ -101,7 +108,7 @@ export function brainHelper({ selected, onChanged }) {
           "div",
           { class: "bh-start" },
           h("p", { class: "muted" }, "Ask an AI about your Brain. It reads your notes, answers questions, and can suggest changes: tidy a note, start a project's notes, fix notes that disagree, or make a skill. Every change waits for your OK before it's saved."),
-          h("div", { class: "bh-starters" }, STARTERS.map((s) => h("button", { type: "button", class: "btn", disabled: !picker.value || (s.label.includes("selected") && !selected) ? true : null, onclick: () => ask(s.text) }, s.label))),
+          h("div", { class: "bh-starters" }, STARTERS.map((s) => h("button", { type: "button", class: "btn", disabled: !picker.value || (s.label.includes("selected") && !selected) ? true : null, onclick: () => ask(s.text, { tidy: Boolean(s.tidy) }) }, s.label))),
         ),
       );
     }
@@ -122,12 +129,13 @@ export function brainHelper({ selected, onChanged }) {
       { class: "bh-msg" },
       h("div", { class: "bh-who" }, m.modelId ? modelLabel(m.modelId) : "Brain helper", m.cost ? ` · $${m.cost.toFixed(4)}` : ""),
       body,
+      m.read?.length ? h("p", { class: "bh-read faint" }, `Read: ${m.read.slice(0, 12).join(", ")}${m.read.length > 12 ? ` and ${m.read.length - 12} more` : ""}`) : null,
       m.proposals?.length
         ? h(
             "div",
             { class: "bh-props" },
             h("p", { class: "faint" }, `Suggested ${m.proposals.length === 1 ? "change" : "changes"} (also listed under "Waiting for your OK"):`),
-            h("ul", {}, m.proposals.map((p) => h("li", {}, h("span", { class: "bh-mono" }, p.action === "replace" ? "REPLACE" : "ADD TO"), ` ${p.file}`, p.done ? h("span", { class: "faint" }, ` · ${p.done}`) : null))),
+            h("ul", {}, m.proposals.map((p) => h("li", {}, h("span", { class: "bh-mono" }, { replace: "REPLACE", archive: "ARCHIVE", delete: "DELETE (to archive/deleted)", append: "ADD TO" }[p.action] ?? "ADD TO"), ` ${p.file}`, p.done ? h("span", { class: "faint" }, ` · ${p.done}`) : null))),
             waiting.length
               ? h("button", { type: "button", class: "btn", onclick: async () => {
                   const replaces = waiting.filter((p) => p.action === "replace").map((p) => p.file);

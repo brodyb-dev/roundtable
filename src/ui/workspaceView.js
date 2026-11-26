@@ -16,8 +16,13 @@ import { infoDialog, confirmDialog } from "./focus.js";
 import { showMessage } from "./banner.js";
 import { projectIO } from "../lib/workspace/fs.js";
 import { listProjects, createProject, loadProject, saveProject, filesFor, stopCommands } from "../lib/workspace/projects.js";
-import { intake, runPlan, messageSeat } from "../lib/workspace/loop.js";
+import { intake, runPlan, messageSeat, markYoursDone } from "../lib/workspace/loop.js";
+import { howItWorks, taskFlow } from "../lib/workspace/plan.js";
+import { estimateRun } from "../lib/workspace/costGuard.js";
+import { breakdownPrompt, parseSteps, STEP_SIZES, dueText } from "../lib/today.js";
+import { openFocus } from "./focusSession.js";
 import { progressText } from "../lib/workspace/plan.js";
+import { readAllNotes } from "../lib/brain/store.js";
 import { suggestSeating, seatBadge, canEditFiles, mentionedSeat, AGENT_TOOLS, SEAT_ROLES } from "../lib/workspace/seats.js";
 import { rangeText, callCost, DEFAULT_LIMIT } from "../lib/workspace/costGuard.js";
 import { DEFAULT_CAP } from "../lib/workspace/loop.js";
@@ -130,6 +135,14 @@ function projectList() {
   );
 }
 
+/** Open a project in the Workspace from elsewhere (the Today page). `doneTask`: ask to tick that task done. */
+export async function openWorkspaceProject(folder, { doneTask = null } = {}) {
+  setMode("workspace");
+  await openProject(folder);
+  const t = doneTask && ws.project?.run?.plan?.tasks.find((x) => x.n === doneTask);
+  if (t) doneDialog(ws.project, t);
+}
+
 async function openProject(folder) {
   if (ws.busy) {
     if (ws.project?.folder !== folder) showMessage("The table is still working on this project. Press Stop (or wait for it to finish) before opening another one.");
@@ -172,6 +185,17 @@ function newProjectDialog() {
     ),
   );
   const goal = h("textarea", { class: "input ws-goal", rows: 5, placeholder: "What should the table make? The more you say, the fewer questions the Lead asks.", "aria-label": "Goal" });
+  // "From your templates": finished projects saved as templates in the Brain (templates/*.md).
+  const mine = h("div", { class: "ws-mine" });
+  readAllNotes().then(({ files }) => {
+    const saved = files.filter((f) => f.path.startsWith("templates/") && f.path !== "templates/README.md");
+    if (!saved.length) return;
+    render(mine, h("p", { class: "field-label" }, "From your templates"), h("div", { class: "ws-mine-list" }, saved.map((f) => h("button", { type: "button", class: "btn", onclick: () => {
+      goal.value = `Like my earlier project (template ${f.path}):\n\n${f.text.slice(0, 3000)}`;
+      kinds.querySelector('input[value="blank"]').checked = true;
+      goal.focus();
+    } }, f.path.replace(/^templates\//, "").replace(/\.md$/, "")))));
+  }).catch(() => {});
   const error = h("p", { class: "saw-save-error", role: "alert", hidden: true });
   const make = h("button", { type: "button", class: "btn btn-primary" }, "Make project");
   const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
@@ -183,6 +207,7 @@ function newProjectDialog() {
       h("p", { class: "muted" }, "Makes a real folder in Documents\\Round Table Projects with starter files, and a notes folder in the Brain. The table plans first; nothing is spent until you press Run."),
       h("label", { class: "field-label" }, "Name", name),
       kinds,
+      mine,
       h("label", { class: "field-label" }, "Goal", goal),
       error,
     ),
@@ -285,14 +310,34 @@ function welcome() {
     { class: "ws-welcome" },
     h("h2", {}, "Build something with your AI team"),
     h("p", { class: "muted" }, "Pick a project on the left, or start a new one. A Lead plans the work, a Builder makes the files, a Reviewer checks each task against its done checks, and you approve anything that deletes, installs or leaves this PC."),
-    h("button", { type: "button", class: "btn btn-primary", onclick: newProjectDialog }, icon("plus"), "New project"),
+    oneGoal(),
+    h("button", { type: "button", class: "btn", onclick: newProjectDialog }, icon("plus"), "New project from a template"),
     !usableModels().length ? h("p", { class: "ws-warn" }, "No AI is set up yet. ", h("button", { type: "button", class: "btn-text", onclick: () => setMode("settings", { settingsSection: "models" }) }, "Add an AI"), " first.") : null,
   );
 }
 
+/** First run: one thing you want to get done, and the table starts there. */
+function oneGoal() {
+  const box = h("input", { class: "input", type: "text", placeholder: "One thing you want to get done (e.g. plan our anniversary trip)", "aria-label": "One thing you want to get done" });
+  const go = h("button", { type: "button", class: "btn btn-primary" }, "Start");
+  const start = async () => {
+    const goal = box.value.trim();
+    if (!goal) return box.focus();
+    go.disabled = true;
+    const { seats } = suggestSeating(usableModels());
+    const name = goal.length > 40 ? `${goal.slice(0, 40).replace(/\s+\S*$/, "")}` : goal;
+    const project = await createProject({ name, kind: "blank", goal, seats, writeBrainNote: (path, text) => writeNote(path, text, { seat: "You", approver: "you", action: "create" }) });
+    ws.projects = await listProjects();
+    await openProject(project.folder);
+  };
+  go.addEventListener("click", start);
+  box.addEventListener("keydown", (e) => e.key === "Enter" && start());
+  return h("div", { class: "ws-onegoal" }, h("label", { class: "field-label" }, "Start with one goal", h("div", { class: "ws-onegoal-row" }, box, go)));
+}
+
 function statusText(run) {
   if (!run) return "Ready";
-  return { planning: "Planning", questions: "The Lead has questions", ready: "Plan ready: waiting for you", running: `Working: task ${Math.min(run.taskIndex + 1, run.plan?.tasks.length ?? 1)} of ${run.plan?.tasks.length ?? 1}`, paused: "Paused", stopped: "Stopped", stuck: "Needs you", done: "Done", idle: "Ready" }[run.status] ?? "Ready";
+  return { waiting: "Your turn", planning: "Planning", questions: "The Lead has questions", ready: "Plan ready: waiting for you", running: `Working: task ${Math.min(run.taskIndex + 1, run.plan?.tasks.length ?? 1)} of ${run.plan?.tasks.length ?? 1}`, paused: "Paused", stopped: "Stopped", stuck: "Needs you", done: "Done", idle: "Ready" }[run.status] ?? "Ready";
 }
 
 function conversation(p) {
@@ -387,9 +432,25 @@ function actionBar(p) {
       "div",
       { class: "ws-plan-card" },
       h("div", { class: "ws-plan-head" }, h("b", {}, `Plan: ${run.plan.tasks.length} ${run.plan.tasks.length === 1 ? "task" : "tasks"}`), h("span", { class: "faint" }, `Estimated ${rangeText(run.estimate ?? { low: 0, high: 0 })} · stops at $${run.limit.toFixed(2)} to ask${run.estimate?.unknown ? " (AIs with no known price aren't counted toward the limit)" : ""}`)),
-      h("ol", { class: "ws-plan-tasks" }, run.plan.tasks.map((t) => h("li", {}, h("b", {}, t.title), h("span", { class: "faint" }, ` · ${p.seats.find((s) => s.role === t.seat)?.name ?? t.seat}`), h("ul", {}, t.checks.map((c) => h("li", { class: "faint" }, c)))))),
+      h("p", { class: "ws-how" }, howItWorks(run.plan.tasks)),
+      h("ol", { class: "ws-plan-tasks" }, run.plan.tasks.map((t) => planTaskEditor(p, t))),
+      h("p", { class: "faint" }, "You can change who does and who checks each task before you press Run."),
       h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Run"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again")),
     );
+  }
+  if (run.status === "waiting") {
+    const t = run.plan.tasks.find((x) => x.state === "yours");
+    if (t) {
+      return h(
+        "div",
+        { class: "ws-yours-card" },
+        h("span", { class: "ws-mono" }, "YOUR TURN"),
+        h("b", {}, t.title),
+        t.due ? h("span", { class: "faint" }, dueText(t.due)) : null,
+        t.checks.length ? h("p", { class: "faint" }, `Done when: ${t.checks.join("; ")}`) : null,
+        h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => doneDialog(p, t) }, "Mark done"), h("button", { type: "button", class: "btn", onclick: () => focusOn(p, t) }, "Focus 25 min"), h("button", { type: "button", class: "btn", onclick: () => breakDown(p, t) }, "Break it down")),
+      );
+    }
   }
   if (["paused", "stopped"].includes(run.status)) return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Continue"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"));
   if (run.status === "stuck") return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Try again"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"));
@@ -446,6 +507,123 @@ function composer(p) {
     }
   });
   return h("div", { class: "ws-composer" }, box, h("button", { type: "button", class: "btn btn-primary", disabled: ws.busy ? true : null, onclick: sendIt }, icon("send"), "Send"));
+}
+
+// ---------- Plan helpers (the final phase) ----------
+
+const seatName = (p, role) => (role === "you" ? "You" : role === "none" ? "nobody" : p.seats.find((s) => s.role === role)?.name ?? role);
+
+/** One task in the plan card: who does it and who checks it can be changed before Run. */
+function planTaskEditor(p, t) {
+  const doers = [...p.seats.filter((s) => s.role !== "lead" && s.modelId).map((s) => s.role), "you"];
+  const checkers = p.seats.filter((s) => s.role !== "lead" && s.modelId && s.role !== t.seat).map((s) => s.role);
+  const pick = (label, value, options, onPick) => {
+    const sel = h("select", { class: "input ws-mini-select", "aria-label": `${label} for task ${t.n}` }, options.map((r) => h("option", { value: r, selected: r === value ? true : null }, seatName(p, r))));
+    sel.addEventListener("change", async () => {
+      onPick(sel.value);
+      p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap });
+      await saveProject(p);
+      draw();
+    });
+    return sel;
+  };
+  return h(
+    "li",
+    {},
+    h("b", {}, t.title),
+    h("div", { class: "ws-task-who" },
+      h("label", {}, "Done by ", pick("Done by", t.seat, doers, (v) => {
+        t.seat = v;
+        if (t.checker === v) t.checker = v === "you" ? "none" : "reviewer";
+      })),
+      h("label", {}, " checked by ", pick("Checked by", t.checker ?? "none", [...checkers, ...(t.seat === "you" ? ["none"] : [])], (v) => (t.checker = v))),
+      t.uses?.length ? h("span", { class: "faint" }, ` · builds on ${t.uses.join(" and ")}`) : null,
+      t.due ? h("span", { class: "faint" }, ` · ${dueText(t.due)}`) : null,
+      h("button", { type: "button", class: "btn-text", onclick: () => breakDown(p, t) }, "Break it down"),
+    ),
+    h("ul", {}, t.checks.map((c) => h("li", { class: "faint" }, c))),
+  );
+}
+
+/** Your turn: tick a task done (with an optional note the next seats see). */
+async function doneDialog(p, t) {
+  const note = h("textarea", { class: "input", rows: 3, placeholder: "Anything the table should know? (optional: what you booked, decided, found...)", "aria-label": "Note for the table" });
+  const ok = h("button", { type: "button", class: "btn btn-primary" }, "Mark done");
+  const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
+  const close = infoDialog({ title: `Done: ${t.title}?`, content: h("div", { class: "ws-new" }, t.checks.length ? h("p", { class: "muted" }, `Done when: ${t.checks.join("; ")}`) : null, note), actions: [ok, cancel] });
+  cancel.addEventListener("click", () => close());
+  ok.addEventListener("click", () => {
+    close();
+    step(() => markYoursDone(p, deps(p), t.n, note.value));
+  });
+  setTimeout(() => note.focus(), 0);
+}
+
+/** Focus for 25 minutes on one of your tasks. */
+function focusOn(p, t) {
+  openFocus({
+    title: t.title,
+    project: p.name,
+    onEnd: ({ done, note }) => {
+      if (done) return step(() => markYoursDone(p, deps(p), t.n, note));
+      if (note) {
+        p.messages.push({ id: `f${Date.now()}`, from: "you", kind: "focus", text: `Focus session on task ${t.n}: ${note}`, at: new Date().toISOString() });
+        saveProject(p).then(draw);
+      }
+    },
+  });
+}
+
+/** "Too big? Break it down": the Lead's AI splits one task into smaller ones (cost shown first). */
+function breakDown(p, t) {
+  const lead = p.seats.find((s) => s.role === "lead");
+  if (!lead?.modelId) return showMessage("Pick an AI for the Lead seat first: it does the breaking down.");
+  const size = h("select", { class: "input", "aria-label": "How small" }, Object.entries({ few: "A few steps", small: "Small steps", tiny: "Tiny steps (a few minutes each)" }).map(([v, l]) => h("option", { value: v, selected: v === "small" ? true : null }, l)));
+  const costLine = h("p", { class: "faint" });
+  const showCost = () => {
+    const c = callCost(lead.modelId, breakdownPrompt(t, size.value, p.name), "plan");
+    costLine.textContent = c === null ? `${modelLabel(lead.modelId)}: price unknown.` : c === 0 ? `${modelLabel(lead.modelId)}: free.` : `About $${c.toFixed(4)} with ${modelLabel(lead.modelId)}.`;
+  };
+  size.addEventListener("change", showCost);
+  showCost();
+  const go = h("button", { type: "button", class: "btn btn-primary" }, "Break it down");
+  const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
+  const close = infoDialog({ title: `Break down: ${t.title}`, content: h("div", { class: "ws-new" }, h("p", { class: "muted" }, "Splits this task into smaller steps that are easier to start. The first step is always tiny."), h("label", { class: "field-label" }, "How small", size), costLine), actions: [go, cancel] });
+  cancel.addEventListener("click", () => close());
+  go.addEventListener("click", () => {
+    close();
+    step(async () => {
+      const res = await send({ modelId: lead.modelId, messages: [{ role: "user", content: breakdownPrompt(t, size.value, p.name) }], kind: "agent", signal: ws.controller?.signal });
+      p.spentTotal = (p.spentTotal ?? 0) + (res.costUsd ?? 0);
+      const steps = parseSteps(res.text);
+      if (!steps.length) return showMessage("The AI didn't give any steps. Try again or pick another AI for the Lead.");
+      const tasks = p.run.plan.tasks;
+      const at = tasks.indexOf(t);
+      const parts = steps.map((title, i) => ({ ...t, title, n: 0, state: t.state === "yours" && i === 0 ? "yours" : "todo", round: 0, lastReview: undefined, checks: i === steps.length - 1 ? t.checks : [`Done: ${title}`], uses: i === 0 ? t.uses : [] }));
+      tasks.splice(at, 1, ...parts);
+      // Number the tasks again and point "builds on" at the last step of a split task.
+      const newN = new Map();
+      tasks.forEach((x, i) => {
+        const old = x.n;
+        x.n = i + 1;
+        if (old) newN.set(old, i + 1);
+      });
+      newN.set(t.n, at + parts.length);
+      for (const x of tasks) x.uses = (x.uses ?? []).map((u) => newN.get(u) ?? u).filter((u) => u < x.n);
+      if (p.run.taskIndex > at) p.run.taskIndex += parts.length - 1;
+      p.run.estimate = estimateRun({ tasks, seats: p.seats, cap: p.run.cap });
+      p.messages.push({ id: `b${Date.now()}`, from: "app", kind: "note", text: `Broke "${t.title}" into ${parts.length} steps:\n${parts.map((x) => `${x.n}. ${x.title}`).join("\n")}`, at: new Date().toISOString() });
+      await saveProject(p);
+    });
+  });
+}
+
+/** Save a finished project as a template in the Brain (templates/<folder>.md). */
+async function saveAsTemplate(p) {
+  const tasks = p.run?.plan?.tasks ?? [];
+  const text = `# Template: ${p.name}\n\nKind: ${p.kind}\n\n## Goal\n\n${p.goal}\n\n## Done checks\n\n${(p.checks ?? []).map((c) => `- [ ] ${c}`).join("\n")}\n\n## A plan that worked\n\n${tasks.map((t) => `${t.n}. ${t.title} (${seatName(p, t.seat)}${t.checker && t.checker !== "none" ? `, checked by ${seatName(p, t.checker)}` : ""})${t.checks.length ? `\n   - ${t.checks.join("\n   - ")}` : ""}`).join("\n")}\n`;
+  const r = await writeNote(`templates/${p.folder}.md`, text, { seat: "You", approver: "you", action: "create" });
+  showMessage(r.ok ? `Saved as a template: templates/${p.folder}.md in your Brain. It shows up under "From your templates" in New project.` : r.error);
 }
 
 // ---------- Running steps ----------
@@ -546,6 +724,13 @@ function projectPanel(p) {
   return h("div", { class: "ws-panel" }, h("div", { class: "ws-tabs", role: "tablist", "aria-label": "Project panel" }, tab("plan", "Plan"), tab("files", "Files"), tab("preview", "Preview"), tab("run", "Run map")), h("div", { class: "ws-panel-body", role: "tabpanel" }, body));
 }
 
+/** A checkbox with a short explanation under it. */
+function check(label, help, on, onChange) {
+  const box = h("input", { type: "checkbox", checked: on ? true : null, disabled: ws.busy ? true : null });
+  box.addEventListener("change", () => onChange(box.checked));
+  return h("div", { class: "ws-check" }, h("label", {}, box, ` ${label}`), h("p", { class: "faint" }, help));
+}
+
 /** The project's run settings: when to stop and ask about money, and how many review rounds. */
 function runSettings(p) {
   const limit = h("input", { class: "input ws-num-input", type: "number", min: "0.05", step: "0.05", value: String(p.limit ?? DEFAULT_LIMIT), "aria-label": "Stop to ask when a run would cost more than this many dollars", disabled: ws.busy ? true : null });
@@ -566,6 +751,8 @@ function runSettings(p) {
     { class: "ws-pad ws-run-settings" },
     h("label", {}, "Stop and ask past $", limit, h("span", { class: "faint" }, " per run")),
     h("label", {}, "Review rounds per task: ", cap),
+    check("Run to the end", "After the last task, the Lead checks the project's done checks and adds up to 3 fix rounds if any fail. It still stops for your OK and at the spending limit.", Boolean(p.runToEnd), async (on) => ((p.runToEnd = on), await saveProject(p), draw())),
+    check("Coach mode", "The Lead gives you the parts worth learning (a first draft, a decision) and the AIs coach and check instead of doing it all.", Boolean(p.coach), async (on) => ((p.coach = on), await saveProject(p), draw())),
     h("p", { class: "faint" }, "The limit applies to the next plan and to each Continue; rounds apply to the next plan. Local AIs and your subscription plans cost nothing here; AIs with no known price aren't counted."),
   );
 }
@@ -577,6 +764,7 @@ function planTab(p) {
   }
   return [
     strip("04", "Pipeline", h("span", { class: "faint" }, progressText(tasks))),
+    h("p", { class: "ws-pad ws-how" }, howItWorks(tasks)),
     h(
       "div",
       { class: "ws-pad ws-pipeline" },
@@ -584,7 +772,10 @@ function planTab(p) {
         h(
           "details",
           { class: `ws-task t-${t.state}`, open: t.state !== "passed" && t.state !== "todo" ? true : null },
-          h("summary", {}, h("span", { class: "ws-mono ws-task-state" }, { todo: "TO DO", working: "WORKING", review: "REVIEW", passed: "PASSED", failed: "FAILED" }[t.state] ?? t.state), ` ${t.n}. ${t.title}`),
+          h("summary", {}, h("span", { class: "ws-mono ws-task-state" }, { todo: "TO DO", working: "WORKING", review: "REVIEW", passed: "PASSED", failed: "FAILED", yours: "YOUR TURN" }[t.state] ?? t.state), ` ${t.n}. ${t.title}`),
+          h("p", { class: "faint ws-flow" }, taskFlow(t, (r) => seatName(p, r))),
+          t.seat === "you" && t.state !== "passed" ? h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: () => doneDialog(p, t) }, "Mark done"), h("button", { type: "button", class: "btn", onclick: () => focusOn(p, t) }, "Focus 25 min")) : null,
+          ["todo", "yours"].includes(t.state) && !ws.busy && p.run.status !== "running" ? h("button", { type: "button", class: "btn-text", onclick: () => breakDown(p, t) }, "Break it down") : null,
           h("ul", { class: "ws-checks" }, t.checks.map((c, i) => {
             const r = t.lastReview?.[i];
             return h("li", {}, r ? h("span", { class: r.pass ? "ws-pass" : "ws-fail" }, r.pass ? "PASS" : "FAIL") : h("span", { class: "ws-mono faint" }, "----"), ` ${c}`);
@@ -593,6 +784,7 @@ function planTab(p) {
         ),
       ),
       p.run?.spent ? h("p", { class: "faint" }, `This run: $${p.run.spent.toFixed(3)} of a $${p.run.limit.toFixed(2)} limit. All runs: $${(p.spentTotal ?? 0).toFixed(3)}.`) : null,
+      p.run?.status === "done" ? h("button", { type: "button", class: "btn", onclick: () => saveAsTemplate(p) }, "Save as a template") : null,
     ),
     runSettings(p),
   ];

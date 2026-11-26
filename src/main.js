@@ -13,6 +13,7 @@ import { initUsage, renderUsage } from "./ui/usage.js";
 import { initHistory, renderHistory } from "./ui/historyView.js";
 import { initBrain, renderBrain } from "./ui/brainView.js";
 import { initWorkspace, renderWorkspace } from "./ui/workspaceView.js";
+import { initToday, renderToday } from "./ui/todayView.js";
 import { migrateOldData } from "./lib/brain/store.js";
 import { applyAppearance } from "./lib/theme.js";
 import { setShowImages } from "./ui/markdown.js";
@@ -33,6 +34,7 @@ const $ = (id) => document.getElementById(id);
 const VIEWS = {
   chat: { el: $("view-chat"), show: () => {} },
   workspace: { el: $("view-workspace"), show: () => renderWorkspace() },
+  today: { el: $("view-today"), show: () => renderToday() },
   compare: { el: $("view-compare"), show: renderCompare },
   history: { el: $("view-history"), show: renderHistory },
   brain: { el: $("view-brain"), show: () => renderBrain() },
@@ -145,6 +147,9 @@ async function start() {
   initHistory($("view-history"));
   initBrain($("view-brain"));
   initWorkspace($("view-workspace"));
+  initToday($("view-today"));
+  // The Today page opens first (Today page: "Open this page when Roundtable starts").
+  if (state.settings.todayFirst !== false && state.settings.wizardDone) state.mode = "today";
   initUsage($("view-usage"));
   initSettings($("view-settings"));
   initComposer($("composer"), onSend);

@@ -142,6 +142,7 @@ export function renderSidebar() {
     h(
       "div",
       { class: "sb-foot" },
+      linkFor("today", "sun", "Today"),
       linkFor("workspace", "table", "Workspace"),
       // Agents: a plain link to Settings > Agents, where every agent is listed.
       linkFor("settings", "people", "Agents", {
