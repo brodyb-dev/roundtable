@@ -92,7 +92,11 @@ async function loadAll() {
   ui.skills = (await loadSkills()).length;
   ui.queue = await loadQueue();
   ui.changes = recentChanges(ui.texts.get("changelog.md") ?? (await readNote("changelog.md")) ?? "", 30);
-  if (!ui.files.some((f) => f.path === ui.selected)) ui.selected = "map.md";
+  if (!ui.files.some((f) => f.path === ui.selected)) {
+    // The note is gone (deleted or renamed outside the app). Drop its draft so it can never be saved over map.md.
+    ui.selected = "map.md";
+    ui.draft = null;
+  }
 }
 
 // ---------- Stats strip ----------
