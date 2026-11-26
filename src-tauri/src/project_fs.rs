@@ -62,6 +62,19 @@ pub fn project_dir(root: &Path, folder: &str) -> Result<PathBuf, String> {
 /// drive letters and leading slashes, Windows' reserved characters, and any
 /// part of the path that is a link (a link could point out of the project).
 pub fn safe_file(project: &Path, rel: &str) -> Result<PathBuf, String> {
+    checked_path(project, rel, false)
+}
+
+/// Windows' reserved device names ("CON", "nul.txt", ...): never usable as file names.
+fn is_device_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or("").to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit())
+}
+
+/// The path checks. `allow_dot` (checkpoints only) also allows names like ".claude",
+/// so Undo covers hidden files an app made; ".." and "." are always refused.
+fn checked_path(project: &Path, rel: &str, allow_dot: bool) -> Result<PathBuf, String> {
     let bad = || format!("\"{rel}\" isn't a file name the app can use inside the project.");
     let rel = rel.trim();
     if rel.is_empty() || rel.len() > 240 {
@@ -72,9 +85,10 @@ pub fn safe_file(project: &Path, rel: &str) -> Result<PathBuf, String> {
         let ok = !part.is_empty()
             && part != "."
             && part != ".."
-            && !part.starts_with('.')
+            && (allow_dot || !part.starts_with('.'))
             && !part.ends_with('.')
             && !part.ends_with(' ')
+            && !is_device_name(part)
             && part.chars().all(|c| !c.is_control() && !matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'));
         if !ok {
             return Err(bad());
@@ -168,6 +182,40 @@ pub fn list_files(project: &Path) -> Vec<FileRow> {
     out
 }
 
+/// Folders a whole-project checkpoint leaves out (Roundtable's data, Git's data, big tool folders).
+const CHECKPOINT_SKIP: &[&str] = &[".roundtable", ".git", "node_modules", "__pycache__", ".venv", "venv"];
+
+/// Every file for a whole-project checkpoint: like list_files, but hidden files are
+/// included (an app may make ".claude/..."), and it refuses rather than stopping at the cap,
+/// so Undo never deletes a file that wasn't saved.
+pub fn checkpoint_files(project: &Path) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut stack = vec![project.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if CHECKPOINT_SKIP.contains(&name.as_str()) {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { continue };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                if out.len() >= MAX_FILES {
+                    return Err(format!("The project has more than {MAX_FILES} files, too many for a checkpoint, so nothing was changed."));
+                }
+                out.push(rel_name(project, &entry.path()));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 pub fn read_file(project: &Path, rel: &str) -> Result<String, String> {
     let path = safe_file(project, rel)?;
     let meta = std::fs::metadata(&path).map_err(|_| format!("{rel} isn't in the project any more."))?;
@@ -212,7 +260,7 @@ pub fn project_create(app: tauri::AppHandle, folder: String) -> Result<String, S
     create_project(&projects_root(&app)?, &folder)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn project_files(app: tauri::AppHandle, folder: String) -> Result<Vec<FileRow>, String> {
     Ok(list_files(&project_dir(&projects_root(&app)?, &folder)?))
 }
@@ -284,25 +332,30 @@ fn open_in_files(target: &Path) -> Result<(), String> {
 // "0<TAB>path" if it didn't (Undo deletes it again).
 
 pub fn save_checkpoint(project: &Path, store: &Path, stamp: u128, label: &str, paths: Option<&[String]>) -> Result<String, String> {
+    // Two checkpoints in the same millisecond get different ids.
+    let mut stamp = stamp;
+    while store.join(stamp.to_string()).exists() {
+        stamp += 1;
+    }
     let id = stamp.to_string();
     let dir = store.join(&id);
     let files_dir = dir.join("files");
     std::fs::create_dir_all(&files_dir).map_err(|e| format!("Couldn't save a checkpoint ({e})."))?;
     let (kind, list): (&str, Vec<String>) = match paths {
         Some(p) => ("some", p.to_vec()),
-        None => ("all", list_files(project).into_iter().map(|f| f.0).collect()),
+        None => ("all", checkpoint_files(project)?),
     };
     let mut index = format!("{}\n{kind}\n", label.replace(['\n', '\r'], " "));
     let mut total = 0u64;
     for rel in &list {
-        let src = safe_file(project, rel)?;
+        let src = checked_path(project, rel, kind == "all")?;
         if src.is_file() {
             total += std::fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
             if total > MAX_TOTAL {
                 let _ = std::fs::remove_dir_all(&dir);
                 return Err("The project is too big for a checkpoint (over 50 MB), so nothing was changed.".to_string());
             }
-            let dest = safe_file(&files_dir, rel)?;
+            let dest = checked_path(&files_dir, rel, true)?;
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| format!("Couldn't save a checkpoint ({e})."))?;
             }
@@ -345,7 +398,9 @@ pub fn list_checkpoints(store: &Path) -> Vec<(String, String, u32)> {
         .collect()
 }
 
-/// Put the files back as they were. Returns the paths that changed.
+/// Put the files back as they were. The files as they are now are saved first as a
+/// checkpoint of their own ("Undo of: ..."), so an Undo can be undone too.
+/// Returns the paths that changed.
 pub fn restore_checkpoint(project: &Path, store: &Path, id: &str) -> Result<Vec<String>, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
         return Err("That checkpoint isn't there any more.".to_string());
@@ -353,16 +408,21 @@ pub fn restore_checkpoint(project: &Path, store: &Path, id: &str) -> Result<Vec<
     let dir = store.join(id);
     let text = std::fs::read_to_string(dir.join("index.txt")).map_err(|_| "That checkpoint isn't there any more.".to_string())?;
     let mut lines = text.lines();
-    lines.next(); // label
+    let label = lines.next().unwrap_or("").to_string();
     let kind = lines.next().unwrap_or("some");
+    let entries: Vec<(String, String)> = lines.filter_map(|l| l.split_once('\t')).map(|(f, r)| (f.to_string(), r.to_string())).collect();
+    let all = kind == "all";
+    // Save how things are now, before changing anything.
+    let now_paths: Option<Vec<String>> = if all { None } else { Some(entries.iter().map(|e| e.1.clone()).collect()) };
+    save_checkpoint(project, store, now_ms(), &format!("Undo of: {label}"), now_paths.as_deref())?;
     let mut kept = std::collections::HashSet::new();
     let mut changed = Vec::new();
-    for line in lines {
-        let Some((flag, rel)) = line.split_once('\t') else { continue };
-        let dest = safe_file(project, rel)?;
+    for (flag, rel) in &entries {
+        let (flag, rel) = (flag.as_str(), rel.as_str());
+        let dest = checked_path(project, rel, all)?;
         kept.insert(rel.to_string());
         if flag == "1" {
-            let src = safe_file(&dir.join("files"), rel)?;
+            let src = checked_path(&dir.join("files"), rel, true)?;
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| format!("Couldn't put {rel} back ({e})."))?;
             }
@@ -373,11 +433,11 @@ pub fn restore_checkpoint(project: &Path, store: &Path, id: &str) -> Result<Vec<
             changed.push(rel.to_string());
         }
     }
-    if kind == "all" {
+    if all {
         // A whole-project copy: files made after it are removed too, so the project is exactly as it was.
-        for (rel, _, _) in list_files(project) {
+        for rel in checkpoint_files(project)? {
             if !kept.contains(&rel) {
-                std::fs::remove_file(safe_file(project, &rel)?).map_err(|e| format!("Couldn't remove {rel} ({e})."))?;
+                std::fs::remove_file(checked_path(project, &rel, true)?).map_err(|e| format!("Couldn't remove {rel} ({e})."))?;
                 changed.push(rel);
             }
         }
@@ -389,20 +449,20 @@ fn now_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn checkpoint_save(app: tauri::AppHandle, folder: String, label: String, paths: Option<Vec<String>>) -> Result<String, String> {
     let project = project_dir(&projects_root(&app)?, &folder)?;
     let store = checkpoints_root(&app)?.join(&folder);
     save_checkpoint(&project, &store, now_ms(), &label, paths.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn checkpoint_list(app: tauri::AppHandle, folder: String) -> Result<Vec<(String, String, u32)>, String> {
     project_dir(&projects_root(&app)?, &folder)?; // checks the name
     Ok(list_checkpoints(&checkpoints_root(&app)?.join(&folder)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn checkpoint_restore(app: tauri::AppHandle, folder: String, id: String) -> Result<Vec<String>, String> {
     let project = project_dir(&projects_root(&app)?, &folder)?;
     restore_checkpoint(&project, &checkpoints_root(&app)?.join(&folder), &id)
@@ -484,7 +544,7 @@ pub fn build_zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
 }
 
 /// Zip every file of the project into Downloads\<folder>.zip (or <folder>-2.zip, ...). Returns the full path.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn project_export_zip(app: tauri::AppHandle, folder: String) -> Result<String, String> {
     let project = project_dir(&projects_root(&app)?, &folder)?;
     let mut files = Vec::new();
@@ -543,9 +603,13 @@ pub fn serve_preview(root: &Path, url_path: &str) -> (u16, &'static str, Vec<u8>
     let Ok(project) = project_dir(root, folder) else { return not_found };
     let rel = if rest.is_empty() || rest.ends_with('/') { format!("{rest}index.html") } else { rest.to_string() };
     let Ok(path) = safe_file(&project, &rel) else { return not_found };
+    match std::fs::metadata(&path) {
+        Ok(meta) if meta.is_file() && meta.len() <= MAX_TOTAL => {}
+        _ => return not_found,
+    }
     match std::fs::read(&path) {
-        Ok(bytes) if bytes.len() as u64 <= MAX_TOTAL => (200, content_type(&rel), bytes),
-        _ => not_found,
+        Ok(bytes) => (200, content_type(&rel), bytes),
+        Err(_) => not_found,
     }
 }
 
@@ -555,8 +619,9 @@ fn percent_decode(text: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(n) = u8::from_str_radix(&text[i + 1..i + 3], 16) {
-                out.push(n);
+            let hex = |b: u8| (b as char).to_digit(16);
+            if let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((hi * 16 + lo) as u8);
                 i += 3;
                 continue;
             }
@@ -596,9 +661,46 @@ pub fn program_allowed(program: &str) -> bool {
     ALLOWED_PROGRAMS.contains(&program)
 }
 
-/// Run `program args...` in the project. Returns (exit code, the output, cut to 64 KB).
+/// Running commands, so Stop can end them. run id -> process.
+fn runs() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::process::Child>> {
+    static RUNS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::process::Child>>> = std::sync::OnceLock::new();
+    RUNS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Extra arguments that make git ignore settings an AI could have planted inside the
+/// project's own .git folder: hook scripts, a file-monitor program, a credential program.
+/// (On Windows the normal Git Credential Manager is put back, so GitHub sign-in still works.)
+pub fn git_safety_args(empty_hooks_dir: &Path) -> Vec<String> {
+    let mut args = vec![
+        "-c".to_string(),
+        format!("core.hooksPath={}", empty_hooks_dir.to_string_lossy()),
+        "-c".to_string(),
+        "core.fsmonitor=false".to_string(),
+        "-c".to_string(),
+        "credential.helper=".to_string(),
+    ];
+    if cfg!(windows) {
+        args.push("-c".to_string());
+        args.push("credential.helper=manager".to_string());
+    }
+    args
+}
+
+/// Stop button: end a running command.
 #[tauri::command]
-pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args: Vec<String>) -> Result<(i32, String), String> {
+pub fn project_run_stop(run_id: String) {
+    if let Some(child) = runs().lock().unwrap().get_mut(&run_id) {
+        let _ = child.kill();
+    }
+}
+
+/// Run `program args...` in the project. Returns (exit code, the output, cut to 64 KB).
+/// `async`: runs on a background thread, so the window never freezes while it works.
+#[tauri::command(async)]
+pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args: Vec<String>, run_id: String) -> Result<(i32, String), String> {
+    if run_id.is_empty() || run_id.len() > 40 || !run_id.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("Bad run id.".to_string());
+    }
     if !program_allowed(&program) {
         return Err(format!("Roundtable only runs {} in a project.", ALLOWED_PROGRAMS.join(", ")));
     }
@@ -615,6 +717,11 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
         _ => "Node.js isn't installed. Install it from nodejs.org, then try again.".to_string(),
     })?;
     let mut cmd = Command::new(exe);
+    if program == "git" {
+        let hooks = std::env::temp_dir().join("roundtable-no-git-hooks");
+        let _ = std::fs::create_dir_all(&hooks);
+        cmd.args(git_safety_args(&hooks));
+    }
     cmd.args(&args).current_dir(&project).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -625,6 +732,7 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
     let mut child = cmd.spawn().map_err(|e| format!("Couldn't start {program} ({e})."))?;
     let mut stdout = child.stdout.take().ok_or("Couldn't read the output.")?;
     let mut stderr = child.stderr.take().ok_or("Couldn't read the output.")?;
+    runs().lock().unwrap().insert(run_id.clone(), child);
     let out_reader = std::thread::spawn(move || {
         let mut s = Vec::new();
         let _ = stdout.read_to_end(&mut s);
@@ -637,15 +745,27 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
     });
     let started = std::time::Instant::now();
     let code = loop {
+        let mut map = runs().lock().unwrap();
+        let Some(child) = map.get_mut(&run_id) else { break -1 };
         match child.try_wait() {
-            Ok(Some(status)) => break status.code().unwrap_or(-1),
+            Ok(Some(status)) => {
+                map.remove(&run_id);
+                break status.code().unwrap_or(-3); // no code: it was stopped
+            }
             Ok(None) if started.elapsed() > COMMAND_TIME_LIMIT => {
                 let _ = child.kill();
                 let _ = child.wait();
+                map.remove(&run_id);
                 break -2;
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(e) => return Err(format!("Couldn't wait for {program} ({e})."))
+            Ok(None) => {
+                drop(map);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                map.remove(&run_id);
+                return Err(format!("Couldn't wait for {program} ({e})."));
+            }
         }
     };
     let mut text = String::from_utf8_lossy(&out_reader.join().unwrap_or_default()).into_owned();
@@ -655,6 +775,8 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
     }
     if code == -2 {
         text.push_str("\n(Stopped: it ran longer than 3 minutes.)");
+    } else if code == -3 {
+        text.push_str("\n(Stopped.)");
     }
     if text.len() > MAX_OUTPUT {
         let mut cut = MAX_OUTPUT;
@@ -680,7 +802,7 @@ mod tests {
     #[test]
     fn paths_stay_inside_the_project() {
         let p = temp("paths");
-        for bad in ["../secret.txt", "a/../../b", "..", "/etc/passwd", "\\Windows\\win.ini", "C:/Windows/win.ini", "C:\\x", ".roundtable/project.json", ".git/config", "a/./b", "", "nul:", "a\u{0}b"] {
+        for bad in ["CON", "nul.txt", "aux", "com1.log", "LPT9", "../secret.txt", "a/../../b", "..", "/etc/passwd", "\\Windows\\win.ini", "C:/Windows/win.ini", "C:\\x", ".roundtable/project.json", ".git/config", "a/./b", "", "nul:", "a\u{0}b"] {
             assert!(safe_file(&p, bad).is_err(), "{bad} should be refused");
         }
         assert!(safe_file(&p, "pages/menu.html").unwrap().starts_with(&p));
@@ -771,9 +893,42 @@ mod tests {
         delete_file(&p, "sub/b.txt").unwrap();
         restore_checkpoint(&p, &store, &id).unwrap();
         assert_eq!(snapshot(&p), before);
-        assert_eq!(list_checkpoints(&store)[0].1, "Claude Code run");
+        assert_eq!(list_checkpoints(&store)[1].1, "Claude Code run", "the Undo saved a checkpoint of its own first");
         let _ = std::fs::remove_dir_all(&p);
         let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn undo_can_be_undone_and_covers_hidden_files() {
+        let p = temp("undo-twice");
+        let store = temp("undo-twice-store");
+        write_file(&p, "a.txt", "one").unwrap();
+        let before = snapshot(&p);
+        let id = save_checkpoint(&p, &store, 5, "Claude Code run", None).unwrap();
+        // The app makes a hidden settings folder and changes a file.
+        std::fs::create_dir_all(p.join(".claude")).unwrap();
+        std::fs::write(p.join(".claude/settings.json"), "{}").unwrap();
+        write_file(&p, "a.txt", "two").unwrap();
+        let after = snapshot(&p);
+        restore_checkpoint(&p, &store, &id).unwrap();
+        assert_eq!(snapshot(&p), before);
+        assert!(!p.join(".claude/settings.json").exists(), "hidden files the app made are removed too");
+        // Undo the Undo: the newest checkpoint is "Undo of: ...".
+        let (undo_id, label, _) = list_checkpoints(&store)[0].clone();
+        assert_eq!(label, "Undo of: Claude Code run");
+        restore_checkpoint(&p, &store, &undo_id).unwrap();
+        assert_eq!(snapshot(&p), after);
+        assert!(p.join(".claude/settings.json").exists());
+        let _ = std::fs::remove_dir_all(&p);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
+    fn git_ignores_hooks_planted_in_the_project() {
+        let args = git_safety_args(Path::new("C:/empty"));
+        assert!(args.windows(2).any(|w| w[0] == "-c" && w[1].starts_with("core.hooksPath=")));
+        assert!(args.contains(&"core.fsmonitor=false".to_string()));
+        assert!(args.contains(&"credential.helper=".to_string()), "a project's own credential program is dropped");
     }
 
     #[test]

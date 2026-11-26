@@ -262,3 +262,44 @@ test("the Reviewer's verdict: unreadable answers fail, so nothing slips through"
   assert.deepEqual(v.failing, ["b"]);
   assert.equal(estimateRun({ tasks: [{ seat: "builder" }], seats: SEATS, cap: 3 }).high > estimateRun({ tasks: [{ seat: "builder" }], seats: SEATS, cap: 3 }).low, true);
 });
+
+test("review fixes: a pause while planning can Continue, actions keep their order, unseen files aren't replaced", async () => {
+  // Paused by the limit before the Lead's call: Continue plans again with one more limit's worth.
+  const project = await newSite();
+  project.limit = 0.000001;
+  const deps = depsFor(project, fakeAis());
+  await intake(project, deps);
+  assert.equal(project.run.status, "paused");
+  assert.equal(project.run.plan, null);
+  project.limit = 5;
+  await runPlan(project, deps); // Continue
+  assert.equal(project.run.status, "ready", "Continue planned again");
+  // A new plan starts with nothing spent.
+  project.run.spent = 3;
+  await intake(project, deps);
+  assert.equal(project.run.spent, 0);
+  // Order: delete then write the same file leaves the new file.
+  await io.writeFile(project.folder, "old.html", "old");
+  const { actions } = takeActions('<rt-delete path="old.html"/>\n<rt-file path="old.html">new</rt-file>');
+  assert.deepEqual(actions.map((a) => a.type), ["delete", "write"]);
+  await applyActions(project, depsFor(project, fakeAis()), actions, "t");
+  assert.equal(await io.readFile(project.folder, "old.html"), "new\n");
+  // A big file the Builder wasn't shown isn't replaced.
+  await io.writeFile(project.folder, "big.js", "x".repeat(30000));
+  const lines = await applyActions(project, depsFor(project, fakeAis()), [{ type: "write", path: "big.js", text: "tiny" }], "t", "Builder", { shown: new Set() });
+  assert.equal((await io.readFile(project.folder, "big.js")).length, 30000);
+  assert.match(lines[0], /wasn't shown its text/);
+});
+
+test("review fixes: commands get a checkpoint, network commands are named, device names are refused", async () => {
+  const project = await newSite();
+  const before = (await io.listCheckpoints(project.folder)).length;
+  await applyActions(project, depsFor(project, fakeAis()), [{ type: "run", command: "python main.py", ...parseCommand("python main.py") }], "t");
+  const cps = await io.listCheckpoints(project.folder);
+  assert.equal(cps.length, before + 1);
+  assert.match(cps[0][1], /Before running "python main\.py"/);
+  for (const c of ["git -c user.name=x push", "git -C . fetch", "git pull", "npm publish"]) assert.equal(gateFor({ type: "run", command: c, ...parseCommand(c) }).kind, "push", c);
+  assert.match(gateFor({ type: "run", command: "python x.py", ...parseCommand("python x.py") }).detail, /anything your Windows account can/);
+  for (const bad of ["CON", "nul.txt", "com1.log", "a/AUX"]) assert.equal(cleanFilePath(bad), null, bad);
+  assert.equal(canEditFiles({ id: "sub:codex", provider: "cli", tool: "codex", kind: "cloud" }), false, "Codex stays chat-only for now");
+});

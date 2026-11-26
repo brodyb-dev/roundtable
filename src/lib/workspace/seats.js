@@ -14,8 +14,12 @@ export const SEAT_ROLES = [
   { role: "researcher", name: "Researcher", color: "#a78bfa", job: "Finds facts and writes notes" },
 ];
 
-/** Subscription apps that can work in a project folder (edit files only, rework D4). */
-export const AGENT_TOOLS = ["claude-code", "codex"];
+/**
+ * Subscription apps that can work in a project folder (edit files only, rework D4).
+ * Codex isn't one yet: its sandbox still lets it run commands, which D4 rules out,
+ * so it stays chat-only until that's checked by hand on Windows.
+ */
+export const AGENT_TOOLS = ["claude-code"];
 
 export const CHAT_ONLY_BADGE = "Chat only: can't change files";
 

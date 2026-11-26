@@ -7,6 +7,7 @@ import { h, icon, render, announce } from "./dom.js";
 import { state, usableModels, saveSettings } from "../state.js";
 import { send, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
+import { confirmDialog } from "./focus.js";
 import { helperSystem, takeChanges, helperMessages, STARTERS } from "../lib/brain/helper.js";
 import { readAllNotes, proposeChange, approveChange } from "../lib/brain/store.js";
 import { callCost } from "../lib/workspace/costGuard.js";
@@ -129,6 +130,13 @@ export function brainHelper({ selected, onChanged }) {
             h("ul", {}, m.proposals.map((p) => h("li", {}, h("span", { class: "bh-mono" }, p.action === "replace" ? "REPLACE" : "ADD TO"), ` ${p.file}`, p.done ? h("span", { class: "faint" }, ` · ${p.done}`) : null))),
             waiting.length
               ? h("button", { type: "button", class: "btn", onclick: async () => {
+                  const replaces = waiting.filter((p) => p.action === "replace").map((p) => p.file);
+                  const ok = await confirmDialog({
+                    title: `Save ${waiting.length === 1 ? "this change" : `these ${waiting.length} changes`}?`,
+                    message: `${replaces.length ? `This REPLACES the whole text of ${replaces.join(", ")} with the helper's version (any edits made since it was suggested are replaced too; the old text is kept under Earlier versions). ` : ""}To see each change line by line first, use "Waiting for your OK" on the right.`,
+                    confirmLabel: "Save",
+                  });
+                  if (!ok) return;
                   for (const p of waiting) {
                     const r = await approveChange(p.id);
                     p.done = r.ok ? "saved" : r.error;

@@ -209,6 +209,9 @@ pub fn agent_args(tool_id: &str) -> Option<&'static [&'static str]> {
             // Edits are accepted without asking, but only these file tools exist at all:
             "--permission-mode",
             "acceptEdits",
+            // Only the person's own settings: a project can't add hooks or commands of its own.
+            "--setting-sources",
+            "user",
             "--tools",
             "Read,Edit,Write,Glob,Grep",
             "--disallowedTools",
@@ -216,17 +219,9 @@ pub fn agent_args(tool_id: &str) -> Option<&'static [&'static str]> {
             "--append-system-prompt",
             AGENT_PROMPT,
         ]),
-        "codex" => Some(&[
-            "exec",
-            "--json",
-            "--skip-git-repo-check",
-            // May write inside this folder only; the network is switched off.
-            "--sandbox",
-            "workspace-write",
-            "-c",
-            "sandbox_workspace_write.network_access=false",
-            "-",
-        ]),
+        // Codex isn't here: its "workspace-write" mode still runs commands (inside its
+        // sandbox), and the owner's rule D4 is "files only, no commands". It stays
+        // chat-only until that can be switched off and checked by hand on Windows.
         _ => None,
     }
 }
@@ -341,10 +336,8 @@ mod tests {
         assert!(after("--disallowedTools").unwrap().contains("Bash"));
         assert!(after("--disallowedTools").unwrap().contains("WebFetch"));
         assert!(!claude.iter().any(|a| a.contains("bypassPermissions") || a.contains("dangerously")));
-        let codex = agent_args("codex").unwrap();
-        assert!(codex.windows(2).any(|w| w == ["--sandbox", "workspace-write"]));
-        assert!(codex.contains(&"sandbox_workspace_write.network_access=false"));
-        assert!(!codex.iter().any(|a| a.contains("danger-full-access") || a.contains("bypass")));
+        assert_eq!(after("--setting-sources"), Some("user"), "no project-level hooks or settings");
+        assert!(agent_args("codex").is_none(), "Codex stays chat-only: its sandbox still runs commands");
         assert!(agent_args("gemini").is_none(), "Gemini CLI stays chat-only");
         assert!(agent_args("ollama").is_none());
     }

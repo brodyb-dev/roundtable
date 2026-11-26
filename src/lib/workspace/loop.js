@@ -61,10 +61,15 @@ export function resumeState(project) {
   return project;
 }
 
-/** The project's files as prompt text: every name, plus the text of small text files up to a budget. */
+/**
+ * The project's files as prompt text: every name, plus the text of small text files up to a budget.
+ * @returns {{ text: string, shown: Set<string> }}  shown = files whose whole text was included
+ *   (an AI may only replace a file it was shown; see applyActions)
+ */
 export async function fileContext(files, budget = FILE_BUDGET) {
   const rows = await files.list();
-  if (!rows.length) return "The project has no files yet.";
+  const shown = new Set();
+  if (!rows.length) return { text: "The project has no files yet.", shown };
   const lines = [`Files in the project (${rows.length}): ${rows.map(([p]) => p).join(", ")}`];
   let left = budget;
   for (const [path, bytes] of [...rows].sort((a, b) => a[1] - b[1])) {
@@ -76,10 +81,12 @@ export async function fileContext(files, budget = FILE_BUDGET) {
       continue;
     }
     left -= text.length;
+    shown.add(path);
     lines.push(`\n--- ${path} ---\n${text}`);
   }
-  if (left <= 0 || lines.length - 1 < rows.length) lines.push("\n(Some files aren't shown in full, to keep this short.)");
-  return lines.join("\n");
+  const hidden = rows.map(([p]) => p).filter((p) => !shown.has(p));
+  if (hidden.length) lines.push(`\nNot shown here (too big or not text): ${hidden.join(", ")}. Don't replace these files: you haven't seen their text.`);
+  return { text: lines.join("\n"), shown };
 }
 
 const seatFor = (project, role) => project.seats.find((s) => s.role === role);
@@ -108,7 +115,8 @@ async function canSpend(project, deps, modelId, prompt, kind) {
   if (!overLimit(run.spent, next, run.limit)) return true;
   run.status = "paused";
   run.pausedFor = "limit";
-  say(project, deps, { from: "app", kind: "note", text: `Paused: the next step could take this run past its limit of $${run.limit.toFixed(2)} (spent so far: $${run.spent.toFixed(2)}). Press Continue to go on (the limit grows by the same amount again), or Stop. Nothing is lost.` });
+  const more = project.limit ?? DEFAULT_LIMIT;
+  say(project, deps, { from: "app", kind: "note", text: `Paused: the next step could take this run past its limit of $${run.limit.toFixed(2)} (spent so far: $${run.spent.toFixed(2)}). Press Continue to allow another $${more.toFixed(2)}, or leave it here. Nothing is lost.` });
   await saveNow(project, deps);
   return false;
 }
@@ -133,9 +141,23 @@ export async function intake(project, deps, { answers = "" } = {}) {
     say(project, deps, { from: "app", kind: "note", text: "Pick an AI for the Lead seat first (Your table, on the left)." });
     return saveNow(project, deps);
   }
-  const cap = project.run?.cap ?? DEFAULT_CAP;
-  const limit = project.run?.limit ?? DEFAULT_LIMIT;
-  project.run = { status: "planning", plan: null, taskIndex: 0, spent: project.run?.spent ?? 0, limit, cap, answers: answers || project.run?.answers || "", results: [] };
+  // A new plan starts a new run: its own spending and the project's limit and rounds
+  // (set on the Plan tab). Continue after the limit paused this very planning step keeps
+  // what was spent and allows one more limit's worth.
+  const prev = project.run;
+  const base = project.limit ?? DEFAULT_LIMIT;
+  const continuing = prev?.status === "paused" && prev.pausedFor === "limit" && !prev.plan;
+  project.run = {
+    status: "planning",
+    plan: null,
+    taskIndex: 0,
+    spent: continuing ? prev.spent : 0,
+    limit: continuing ? prev.limit + base : base,
+    cap: project.cap ?? DEFAULT_CAP,
+    answers: answers || (prev?.status === "questions" || continuing ? prev?.answers : "") || "",
+    results: [],
+  };
+  const cap = project.run.cap;
   await saveNow(project, deps);
   const { notes = [] } = (await deps.notes?.(`${project.name} ${project.goal}`)) ?? {};
   const working = project.seats.filter((s) => ["builder", "researcher"].includes(s.role) && s.modelId);
@@ -172,8 +194,8 @@ export async function intake(project, deps, { answers = "" } = {}) {
 /** Press Run (or Continue after a pause, or Try again after a stop). */
 export async function runPlan(project, deps) {
   const run = project.run;
-  if (!run?.plan) return;
-  if (run.status === "paused" && run.pausedFor === "limit") run.limit += run.limit > 0 ? run.limit : DEFAULT_LIMIT; // Continue: one more limit's worth
+  if (!run?.plan) return intake(project, deps); // paused while planning: Continue plans again
+  if (run.status === "paused" && run.pausedFor === "limit") run.limit += project.limit ?? DEFAULT_LIMIT; // Continue: one more limit's worth
   if (run.status === "stuck") {
     const t = run.plan.tasks[run.taskIndex];
     if (t) (t.round = 0), (t.state = "todo"); // Try again: a fresh set of rounds for the stuck task
@@ -229,7 +251,7 @@ async function doTask(project, deps, task) {
     }
     task.state = "review";
     deps.emit?.({ type: "task", task });
-    const files = await fileContext(deps.files);
+    const files = (await fileContext(deps.files)).text;
     const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: work.text });
     if (!(await canSpend(project, deps, reviewer.modelId, ROLE_HOW.reviewer + prompt, "review"))) return "paused";
     let res;
@@ -268,6 +290,10 @@ async function blocked(project, deps, text) {
 }
 
 async function failed(project, deps, err) {
+  if (deps.stopped?.()) {
+    await stopRun(project, deps); // Stop ended the AI's answer: not an error
+    return "stopped";
+  }
   project.run.status = "paused";
   project.run.pausedFor = "error";
   say(project, deps, { from: "app", kind: "error", text: `${errorText(err)} The run is paused; press Continue to try this step again.` });
@@ -290,7 +316,7 @@ ${files}`;
 
 /** The seat does its part of the task. Returns { status: "done", text } or { status } when the run had to stop. */
 async function workOn(project, deps, seat, task) {
-  const files = await fileContext(deps.files);
+  const { text: files, shown } = await fileContext(deps.files);
   const prompt = workPrompt(project, task, files);
   const kind = seat.role === "builder" ? "build" : "research";
   const system = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
@@ -312,18 +338,18 @@ async function workOn(project, deps, seat, task) {
       if (seat.role === "builder") {
         const taken = takeActions(text);
         text = taken.text;
-        lines = await applyActions(project, deps, taken.actions, `${seat.name}: task ${task.n}`, seat.name);
+        lines = await applyActions(project, deps, taken.actions, `${seat.name}: task ${task.n}`, seat.name, { shown });
         lines.push(...taken.problems);
       }
     }
   } catch (err) {
     return { status: await failed(project, deps, err) };
   }
-  const shown = [text, ...lines].filter(Boolean).join("\n\n");
-  say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "work", task: task.n, text: shown || "(no answer)", cost });
+  const said = [text, ...lines].filter(Boolean).join("\n\n");
+  say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "work", task: task.n, text: said || "(no answer)", cost });
   project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== task.n), { n: task.n, seat: seat.name, text: (text || lines.join(" ")).slice(0, 1500) }];
   await saveNow(project, deps);
-  return { status: "done", text: shown };
+  return { status: "done", text: said };
 }
 
 /**
@@ -331,8 +357,17 @@ async function workOn(project, deps, seat, task) {
  * deletes and commands only after the person approves each one.
  * @returns {string[]} plain-words lines for the conversation
  */
-export async function applyActions(project, deps, actions, label, seatName = "An AI") {
+export async function applyActions(project, deps, actions, label, seatName = "An AI", { shown = null } = {}) {
   const lines = [];
+  if (shown) {
+    // A file the AI never saw (too big for its prompt) is never replaced blindly.
+    const existing = new Set((await deps.files.list()).map(([p]) => p));
+    actions = actions.filter((a) => {
+      if (a.type !== "write" || !existing.has(a.path) || shown.has(a.path)) return true;
+      lines.push(`${a.path} wasn't changed: ${seatName} wasn't shown its text (it's too big), so replacing it could lose work.`);
+      return false;
+    });
+  }
   const touched = [...new Set(actions.filter((a) => a.type === "write" || a.type === "delete").map((a) => a.path))];
   if (touched.length) await deps.files.checkpoint(label, touched);
   for (const a of actions) {
@@ -356,6 +391,8 @@ export async function applyActions(project, deps, actions, label, seatName = "An
         await deps.files.remove(a.path);
         lines.push(`Deleted ${a.path}.`);
       } else if (a.type === "run") {
+        // A command can change any file, so the whole project is saved first.
+        await deps.files.checkpoint(`Before running "${a.command}"`, null);
         const [code, output] = await deps.files.run(a.program, a.args);
         const out = String(output ?? "").trim();
         lines.push(`Ran "${a.command}" (${code === 0 ? "finished OK" : `exit code ${code}`}).${out ? `\n${out.slice(0, 2000)}` : ""}`);
@@ -411,7 +448,7 @@ export async function messageSeat(project, deps, seat, text) {
   }
   project.run ??= { status: "idle", plan: null, taskIndex: 0, spent: 0, limit: DEFAULT_LIMIT, cap: DEFAULT_CAP, results: [] };
   const builder = seat.role === "builder" && deps.canEdit(seat.modelId);
-  const files = await fileContext(deps.files);
+  const { text: files, shown } = await fileContext(deps.files);
   const recent = project.messages.slice(-8, -1).map((m) => `${m.from === "you" ? "Person" : m.seat ?? "App"}: ${String(m.text ?? "").slice(0, 600)}`).join("\n");
   const prompt = `Project: ${project.name}\nGoal: ${project.goal}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}\n\n${files}`;
   const system = builder ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
@@ -432,7 +469,7 @@ export async function messageSeat(project, deps, seat, text) {
       if (builder) {
         const taken = takeActions(answer);
         answer = taken.text;
-        lines = [...(await applyActions(project, deps, taken.actions, `${seat.name}: your message`, seat.name)), ...taken.problems];
+        lines = [...(await applyActions(project, deps, taken.actions, `${seat.name}: your message`, seat.name, { shown })), ...taken.problems];
       }
     }
     say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "chat", text: [answer, ...lines].filter(Boolean).join("\n\n") || "(no answer)", cost });

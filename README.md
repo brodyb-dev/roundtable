@@ -32,6 +32,11 @@ A single AI model can give an answer that is incomplete or wrong, with no indica
 - **Agents** are saved roles (for example, Research Agent, Software Engineer, Reviewer), each with its own instructions and model.
 - **Team mode** lets a Manager agent plan a task, assign steps to agents and models, and combine the results into a final answer. The plan and its estimated cost are shown for approval before anything runs. By default the Manager chooses the team; users can choose it themselves instead. An optional Reviewer agent checks the work and may send one step back for revision.
 
+### Workspace and Brain
+- **Workspace:** a small team of AI models builds a project in a real folder (Documents\Round Table Projects). A Lead plans tasks with pass/fail done checks, a Builder writes the files, and a Reviewer checks each task, sending it back up to a set number of rounds. The plan and its estimated cost are shown before anything runs, and each run stops to ask before passing a spending limit.
+- **Safety in the Workspace:** every file change is saved as a checkpoint first, so changes can be undone. Deleting a file, running a command, installing software and anything that connects to another computer wait for the user's approval. Projects can be previewed in the app, exported as a zip file, or pushed to GitHub after approval.
+- **Brain:** plain Markdown notes that the AI models read with each question, shown as a list, a flat map or a 3D map. AI models may suggest changes, and an "Ask an AI" helper can answer questions about the notes and suggest edits. No note is changed until the user approves it.
+
 ### Files and pictures
 - Text, code, data, PDF and Word files can be attached; their text is extracted on the computer and sent with the question.
 - Pictures can be attached for models that support images.

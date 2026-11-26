@@ -21,19 +21,22 @@ ${body}
 </html>
 `;
 
+/** The project's name made safe inside HTML. */
+const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
 /** Starter files per kind, as { path: text }. `name` is the project's name. */
 const STARTERS = {
   website: (name) => ({
-    "index.html": page(name, `<main>\n  <h1>${name}</h1>\n  <p>The table will build this page.</p>\n</main>`),
+    "index.html": page(esc(name), `<main>\n  <h1>${esc(name)}</h1>\n  <p>The table will build this page.</p>\n</main>`),
     "styles.css": "body {\n  margin: 0;\n  font-family: system-ui, sans-serif;\n  line-height: 1.5;\n}\nmain {\n  max-width: 760px;\n  margin: 0 auto;\n  padding: 24px 16px;\n}\n",
   }),
   python: (name) => ({
-    "main.py": `"""${name}: the table will write this script."""\n\n\ndef main():\n    print("Hello from ${name.replace(/"/g, "")}")\n\n\nif __name__ == "__main__":\n    main()\n`,
+    "main.py": `"""${name.replace(/["\\]/g, "")}: the table will write this script."""\n\n\ndef main():\n    print("Hello from ${name.replace(/["\\]/g, "")}")\n\n\nif __name__ == "__main__":\n    main()\n`,
   }),
   data: () => ({ "data/README.txt": "Put the CSV file(s) to analyse in this folder.\n" }),
   map: () => ({ "sources.md": "# Sources\n\nEvery layer: where it came from, its date, and its licence.\n" }),
   game: (name) => ({
-    "index.html": page(name, `<main>\n  <h1>${name}</h1>\n  <canvas id="game" width="480" height="320"></canvas>\n  <p id="help">The table will build this game.</p>\n</main>\n<script src="game.js"></script>`),
+    "index.html": page(esc(name), `<main>\n  <h1>${esc(name)}</h1>\n  <canvas id="game" width="480" height="320"></canvas>\n  <p id="help">The table will build this game.</p>\n</main>\n<script src="game.js"></script>`),
     "styles.css": "body {\n  margin: 0;\n  font-family: system-ui, sans-serif;\n  background: #111;\n  color: #eee;\n}\nmain {\n  max-width: 520px;\n  margin: 0 auto;\n  padding: 16px;\n  text-align: center;\n}\ncanvas {\n  background: #000;\n  max-width: 100%;\n}\n",
     "game.js": "// The table will write the game here.\n",
   }),

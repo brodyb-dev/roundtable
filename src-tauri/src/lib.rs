@@ -452,6 +452,7 @@ pub fn run() {
             project_fs::project_open,
             project_fs::project_export_zip,
             project_fs::project_run,
+            project_fs::project_run_stop,
             project_fs::checkpoint_save,
             project_fs::checkpoint_list,
             project_fs::checkpoint_restore
