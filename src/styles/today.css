@@ -1,7 +1,7 @@
 /* The Today page (src/ui/todayView.js): calm, large type, one column on small windows. */
 .td {
-  max-width: 1080px;
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
   padding: var(--s5, 24px) 16px 48px;
   display: grid;
   gap: var(--s4, 16px);
@@ -259,4 +259,78 @@
 .bh-read {
   margin: 6px 0 0;
   font-size: 12px;
+}
+
+/* Home widgets: a 12-column grid that fills the window. Each widget's size is
+   picked from its menu (Small 4, Medium 6, Large 8, Full 12 columns); drag the
+   bottom-right corner to make one taller. */
+.td-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--s4, 16px);
+  align-items: start;
+}
+.td-grid > .td-block {
+  grid-column: span 6;
+  resize: vertical;
+  overflow: auto;
+  min-height: 120px;
+}
+.td-grid > .size-s {
+  grid-column: span 4;
+}
+.td-grid > .size-m {
+  grid-column: span 6;
+}
+.td-grid > .size-l {
+  grid-column: span 8;
+}
+.td-grid > .size-full {
+  grid-column: 1 / -1;
+}
+@media (max-width: 1100px) {
+  .td-grid > .size-s {
+    grid-column: span 6;
+  }
+  .td-grid > .size-m,
+  .td-grid > .size-l {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 760px) {
+  .td-grid > .td-block {
+    grid-column: 1 / -1;
+  }
+}
+.td-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.td-size {
+  width: auto;
+  min-height: 26px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+.td-size:hover,
+.td-size:focus-visible {
+  border-color: var(--control-border);
+}
+/* Small calendar: day numbers and a dot for days with tasks. */
+.td-day.is-compact {
+  min-height: 34px;
+  align-items: center;
+}
+.td-day.is-compact .td-day-task,
+.td-day.is-compact .td-day-more {
+  display: none;
+}
+.td-day.is-compact.has-tasks .td-day-n::after {
+  content: " •";
+  color: var(--accent);
 }

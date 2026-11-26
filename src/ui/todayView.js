@@ -115,7 +115,7 @@ function draw() {
         h("div", { class: "td-head-stats" }, stat(tv.tasks.length, tv.tasks.length === 1 ? "task for you" : "tasks for you"), stat(tv.tasks.filter((t) => t.days !== null && t.days <= 0).length, "due or late"), stat(tv.projects.length, tv.projects.length === 1 ? "project" : "projects")),
       ),
       capture(),
-      h("div", { class: "td-cols" }, h("div", { class: "td-col" }, calendar(), tasksBlock(), weekly()), h("div", { class: "td-col" }, whatNow(), morning(), projectsBlock(), reminders())),
+      h("div", { class: "td-grid" }, calendar(), tasksBlock(), whatNow(), morning(), projectsBlock(), reminders(), weekly()),
       settingsRow(),
     ),
   );
@@ -152,6 +152,7 @@ function calendar() {
     ),
   );
   const picked = tv.day ? tv.tasks.filter((t) => t.due === tv.day) : null;
+  if (sizeOf("Calendar") === "s") for (const cell of cells) cell.classList.add("is-compact");
   return block(
     "Calendar",
     h("div", { class: "td-cal-head" }, h("button", { type: "button", class: "icon-btn", "aria-label": "Previous month", onclick: () => move(-1) }, icon("chevron-left")), h("b", { class: "td-cal-title" }, grid.label), h("button", { type: "button", class: "icon-btn", "aria-label": "Next month", onclick: () => move(1) }, icon("chevron-right")), h("span", { class: "grow" }), tv.month ? h("button", { type: "button", class: "btn-text", onclick: () => ((tv.month = null), (tv.day = null), draw()) }, "Today") : null),
@@ -160,7 +161,26 @@ function calendar() {
   );
 }
 
-const block = (title, ...children) => h("section", { class: "td-block", "aria-label": title }, h("h2", { class: "td-h2" }, title), ...children);
+/** Widget sizes on Home: how wide each one is (in a 12-column grid). Kept in Settings. */
+const SIZES = [
+  ["s", "Small"],
+  ["m", "Medium"],
+  ["l", "Large"],
+  ["full", "Full width"],
+];
+const DEFAULT_SIZE = { Calendar: "m", "Your tasks": "m", "What should I do now?": "s", "Morning note": "s", "Next step per project": "s", "Gentle reminders": "m", "Weekly review": "m" };
+const sizeOf = (title) => state.settings.homeSizes?.[title] ?? DEFAULT_SIZE[title] ?? "m";
+
+/** A Home widget: a title, a size menu, and its content. Drag its bottom edge to make it taller. */
+const block = (title, ...children) => {
+  const size = sizeOf(title);
+  const picker = h("select", { class: "input td-size", "aria-label": `Size of ${title}` }, SIZES.map(([v, l]) => h("option", { value: v, selected: v === size ? true : null }, l)));
+  picker.addEventListener("change", async () => {
+    await saveSettings({ homeSizes: { ...(state.settings.homeSizes ?? {}), [title]: picker.value } });
+    draw();
+  });
+  return h("section", { class: `td-block size-${size}`, "aria-label": title }, h("div", { class: "td-block-head" }, h("h2", { class: "td-h2" }, title), picker), ...children);
+};
 
 // ---------- Quick capture ----------
 

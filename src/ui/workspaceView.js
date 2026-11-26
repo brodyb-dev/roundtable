@@ -22,6 +22,7 @@ import { estimateRun } from "../lib/workspace/costGuard.js";
 import { breakdownPrompt, parseSteps, STEP_SIZES, dueText, progressLine } from "../lib/today.js";
 import { proposeChange } from "../lib/brain/store.js";
 import { openFocus } from "./focusSession.js";
+import { columnDivider, applyWidths } from "./splitter.js";
 import { progressText } from "../lib/workspace/plan.js";
 import { readAllNotes } from "../lib/brain/store.js";
 import { suggestSeating, seatBadge, canEditFiles, mentionedSeat, AGENT_TOOLS, SEAT_ROLES } from "../lib/workspace/seats.js";
@@ -78,6 +79,10 @@ function columns() {
   const right = h("section", { class: "ws-col ws-right", "aria-label": "Project panel" });
   cols = { root: h("div", { class: "ws" }, left, center, right), left, center, right, key: null };
   render(viewEl, cols.root);
+  // Drag the edges of the side columns to make them wider or narrower (kept in Settings).
+  applyWidths(cols.root, ["--ws-left", "--ws-right"]);
+  cols.leftHandle = columnDivider({ container: cols.root, cssVar: "--ws-left", edge: "right", min: 200, max: 520, start: 250, label: "Projects and table column" });
+  cols.rightHandle = columnDivider({ container: cols.root, cssVar: "--ws-right", edge: "left", min: 280, max: 900, start: 380, label: "Project panel" });
   return cols;
 }
 
@@ -104,12 +109,12 @@ function draw() {
   const old = c.center.querySelector(".ws-msgs");
   const atBottom = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 60;
   c.root.classList.toggle("no-right", !p);
-  renderKeepingFocus(c.left, projectList(), p ? seatList(p) : null);
+  renderKeepingFocus(c.left, projectList(), p ? seatList(p) : null, c.leftHandle);
   c.center.setAttribute("aria-label", p ? `Conversation: ${p.name}` : "Workspace");
   renderKeepingFocus(c.center, p ? conversation(p) : welcome());
   c.right.hidden = !p;
   const key = p ? panelKey(p) : null;
-  if (p && key !== c.key) renderKeepingFocus(c.right, projectPanel(p));
+  if (p && key !== c.key) renderKeepingFocus(c.right, projectPanel(p), c.rightHandle);
   c.key = key;
   const list = c.center.querySelector(".ws-msgs");
   if (list && atBottom) list.scrollTop = list.scrollHeight;
