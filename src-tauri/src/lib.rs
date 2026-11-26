@@ -436,6 +436,7 @@ pub fn run() {
             brain::brain_list,
             brain::brain_read,
             brain::brain_write,
+            brain::brain_move,
             brain::brain_open,
             brain::brain_version_save,
             brain::brain_version_list,

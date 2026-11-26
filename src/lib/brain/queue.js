@@ -33,7 +33,7 @@ export function propose(queue, input, { knownKeys = [], now = new Date() } = {})
   const proposal = {
     id: newId(),
     file,
-    action: input.action === "replace" ? "replace" : "append",
+    action: ["replace", "archive", "delete"].includes(input.action) ? input.action : "append",
     text,
     why: String(input.why ?? "").trim() || undefined,
     seat: input.seat || "An AI",

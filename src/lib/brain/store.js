@@ -64,6 +64,14 @@ export function memoryIO(files = MEMORY_STARTERS) {
     async write(path, text) {
       disk.set(path, text);
     },
+    async move(from, to) {
+      if (!disk.has(from)) throw new Error(`${from} isn't in the notes folder any more.`);
+      let name = to;
+      for (let n = 2; disk.has(name); n++) name = `${to.replace(/\.md$/, "")} (${n}).md`;
+      disk.set(name, disk.get(from));
+      disk.delete(from);
+      return name;
+    },
     async open() {},
   };
 }
@@ -84,6 +92,10 @@ const tauriIO = {
   async open(path = "") {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke("brain_open", { path });
+  },
+  async move(from, to) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke("brain_move", { from, to });
   },
   async saveVersion(path, text) {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -330,6 +342,22 @@ export function approveChange(id, { approver = "you" } = {}) {
   return oneAtATime(async () => {
     const p = (await loadQueue()).find((x) => x.id === id);
     if (!p) return { ok: false, error: "That change isn't waiting any more." };
+    if (p.action === "archive" || p.action === "delete") {
+      // Tidy up: the note is moved, never erased. Deleted notes go to archive/deleted/,
+      // where they can be moved back (or removed for good in File Explorer).
+      const to = `${p.action === "archive" ? "archive" : "archive/deleted"}/${p.file}`;
+      let moved;
+      try {
+        moved = await folder().move(p.file, to);
+      } catch (err) {
+        return { ok: false, error: errorText(err, `Couldn't move ${p.file}.`) };
+      }
+      cache.delete(p.file);
+      await logChange({ file: p.file, action: p.action === "archive" ? `archived to ${moved}` : `moved to ${moved}`, seat: p.seat, approver });
+      await set("brainQueue", dropProposal(await loadQueue(), id));
+      emit("brain");
+      return { ok: true, file: moved };
+    }
     const result = await writeNow(p.file, (current) => applyProposal(current, p), { seat: p.seat, approver, action: p.action });
     if (!result.ok) return result;
     await set("brainQueue", dropProposal(await loadQueue(), id));
