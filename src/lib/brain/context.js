@@ -41,7 +41,7 @@ function isStarterOnly(text) {
  * @param {{path, text}[]} files  brain notes (text already read)
  * @returns {{path, text, why, cut}[]}  in the order they're sent; `cut` = shortened to fit
  */
-export function pickNotes(question, files, { budget = BUDGET_CHARS } = {}) {
+export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [] } = {}) {
   const q = wordsOf(question);
   const usable = files.filter((f) => !NEVER.has(f.path) && topFolder(f.path) !== "skills" && f.text?.trim() && !isStarterOnly(f.text));
   const chosen = [];
@@ -51,6 +51,11 @@ export function pickNotes(question, files, { budget = BUDGET_CHARS } = {}) {
     if (f) add(f, p === "map.md" ? "Always read first" : "Always read");
   }
   for (const f of usable) if (topFolder(f.path) === "me") add(f, "About you");
+  // Notes closest in meaning (meaning.js, when "Find notes by meaning" is on), before word matches.
+  for (const path of prefer) {
+    const f = usable.find((x) => x.path === path);
+    if (f) add(f, "Close in meaning");
+  }
   // Score the rest by words shared with the question (name counts double).
   const scored = usable
     .filter((f) => !chosen.some((c) => c.path === f.path))

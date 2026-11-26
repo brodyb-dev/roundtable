@@ -7,9 +7,11 @@ import { toggleSidebar, newChat, focusSearch, isOverlayOpen } from "./sidebar.js
 import { openComposerModelPicker, isComposerFocused } from "./composer.js";
 import { openDisagree } from "./compareView.js";
 import { isDisagreeOpen, closeDisagreePanel } from "./disagreePanel.js";
+import { openQuickCapture } from "./todayView.js";
 
 export const SHORTCUTS = [
   ["Ctrl+N", "New chat"],
+  ["Ctrl+Shift+N", "Quick capture (a thought or to-do, saved to your inbox)"],
   ["Ctrl+B", "Show or hide sidebar"],
   ["Enter / Shift+Enter", "Send / new line (Ctrl+Enter also sends)"],
   ["Ctrl+1", "Back to chat"],
@@ -63,6 +65,11 @@ export function initShortcuts() {
       return;
     }
 
+    if (ctrl && e.shiftKey && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      openQuickCapture();
+      return;
+    }
     if (ctrl) {
       // `e.key` is the character; Ctrl+, gives ",".
       const actions = {

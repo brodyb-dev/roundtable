@@ -20,6 +20,8 @@ import { layoutMap, findLinks, groupOf } from "../lib/brain/mapLayout.js";
 import { layoutMap3d } from "../lib/brain/mapLayout3d.js";
 import { map3d, stopMap3d } from "./brainMap3d.js";
 import { brainHelper } from "./brainHelper.js";
+import { EMBED_MODEL, modelReady } from "../lib/brain/meaning.js";
+import { listModels as listOllamaModels, pullModel } from "../lib/providers/ollama.js";
 import { brainLinks } from "./brainSaw.js";
 import { confirmDialog, infoDialog } from "./focus.js";
 import { PROJECT_KINDS, projectFolder, projectFiles } from "../lib/brain/projects.js";
@@ -123,8 +125,39 @@ function statsStrip() {
     stat(ui.queue.length, "Waiting for your OK", ui.queue.length ? " brain-stat-warn" : ""),
     stat(projects, "Projects"),
     stat(last, "Last change", " brain-stat-wide"),
-    h("div", { class: "brain-stats-end" }, h("button", { type: "button", class: "btn", title: "An AI suggests what to archive, delete, merge or save as a template. Nothing changes until you approve.", onclick: () => ((ui.view = "helper"), renderBrain({ reload: false })) }, "Tidy up"), sendSwitch, isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad("") }, icon("folder"), "Open folder") : null),
+    h("div", { class: "brain-stats-end" }, meaningSwitch(), h("button", { type: "button", class: "btn", title: "An AI suggests what to archive, delete, merge or save as a template. Nothing changes until you approve.", onclick: () => ((ui.view = "helper"), renderBrain({ reload: false })) }, "Tidy up"), sendSwitch, isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad("") }, icon("folder"), "Open folder") : null),
   );
+}
+
+/**
+ * "Find notes by meaning": a free model on this PC finds notes that are about the
+ * same thing as a question, even with different words (meaning.js). The first time,
+ * it offers to download the small model (about 270 MB) through Ollama.
+ */
+function meaningSwitch() {
+  return toggle({
+    label: "Find notes by meaning",
+    checked: Boolean(state.settings.brainMeaning),
+    onChange: async (on) => {
+      if (!on) return saveSettings({ brainMeaning: false });
+      if (!(await modelReady(listOllamaModels))) {
+        const ok = await confirmDialog({ title: "Download the meaning model?", message: `Finding notes by meaning uses a small free model, ${EMBED_MODEL} (about 270 MB), that runs on this PC through Ollama. Nothing leaves your computer. Download it now?`, confirmLabel: "Download" });
+        if (!ok) return renderBrain({ reload: false });
+        try {
+          announce("Downloading the meaning model");
+          let last = 0;
+          await pullModel(EMBED_MODEL, (p) => {
+            if (Date.now() - last > 3000 && p.text) ((last = Date.now()), announce(p.text));
+          });
+        } catch (err) {
+          await infoDialog({ title: "Couldn't download it", content: h("p", {}, `${err?.message ?? err}. Check that Ollama is running (Settings > Models), then try again. Notes are still found by matching words.`), actions: [] });
+          return renderBrain({ reload: false });
+        }
+      }
+      await saveSettings({ brainMeaning: true });
+      announce("Notes are now found by meaning too");
+    },
+  });
 }
 
 // ---------- 01 Notes ----------

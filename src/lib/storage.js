@@ -18,7 +18,7 @@ import { isTauri } from "./http.js";
  * every user keeps that data (rework rule: delete nothing). "apiKeysEnc" holds the locked keys.
  * "brainQueue" holds changes the AIs suggest for the Brain, waiting for the person's OK.
  */
-export const KEYS = ["settings", "apiKeys", "chats", "votes", "costs", "cache", "insights", "personas", "notes", "prompts", "reviews", "planUsage", "discussionPrefs", "compares", "apiKeysEnc", "brainQueue"];
+export const KEYS = ["settings", "apiKeys", "chats", "votes", "costs", "cache", "insights", "personas", "notes", "prompts", "reviews", "planUsage", "discussionPrefs", "compares", "apiKeysEnc", "brainQueue", "brainVectors"];
 
 const DATA_FILE = "roundtable-data.json";
 const KEYS_FILE = "api-keys.json";
