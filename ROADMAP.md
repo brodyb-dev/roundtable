@@ -183,6 +183,13 @@ Owner asked to build phases 3 and 4 of `docs/REWORK_PLAN.md` together, plus a Br
 - [ ] **Brain helper** ("Ask an AI" on the Brain page) and the **3D Brain map**.
 - [x] Tests: 410 JS and 29 Rust tests pass (2026-11-26).
 
+## Owner ideas after v0.99.10 (logged 2026-11-26, not built yet)
+- [ ] **Spending limit default about $1** (now $0.50). `DEFAULT_LIMIT` in `src/lib/workspace/costGuard.js`; existing projects keep their own value.
+- [ ] **Explain the round table on the Plan view:** say plainly who does what and in what order (Lead plans, seats work, Reviewer checks, back to the Lead). Files: `planTab` and `runMapTab` in `src/ui/workspaceView.js`.
+- [ ] **The Lead decides who talks to whom and when:** instead of the fixed Builder then Reviewer pairing, the plan says for each task which seat works, who checks it, and who hands off to whom (the Run map draws that). The person can change it before Run. Files: `src/lib/workspace/plan.js` (plan shape), `loop.js` (`doTask`).
+- [ ] **Drop the fixed "round table" order in the Workspace:** the Lead (or the person) chooses the handoffs per task, as above.
+- [ ] **"Run to the end" mode:** the table keeps going task after task until the project's done checks pass, without stopping between tasks. It still stops for approvals (delete, run, install, network) and at the spending limit, so the owner's "never spend without showing the cost" rule holds. Off by default; turn on per run.
+
 ## Fix before 1.0 (logged 2026-11-14, not built yet)
 - [ ] **Gemini "your Google account" no longer works.** Google stopped Google-account sign-in for Gemini CLI on 2026-06-18 for individual accounts (including Google AI Pro/Ultra). Sign-in now fails with "This client is no longer supported for Gemini Code Assist for individuals… migrate to Antigravity" ([Google's release notes](https://docs.cloud.google.com/gemini/docs/codeassist/release-notes), [gemini-cli issue #28229](https://github.com/google-gemini/gemini-cli/issues/28229)). To do:
   - Remove or relabel the `sub:gemini` option (`src/lib/providers/cli.js`, the Gemini wording in `src/lib/recommended.js`, the `gemini` tool in `src-tauri/src/cli.rs`, README and Settings > Subscriptions). Point people to the free AI Studio key instead.
