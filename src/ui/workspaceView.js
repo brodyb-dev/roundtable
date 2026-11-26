@@ -75,10 +75,20 @@ function columns() {
   return cols;
 }
 
-/** What the right column shows, as text: when it's the same, the column is left alone. */
+/**
+ * What the right column shows, as text: when it's the same, the column is left alone.
+ * Each tab has its own key, so (for example) the Preview only reloads when the files change.
+ */
 function panelKey(p) {
   const run = p.run;
-  return JSON.stringify([p.folder, ws.panel, ws.busy, ws.files, ws.checkpoints.length, ws.openFile?.path, ws.openFile?.text?.length, ws.previewPage, ws.previewBump, p.limit, p.cap, p.spentTotal, p.undone?.length, run?.status, run?.spent, run?.taskIndex, run?.plan?.tasks?.map((t) => [t.state, t.round, t.lastReview?.map((c) => c.pass)])]);
+  const tasks = run?.plan?.tasks?.map((t) => [t.state, t.round, t.lastReview?.map((c) => c.pass)]);
+  const byTab = {
+    plan: [ws.busy, p.limit, p.cap, p.spentTotal, p.checks, run?.status, run?.spent, run?.limit, tasks],
+    files: [ws.busy, ws.files, ws.checkpoints.map((c) => c[0]), ws.openFile?.path, ws.openFile?.text, p.undone],
+    preview: [ws.files, ws.previewPage, ws.previewBump],
+    run: [run?.status, run?.taskIndex, run?.cap, tasks],
+  };
+  return JSON.stringify([p.folder, ws.panel, byTab[ws.panel]]);
 }
 
 function draw() {

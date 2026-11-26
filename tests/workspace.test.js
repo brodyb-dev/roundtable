@@ -311,6 +311,7 @@ test("second review: an @message over the limit is refused without pausing, Stop
   await intake(project, deps);
   assert.equal(project.run.status, "ready");
   project.run.limit = 0.0000001;
+  project.limit = 0.0000001;
   await messageSeat(project, deps, project.seats.find((s) => s.role === "builder"), "make it blue");
   assert.equal(project.run.status, "ready", "the plan still waits for Run");
   assert.match(project.messages.at(-1).text, /Not sent: this message could take the run past its limit/);

@@ -254,7 +254,7 @@ async function doTask(project, deps, task) {
     }
     task.state = "review";
     deps.emit?.({ type: "task", task });
-    const files = (await fileContext(deps.files)).text;
+    const files = (await fileContext(deps.files, FILE_BUDGET, `${task.title} ${task.checks.join(" ")} ${work.text}`)).text;
     const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: work.text });
     if (!(await canSpend(project, deps, reviewer.modelId, ROLE_HOW.reviewer + prompt, "review"))) return "paused";
     let res;
@@ -462,8 +462,9 @@ export async function messageSeat(project, deps, seat, text) {
   const system = builder ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   // Over the limit: say so, but don't pause the run (a message isn't part of the plan's run).
   const next = callCost(seat.modelId, system + prompt, builder ? "build" : "chat") ?? 0;
-  if (overLimit(project.run.spent, next, project.run.limit)) {
-    say(project, deps, { from: "app", kind: "note", text: `Not sent: this message could take the run past its limit of $${project.run.limit.toFixed(2)} (spent so far: $${project.run.spent.toFixed(2)}). Raise "Stop and ask past" on the Plan tab, then send it again.` });
+  const limit = Math.max(project.run.limit ?? 0, project.limit ?? DEFAULT_LIMIT); // raising it on the Plan tab counts right away
+  if (overLimit(project.run.spent, next, limit)) {
+    say(project, deps, { from: "app", kind: "note", text: `Not sent: this message could take the run past its limit of $${limit.toFixed(2)} (spent so far: $${project.run.spent.toFixed(2)}). Raise "Stop and ask past" on the Plan tab, then send it again.` });
     return saveNow(project, deps);
   }
   try {

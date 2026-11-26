@@ -61,7 +61,7 @@ export function parseCommand(line) {
 /** True for commands that install things (they always ask, and say so). */
 export function isInstall({ program, args }) {
   const a = args.map((x) => x.toLowerCase());
-  if (program === "npm") return ["install", "i", "ci", "add", "exec", "x", "create", "init", "update", "up", "upgrade", "audit"].includes(a[0]);
+  if (program === "npm") return ["install", "i", "in", "ins", "inst", "insta", "instal", "isnt", "isnta", "isntal", "isntall", "add", "ci", "clean-install", "ic", "install-clean", "isntall-clean", "it", "install-test", "cit", "clean-install-test", "sit", "exec", "x", "create", "init", "innit", "update", "up", "upgrade", "udpate", "audit", "rebuild", "rb", "link", "ln"].includes(a[0]);
   if (program === "python" || program === "py") return a.includes("pip") && a.includes("install");
   return false;
 }

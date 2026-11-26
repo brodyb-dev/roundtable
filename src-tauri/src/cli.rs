@@ -293,10 +293,11 @@ fn run_in(exe: PathBuf, args: &[&str], strip_env: &[&str], folder: &std::path::P
         let _ = stdin.write_all(prompt.as_bytes());
     });
     // Collect error output in the background (used for "not signed in" hints).
-    let err_reader = std::thread::spawn(move || {
+    let (err_tx, err_rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
         let mut text = String::new();
         let _ = stderr.read_to_string(&mut text);
-        text
+        let _ = err_tx.send(text);
     });
     // Time limit: stop the app if it runs too long.
     let timer_id = run_id.clone();
@@ -322,7 +323,8 @@ fn run_in(exe: PathBuf, args: &[&str], strip_env: &[&str], folder: &std::path::P
 
     let child = runs().lock().unwrap().remove(&run_id);
     let code = child.and_then(|mut c| c.wait().ok()).and_then(|s| s.code()).unwrap_or(-1);
-    let err_text = err_reader.join().unwrap_or_default();
+    // At most 5 s: a program the app started may keep the error output open.
+    let err_text = err_rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default();
     let tail: Vec<&str> = err_text.lines().rev().take(8).collect();
     let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
     Ok((code, tail))
