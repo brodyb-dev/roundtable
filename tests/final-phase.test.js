@@ -132,3 +132,12 @@ test("the morning note prompt puts late and due tasks in", async () => {
   assert.match(p, /Pay rent \(Home, \d+ days late\)/);
   assert.match(p, /5 lines at most/);
 });
+
+test("What should I do now? always has an answer, even with no tasks of yours", async () => {
+  const { suggestNow } = await import("../src/lib/today.js");
+  assert.equal(suggestNow([], [{ name: "Site", folder: "site", goal: "x", run: { status: "ready", plan: { tasks: [{ n: 1, seat: "builder", state: "todo", title: "a" }] } } }]).kind, "project");
+  assert.match(suggestNow([], [{ name: "Trip", folder: "trip", goal: "plan it", run: null }]).title, /Plan it/);
+  assert.equal(suggestNow([], [], 15, "low").kind, "start");
+  assert.match(suggestNow([], [], 60, "high").detail, /Start with one goal/);
+  assert.equal(suggestNow([{ title: "Call mom", checks: [], days: 0, project: "Home" }], []).kind, "task");
+});

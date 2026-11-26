@@ -22,7 +22,7 @@ import { markYoursDone } from "../lib/workspace/loop.js";
 import { callCost } from "../lib/workspace/costGuard.js";
 import { progressLine } from "../lib/today.js";
 import { proposeChange } from "../lib/brain/store.js";
-import { morningPrompt } from "../lib/today.js";
+import { morningPrompt, suggestNow } from "../lib/today.js";
 import { infoDialog } from "./focus.js";
 import { yourTasks, nextStep, pickForNow, nudges, inboxItems, captureLine, toIcs, weeklyPrompt, dueText } from "../lib/today.js";
 import { appendToNote, readNote, listNotes, loadQueue, queueSuggestions } from "../lib/brain/store.js";
@@ -211,15 +211,22 @@ function whatNow() {
   const minutes = h("select", { class: "input td-mini", "aria-label": "Time I have" }, [[15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [120, "2 hours or more"]].map(([v, l]) => h("option", { value: String(v), selected: v === 30 ? true : null }, l)));
   const energy = h("select", { class: "input td-mini", "aria-label": "My energy" }, [["low", "Low energy"], ["ok", "OK"], ["high", "Lots of energy"]].map(([v, l]) => h("option", { value: v, selected: v === "ok" ? true : null }, l)));
   const pick = () => {
-    tv.pick = pickForNow(tv.tasks, Number(minutes.value), energy.value) ?? { none: true };
+    tv.pick = suggestNow(tv.tasks, tv.projects, Number(minutes.value), energy.value);
     draw();
+    viewEl.querySelector(".td-pick button, .td-pick")?.focus?.();
+    announce(`Try this: ${tv.pick.title}`);
   };
-  const result = tv.pick
-    ? tv.pick.none
-      ? h("p", { class: "muted" }, "Nothing of yours is waiting. Good time to rest, or to start something new with one goal in the Workspace.")
-      : h("div", { class: "td-pick" }, h("p", {}, "Try this: ", h("b", {}, tv.pick.title), h("span", { class: "faint" }, ` (${tv.pick.project}${tv.pick.due ? `, ${dueText(tv.pick.due)}` : ""})`)), h("div", { class: "td-task-btns" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => focus(tv.pick) }, "Focus on it for 25 min"), h("button", { type: "button", class: "btn", onclick: () => markDone(tv.pick) }, "Already done")))
-    : null;
-  return block("What should I do now?", h("div", { class: "td-row" }, minutes, energy, h("button", { type: "button", class: "btn", onclick: pick, disabled: tv.tasks.length ? null : true }, "Pick one for me")), result);
+  const s = tv.pick;
+  const buttons =
+    s?.kind === "task"
+      ? [h("button", { type: "button", class: "btn btn-primary", onclick: () => focus(s.task) }, "Focus on it for 25 min"), h("button", { type: "button", class: "btn", onclick: () => markDone(s.task) }, "Already done")]
+      : s?.kind === "project"
+        ? [h("button", { type: "button", class: "btn btn-primary", onclick: () => openWorkspaceProject(s.folder) }, "Open the project")]
+        : s
+          ? [h("button", { type: "button", class: "btn btn-primary", onclick: () => (s.title.startsWith("Write down") ? viewEl.querySelector(".td-capture")?.focus() : setMode("workspace")) }, s.title.startsWith("Write down") ? "Go to the capture box" : "Go to the Workspace")]
+          : [];
+  const result = s ? h("div", { class: "td-pick", tabindex: "-1" }, h("p", {}, "Try this: ", h("b", {}, s.title)), h("p", { class: "faint" }, s.detail), h("div", { class: "td-task-btns" }, buttons)) : null;
+  return block("What should I do now?", h("p", { class: "muted" }, "Say how much time and energy you have, and get one thing to do."), h("div", { class: "td-row" }, minutes, energy, h("button", { type: "button", class: "btn", onclick: pick }, "Pick one for me")), result);
 }
 
 // ---------- Projects and reminders ----------

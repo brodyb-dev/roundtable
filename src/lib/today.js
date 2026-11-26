@@ -69,6 +69,25 @@ export function pickForNow(tasks, minutes = 30, energy = "ok") {
 }
 
 /**
+ * "What should I do now?" that always answers:
+ *   1. one of your own tasks that fits (pickForNow), else
+ *   2. a project that's waiting on you (a plan to approve, questions, a pause), else
+ *   3. a project that hasn't been planned yet, else
+ *   4. something small and useful: capture a thought, or start one goal.
+ * @returns {{ kind: "task"|"project"|"start", title: string, detail: string, task?: object, folder?: string }}
+ */
+export function suggestNow(tasks, projects, minutes = 30, energy = "ok") {
+  const t = pickForNow(tasks, minutes, energy);
+  if (t) return { kind: "task", title: t.title, detail: `${t.project}${t.due ? `, ${dueText(t.due)}` : ""}`, task: t };
+  const needsYou = projects.find((p) => ["ready", "questions", "paused", "stopped", "stuck"].includes(p.run?.status));
+  if (needsYou) return { kind: "project", title: nextStep(needsYou), detail: needsYou.name, folder: needsYou.folder };
+  const unplanned = projects.find((p) => !p.run?.plan && p.goal);
+  if (unplanned) return { kind: "project", title: "Let the Lead plan the first steps (press Plan it)", detail: unplanned.name, folder: unplanned.folder };
+  if (minutes <= 15 || energy === "low") return { kind: "start", title: "Write down one thing that's on your mind", detail: "Use the capture box at the top: it takes ten seconds and clears your head." };
+  return { kind: "start", title: "Pick one thing you've been putting off and start it as a goal", detail: "The Workspace's \"Start with one goal\" box turns it into a plan with small steps." };
+}
+
+/**
  * Gentle reminders, worked out from saved dates only (no AI).
  * @param {{ projects: {name, modified, status}[], notes: {path, modified}[], waitingOk: number, inbox: number }} p
  *   modified = seconds since 1970
