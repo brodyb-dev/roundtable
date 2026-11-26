@@ -7,6 +7,7 @@
 // down; the person sees exactly what was included under each answer.
 
 import { topFolder } from "./paths.js";
+import { SUGGEST_HOW } from "./suggest.js";
 
 export const BUDGET_CHARS = 6000; // about 1,500 tokens of notes per question
 export const PER_NOTE_CHARS = 2000;
@@ -86,10 +87,12 @@ export function brainBlock(notes) {
   return `The person keeps notes for the AIs they work with (their "Brain"). Use them where they help; the person's message wins if they disagree. Never repeat these notes back unless asked.\n\n${parts.join("\n\n")}`;
 }
 
-/** The full system prompt: the agent's instructions, then the brain notes. */
-export function systemWithBrain(instructions, notes) {
-  const block = brainBlock(notes);
-  return [instructions?.trim(), block].filter(Boolean).join("\n\n") || undefined;
+/**
+ * The full system prompt: the agent's instructions, then the brain notes, then
+ * (when `suggest` is on) how to suggest a Brain change (see suggest.js).
+ */
+export function systemWithBrain(instructions, notes, { suggest = false } = {}) {
+  return [instructions?.trim(), brainBlock(notes), suggest ? SUGGEST_HOW : ""].filter(Boolean).join("\n\n") || undefined;
 }
 
 const tok = (chars) => Math.ceil(chars / 4);
@@ -100,11 +103,11 @@ const tok = (chars) => Math.ceil(chars / 4);
  *   history = earlier messages (without the question); task = a Team step's handoff text
  * @returns {{ parts: {kind, label, tokens, detail?}[], total: number, notes: {path, why, cut}[] }}
  */
-export function promptPicture({ instructions, notes = [], history = [], question = "", files = [], pictures = 0, task = "", blocked = [] }) {
+export function promptPicture({ instructions, notes = [], history = [], question = "", files = [], pictures = 0, task = "", blocked = [], suggest = false }) {
   const parts = [];
   const push = (kind, label, chars, detail) => chars > 0 && parts.push({ kind, label, tokens: tok(chars), ...(detail ? { detail } : {}) });
   push("instructions", "Agent instructions", instructions?.length ?? 0);
-  push("brain", notes.length === 1 ? "1 Brain note" : `${notes.length} Brain notes`, brainBlock(notes).length, notes.map((n) => n.path).join(", "));
+  push("brain", notes.length === 1 ? "1 Brain note" : `${notes.length} Brain notes`, brainBlock(notes).length + (suggest ? SUGGEST_HOW.length : 0), [notes.map((n) => n.path).join(", "), suggest ? "how to suggest a Brain change" : ""].filter(Boolean).join("; "));
   // Earlier messages: their text, attached files, and about 1,000 tokens per picture.
   const historyChars = history.reduce((s, m) => s + textLength(m.content) + (m.files ?? []).reduce((t, f) => t + (f.text?.length ?? 0), 0) + (m.images?.length ?? 0) * 4000, 0);
   push("history", history.length === 1 ? "1 earlier message" : `${history.length} earlier messages`, historyChars);

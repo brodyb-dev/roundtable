@@ -7,7 +7,7 @@ export function stamp(date = new Date()) {
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}`;
 }
 
-const VERBS = { append: "added to", replace: "rewrote", create: "created", edit: "edited", move: "moved in" };
+const VERBS = { append: "added to", replace: "rewrote", create: "created", edit: "edited", move: "moved in", restore: "put an earlier version back" };
 
 /**
  * One changelog line, e.g.

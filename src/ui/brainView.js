@@ -11,6 +11,7 @@
 
 import { h, icon, render, announce, toggle } from "./dom.js";
 import { state, on, saveSettings, emit, setMode } from "../state.js";
+import { listVersions, readVersion, restoreVersion } from "../lib/brain/store.js";
 import { listNotes, readNote, openNote, writeNote, loadQueue, approveChange, rejectChange, editChange, openInNotepad, forgetReads, readAllNotes, loadSkills } from "../lib/brain/store.js";
 import { applyProposal, diffLines } from "../lib/brain/queue.js";
 import { recentChanges } from "../lib/brain/changelog.js";
@@ -417,6 +418,7 @@ function noteView() {
     ),
     box,
     h("p", { class: "faint brain-note-hint" }, "Your own edits save right away and are logged in changelog.md. Changes the AIs suggest wait in the queue for your OK."),
+    h("section", { class: "brain-versions", "aria-label": "Earlier versions" }, h("h3", {}, "Earlier versions"), h("p", { class: "faint" }, "Loading...")),
   );
 }
 
@@ -450,6 +452,52 @@ async function drawNoteText() {
   box.disabled = false;
   box.placeholder = "";
   if (save) save.disabled = false;
+  drawVersions(path);
+}
+
+/**
+ * Earlier versions of the open note, newest first (kept before every change,
+ * the last 30 per note). Each can be compared with the note now and put back.
+ */
+async function drawVersions(path) {
+  const el = viewEl.querySelector(".brain-versions");
+  if (!el) return;
+  const versions = await listVersions(path);
+  if (ui.selected !== path) return;
+  const when = (d) => d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  if (!versions.length) {
+    render(el, h("h3", {}, "Earlier versions"), h("p", { class: "faint" }, "None yet. Every time this note changes, the text it had before is kept here, so you can put it back."));
+    return;
+  }
+  const rows = versions.map((v) => {
+    const diffEl = h("div", { class: "brain-diff", hidden: true });
+    const compare = h("button", { type: "button", class: "btn-text", "aria-expanded": "false" }, "Compare");
+    compare.addEventListener("click", async () => {
+      const open = diffEl.hidden;
+      diffEl.hidden = !open;
+      compare.setAttribute("aria-expanded", String(open));
+      compare.textContent = open ? "Hide" : "Compare";
+      if (!open) return;
+      const old = await readVersion(path, v.id).catch(() => null);
+      if (old == null) return render(diffEl, h("span", { class: "faint" }, "That version couldn't be read."));
+      // From the note now (top) to this earlier version: "+" lines come back, "-" lines go.
+      const rowsD = diffLines(ui.loaded?.text ?? "", old);
+      render(diffEl, rowsD.slice(0, 80).map((r) => h("div", { class: `diff-${r.type}` }, `${{ add: "+ ", del: "- ", same: "  ", fold: "  ... " }[r.type]}${r.text}`)));
+    });
+    const putBack = h("button", { type: "button", class: "btn" }, "Put this version back");
+    putBack.addEventListener("click", async () => {
+      if (ui.draft !== null) {
+        const ok = await confirmDialog({ title: "Drop your unsaved changes?", message: "Putting an earlier version back replaces what's in the editor.", confirmLabel: "Put it back", danger: true });
+        if (!ok) return;
+      }
+      const result = await restoreVersion(path, v.id, { expect: ui.loaded?.text });
+      if (!result.ok) return showError(result.error);
+      ui.draft = null;
+      announce(`Put back the version from ${when(v.at)}. The text it replaced is kept as a version too.`);
+    });
+    return h("li", {}, h("div", { class: "brain-version-row" }, h("span", {}, when(v.at)), h("span", { class: "faint" }, `${v.bytes.toLocaleString()} bytes`), h("span", { class: "grow" }), compare, putBack), diffEl);
+  });
+  render(el, h("h3", {}, `Earlier versions (${versions.length})`), h("ol", { class: "brain-version-list" }, rows));
 }
 
 async function saveNote() {
