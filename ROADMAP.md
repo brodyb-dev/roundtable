@@ -183,7 +183,7 @@ Owner asked to build phases 3 and 4 of `docs/REWORK_PLAN.md` together, plus a Br
 - [ ] **Brain helper** ("Ask an AI" on the Brain page) and the **3D Brain map**.
 - [x] Tests: 410 JS and 29 Rust tests pass (2026-11-26).
 
-## Owner ideas after v0.99.10 (logged 2026-11-26, not built yet)
+## Owner ideas after v0.99.10 (built in v0.99.11 on 2026-11-26, except search by meaning)
 These, plus the second-brain features (You seat, life templates, Break it down, Next step, Today page, Focus session, Weekly review, Quick capture, nudges, search by meaning, templates from projects), are now one combined list in `docs/REWORK_PLAN.md` Phase 7 ("The final release (combined)"), built before the docs.
 - [ ] **Spending limit default about $1** (now $0.50). `DEFAULT_LIMIT` in `src/lib/workspace/costGuard.js`; existing projects keep their own value.
 - [ ] **Explain the round table on the Plan view:** say plainly who does what and in what order (Lead plans, seats work, Reviewer checks, back to the Lead). Files: `planTab` and `runMapTab` in `src/ui/workspaceView.js`.
