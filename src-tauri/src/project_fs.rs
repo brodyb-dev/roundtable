@@ -675,9 +675,10 @@ fn runs() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::pr
     RUNS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-/// Extra arguments that make git ignore settings an AI could have planted inside the
-/// project's own .git folder: hook scripts, a file-monitor program, a credential program.
-/// (On Windows the normal Git Credential Manager is put back, so GitHub sign-in still works.)
+/// A second layer of safety for Roundtable's private repository: hook scripts,
+/// a file-monitor program, credential and signing programs are all switched off
+/// for every git run (on Windows the normal Git Credential Manager is put back, so
+/// GitHub sign-in still works), and git never treats a folder as a bare repository.
 pub fn git_safety_args(empty_hooks_dir: &Path) -> Vec<String> {
     let mut args = vec![
         "-c".to_string(),
@@ -783,6 +784,57 @@ pub fn git_config_problem(config: &str) -> Option<String> {
     None
 }
 
+/// Git commands Roundtable won't run, and why (in plain words). `args` are the
+/// person-approved arguments, without Roundtable's own.
+pub fn git_args_problem(args: &[String]) -> Option<String> {
+    let first = args.first().map(String::as_str).unwrap_or("");
+    if first.starts_with('-') {
+        return Some(format!("Roundtable doesn't run git with options before the command (\"{first}\"): they could point git at other folders or settings."));
+    }
+    match first.to_ascii_lowercase().as_str() {
+        "config" => Some("Roundtable doesn't run \"git config\": it can change Git settings for this project or for every project on this PC.".to_string()),
+        "submodule" | "worktree" => Some(format!("Roundtable doesn't run \"git {first}\" in a project.")),
+        _ => None,
+    }
+}
+
+/// A .git folder or file BELOW the project's top folder (a nested repository), if any.
+/// Git would look inside it, so git isn't run while one is there.
+pub fn nested_git(project: &Path) -> Option<String> {
+    let mut stack: Vec<(PathBuf, usize)> = vec![(project.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if depth > 0 && name.eq_ignore_ascii_case(".git") {
+                return Some(rel_name(project, &entry.path()));
+            }
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else { continue };
+            if meta.is_dir() && !meta.file_type().is_symlink() && depth < 12 && !CHECKPOINT_SKIP.contains(&name.as_str()) {
+                stack.push((entry.path(), depth + 1));
+            }
+        }
+    }
+    None
+}
+
+/// The project's own id for its Git history, kept in .roundtable\git-id (made the
+/// first time). A project deleted and made again with the same name gets a new id,
+/// so it never inherits (or pushes) the old project's history.
+pub fn git_history_id(project: &Path) -> Result<String, String> {
+    let file = project.join(META_DIR).join("git-id");
+    if let Ok(id) = std::fs::read_to_string(&file) {
+        let id = id.trim().to_string();
+        if !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Ok(id);
+        }
+    }
+    let id = format!("{}{}", now_ms(), std::process::id());
+    std::fs::create_dir_all(project.join(META_DIR)).map_err(|e| format!("Couldn't prepare git ({e})."))?;
+    std::fs::write(&file, &id).map_err(|e| format!("Couldn't prepare git ({e})."))?;
+    Ok(id)
+}
+
 /// The arguments that point git at Roundtable's own repository for this project.
 pub fn git_location_args(git_dir: &Path, project: &Path) -> Vec<String> {
     vec![format!("--git-dir={}", git_dir.to_string_lossy()), format!("--work-tree={}", project.to_string_lossy())]
@@ -829,7 +881,13 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
     if program == "git" {
         let data = app.path().app_data_dir().map_err(|_| "Couldn't find Roundtable's data folder.".to_string())?;
         // Roundtable's own repository for this project (never the project's .git folder).
-        let git_dir = data.join("git").join(&folder);
+        if let Some(problem) = git_args_problem(&args) {
+            return Err(problem);
+        }
+        if let Some(inner) = nested_git(&project) {
+            return Err(format!("The project has another Git repository inside it ({inner}), so Roundtable won't run git. Move or delete that folder, then try again."));
+        }
+        let git_dir = data.join("git").join(format!("{folder}-{}", git_history_id(&project)?));
         if let Some(reason) = git_dir_risk(&git_dir) {
             return Err(reason);
         }
@@ -1098,6 +1156,25 @@ mod tests {
         let args = git_location_args(&dir, Path::new("C:/proj"));
         assert!(args[0].starts_with("--git-dir=") && args[1] == "--work-tree=C:/proj");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn risky_git_commands_and_nested_repos_are_refused() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for bad in [&["--git-dir=.git", "add", "."][..], &["-c", "core.pager=evil", "log"], &["--exec-path=.", "push", "x"], &["-C", "..", "status"], &["config", "--global", "core.pager", "evil"], &["submodule", "add", "x"], &["worktree", "add", "x"]] {
+            assert!(git_args_problem(&a(bad)).is_some(), "{bad:?}");
+        }
+        for ok in [&["init"][..], &["add", "-A", "--", "."], &["commit", "-m", "x"], &["push", "https://github.com/a/b.git", "HEAD:main"], &["status"]] {
+            assert!(git_args_problem(&a(ok)).is_none(), "{ok:?}");
+        }
+        let p = temp("nested");
+        std::fs::create_dir_all(p.join(".git")).unwrap();
+        assert!(nested_git(&p).is_none(), "the top-level .git is ignored anyway");
+        std::fs::create_dir_all(p.join("site/lib/.git")).unwrap();
+        assert_eq!(nested_git(&p).as_deref(), Some("site/lib/.git"));
+        let id1 = git_history_id(&p).unwrap();
+        assert_eq!(git_history_id(&p).unwrap(), id1, "the id is kept");
+        let _ = std::fs::remove_dir_all(&p);
     }
 
     #[test]

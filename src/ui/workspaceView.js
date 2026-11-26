@@ -716,13 +716,17 @@ function pushDialog(p) {
     step(async () => {
       const files = filesFor(p.folder);
       // Roundtable's own data (.roundtable: the conversation) and big tool folders are never sent.
-      const steps = [["init"], ["add", "-A", "--", ".", ":(exclude).roundtable", ":(exclude)node_modules", ":(exclude).venv", ":(exclude)venv", ":(exclude)__pycache__"], ["-c", "user.name=Roundtable", "-c", "user.email=roundtable@localhost", "commit", "-m", `Roundtable: ${p.name}`, "--allow-empty"], ["push", remote, "HEAD:main"]];
+      const steps = [["init"], ["add", "-A", "--", ".", ":(exclude).roundtable", ":(exclude)node_modules", ":(exclude).venv", ":(exclude)venv", ":(exclude)__pycache__"], ["commit", "-m", `Roundtable: ${p.name}`, "--allow-empty"], ["push", remote, "HEAD:main"]];
       const out = [];
       for (const args of steps) {
         const [code, text] = await files.run("git", args);
         const shown = args.filter((a, i) => !(a === "-c" || args[i - 1] === "-c"));
         out.push(`git ${shown.join(" ")} -> ${code === 0 ? "OK" : `exit code ${code}`}${text.trim() ? `\n${text.trim().slice(0, 600)}` : ""}`);
-        if (code !== 0) break;
+        if (code !== 0) {
+          if (/fetch first|non-fast-forward|rejected/i.test(text)) out.push("GitHub already has different history in that repository. Push to a new, empty repository instead (make one on github.com without a README), or ask someone who knows Git to merge them.");
+          else if (/user\.(name|email)|tell me who you are/i.test(text)) out.push("Git needs your name and email once. In a terminal, run: git config --global user.name \"Your Name\" and git config --global user.email you@example.com, then press Push again.");
+          break;
+        }
       }
       p.messages.push({ id: `g${Date.now()}`, from: "app", kind: "note", text: `Push to GitHub (approved by you):\n\n\`\`\`\n${out.join("\n\n")}\n\`\`\``, at: new Date().toISOString() });
       await saveProject(p);
