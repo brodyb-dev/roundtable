@@ -7,7 +7,7 @@
 
 import { priceFor, estimateTokens } from "../pricing.js";
 
-export const DEFAULT_LIMIT = 0.5; // dollars per run (each project can change it on its Plan tab)
+export const DEFAULT_LIMIT = 1; // dollars per run (each project can change it on its Plan tab)
 
 /** Rough tokens an answer of each kind takes. */
 export const OUT_TOKENS = { plan: 600, build: 2500, research: 900, review: 400, summary: 300, chat: 600 };
