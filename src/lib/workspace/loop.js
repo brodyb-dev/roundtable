@@ -163,9 +163,9 @@ export async function intake(project, deps, { answers = "" } = {}) {
   const cap = project.run.cap;
   await saveNow(project, deps);
   const { notes = [] } = (await deps.notes?.(`${project.name} ${project.goal}`)) ?? {};
-  const working = project.seats.filter((s) => ["builder", "researcher"].includes(s.role) && s.modelId);
+  const working = project.seats.filter((s) => s.role !== "lead" && s.modelId);
   const files = (await deps.files.list()).map(([p]) => p);
-  const prompt = intakePrompt({ goal: project.goal, projectName: project.name, kind: project.kind, checks: project.checks, files, seats: working, answers: project.run.answers });
+  const prompt = intakePrompt({ goal: project.goal, projectName: project.name, kind: project.kind, checks: project.checks, files, seats: working, answers: project.run.answers, coach: Boolean(project.coach) });
   const system = systemWithBrain(ROLE_HOW.lead, notes);
   if (!(await canSpend(project, deps, lead.modelId, system + prompt, "plan"))) return;
   let res;
@@ -221,6 +221,20 @@ export async function runPlan(project, deps) {
   return finish(project, deps);
 }
 
+/**
+ * The person ticks their own task done. If the run was waiting on it, it carries on.
+ * @param {string} [note]  what they did, kept with the task (the next seats see it)
+ */
+export async function markYoursDone(project, deps, n, note = "") {
+  const task = project.run?.plan?.tasks.find((t) => t.n === n);
+  if (!task || task.seat !== "you") return;
+  task.state = "passed";
+  project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== n), { n, seat: "You", text: note.trim() || `Done: ${task.title}` }];
+  say(project, deps, { from: "you", kind: "done", text: `Done: task ${n}, "${task.title}"${note.trim() ? `. ${note.trim()}` : ""}` });
+  if (project.run.status === "waiting") return runPlan(project, deps);
+  return saveNow(project, deps);
+}
+
 async function stopRun(project, deps) {
   project.run.status = "stopped";
   say(project, deps, { from: "app", kind: "note", text: "Stopped. Press Continue to pick up where the table left off." });
@@ -230,8 +244,16 @@ async function stopRun(project, deps) {
 /** One task: work, then review, up to `cap` rounds. Returns "passed", "paused", "stuck", "stopped" or "failed". */
 async function doTask(project, deps, task) {
   const run = project.run;
+  if (task.seat === "you") {
+    // The person's own task: the table waits until they tick it done (Plan tab or Today page).
+    task.state = "yours";
+    run.status = "waiting";
+    say(project, deps, { from: "app", kind: "yours", task: task.n, text: `Your turn: task ${task.n}, "${task.title}"${task.due ? ` (due ${task.due})` : ""}. Tick it done when it's finished, and the table carries on.${task.checks.length ? `\nDone when: ${task.checks.join("; ")}` : ""}` });
+    await saveNow(project, deps);
+    return "waiting";
+  }
   const seat = seatFor(project, task.seat) ?? seatFor(project, "builder");
-  const reviewer = seatFor(project, "reviewer");
+  const reviewer = task.checker === "none" ? null : seatFor(project, task.checker ?? "reviewer") ?? seatFor(project, "reviewer");
   if (!seat?.modelId) return blocked(project, deps, `Task ${task.n} needs an AI in the ${seat?.name ?? task.seat} seat. Pick one under Your table, then press Continue.`);
   if (seat.role === "builder" && !deps.canEdit(seat.modelId)) {
     return blocked(project, deps, `The AI in the Builder seat (${deps.labelOf?.(seat.modelId) ?? seat.modelId}) can't change files (its badge says "Chat only"). Pick a bigger or cloud AI for the Builder, then press Continue.`);
@@ -249,7 +271,7 @@ async function doTask(project, deps, task) {
     // Review
     if (!reviewer?.modelId) {
       task.state = "passed";
-      say(project, deps, { from: "app", kind: "note", text: `Task ${task.n} done. (No Reviewer seat, so it wasn't checked.)` });
+      say(project, deps, { from: "app", kind: "note", text: `Task ${task.n} done. (${task.checker === "none" ? "The plan has no checker for it" : "Its checker's seat has no AI"}, so it wasn't checked.)` });
       return "passed";
     }
     task.state = "review";
@@ -306,7 +328,9 @@ async function failed(project, deps, err) {
 
 /** The worker's prompt for a task (with the Reviewer's notes on a later round). */
 function workPrompt(project, task, files) {
-  const earlier = (project.run.results ?? []).slice(-4).map((r) => `Task ${r.n} (${r.seat}): ${r.text}`).join("\n\n");
+  const results = project.run.results ?? [];
+  const wanted = new Set([...(task.uses ?? []), ...results.slice(-3).map((r) => r.n)]);
+  const earlier = results.filter((r) => wanted.has(r.n)).map((r) => `Task ${r.n} (${r.seat}): ${r.text}`).join("\n\n");
   return `Project: ${project.name}
 Goal: ${project.goal}
 
@@ -414,8 +438,55 @@ export async function applyActions(project, deps, actions, label, seatName = "An
 
 // ---------- 4. Finish ----------
 
+/** At most this many automatic fix rounds in "Run to the end" mode. */
+export const MAX_FIX_ROUNDS = 3;
+
+/**
+ * "Run to the end": the Lead checks the project's own done checks. If some fail,
+ * it adds a short round of fix tasks and the run goes on. Returns true when it added tasks.
+ */
+async function fixRound(project, deps) {
+  const run = project.run;
+  const lead = seatFor(project, "lead");
+  if (!project.runToEnd || !lead?.modelId || !project.checks?.length || (run.fixRounds ?? 0) >= MAX_FIX_ROUNDS) return false;
+  const files = (await fileContext(deps.files, FILE_BUDGET, project.checks.join(" "))).text;
+  const pseudo = { n: 0, title: "The whole project", checks: project.checks };
+  const prompt = reviewPrompt({ goal: project.goal, task: pseudo, files, workerText: (run.results ?? []).map((r) => `Task ${r.n} (${r.seat}): ${r.text}`).join("\n") });
+  if (!(await canSpend(project, deps, lead.modelId, ROLE_HOW.reviewer + prompt, "review"))) return "paused";
+  let verdict;
+  try {
+    const res = await askSeat(project, deps, lead, { system: ROLE_HOW.reviewer, prompt, kind: "review" });
+    verdict = parseReview(res.text, pseudo);
+    say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "review", checks: verdict.checks, text: verdict.pass ? "Every project done check passes." : `Run to the end: ${verdict.failing.length} project ${verdict.failing.length === 1 ? "check still fails" : "checks still fail"}, so I'm adding a fix round (${(run.fixRounds ?? 0) + 1} of ${MAX_FIX_ROUNDS}).`, cost: res.cost });
+  } catch (err) {
+    say(project, deps, { from: "app", kind: "error", text: `Couldn't check the project's done checks: ${errorText(err)}` });
+    return false;
+  }
+  if (verdict.pass) return false;
+  // Ask the Lead for a few fix tasks, aimed at the failing checks only.
+  const working = project.seats.filter((s) => s.role !== "lead" && s.modelId);
+  const fixGoal = `${project.goal}\n\nThe work so far is done, but these project done checks still fail. Plan only the tasks needed to fix them:\n${verdict.checks.filter((c) => !c.pass).map((c) => `- ${c.check}${c.why ? ` (${c.why})` : ""}`).join("\n")}`;
+  const fixPrompt = intakePrompt({ goal: fixGoal, projectName: project.name, kind: project.kind, files: (await deps.files.list()).map(([p]) => p), seats: working, coach: Boolean(project.coach) });
+  if (!(await canSpend(project, deps, lead.modelId, ROLE_HOW.lead + fixPrompt, "plan"))) return "paused";
+  try {
+    const res = await askSeat(project, deps, lead, { system: ROLE_HOW.lead, prompt: fixPrompt, kind: "plan" });
+    const parsed = parseIntake(res.text, working.map((s) => s.role));
+    if (!parsed.tasks?.length) return false;
+    const start = run.plan.tasks.length;
+    for (const t of parsed.tasks.slice(0, 4)) run.plan.tasks.push({ ...t, n: start + t.n, uses: (t.uses ?? []).map((u) => start + u), fix: true });
+    run.fixRounds = (run.fixRounds ?? 0) + 1;
+    return true;
+  } catch (err) {
+    say(project, deps, { from: "app", kind: "error", text: `Couldn't plan the fix round: ${errorText(err)}` });
+    return false;
+  }
+}
+
 async function finish(project, deps) {
   const run = project.run;
+  const added = await fixRound(project, deps);
+  if (added === "paused") return;
+  if (added) return runPlan(project, deps);
   const lead = seatFor(project, "lead");
   const summaryPrompt = `The team finished every task for "${project.name}".
 Goal: ${project.goal}

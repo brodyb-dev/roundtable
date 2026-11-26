@@ -8,27 +8,46 @@
 
 import { readJson, shorten } from "../orchestrator.js";
 
-export const MAX_TASKS = 8;
+export const MAX_TASKS = 10;
 export const MAX_CHECKS = 5;
 export const MAX_QUESTIONS = 3;
 
-/** What the Lead is asked. `seats`: the working seats it may assign ({role, name}). */
-export function intakePrompt({ goal, projectName, kind, checks = [], files = [], seats = [], answers = "" }) {
-  const seatList = seats.map((s) => `- ${s.role}: ${s.name}${s.role === "builder" ? " (writes and changes the project's files)" : s.role === "researcher" ? " (finds facts, compares options, writes notes; doesn't change files)" : ""}`).join("\n");
-  return `You lead a small AI team building a project for the person.
+const SEAT_HOW = {
+  builder: "writes and changes the project's files",
+  researcher: "finds facts, compares options, drafts text and notes; doesn't change files",
+  reviewer: "checks work against its done checks",
+  you: "the person themselves: things only they can do (calls, bookings, buying, deciding, signing, showing up)",
+};
+
+/** Today's date as YYYY-MM-DD (local), for due dates. */
+export function today(now = new Date()) {
+  const p2 = (n) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}`;
+}
+
+/**
+ * What the Lead is asked. `seats`: the seats it may assign ({role, name}); the
+ * person ("you") is always one of them. `coach`: the person wants to do more themselves.
+ */
+export function intakePrompt({ goal, projectName, kind, checks = [], files = [], seats = [], answers = "", coach = false, now = new Date() }) {
+  const all = [...seats.filter((s) => s.role !== "you"), { role: "you", name: "You" }];
+  const seatList = all.map((s) => `- ${s.role}: ${s.name} (${SEAT_HOW[s.role] ?? "a custom role"})`).join("\n");
+  return `You lead a small AI team helping the person finish a project.
 
 Project: ${projectName} (${kind})
 Goal: ${goal}
 ${checks.length ? `The person's done checks for the whole project:\n${checks.map((c) => `- ${c}`).join("\n")}\n` : ""}Files in the project now: ${files.length ? files.join(", ") : "none yet"}
 ${answers ? `\nThe person answered your questions:\n${answers}\n` : ""}
-Seats you can give tasks to:
+Seats (who can do a task, and who can check one):
 ${seatList}
+
+You decide who works with whom: for each task pick who does it ("seat"), who checks it ("checker", a different seat; "none" only for the person's own tasks), and which earlier tasks it builds on ("uses", task numbers). Give the person ("you") the steps only they can do, with a due date when timing matters (today is ${today(now)}).${coach ? " The person wants to build their own skills: give them the parts worth learning (a first draft, a decision, a first attempt) and let the AI seats coach and check rather than do it all." : ""}
 
 If something essential is missing that you can't reasonably assume, ask at most ${MAX_QUESTIONS} short questions. Otherwise plan.
 Answer with JSON only, in one of these two shapes:
 {"questions": ["..."]}
-{"summary": "one or two sentences on the approach", "tasks": [{"title": "short task", "seat": "builder", "checks": ["a pass/fail check", "..."]}], "notes_used": ["map.md"]}
-Rules: 1 to ${MAX_TASKS} tasks in order; each task has 1 to ${MAX_CHECKS} checks that a reviewer can mark pass or fail by reading the files; "seat" is one of the roles listed; "notes_used" lists the Brain notes (by file name) that shaped the plan, if any were given to you.`;
+{"summary": "one or two sentences on the approach", "tasks": [{"title": "short task", "seat": "researcher", "checker": "reviewer", "uses": [], "due": "", "checks": ["a pass/fail check", "..."]}], "notes_used": ["map.md"]}
+Rules: 1 to ${MAX_TASKS} tasks in order; each task has 1 to ${MAX_CHECKS} checks that can be marked pass or fail; "seat" and "checker" are roles listed above; "due" is YYYY-MM-DD or empty; "notes_used" lists the Brain notes (by file name) that shaped the plan, if any were given to you.`;
 }
 
 /**
@@ -44,23 +63,53 @@ export function parseIntake(text, roles, sentNotes = []) {
   const questions = Array.isArray(data.questions) ? data.questions.map((q) => shorten(q, 300)).filter(Boolean).slice(0, MAX_QUESTIONS) : [];
   if (questions.length && !Array.isArray(data.tasks)) return { questions };
   const raw = Array.isArray(data.tasks) ? data.tasks : [];
-  const fallback = roles.includes("builder") ? "builder" : roles[0];
+  const can = [...new Set([...roles, "you"])]; // the person is always a seat
+  const fallback = roles.includes("builder") ? "builder" : roles.find((r) => r !== "you") ?? "you";
+  const checkers = [...new Set([...roles, "reviewer"])].filter((r) => r !== "you");
   const tasks = raw
     .slice(0, MAX_TASKS)
-    .map((t, i) => ({
-      n: i + 1,
-      title: shorten(t?.title ?? t?.task ?? "", 140),
-      seat: roles.includes(String(t?.seat ?? "").toLowerCase()) ? String(t.seat).toLowerCase() : fallback,
-      checks: (Array.isArray(t?.checks) ? t.checks : []).map((c) => shorten(c, 200)).filter(Boolean).slice(0, MAX_CHECKS),
-      state: "todo",
-      round: 0,
-    }))
+    .map((t, i) => {
+      const seat = can.includes(String(t?.seat ?? "").toLowerCase()) ? String(t.seat).toLowerCase() : fallback;
+      let checker = String(t?.checker ?? "").toLowerCase();
+      // Every AI task gets a checker that isn't its own doer; the person's own tasks may have none.
+      if (!checkers.includes(checker) || checker === seat) {
+        if (seat === "you" && (!checker || checker === "none")) checker = "none";
+        else checker = checkers.find((c) => c === "reviewer" && c !== seat) ?? checkers.find((c) => c !== seat) ?? "none";
+      }
+      const due = /^\d{4}-\d{2}-\d{2}$/.test(String(t?.due ?? "")) ? String(t.due) : "";
+      return {
+        n: i + 1,
+        title: shorten(t?.title ?? t?.task ?? "", 140),
+        seat,
+        checker,
+        uses: (Array.isArray(t?.uses) ? t.uses : []).map(Number).filter((u) => Number.isInteger(u) && u >= 1 && u <= i),
+        ...(due ? { due } : {}),
+        checks: (Array.isArray(t?.checks) ? t.checks : []).map((c) => shorten(c, 200)).filter(Boolean).slice(0, MAX_CHECKS),
+        state: "todo",
+        round: 0,
+      };
+    })
     .filter((t) => t.title);
   if (!tasks.length) return { error: "The Lead didn't write any tasks. Try again with a clearer goal, or pick another model for the Lead." };
   for (const t of tasks) if (!t.checks.length) t.checks = ["The task is done as described"];
   const sent = new Set(sentNotes);
   const notesUsed = (Array.isArray(data.notes_used) ? data.notes_used : []).map(String).filter((p) => sent.has(p));
   return { summary: shorten(data.summary ?? "", 400), tasks, notesUsed };
+}
+
+/** The plain-words picture of how a plan runs, for the Plan view. */
+export function howItWorks(tasks) {
+  const yours = tasks.filter((t) => t.seat === "you").length;
+  return `The Lead split the goal into ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} and chose who does each one, who checks it, and what it builds on. Tasks run in order. When a task is done, its checker marks each done check pass or fail; a failed check goes back to whoever did it, up to the round limit. ${yours ? `${yours} ${yours === 1 ? "task is" : "tasks are"} yours: the table waits until you tick ${yours === 1 ? "it" : "each one"} done. ` : ""}When every task passes, the Lead sums up.`;
+}
+
+/** One task as "Researcher does it, Reviewer checks it, builds on 1 and 2, due 2026-12-01". */
+export function taskFlow(task, nameOf = (r) => r) {
+  const who = task.seat === "you" ? "You do it" : `${nameOf(task.seat)} does it`;
+  const check = task.checker && task.checker !== "none" ? `, ${nameOf(task.checker)} checks it` : "";
+  const uses = task.uses?.length ? `, builds on ${task.uses.join(" and ")}` : "";
+  const due = task.due ? `, due ${task.due}` : "";
+  return `${who}${check}${uses}${due}`;
 }
 
 /** "2 / 6 done" */

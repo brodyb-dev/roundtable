@@ -49,6 +49,31 @@ export const TEMPLATES = PROJECT_KINDS.map((k) =>
   k.checks.length ? { id: k.id, name: k.name, brief: k.brief, checks: k.checks } : { id: k.id, name: k.name, brief: "Just a folder and the table. You describe the goal; change the starter checks any time.", checks: BLANK_CHECKS },
 );
 
+/**
+ * Life templates: projects that are mostly things the person does (the "You" seat),
+ * with the AIs researching, drafting, comparing and reminding.
+ */
+export const LIFE_TEMPLATES = [
+  { id: "trip", name: "Trip or event", brief: "Plan a trip, party or event: budget, dates, bookings and a packing or to-do list.", checks: ["Dates and budget are written down", "Every booking is made and its confirmation saved", "A day-by-day plan or run sheet exists", "A packing or prep list is ready"] },
+  { id: "job", name: "Job search", brief: "Find and apply for jobs: target roles, a tailored resume and cover letters, and follow-ups.", checks: ["Target roles and places are listed", "The resume is updated for those roles", "Each application is sent and logged with its date", "Follow-ups are scheduled"] },
+  { id: "move", name: "Move or big purchase", brief: "A move, a car, a big appliance: compare options, decide, and do the paperwork.", checks: ["The options are compared on price and must-haves", "A decision is made and written down with why", "Every step (calls, forms, payments) is done", "Important papers are saved in one place"] },
+  { id: "learn", name: "Learn a skill", brief: "A learning plan with small weekly steps and a way to practice and check progress.", checks: ["The goal says what 'able to' looks like", "There's a weekly plan of small steps", "Each week's practice is logged", "A small finished piece shows the new skill"] },
+  { id: "habit", name: "Health or habit goal", brief: "Build a habit or reach a health goal with a simple plan and a log.", checks: ["The goal is specific and has a date", "A simple daily or weekly plan exists", "Progress is logged at least weekly", "What helped and what didn't is written down"] },
+  { id: "paperwork", name: "Paperwork", brief: "Taxes, forms, renewals or applications: what's needed, by when, and done.", checks: ["Every document needed is listed", "Each one is found or requested", "Forms are filled in and checked", "Everything is sent or filed before its deadline"] },
+];
+
+/** Starter files for a life project: a plan note the table keeps up to date. */
+const LIFE_STARTER = (name) => ({ "plan.md": `# ${name}
+
+## What done looks like
+
+## Steps
+
+## Notes and links
+` });
+for (const t of LIFE_TEMPLATES) STARTERS[t.id] = LIFE_STARTER;
+TEMPLATES.splice(TEMPLATES.length - 1, 0, ...LIFE_TEMPLATES); // before Blank
+
 export function templateById(id) {
   return TEMPLATES.find((t) => t.id === id) ?? TEMPLATES.at(-1);
 }

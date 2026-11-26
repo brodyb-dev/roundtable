@@ -114,6 +114,7 @@ test("done check 3.4: hitting the spending limit mid-run pauses with Continue, a
   const ais = fakeAis({ costEach: 0.2 });
   const deps = depsFor(project, ais);
   project.run = { limit: 0.5, cap: 3, spent: 0 };
+  project.limit = 0.5;
   await intake(project, deps); // $0.20
   await runPlan(project, deps); // builder $0.40, then the reviewer would pass $0.50
   assert.equal(project.run.status, "paused");
@@ -334,4 +335,53 @@ test("fourth review: npm commands after leading options are still recognized", (
   assert.equal(gateFor({ type: "run", command: "npm -g i x", ...parseCommand("npm -g i x") }).kind, "install");
   assert.equal(gateFor({ type: "run", command: "npm --otp 1 publish", ...parseCommand("npm --otp 1 publish") }).kind, "push");
   assert.equal(gateFor({ type: "run", command: "npm test", ...parseCommand("npm test") }).kind, "run");
+});
+
+test("final phase: the Lead picks doer, checker and handoffs; your tasks wait for you; life templates exist", async () => {
+  const { markYoursDone } = await import("../src/lib/workspace/loop.js");
+  const { howItWorks, taskFlow } = await import("../src/lib/workspace/plan.js");
+  const { LIFE_TEMPLATES } = await import("../src/lib/workspace/templates.js");
+  const plan = JSON.stringify({ tasks: [
+    { title: "Compare hotels", seat: "researcher", checker: "reviewer", checks: ["3 hotels compared"] },
+    { title: "Book the hotel", seat: "you", checker: "none", uses: [1], due: "2026-12-01", checks: ["Booked"] },
+    { title: "Write the packing list", seat: "builder", checker: "builder", uses: [1, 2, 9], checks: ["List exists"] },
+  ] });
+  const parsed = parseIntake(plan, ["builder", "researcher", "reviewer"]);
+  assert.deepEqual(parsed.tasks.map((t) => [t.seat, t.checker]), [["researcher", "reviewer"], ["you", "none"], ["builder", "reviewer"]], "nobody checks their own work");
+  assert.deepEqual(parsed.tasks[2].uses, [1, 2], "only earlier tasks");
+  assert.equal(parsed.tasks[1].due, "2026-12-01");
+  assert.equal(taskFlow(parsed.tasks[1]), "You do it, builds on 1, due 2026-12-01");
+  assert.match(howItWorks(parsed.tasks), /1 task is yours/);
+  // A run stops at your task and carries on when you tick it done.
+  const project = await newSite();
+  const ais = fakeAis();
+  const deps = depsFor(project, ais);
+  project.run = { status: "ready", plan: { summary: "", tasks: [{ n: 1, title: "Book it", seat: "you", checker: "none", checks: ["Booked"], state: "todo", round: 0 }], notesUsed: [] }, taskIndex: 0, spent: 0, limit: 1, cap: 3, results: [] };
+  await runPlan(project, deps);
+  assert.equal(project.run.status, "waiting");
+  assert.equal(project.run.plan.tasks[0].state, "yours");
+  assert.equal(statusOf(project), "Your turn");
+  await markYoursDone(project, deps, 1, "Booked the Holiday Inn");
+  assert.equal(project.run.status, "done");
+  assert.ok(LIFE_TEMPLATES.length >= 6 && LIFE_TEMPLATES.every((t) => t.checks.length >= 3));
+  assert.ok(TEMPLATES.some((t) => t.id === "trip"));
+});
+
+test("final phase: Run to the end adds a fix round when a project check fails", async () => {
+  const project = await newSite();
+  project.runToEnd = true;
+  project.checks = ["The page has a contact form"];
+  let reviews = 0;
+  const base = fakeAis();
+  const ask = async (q) => {
+    if (q.seat.role === "lead" && q.kind === "review") return { text: JSON.stringify({ checks: [{ pass: reviews++ > 0 }] }), costUsd: 0 };
+    return base.ask(q);
+  };
+  const deps = { ...depsFor(project, base), ask };
+  await intake(project, deps);
+  const before = project.run.plan.tasks.length;
+  await runPlan(project, deps);
+  assert.equal(project.run.fixRounds, 1);
+  assert.ok(project.run.plan.tasks.length > before, "fix tasks were added");
+  assert.equal(project.run.status, "done");
 });
