@@ -41,6 +41,13 @@
 .chat-layout.dock-closed {
   grid-template-columns: minmax(0, 1fr) 40px;
 }
+/* A normal (Solo) chat: one clean column, no side strip. */
+.chat-layout.dock-gone {
+  grid-template-columns: minmax(0, 1fr);
+}
+.chat-layout.dock-gone .team-dock {
+  display: none;
+}
 .chat-scroll {
   min-height: 0;
   overflow-y: auto;

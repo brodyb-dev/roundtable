@@ -636,6 +636,7 @@ function applyDock() {
   if (!layoutEl) return;
   const show = state.mode === "chat";
   layoutEl.classList.toggle("dock-closed", show && !dockOpen()); // folded: just the slim handle
+  layoutEl.classList.toggle("dock-gone", show && !teamChat() && !dockOpen() && !narrow()); // a normal chat: no side strip at all
   layoutEl.classList.toggle("drawer-open", show && narrow() && drawerOpen); // narrow and open: a drawer
 }
 
@@ -674,6 +675,7 @@ function selectedLabel() {
 function renderDock() {
   if (!dockEl) return;
   if (state.mode !== "chat") return render(dockEl);
+  if (!dockOpen() && !teamChat() && !narrow()) return render(dockEl); // a normal chat: no side strip (Team switch brings it back)
   if (!dockOpen()) {
     // Folded: a slim handle that opens "Models & agents".
     render(dockEl, h("button", { type: "button", class: "dock-handle", "aria-label": teamChat() && !mePicks() ? "Show Models & agents and pick the team yourself" : "Show Models & agents", title: teamChat() && !mePicks() ? "Models & agents (you pick the team)" : "Models & agents", "aria-controls": "team-dock", "aria-expanded": "false", "data-focus-key": "dock-handle", onclick: toggleDock }, icon("people"), h("span", { "aria-hidden": "true" }, "«")));

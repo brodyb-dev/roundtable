@@ -366,6 +366,21 @@ textarea.input {
   flex: 1;
   margin: 0 var(--s1);
 }
+/* The main places (Today, Workspace, Brain, History) at the top of the sidebar. */
+.sb-places {
+  display: grid;
+  gap: 2px;
+  padding: var(--s2) 0;
+  border-bottom: 1px solid var(--divider);
+  margin-bottom: var(--s2);
+}
+.sb-section {
+  font: 500 11px/16px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 0 var(--s2) 4px;
+}
 .sb-foot {
   display: grid;
   gap: var(--s1);
