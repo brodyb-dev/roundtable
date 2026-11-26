@@ -75,10 +75,7 @@ function nextTickerLine() {
 }
 
 // Every 3.5 s, unless paused (hover or focus), there's only one line, or less motion is asked for.
-setInterval(() => {
-  if (paused || tickerItems.length < 2 || reducedMotion() || !tickerText) return;
-  nextTickerLine();
-}, TICKER_MS);
+// (The spend ticker was removed from the top bar on 2026-11-26; spending is on the Usage page.)
 
 
 export function initTopbar(header) {
@@ -92,24 +89,11 @@ export function initTopbar(header) {
   costBtn.addEventListener("mouseleave", () => (paused = costBtn.contains(document.activeElement)));
   costBtn.addEventListener("focusin", () => (paused = true));
   costBtn.addEventListener("focusout", () => (paused = costBtn.matches(":hover")));
-  loadPlanUsage().then(renderTopbar); // the % shown before this session's first answer
-  for (const event of ["mode", "settings", "costs", "models"]) on(event, renderTopbar);
+  for (const event of ["mode", "settings"]) on(event, renderTopbar);
   renderTopbar();
 }
 
 export async function renderTopbar() {
-  const events = filterPeriod(await loadUsage(), "month");
-  const lines = tickerLines({
-    monthRows: perModel(events),
-    models: state.models,
-    usage: planUsage,
-    monthTotal: summarize(events).totalUsd,
-    labelOf: modelLabel,
-    isLocal: (id) => isLocalModel(id) || findModel(id)?.kind === "local",
-    colorOf: brandColorForTool,
-  });
-  tickerItems = reducedMotion() ? reducedMotionLines(lines) : lines;
-  drawTickerLine();
 
   const badge = state.settings.privateMode
     ? h("button", { type: "button", class: "private-badge", "aria-haspopup": "dialog" }, icon("lock"), "Private: on this PC only")
@@ -144,4 +128,6 @@ export async function renderTopbar() {
     h("span", { class: "topbar-spacer" }),
     // The running total moved to the Usage page (owner request, 2026-11-26).
   );
+  // Nothing to show (most pages): hide the bar instead of leaving an empty strip.
+  headerEl.hidden = !headerEl.querySelector(".topbar-place, .private-badge, .badge, button");
 }

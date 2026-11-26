@@ -128,7 +128,7 @@ function welcome() {
   render(
     card,
     heading("Your AI team and second brain."),
-    h("p", {}, "Roundtable helps you finish things: a small team of AIs plans and does the work with you, your notes (the Brain) remember what matters, and the Today page shows the next step. You can still chat with and compare AIs any time."),
+    h("p", {}, "Roundtable helps you finish things: a small team of AIs plans and does the work with you, your notes (the Brain) remember what matters, and Home shows the next step. You can still chat with and compare AIs any time."),
     h("p", {}, h("strong", {}, "How would you like to use AI?"), " Pick any that fit you. You can add more later with + Add an AI."),
     h(
       "div",

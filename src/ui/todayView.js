@@ -10,7 +10,7 @@
 // Everything except the weekly review is free: it only reads what's saved.
 // The thinking is in src/lib/today.js (tested).
 
-import { h, icon, render, announce } from "./dom.js";
+import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
 import { state, usableModels, saveSettings, setMode } from "../state.js";
 import { send, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
@@ -103,7 +103,7 @@ function draw() {
   if (!viewEl) return;
   const hour = new Date().getHours();
   const hello = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-  render(
+  renderKeepingFocus(
     viewEl,
     h(
       "div",
