@@ -76,7 +76,7 @@ export async function renderUsage() {
     viewEl,
     h(
       "div",
-      { class: "page" },
+      { class: "page page-wide" },
       h("h1", { class: "page-title" }, "Usage"),
       h("p", { class: "page-intro muted" }, "What Roundtable has used, counted on this PC only. Local models are always free."),
       h(

@@ -1562,6 +1562,41 @@ kbd {
    Each page's content column is centered in the main area. Titles, intro
    lines and empty-state text are centered; long text, answers, tables and
    form labels stay left-aligned inside the column so they're easy to read. */
+/* Draggable column dividers (splitter.js) */
+.col-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+}
+.col-divider.is-right {
+  right: -4px;
+}
+.col-divider.is-left {
+  left: -4px;
+}
+.col-divider:hover,
+.col-divider:focus-visible {
+  background: var(--accent-tint);
+  outline: none;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+body.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+@media (max-width: 760px) {
+  .col-divider {
+    display: none;
+  }
+}
+/* Pages with tables and charts use the whole width of big screens. */
+.page.page-wide {
+  max-width: min(1500px, 100%);
+}
 .page {
   max-width: 900px;
   margin: 0 auto;

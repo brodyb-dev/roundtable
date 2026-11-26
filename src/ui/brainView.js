@@ -20,6 +20,7 @@ import { layoutMap, findLinks, groupOf } from "../lib/brain/mapLayout.js";
 import { layoutMap3d } from "../lib/brain/mapLayout3d.js";
 import { map3d, stopMap3d } from "./brainMap3d.js";
 import { brainHelper } from "./brainHelper.js";
+import { columnDivider, applyWidths } from "./splitter.js";
 import { EMBED_MODEL, modelReady } from "../lib/brain/meaning.js";
 import { listModels as listOllamaModels, pullModel, isRunning as ollamaRunning } from "../lib/providers/ollama.js";
 import { friendlyError } from "../lib/errors.js";
@@ -77,7 +78,12 @@ export async function renderBrain({ reload = true } = {}) {
   if (reload) await loadAll();
   if (state.mode !== "brain") return; // the person left while the notes were loading
   stopMap3d(); // the old canvas is about to go; a new one starts if the map is shown
-  render(viewEl, h("div", { class: "brain" }, statsStrip(), h("div", { class: "brain-cols" }, fileColumn(), mainColumn(), queueColumn())));
+  const cols = h("div", { class: "brain-cols" }, fileColumn(), mainColumn(), queueColumn());
+  render(viewEl, h("div", { class: "brain" }, statsStrip(), cols));
+  // Drag the column edges to make the notes list or the review queue wider (kept in Settings).
+  applyWidths(cols, ["--br-left", "--br-right"]);
+  cols.children[0].append(columnDivider({ container: cols, cssVar: "--br-left", edge: "right", min: 180, max: 520, start: 260, label: "Notes list" }));
+  cols.children[2].append(columnDivider({ container: cols, cssVar: "--br-right", edge: "left", min: 260, max: 760, start: 340, label: "Review queue" }));
   if (ui.view === "note") drawNoteText();
 }
 
