@@ -19,6 +19,7 @@ import { recentChanges } from "../lib/brain/changelog.js";
 import { layoutMap, findLinks, groupOf } from "../lib/brain/mapLayout.js";
 import { layoutMap3d } from "../lib/brain/mapLayout3d.js";
 import { map3d, stopMap3d } from "./brainMap3d.js";
+import { brainHelper } from "./brainHelper.js";
 import { brainLinks } from "./brainSaw.js";
 import { confirmDialog, infoDialog } from "./focus.js";
 import { PROJECT_KINDS, projectFolder, projectFiles } from "../lib/brain/projects.js";
@@ -32,7 +33,7 @@ const ui = {
   queue: [],
   changes: [],
   selected: "map.md",
-  view: "map", // "map" | "note"
+  view: "map", // "map" | "note" | "helper" (Ask an AI)
   mapStyle: "3d", // "3d" | "flat" (which map "map" shows)
   query: "",
   lit: null, // { paths, label } – the notes one AI read, lit up on the map
@@ -334,18 +335,18 @@ function newNote(start = "") {
 
 function mainColumn() {
   // The three view buttons: 3D map, flat map, or the note's text.
-  const current = ui.view === "note" ? "note" : ui.mapStyle;
+  const current = ui.view === "note" || ui.view === "helper" ? ui.view : ui.mapStyle;
   const pickView = (id) => {
-    if (id === "note") ui.view = "note";
+    if (id === "note" || id === "helper") ui.view = id;
     else (ui.view = "map"), (ui.mapStyle = id);
     renderBrain({ reload: false });
   };
   const seg = (id, label) => h("button", { type: "button", class: `brain-seg${current === id ? " is-on" : ""}`, "aria-pressed": String(current === id), onclick: () => pickView(id) }, label);
   return h(
     "section",
-    { class: "brain-col brain-main", "aria-label": ui.view === "map" ? "Map of the notes" : `Note ${ui.selected}` },
-    strip("02", ui.view === "map" ? "Map" : ui.selected, h("span", { class: "brain-segs", role: "group", "aria-label": "View" }, seg("3d", "3D"), seg("flat", "Flat"), seg("note", "Note"))),
-    ui.view === "map" ? (ui.mapStyle === "3d" ? map3dView() : mapView()) : noteView(),
+    { class: "brain-col brain-main", "aria-label": ui.view === "map" ? "Map of the notes" : ui.view === "helper" ? "Ask an AI about your notes" : `Note ${ui.selected}` },
+    strip("02", ui.view === "map" ? "Map" : ui.view === "helper" ? "Brain helper" : ui.selected, h("span", { class: "brain-segs", role: "group", "aria-label": "View" }, seg("3d", "3D"), seg("flat", "Flat"), seg("note", "Note"), seg("helper", "Ask an AI"))),
+    ui.view === "helper" ? brainHelper({ selected: ui.selected, onChanged: () => renderBrain({ reload: true }) }) : ui.view === "map" ? (ui.mapStyle === "3d" ? map3dView() : mapView()) : noteView(),
   );
 }
 

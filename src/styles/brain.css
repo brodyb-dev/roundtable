@@ -757,3 +757,126 @@
   margin: 0;
   font-size: 13px;
 }
+
+/* Brain helper ("Ask an AI", brainHelper.js) */
+.bh {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--s3);
+  gap: var(--s2);
+}
+.bh-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.bh-model {
+  max-width: 280px;
+  min-height: 32px;
+}
+.bh-sel {
+  font: 12px/16px var(--mono);
+  overflow-wrap: anywhere;
+}
+.bh-log {
+  flex: 1;
+  min-height: 240px;
+  max-height: 60vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: var(--s2) 0;
+}
+.bh-msg {
+  border-left: 3px solid var(--accent);
+  padding: 2px 0 2px var(--s3);
+  overflow-wrap: anywhere;
+}
+.bh-msg.is-you {
+  align-self: flex-end;
+  border: 0;
+  background: var(--raised);
+  border-radius: var(--r-md);
+  padding: var(--s2) var(--s3);
+  white-space: pre-wrap;
+  max-width: 85%;
+}
+.bh-who {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+.bh-msg .md > :first-child {
+  margin-top: 0;
+}
+.bh-msg .md > :last-child {
+  margin-bottom: 0;
+}
+.bh-props {
+  margin-top: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-md);
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.bh-props p,
+.bh-props ul {
+  margin: 0;
+}
+.bh-props ul {
+  padding-left: 18px;
+  font-size: 13px;
+}
+.bh-mono {
+  font: 700 11px/16px var(--mono);
+  color: var(--warn);
+}
+.bh-problems {
+  margin: var(--s2) 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--warn);
+}
+.bh-start {
+  display: grid;
+  gap: var(--s3);
+}
+.bh-start p {
+  margin: 0;
+}
+.bh-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.bh-compose {
+  display: grid;
+  gap: var(--s2);
+}
+.bh-input {
+  resize: vertical;
+  min-height: 64px;
+}
+.bh-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.bh-cost {
+  margin: 0;
+  font-size: 12px;
+  flex: 1;
+  min-width: 200px;
+}
+.bh-buttons {
+  display: flex;
+  gap: var(--s2);
+}
