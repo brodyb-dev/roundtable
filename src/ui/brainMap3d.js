@@ -253,6 +253,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
       return;
     }
     pointers.set(e.pointerId, e);
+    if (pointers.size > 2) return; // three or more fingers: ignore
     if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];
       const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
