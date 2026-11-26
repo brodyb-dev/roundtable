@@ -157,8 +157,27 @@ fn runs() -> &'static Mutex<HashMap<String, Child>> {
 
 fn kill_run(run_id: &str) {
     if let Some(child) = runs().lock().unwrap().get_mut(run_id) {
-        let _ = child.kill();
+        kill_tree(child);
     }
+}
+
+/// End a program AND everything it started. On Windows, npm, py, git and apps
+/// installed with npm (claude.cmd) are launchers that start the real program as
+/// their own child, so killing only the launcher would leave the real one running.
+/// taskkill /T (part of Windows) ends the whole tree; no extra crate is needed.
+pub(crate) fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let windir = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let _ = Command::new(windir.join("System32").join("taskkill.exe"))
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000) // no console window
+            .status();
+    }
+    let _ = child.kill();
 }
 
 /// Run ids are made by the app: letters and numbers only (they name a folder).
@@ -340,6 +359,21 @@ mod tests {
         assert!(agent_args("codex").is_none(), "Codex stays chat-only: its sandbox still runs commands");
         assert!(agent_args("gemini").is_none(), "Gemini CLI stays chat-only");
         assert!(agent_args("ollama").is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn stop_ends_the_program_a_launcher_started() {
+        // cmd.exe stands in for a launcher (npm.cmd, py.exe): the real program (ping) is its child.
+        let mut child = Command::new("cmd").args(["/C", "ping -n 30 127.0.0.1"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut out = child.stdout.take().unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let started = std::time::Instant::now();
+        kill_tree(&mut child);
+        let mut sink = Vec::new();
+        let _ = out.read_to_end(&mut sink); // ends only when ping (the grandchild) is gone too
+        assert!(started.elapsed() < Duration::from_secs(10), "the whole tree stopped");
+        let _ = child.wait();
     }
 
     #[test]

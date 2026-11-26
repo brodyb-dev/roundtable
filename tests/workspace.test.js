@@ -303,3 +303,27 @@ test("review fixes: commands get a checkpoint, network commands are named, devic
   for (const bad of ["CON", "nul.txt", "com1.log", "a/AUX"]) assert.equal(cleanFilePath(bad), null, bad);
   assert.equal(canEditFiles({ id: "sub:codex", provider: "cli", tool: "codex", kind: "cloud" }), false, "Codex stays chat-only for now");
 });
+
+test("second review: an @message over the limit is refused without pausing, Stop ends an answer's changes, task files come first", async () => {
+  const project = await newSite();
+  const ais = fakeAis();
+  const deps = depsFor(project, ais);
+  await intake(project, deps);
+  assert.equal(project.run.status, "ready");
+  project.run.limit = 0.0000001;
+  await messageSeat(project, deps, project.seats.find((s) => s.role === "builder"), "make it blue");
+  assert.equal(project.run.status, "ready", "the plan still waits for Run");
+  assert.match(project.messages.at(-1).text, /Not sent: this message could take the run past its limit/);
+  // Stop while an answer's changes are being made: the rest aren't made.
+  let stop = false;
+  const stopping = { ...depsFor(project, ais), stopped: () => stop, approve: async () => ((stop = true), true) };
+  const lines = await applyActions(project, stopping, [{ type: "delete", path: "styles.css" }, { type: "write", path: "after.html", text: "x" }], "t");
+  await assert.rejects(io.readFile(project.folder, "after.html"));
+  assert.match(lines.at(-1), /Stopped/);
+  // The task's own file is shown first even when bigger files would fill the budget.
+  const { fileContext } = await import("../src/lib/workspace/loop.js");
+  await io.writeFile(project.folder, "a.css", "a".repeat(20000));
+  await io.writeFile(project.folder, "menu.html", "m".repeat(15000));
+  const ctx = await fileContext(filesFor(project.folder), 24000, "Add prices to menu.html");
+  assert.ok(ctx.shown.has("menu.html"));
+});

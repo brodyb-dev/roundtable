@@ -35,8 +35,9 @@ import { takeSuggestions, SUGGEST_HOW } from "../brain/suggest.js";
 import { friendlyError } from "../errors.js";
 
 export const DEFAULT_CAP = 3;
-/** About how much of the project's text goes into a prompt (characters). */
+/** About how much of the project's text goes into a prompt (characters). The Builder gets more. */
 export const FILE_BUDGET = 24000;
+export const BUILDER_BUDGET = 60000;
 const TEXT_FILE = /\.(html?|css|js|mjs|json|md|txt|py|csv|svg|xml|ya?ml|toml|ini|sql|r|ts)$/i;
 
 const ROLE_HOW = {
@@ -62,17 +63,19 @@ export function resumeState(project) {
 }
 
 /**
- * The project's files as prompt text: every name, plus the text of small text files up to a budget.
+ * The project's files as prompt text: every name, plus the text of text files up to a budget.
+ * Files named in `about` (the task and its checks) come first, then the smallest.
  * @returns {{ text: string, shown: Set<string> }}  shown = files whose whole text was included
  *   (an AI may only replace a file it was shown; see applyActions)
  */
-export async function fileContext(files, budget = FILE_BUDGET) {
+export async function fileContext(files, budget = FILE_BUDGET, about = "") {
   const rows = await files.list();
   const shown = new Set();
   if (!rows.length) return { text: "The project has no files yet.", shown };
   const lines = [`Files in the project (${rows.length}): ${rows.map(([p]) => p).join(", ")}`];
   let left = budget;
-  for (const [path, bytes] of [...rows].sort((a, b) => a[1] - b[1])) {
+  const mentioned = (path) => (about.includes(path) || about.includes(path.split("/").pop()) ? 0 : 1);
+  for (const [path, bytes] of [...rows].sort((a, b) => mentioned(a[0]) - mentioned(b[0]) || a[1] - b[1])) {
     if (!TEXT_FILE.test(path) || bytes > left) continue;
     let text;
     try {
@@ -85,7 +88,7 @@ export async function fileContext(files, budget = FILE_BUDGET) {
     lines.push(`\n--- ${path} ---\n${text}`);
   }
   const hidden = rows.map(([p]) => p).filter((p) => !shown.has(p));
-  if (hidden.length) lines.push(`\nNot shown here (too big or not text): ${hidden.join(", ")}. Don't replace these files: you haven't seen their text.`);
+  if (hidden.length) lines.push(`\nNot shown here (no room left, or not text): ${hidden.join(", ")}. Don't replace these files: you haven't seen their text. If the task needs one, say so and the person can ask for it.`);
   return { text: lines.join("\n"), shown };
 }
 
@@ -316,7 +319,8 @@ ${files}`;
 
 /** The seat does its part of the task. Returns { status: "done", text } or { status } when the run had to stop. */
 async function workOn(project, deps, seat, task) {
-  const { text: files, shown } = await fileContext(deps.files);
+  const about = `${task.title} ${task.checks.join(" ")} ${task.feedback ?? ""}`;
+  const { text: files, shown } = await fileContext(deps.files, seat.role === "builder" ? BUILDER_BUDGET : FILE_BUDGET, about);
   const prompt = workPrompt(project, task, files);
   const kind = seat.role === "builder" ? "build" : "research";
   const system = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
@@ -364,13 +368,17 @@ export async function applyActions(project, deps, actions, label, seatName = "An
     const existing = new Set((await deps.files.list()).map(([p]) => p));
     actions = actions.filter((a) => {
       if (a.type !== "write" || !existing.has(a.path) || shown.has(a.path)) return true;
-      lines.push(`${a.path} wasn't changed: ${seatName} wasn't shown its text (it's too big), so replacing it could lose work.`);
+      lines.push(`${a.path} wasn't changed: ${seatName} wasn't shown its text (there wasn't room for it in the prompt), so replacing it could lose work. Ask @${seatName} to work on that file on its own.`);
       return false;
     });
   }
   const touched = [...new Set(actions.filter((a) => a.type === "write" || a.type === "delete").map((a) => a.path))];
   if (touched.length) await deps.files.checkpoint(label, touched);
   for (const a of actions) {
+    if (deps.stopped?.()) {
+      lines.push("Stopped: the rest of this answer's changes weren't made.");
+      break;
+    }
     const gate = gateFor(a, seatName);
     if (gate) {
       const card = say(project, deps, { from: "app", kind: "approval", gate: { ...gate, state: "waiting" }, text: gate.title });
@@ -446,13 +454,18 @@ export async function messageSeat(project, deps, seat, text) {
     say(project, deps, { from: "app", kind: "note", text: `Pick an AI for the ${seat.name} seat first.` });
     return saveNow(project, deps);
   }
-  project.run ??= { status: "idle", plan: null, taskIndex: 0, spent: 0, limit: DEFAULT_LIMIT, cap: DEFAULT_CAP, results: [] };
+  project.run ??= { status: "idle", plan: null, taskIndex: 0, spent: 0, limit: project.limit ?? DEFAULT_LIMIT, cap: project.cap ?? DEFAULT_CAP, results: [] };
   const builder = seat.role === "builder" && deps.canEdit(seat.modelId);
-  const { text: files, shown } = await fileContext(deps.files);
+  const { text: files, shown } = await fileContext(deps.files, builder ? BUILDER_BUDGET : FILE_BUDGET, text);
   const recent = project.messages.slice(-8, -1).map((m) => `${m.from === "you" ? "Person" : m.seat ?? "App"}: ${String(m.text ?? "").slice(0, 600)}`).join("\n");
   const prompt = `Project: ${project.name}\nGoal: ${project.goal}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}\n\n${files}`;
   const system = builder ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
-  if (!(await canSpend(project, deps, seat.modelId, system + prompt, builder ? "build" : "chat"))) return;
+  // Over the limit: say so, but don't pause the run (a message isn't part of the plan's run).
+  const next = callCost(seat.modelId, system + prompt, builder ? "build" : "chat") ?? 0;
+  if (overLimit(project.run.spent, next, project.run.limit)) {
+    say(project, deps, { from: "app", kind: "note", text: `Not sent: this message could take the run past its limit of $${project.run.limit.toFixed(2)} (spent so far: $${project.run.spent.toFixed(2)}). Raise "Stop and ask past" on the Plan tab, then send it again.` });
+    return saveNow(project, deps);
+  }
   try {
     let answer;
     let cost;
