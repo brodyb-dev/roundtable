@@ -42,10 +42,14 @@ export function openQuickCapture() {
   const save = h("button", { type: "button", class: "btn btn-primary" }, "Save to inbox");
   const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
   const close = infoDialog({ title: "Quick capture", content: h("div", {}, h("p", { class: "muted" }, "Saved to inbox.md in your Brain. Sort it later from the Today page."), box), actions: [save, cancel] });
+  let saving = false;
   const go = async () => {
     const text = box.value.trim();
     if (!text) return box.focus();
-    const r = await appendToNote("inbox.md", captureLine(text), { seat: "You", approver: "you" });
+    if (saving) return;
+    saving = true;
+    const r = await appendToNote("inbox.md", captureLine(text), { seat: "You", approver: "you" }).catch((err) => ({ ok: false, error: friendlyError(err).message || "Couldn't save it to your inbox." }));
+    saving = false;
     if (!r.ok) return showMessage(r.error);
     close();
     announce("Saved to your inbox");
@@ -53,7 +57,7 @@ export function openQuickCapture() {
   };
   save.addEventListener("click", go);
   cancel.addEventListener("click", () => close());
-  box.addEventListener("keydown", (e) => e.key === "Enter" && go());
+  box.addEventListener("keydown", (e) => e.key === "Enter" && !e.isComposing && go());
   setTimeout(() => box.focus(), 0);
 }
 
@@ -118,10 +122,13 @@ const block = (title, ...children) => h("section", { class: "td-block", "aria-la
 
 function capture() {
   const box = h("input", { class: "input td-capture", type: "text", placeholder: "Dump a thought, a to-do or a link. Enter saves it to your inbox.", "aria-label": "Quick capture" });
+  let saving = false;
   const save = async () => {
     const text = box.value.trim();
-    if (!text) return;
-    const r = await appendToNote("inbox.md", captureLine(text), { seat: "You", approver: "you" });
+    if (!text || saving) return;
+    saving = true;
+    const r = await appendToNote("inbox.md", captureLine(text), { seat: "You", approver: "you" }).catch((err) => ({ ok: false, error: friendlyError(err).message || "Couldn't save it to your inbox." }));
+    saving = false;
     if (!r.ok) return showMessage(r.error);
     box.value = "";
     tv.inbox++;
@@ -129,7 +136,7 @@ function capture() {
     draw();
     viewEl.querySelector(".td-capture")?.focus();
   };
-  box.addEventListener("keydown", (e) => e.key === "Enter" && save());
+  box.addEventListener("keydown", (e) => e.key === "Enter" && !e.isComposing && save());
   return h("div", { class: "td-capture-row" }, box, h("button", { type: "button", class: "btn", onclick: save }, "Save"), tv.inbox ? h("button", { type: "button", class: "btn-text", onclick: () => showInBrain({ path: "inbox.md", view: "helper" }) }, `Sort my inbox (${tv.inbox})`) : null);
 }
 
@@ -239,24 +246,28 @@ function morning() {
   const go = async () => {
     if (!modelId) return showMessage("Add an AI first (+ Add an AI), then the morning note can be written.");
     const prompt = morningPrompt(tv.tasks, tv.projects, nudges({ projects: tv.rows, notes: tv.notes, waitingOk: tv.waitingOk, inbox: tv.inbox }));
+    if (tv.morningBusy) return;
     const cost = callCost(modelId, prompt, "summary");
-    if (cost) {
-      const ok = await confirmDialog({ title: "Write a morning note?", message: `${modelLabel(modelId)} reads your tasks and writes a short plan for today. Cost: ${cost === null ? "unknown" : `about $${cost.toFixed(4)}`}.`, confirmLabel: "Write it" });
+    if (cost !== 0) {
+      const ok = await confirmDialog({ title: "Write a morning note?", message: `${modelLabel(modelId)} reads your tasks and writes a short plan for today. Cost: ${cost === null ? "unknown (this AI has no known price)" : `about $${cost.toFixed(4)}`}.`, confirmLabel: "Write it" });
       if (!ok) return;
     }
+    tv.morningBusy = true;
     tv.morning = { text: "Writing..." };
     draw();
     try {
       const res = await send({ modelId, system: "You are a kind, practical coach inside the Roundtable app.", messages: [{ role: "user", content: prompt }], kind: "chat" });
-      tv.morning = { text: res.text, at: new Date().toDateString() };
+      tv.morning = { text: res.text };
     } catch (err) {
-      tv.morning = { text: friendlyError(err).message };
+      tv.morning = { text: friendlyError(err).message || "The morning note couldn't be written. Try again or pick another AI." };
+    } finally {
+      tv.morningBusy = false;
     }
     draw();
   };
   const body = h("div", { class: "md td-review" });
   if (tv.morning) body.innerHTML = renderMarkdown(tv.morning.text);
-  return block("Morning note", tv.morning ? body : h("p", { class: "muted" }, `A short plan for today from your tasks${modelId ? `, written by ${modelLabel(modelId)}` : ""}.`), h("div", { class: "td-row" }, h("button", { type: "button", class: "btn", disabled: modelId ? null : true, onclick: go }, tv.morning ? "Write a new one" : "Write my morning note")));
+  return block("Morning note", tv.morning ? body : h("p", { class: "muted" }, `A short plan for today from your tasks${modelId ? `, written by ${modelLabel(modelId)}` : ""}.`), h("div", { class: "td-row" }, h("button", { type: "button", class: "btn", disabled: modelId && !tv.morningBusy ? null : true, onclick: go }, tv.morning ? "Write a new one" : "Write my morning note")));
 }
 
 // ---------- Weekly review ----------

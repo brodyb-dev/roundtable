@@ -114,7 +114,7 @@ test("find notes by meaning: closest notes first, only changed notes processed a
   const memory = new Map();
   const store = { get: async (k, d) => memory.get(k) ?? d, set: async (k, v) => memory.set(k, v) };
   const files = [{ path: "projects/italy/README.md", text: "# Italy vacation\nhotel and flight ideas" }, { path: "money.md", text: "# Savings\nmonthly budget" }, { path: "tools.md", text: "# Python script notes" }];
-  const hits = await meaningMatches("where should we stay on the trip", files, { embedFn, store });
+  const { hits } = await meaningMatches("where should we stay on the trip", files, { embedFn, store });
   assert.equal(hits[0].path, "projects/italy/README.md");
   assert.ok(!hits.some((h) => h.path === "tools.md"));
   processed = 0;

@@ -21,7 +21,8 @@ import { layoutMap3d } from "../lib/brain/mapLayout3d.js";
 import { map3d, stopMap3d } from "./brainMap3d.js";
 import { brainHelper } from "./brainHelper.js";
 import { EMBED_MODEL, modelReady } from "../lib/brain/meaning.js";
-import { listModels as listOllamaModels, pullModel } from "../lib/providers/ollama.js";
+import { listModels as listOllamaModels, pullModel, isRunning as ollamaRunning } from "../lib/providers/ollama.js";
+import { friendlyError } from "../lib/errors.js";
 import { brainLinks } from "./brainSaw.js";
 import { confirmDialog, infoDialog } from "./focus.js";
 import { PROJECT_KINDS, projectFolder, projectFiles } from "../lib/brain/projects.js";
@@ -140,17 +141,26 @@ function meaningSwitch() {
     checked: Boolean(state.settings.brainMeaning),
     onChange: async (on) => {
       if (!on) return saveSettings({ brainMeaning: false });
+      if (!(await ollamaRunning())) {
+        infoDialog({ title: "Ollama isn't running", content: h("p", {}, "Finding notes by meaning uses a small free model in Ollama. Start Ollama (Settings > Models), then turn this on again. Notes are still found by matching words."), actions: [h("button", { type: "button", class: "btn btn-primary", onclick: (e) => e.target.closest("dialog")?.close() }, "OK")] });
+        return renderBrain({ reload: false });
+      }
       if (!(await modelReady(listOllamaModels))) {
         const ok = await confirmDialog({ title: "Download the meaning model?", message: `Finding notes by meaning uses a small free model, ${EMBED_MODEL} (about 270 MB), that runs on this PC through Ollama. Nothing leaves your computer. Download it now?`, confirmLabel: "Download" });
         if (!ok) return renderBrain({ reload: false });
+        const progress = h("p", { class: "muted", "aria-live": "polite" }, "Starting the download...");
+        const stopBtn = h("button", { type: "button", class: "btn" }, "Cancel");
+        const ctrl = new AbortController();
+        const closeProgress = infoDialog({ title: "Downloading the meaning model", content: h("div", {}, h("p", {}, `${EMBED_MODEL}, about 270 MB. You can keep using Roundtable meanwhile.`), progress), actions: [stopBtn] });
+        stopBtn.addEventListener("click", () => ctrl.abort());
         try {
-          announce("Downloading the meaning model");
-          let last = 0;
-          await pullModel(EMBED_MODEL, (p) => {
-            if (Date.now() - last > 3000 && p.text) ((last = Date.now()), announce(p.text));
-          });
+          await pullModel(EMBED_MODEL, (p) => p.text && (progress.textContent = p.text), ctrl.signal);
+          closeProgress();
         } catch (err) {
-          await infoDialog({ title: "Couldn't download it", content: h("p", {}, `${err?.message ?? err}. Check that Ollama is running (Settings > Models), then try again. Notes are still found by matching words.`), actions: [] });
+          closeProgress();
+          if (ctrl.signal.aborted) return renderBrain({ reload: false });
+          const text = friendlyError(err).message || "The download didn't finish.";
+          infoDialog({ title: "Couldn't download it", content: h("p", {}, `${text} Notes are still found by matching words.`), actions: [h("button", { type: "button", class: "btn btn-primary", onclick: (e) => e.target.closest("dialog")?.close() }, "OK")] });
           return renderBrain({ reload: false });
         }
       }
