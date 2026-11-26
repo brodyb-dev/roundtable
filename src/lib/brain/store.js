@@ -440,7 +440,7 @@ async function readAll({ limit = 200, maxBytes = 20_000 } = {}) {
       }
     }
     if (findSecrets(text, keys).length) blocked.push(f.path);
-    else if (isPrivateNote(f.path, text)) privateNotes.push(f.path);
+    else if (isPrivateNote(f.path, text) || /^archive\/deleted\//i.test(f.path)) privateNotes.push(f.path); // deleted by Tidy up: kept, never sent
     else files.push({ path: f.path, text });
   }
   return { files, blocked, unreadable, private: privateNotes };

@@ -149,7 +149,10 @@ async function start() {
   initWorkspace($("view-workspace"));
   initToday($("view-today"));
   // The Today page opens first (Today page: "Open this page when Roundtable starts").
-  if (state.settings.todayFirst !== false && state.settings.wizardDone) state.mode = "today";
+  if (state.settings.todayFirst !== false && state.settings.wizardDone) {
+    state.mode = "today";
+    emit("mode"); // so the sidebar marks Today as the current page
+  }
   initUsage($("view-usage"));
   initSettings($("view-settings"));
   initComposer($("composer"), onSend);

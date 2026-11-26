@@ -13,7 +13,11 @@ let open = null;
  */
 export function openFocus({ title, project = "", minutes = 25, onEnd }) {
   if (open) return;
+  const opener = document.activeElement;
+  const endsAt = Date.now() + minutes * 60 * 1000; // counted from the clock, so it never drifts
   let left = minutes * 60;
+  let pausedAt = 0;
+  let pausedFor = 0;
   const clock = h("div", { class: "fs-clock", role: "timer", "aria-live": "off" });
   const status = h("p", { class: "fs-status faint", "aria-live": "polite" });
   const pause = h("button", { type: "button", class: "btn" }, "Pause");
@@ -33,23 +37,36 @@ export function openFocus({ title, project = "", minutes = 25, onEnd }) {
   show();
   const timer = setInterval(() => {
     if (paused) return;
-    left -= 1;
+    left = Math.max(0, Math.round((endsAt + pausedFor - Date.now()) / 1000));
     show();
     if (left === 5 * 60) status.textContent = "5 minutes left.";
     if (left <= 0) ask("Time's up. Nice work staying with it.");
   }, 1000);
   pause.addEventListener("click", () => {
     paused = !paused;
+    if (paused) pausedAt = Date.now();
+    else pausedFor += Date.now() - pausedAt;
     pause.textContent = paused ? "Resume" : "Pause";
     status.textContent = paused ? "Paused." : "";
   });
   finish.addEventListener("click", () => ask("Done early. Nice."));
   stop.addEventListener("click", () => close({ done: false, note: "" }, false));
   const untrap = trapFocus(box);
+  // Everything behind the overlay is out of reach (mouse, Tab and screen readers) while it's open.
+  const behind = [...document.body.children].filter((el) => el !== box && !el.inert);
+  for (const el of behind) el.inert = true;
+  // Escape stops; Ctrl shortcuts don't reach the page behind.
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close({ done: false, note: "" }, false);
+    }
+    if (e.ctrlKey || e.metaKey) e.stopPropagation();
+  });
   document.body.append(box);
   setTimeout(() => finish.focus(), 0);
   announce(`Focus session started: ${minutes} minutes on ${title}`);
-  open = { box, timer, untrap };
+  open = { box, timer, untrap, behind, opener };
 
   /** End of the session: what got done? */
   function ask(message) {
@@ -74,8 +91,11 @@ export function openFocus({ title, project = "", minutes = 25, onEnd }) {
   function close(result, report) {
     clearInterval(open?.timer);
     open?.untrap?.();
+    for (const el of open?.behind ?? []) el.inert = false;
     box.remove();
+    const back = open?.opener;
     open = null;
+    if (back?.isConnected) back.focus();
     if (report) onEnd?.(result);
   }
 }

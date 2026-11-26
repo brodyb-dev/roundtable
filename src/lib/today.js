@@ -113,6 +113,11 @@ export function toIcs(tasks, now = new Date()) {
   return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Roundtable//Today//EN", ...events, "END:VCALENDAR", ""].join("\r\n");
 }
 
+/** A focus session's note as a line for the project's progress.md in the Brain. */
+export function progressLine(note, task, now = new Date()) {
+  return `- ${todayText(now)}: ${String(note).replace(/\s+/g, " ").trim()} (focus session on "${task}")`;
+}
+
 // ---------- Prompts (these call an AI, so the screen shows their cost first) ----------
 
 export const STEP_SIZES = { few: "3 to 4 steps", small: "5 to 7 small steps", tiny: "8 to 12 tiny steps, each one taking only a few minutes" };

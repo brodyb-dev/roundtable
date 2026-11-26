@@ -139,9 +139,10 @@ export function brainHelper({ selected, onChanged }) {
             waiting.length
               ? h("button", { type: "button", class: "btn", onclick: async () => {
                   const replaces = waiting.filter((p) => p.action === "replace").map((p) => p.file);
+                  const moves = waiting.filter((p) => p.action === "archive" || p.action === "delete").map((p) => `${p.file} (${p.action === "archive" ? "to archive/" : "to archive/deleted/"})`);
                   const ok = await confirmDialog({
                     title: `Save ${waiting.length === 1 ? "this change" : `these ${waiting.length} changes`}?`,
-                    message: `${replaces.length ? `This REPLACES the whole text of ${replaces.join(", ")} with the helper's version (any edits made since it was suggested are replaced too; the old text is kept under Earlier versions). ` : ""}To see each change line by line first, use "Waiting for your OK" on the right.`,
+                    message: `${moves.length ? `This MOVES ${moves.join(", ")}; nothing is erased. ` : ""}${replaces.length ? `This REPLACES the whole text of ${replaces.join(", ")} with the helper's version (any edits made since it was suggested are replaced too; the old text is kept under Earlier versions). ` : ""}To see each change line by line first, use "Waiting for your OK" on the right.`,
                     confirmLabel: "Save",
                   });
                   if (!ok) return;

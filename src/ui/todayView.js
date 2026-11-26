@@ -20,10 +20,14 @@ import { saveTextFile } from "../actions.js";
 import { listProjects, loadProject, saveProject } from "../lib/workspace/projects.js";
 import { markYoursDone } from "../lib/workspace/loop.js";
 import { callCost } from "../lib/workspace/costGuard.js";
+import { progressLine } from "../lib/today.js";
+import { proposeChange } from "../lib/brain/store.js";
 import { yourTasks, nextStep, pickForNow, nudges, inboxItems, captureLine, toIcs, weeklyPrompt, dueText } from "../lib/today.js";
 import { appendToNote, readNote, listNotes, loadQueue, queueSuggestions } from "../lib/brain/store.js";
 import { takeSuggestions, SUGGEST_HOW } from "../lib/brain/suggest.js";
-import { openWorkspaceProject } from "./workspaceView.js";
+import { openWorkspaceProject, workspaceFolder } from "./workspaceView.js";
+import { friendlyError } from "../lib/errors.js";
+import { on } from "../state.js";
 import { openFocus } from "./focusSession.js";
 import { showInBrain } from "./brainView.js";
 
@@ -32,6 +36,10 @@ const tv = { projects: [], rows: [], tasks: [], notes: [], waitingOk: 0, inbox: 
 
 export function initToday(container) {
   viewEl = container;
+  // The AI list for the weekly review fills in once the models are known (after start-up).
+  on("models", () => {
+    if (state.mode === "today") draw();
+  });
 }
 
 /** Read everything the page shows (all from saved data). */
@@ -118,7 +126,7 @@ function tasksBlock() {
           "li",
           { class: `td-task${t.days !== null && t.days < 0 ? " is-late" : ""}` },
           h("div", { class: "td-task-main" }, h("b", {}, t.title), h("span", { class: "faint" }, ` · ${t.project}${t.due ? ` · ${dueText(t.due)}` : ""}${t.waiting ? " · the table is waiting on this" : ""}`)),
-          h("div", { class: "td-task-btns" }, h("button", { type: "button", class: "btn", onclick: () => markDone(t) }, "Mark done"), h("button", { type: "button", class: "btn", onclick: () => focus(t) }, "Focus 25 min"), h("button", { type: "button", class: "btn-text", onclick: () => openWorkspaceProject(t.folder) }, "Open")),
+          h("div", { class: "td-task-btns" }, h("button", { type: "button", class: "btn", "aria-label": `Mark done: ${t.title}`, onclick: () => markDone(t) }, "Mark done"), h("button", { type: "button", class: "btn", "aria-label": `Focus 25 minutes on: ${t.title}`, onclick: () => focus(t) }, "Focus 25 min"), h("button", { type: "button", class: "btn-text", "aria-label": `Open the project ${t.project}`, onclick: () => openWorkspaceProject(t.folder) }, "Open")),
         ),
       ),
     ),
@@ -127,12 +135,17 @@ function tasksBlock() {
 }
 
 async function markDone(t, note = "") {
-  if (t.waiting) {
+  if (t.waiting || workspaceFolder() === t.folder) {
     // The table is waiting on this one: the Workspace marks it done and carries on with the next task.
     return openWorkspaceProject(t.folder, { doneTask: t.n });
   }
-  const p = tv.projects.find((x) => x.folder === t.folder);
-  if (!p) return;
+  // Read the project fresh from disk right before the tick, so nothing newer is overwritten.
+  let p;
+  try {
+    p = await loadProject(t.folder);
+  } catch (err) {
+    return showMessage(err?.message ?? String(err));
+  }
   await markYoursDone(p, { save: (proj) => saveProject(proj) }, t.n, note);
   announce(`Done: ${t.title}`);
   await renderToday();
@@ -143,9 +156,12 @@ function focus(t) {
     title: t.title,
     project: t.project,
     onEnd: async ({ done, note }) => {
+      // What got done goes to the project's progress notes in the Brain, as a suggestion you approve.
+      if (note) await proposeChange({ file: `projects/${t.folder}/progress.md`, action: "append", text: progressLine(note, t.title), seat: "You (focus session)", from: t.project, why: "From a focus session" });
       if (done) return markDone(t, note);
       if (note) {
-        const p = tv.projects.find((x) => x.folder === t.folder);
+        if (workspaceFolder() === t.folder) return openWorkspaceProject(t.folder); // the Workspace has it open: don't overwrite
+        const p = await loadProject(t.folder).catch(() => null);
         if (p) {
           p.messages.push({ id: `f${Date.now()}`, from: "you", kind: "focus", text: `Focus session on "${t.title}": ${note}`, at: new Date().toISOString() });
           await saveProject(p);
@@ -212,7 +228,7 @@ function weekly() {
       const queued = suggestions.length ? await queueSuggestions(suggestions, { seat: "Weekly review", modelId, from: "Weekly review", why: "From your weekly review" }) : [];
       tv.review = { text, cost: res.costUsd, queued: queued.filter((q) => q.ok).map((q) => q.file) };
     } catch (err) {
-      tv.review = { text: err?.message || "The weekly review couldn't run. Try again or pick another AI." };
+      tv.review = { text: friendlyError(err).message || "The weekly review couldn't run. Try again or pick another AI." };
     } finally {
       tv.busy = false;
       draw();
