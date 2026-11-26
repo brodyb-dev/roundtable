@@ -141,3 +141,14 @@ test("What should I do now? always has an answer, even with no tasks of yours", 
   assert.match(suggestNow([], [], 60, "high").detail, /Start with one goal/);
   assert.equal(suggestNow([{ title: "Call mom", checks: [], days: 0, project: "Home" }], []).kind, "task");
 });
+
+test("the Home calendar: weeks start Monday, today is marked, tasks land on their day", async () => {
+  const { monthGrid } = await import("../src/lib/today.js");
+  const g = monthGrid(2026, 10, [{ title: "Book hotel", due: "2026-11-28" }], new Date(2026, 10, 26));
+  assert.equal(g.weeks[0][0].date, "2026-10-26", "Nov 2026 starts on a Sunday, so the grid starts Monday Oct 26");
+  const all = g.weeks.flat();
+  assert.equal(all.find((d) => d.isToday).date, "2026-11-26");
+  assert.deepEqual(all.find((d) => d.date === "2026-11-28").tasks.map((t) => t.title), ["Book hotel"]);
+  assert.ok(g.weeks.every((w) => w.length === 7));
+  assert.ok(g.weeks.length >= 5 && g.weeks.length <= 6);
+});

@@ -57,3 +57,38 @@
 .plan-row p {
   margin: var(--s1) 0 0;
 }
+
+/* Usage, cleaned up (2026-11-26): one summary strip, then charts and tables. */
+.us-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.us-cell {
+  flex: 1 1 140px;
+  display: grid;
+  gap: 2px;
+  padding: var(--s3) var(--s4);
+  border-right: 1px solid var(--divider);
+  min-width: 0;
+}
+.us-cell:last-child {
+  border-right: 0;
+}
+.us-value {
+  font: 500 18px/1.2 var(--mono);
+  overflow-wrap: anywhere;
+}
+.us-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.us-scroll {
+  overflow-x: auto;
+}
+.usage-more > section {
+  margin-top: var(--s5, 24px);
+}

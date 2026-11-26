@@ -88,6 +88,31 @@ export function suggestNow(tasks, projects, minutes = 30, energy = "ok") {
 }
 
 /**
+ * A month as calendar weeks (Monday first), each day with your tasks due that day.
+ * @returns {{ label: string, weeks: { date: string, day: number, inMonth: boolean, isToday: boolean, tasks: object[] }[][] }}
+ */
+export function monthGrid(year, month, tasks, now = new Date()) {
+  const first = new Date(year, month, 1);
+  const startOffset = (first.getDay() + 6) % 7; // Monday = 0
+  const start = new Date(year, month, 1 - startOffset);
+  const todayKey = todayText(now);
+  const byDay = new Map();
+  for (const t of tasks) if (t.due) byDay.set(t.due, [...(byDay.get(t.due) ?? []), t]);
+  const weeks = [];
+  for (let w = 0; w < 6; w++) {
+    const week = [];
+    for (let d = 0; d < 7; d++) {
+      const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + w * 7 + d);
+      const key = todayText(date);
+      week.push({ date: key, day: date.getDate(), inMonth: date.getMonth() === month, isToday: key === todayKey, tasks: byDay.get(key) ?? [] });
+    }
+    if (w >= 4 && week.every((x) => !x.inMonth)) break; // no empty 6th row
+    weeks.push(week);
+  }
+  return { label: first.toLocaleDateString(undefined, { month: "long", year: "numeric" }), weeks };
+}
+
+/**
  * Gentle reminders, worked out from saved dates only (no AI).
  * @param {{ projects: {name, modified, status}[], notes: {path, modified}[], waitingOk: number, inbox: number }} p
  *   modified = seconds since 1970

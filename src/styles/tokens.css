@@ -1,16 +1,16 @@
 /* Design tokens from docs/ux-spec.md section 1. Change colors and sizes here, not in app.css.
    NEW CONCEPT – CSS custom properties ("variables"): --name: value; then var(--name) anywhere. */
 :root {
-  /* neutrals (cool blue-grey family) */
-  --bg: #0f1115;
-  --surface: #171a21;
-  --raised: #1f242d;
-  --hover: #262c37;
-  --divider: #2a303b; /* decorative hairlines only */
-  --control-border: #737b8e; /* inputs, toggles, chips */
-  --text: #e8eaee;
-  --muted: #a3aab7; /* secondary text */
-  --faint: #8a92a0; /* timestamps and meta; never below 12px */
+  /* neutrals (true grey/black, no blue tint; owner's choice 2026-11-26) */
+  --bg: #0d0d0e;
+  --surface: #161617;
+  --raised: #1f1f21;
+  --hover: #29292c;
+  --divider: #2e2e31; /* decorative hairlines only */
+  --control-border: #77777d; /* inputs, toggles, chips (3:1 on --surface) */
+  --text: #ececee;
+  --muted: #a8a8ae; /* secondary text */
+  --faint: #8f8f95; /* timestamps and meta; never below 12px */
 
   /* the ONE accent */
   --accent: #7aa7ff; /* text on an accent fill uses --bg */

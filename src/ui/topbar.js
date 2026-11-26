@@ -142,6 +142,6 @@ export async function renderTopbar() {
       : null,
     badge,
     h("span", { class: "topbar-spacer" }),
-    costBtn,
+    // The running total moved to the Usage page (owner request, 2026-11-26).
   );
 }
