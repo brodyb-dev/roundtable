@@ -471,7 +471,7 @@ async function drawVersions(path) {
   }
   const rows = versions.map((v) => {
     const diffEl = h("div", { class: "brain-diff", hidden: true });
-    const compare = h("button", { type: "button", class: "btn-text", "aria-expanded": "false" }, "Compare");
+    const compare = h("button", { type: "button", class: "btn-text", "aria-expanded": "false", "aria-label": `Compare the version from ${when(v.at)} with the note now` }, "Compare");
     compare.addEventListener("click", async () => {
       const open = diffEl.hidden;
       diffEl.hidden = !open;
@@ -482,17 +482,28 @@ async function drawVersions(path) {
       if (old == null) return render(diffEl, h("span", { class: "faint" }, "That version couldn't be read."));
       // From the note now (top) to this earlier version: "+" lines come back, "-" lines go.
       const rowsD = diffLines(ui.loaded?.text ?? "", old);
-      render(diffEl, rowsD.slice(0, 80).map((r) => h("div", { class: `diff-${r.type}` }, `${{ add: "+ ", del: "- ", same: "  ", fold: "  ... " }[r.type]}${r.text}`)));
+      render(
+        diffEl,
+        rowsD.slice(0, 80).map((r) => h("div", { class: `diff-${r.type}` }, `${{ add: "+ ", del: "- ", same: "  ", fold: "  ... " }[r.type]}${r.text}`)),
+        rowsD.length > 80 ? h("div", { class: "faint" }, `... and ${rowsD.length - 80} more lines`) : null,
+      );
     });
-    const putBack = h("button", { type: "button", class: "btn" }, "Put this version back");
+    const putBack = h("button", { type: "button", class: "btn", "aria-label": `Put back the version from ${when(v.at)}` }, "Put this version back");
     putBack.addEventListener("click", async () => {
       if (ui.draft !== null) {
         const ok = await confirmDialog({ title: "Drop your unsaved changes?", message: "Putting an earlier version back replaces what's in the editor.", confirmLabel: "Put it back", danger: true });
         if (!ok) return;
       }
-      const result = await restoreVersion(path, v.id, { expect: ui.loaded?.text });
-      if (!result.ok) return showError(result.error);
-      ui.draft = null;
+      if (ui.loaded?.path !== path || ui.loaded.error) return showError("Open the note again, then put the version back.");
+      const draft = ui.draft;
+      ui.draft = null; // the page redraws from disk after the restore
+      const result = await restoreVersion(path, v.id, { expect: ui.loaded.text });
+      if (!result.ok) {
+        ui.draft = draft;
+        return showError(result.error);
+      }
+      if (result.warning) showError(result.warning);
+      requestAnimationFrame(() => viewEl.querySelector(".brain-editor")?.focus());
       announce(`Put back the version from ${when(v.at)}. The text it replaced is kept as a version too.`);
     });
     return h("li", {}, h("div", { class: "brain-version-row" }, h("span", {}, when(v.at)), h("span", { class: "faint" }, `${v.bytes.toLocaleString()} bytes`), h("span", { class: "grow" }), compare, putBack), diffEl);

@@ -228,9 +228,11 @@ fn history_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 pub fn save_version(hist: &Path, rel: &str, text: &str, stamp: u128) -> Result<String, String> {
     let dir = safe_join(hist, rel)?; // a folder named like the note, e.g. ...\learnings.md\
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't keep the earlier version ({e})."))?;
-    let mut id = stamp;
+    // Always newer than the newest kept version, even if the PC's clock went back.
+    let newest = list_versions(hist, rel)?.first().and_then(|v| v.0.parse::<u128>().ok()).unwrap_or(0);
+    let mut id = stamp.max(newest + 1);
     while dir.join(format!("{id}.md")).exists() {
-        id += 1; // two saves in the same millisecond
+        id += 1;
     }
     std::fs::write(dir.join(format!("{id}.md")), text).map_err(|e| format!("Couldn't keep the earlier version ({e})."))?;
     let mut ids = list_versions(hist, rel)?;
@@ -248,6 +250,7 @@ pub fn list_versions(hist: &Path, rel: &str) -> Result<Vec<(String, u64)>, Strin
     let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(Vec::new()) };
     let mut out: Vec<(String, u64)> = entries
         .flatten()
+        .filter(|e| e.metadata().map(|m| m.is_file()).unwrap_or(false))
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let id = name.strip_suffix(".md")?.to_string();
@@ -356,6 +359,10 @@ mod tests {
         assert_eq!(list_versions(&hist, "learnings.md").unwrap().len(), KEEP_VERSIONS);
         assert_eq!(list_versions(&hist, "learnings.md").unwrap()[0].0, "5039");
         assert!(list_versions(&hist, "never-saved.md").unwrap().is_empty());
+        // The clock went back: the new version is still the newest, and nothing just saved is pruned.
+        let back = save_version(&hist, "learnings.md", "after clock change", 10).unwrap();
+        assert_eq!(list_versions(&hist, "learnings.md").unwrap()[0].0, back);
+        assert_eq!(read_version(&hist, "learnings.md", &back).unwrap(), "after clock change");
         let _ = std::fs::remove_dir_all(&hist);
     }
 
