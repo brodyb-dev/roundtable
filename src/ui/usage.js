@@ -239,13 +239,7 @@ function shareDonut(rows) {
   const slices = donutSlices(rows, metric.value, colorOrder);
   const total = slices.reduce((s, x) => s + x.value, 0);
 
-  const switcher = h(
-    "div",
-    { class: "segmented", role: "group", "aria-label": "Show share of" },
-    METRICS.map((m) =>
-      h("button", { type: "button", "aria-pressed": String(m.id === donutMetric), onclick: () => ((donutMetric = m.id), renderUsage()) }, m.label),
-    ),
-  );
+
   const head = h("h2", { id: "usage-share", class: "section-title" }, "Tokens by AI");
   if (!total) {
     return h("section", { "aria-labelledby": "usage-share" }, head, h("p", { class: "muted" }, metric.id === "cost" ? "Nothing spent in this period. Local AIs and your plan are free here." : "Nothing to show yet."));
