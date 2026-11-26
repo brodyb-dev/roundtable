@@ -32,9 +32,8 @@ To delete a file: <rt-delete path="name.ext"/>
 To run a command in the project folder (python, py, node, npm or git only): <rt-run>python main.py</rt-run>
 Rules: paths are relative to the project folder; never write outside it; no secrets or keys in files; the person approves deletes and commands before they happen. Outside the blocks, say briefly what you changed and why.`;
 
-const FILE_BLOCK = /<rt-file\s+path\s*=\s*["']([^"'<>]{1,240})["']\s*>([\s\S]*?)<\/rt-file>/gi;
-const DELETE_BLOCK = /<rt-delete\s+path\s*=\s*["']([^"'<>]{1,240})["']\s*\/?>(?:\s*<\/rt-delete>)?/gi;
-const RUN_BLOCK = /<rt-run>([\s\S]{1,500}?)<\/rt-run>/gi;
+// One pattern for all three blocks, so they're carried out in the order the AI wrote them.
+const ANY_BLOCK = /<rt-file\s+path\s*=\s*["']([^"'<>]{1,240})["']\s*>([\s\S]*?)<\/rt-file>|<rt-delete\s+path\s*=\s*["']([^"'<>]{1,240})["']\s*\/?>(?:\s*<\/rt-delete>)?|<rt-run>([\s\S]{1,500}?)<\/rt-run>/gi;
 
 /** A file's text without a surrounding ``` code fence (some models add one), and with one final newline. */
 export function unfence(text) {
@@ -51,7 +50,8 @@ export function unfence(text) {
 export function parseCommand(line) {
   const parts = [];
   const re = /"([^"]*)"|(\S+)/g;
-  for (let m = re.exec(String(line ?? "").trim()); m; m = re.exec(line)) parts.push(m[1] ?? m[2]);
+  const text = String(line ?? "").trim();
+  for (let m = re.exec(text); m; m = re.exec(text)) parts.push(m[1] ?? m[2]);
   if (!parts.length) return null;
   const program = parts[0].toLowerCase().replace(/\.exe$/, "");
   if (!ALLOWED_PROGRAMS.includes(program)) return null;
@@ -66,9 +66,25 @@ export function isInstall({ program, args }) {
   return false;
 }
 
-/** True for git commands that send things off this PC. */
+/** git's subcommand, after any global options ("git -c a=b -C x push" -> "push"). */
+export function gitSubcommand(args) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path"].includes(a)) {
+      i++; // that option's value
+      continue;
+    }
+    if (a.startsWith("-")) continue;
+    return a.toLowerCase();
+  }
+  return "";
+}
+
+/** True for commands that reach other computers (git push/pull/fetch/clone..., npm publish). */
 export function isPush({ program, args }) {
-  return program === "git" && ["push", "remote"].includes((args[0] ?? "").toLowerCase());
+  if (program === "git") return ["push", "pull", "fetch", "clone", "remote", "ls-remote", "submodule", "send-email", "request-pull"].includes(gitSubcommand(args));
+  if (program === "npm") return ["publish", "login", "adduser", "unpublish", "deprecate", "owner", "access"].includes((args[0] ?? "").toLowerCase());
+  return false;
 }
 
 /**
@@ -84,23 +100,22 @@ export function takeActions(answer) {
     if (actions.length >= MAX_ACTIONS) return problems.push(`More than ${MAX_ACTIONS} changes in one answer: the rest were left out.`);
     actions.push(a);
   };
-  text = text.replace(FILE_BLOCK, (_, path, body) => {
-    const clean = cleanFilePath(path);
-    if (!clean) problems.push(`"${path}" isn't a file name inside the project, so it wasn't written.`);
-    else add({ type: "write", path: clean, text: unfence(body) });
-    return ""; // the loop reports what happened ("Saved menu.html.")
-  });
-  text = text.replace(DELETE_BLOCK, (_, path) => {
-    const clean = cleanFilePath(path);
-    if (!clean) problems.push(`"${path}" isn't a file name inside the project, so it wasn't deleted.`);
-    else add({ type: "delete", path: clean });
-    return "";
-  });
-  text = text.replace(RUN_BLOCK, (_, line) => {
-    const command = line.trim().replace(/\s+/g, " ");
-    const parsed = parseCommand(command);
-    if (!parsed) problems.push(`"${command}" wasn't run: only ${ALLOWED_PROGRAMS.join(", ")} can run in a project.`);
-    else add({ type: "run", command, ...parsed });
+  // Each block is removed from the text; the loop reports what happened ("Saved menu.html.").
+  text = text.replace(ANY_BLOCK, (_, filePath, body, deletePath, runLine) => {
+    if (filePath !== undefined) {
+      const clean = cleanFilePath(filePath);
+      if (!clean) problems.push(`"${filePath}" isn't a file name inside the project, so it wasn't written.`);
+      else add({ type: "write", path: clean, text: unfence(body) });
+    } else if (deletePath !== undefined) {
+      const clean = cleanFilePath(deletePath);
+      if (!clean) problems.push(`"${deletePath}" isn't a file name inside the project, so it wasn't deleted.`);
+      else add({ type: "delete", path: clean });
+    } else {
+      const command = runLine.trim().replace(/\s+/g, " ");
+      const parsed = parseCommand(command);
+      if (!parsed) problems.push(`"${command}" wasn't run: only ${ALLOWED_PROGRAMS.join(", ")} can run in a project.`);
+      else add({ type: "run", command, ...parsed });
+    }
     return "";
   });
   // A file block cut off (Stop, or the answer hit its length limit): drop it, and say so.

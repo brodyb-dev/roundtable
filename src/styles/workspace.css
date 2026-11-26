@@ -602,6 +602,22 @@
   border-bottom: 1px solid var(--divider);
 }
 
+.ws-run-settings {
+  display: grid;
+  gap: var(--s2);
+  border-top: 1px solid var(--divider);
+  font-size: 13px;
+}
+.ws-run-settings p {
+  margin: 0;
+  font-size: 12px;
+}
+.ws-num-input {
+  width: 80px;
+  min-height: 30px;
+  display: inline-block;
+}
+
 /* Run map */
 .ws-map {
   display: flex;
@@ -706,4 +722,7 @@
   .ws-bar > span {
     transition: none;
   }
+}
+.ws-run-settings .ws-num-input {
+  width: 90px;
 }

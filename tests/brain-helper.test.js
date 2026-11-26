@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { helperSystem, takeChanges, helperMessages, MAX_CHANGES, HELPER_BUDGET, STARTERS } from "../src/lib/brain/helper.js";
 
 const FILES = [
-  { path: "map.md", text: "# Map\n\nBrody makes GIS maps." },
+  { path: "map.md", text: "# Map\n\nSam makes GIS maps." },
   { path: "me/README.md", text: "# About me\n\nPlain words, short answers." },
   { path: "learnings.md", text: "# Learnings\n\n- label halos help on imagery" },
   { path: "projects/trip/README.md", text: "# Vacation trip\n\nBudget $500 extra." },

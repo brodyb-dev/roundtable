@@ -27,12 +27,12 @@ export function gateFor(action, seatName = "An AI") {
   if (action.type === "run") {
     const cmd = { program: action.program, args: action.args ?? [] };
     if (isPush(cmd)) {
-      return { kind: "push", title: `Send the project off this PC? (${action.command})`, detail: `${seatName} asks to run this git command, which sends files to another computer. Only approve it if you meant to share or back up this project.` };
+      return { kind: "push", title: `Connect to another computer? (${action.command})`, detail: `${seatName} asks to run this, which sends or fetches files over the internet. Only approve it if you meant to share, back up or download something.` };
     }
     if (isInstall(cmd)) {
-      return { kind: "install", title: `Install something? (${action.command})`, detail: `${seatName} asks to install software into this project. It downloads code from the internet and runs it on this PC. Only approve it if you trust what's being installed.` };
+      return { kind: "install", title: `Install something? (${action.command})`, detail: `${seatName} asks to install software. It downloads code from the internet and runs it on this PC with your permissions. Undo can't reverse an install. Only approve it if you trust what's being installed.` };
     }
-    return { kind: "run", title: `Run ${action.command}?`, detail: `${seatName} asks to run this in the project folder. It can read and change the project's files, and stops after 3 minutes.` };
+    return { kind: "run", title: `Run ${action.command}?`, detail: `${seatName} asks to start this program. A program can change anything your Windows account can, not just this project, so only approve commands you understand. Roundtable saves a checkpoint of the project first (Undo can put the project's files back, but not changes made elsewhere). It stops after 3 minutes.` };
   }
   return null; // writes: checkpointed and undoable
 }

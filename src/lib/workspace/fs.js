@@ -20,7 +20,8 @@ const tauriIO = {
   writeMeta: (folder, text) => invoke("project_meta_write", { folder, text }),
   openFolder: (folder = "") => invoke("project_open", { folder }),
   exportZip: (folder) => invoke("project_export_zip", { folder }),
-  run: (folder, program, args) => invoke("project_run", { folder, program, args }),
+  run: (folder, program, args, runId) => invoke("project_run", { folder, program, args, runId }),
+  stopRun: (runId) => invoke("project_run_stop", { runId }),
   checkpoint: (folder, label, paths = null) => invoke("checkpoint_save", { folder, label, paths }),
   listCheckpoints: (folder) => invoke("checkpoint_list", { folder }),
   restoreCheckpoint: (folder, id) => invoke("checkpoint_restore", { folder, id }),
@@ -38,9 +39,15 @@ export function cleanFilePath(rel) {
   if (!text || text.length > 240) return null;
   const parts = text.split(/[\\/]/);
   for (const part of parts) {
-    if (!part || part === "." || part === ".." || part.startsWith(".") || part.endsWith(".") || part.endsWith(" ") || /[:*?"<>|\u0000-\u001f]/.test(part)) return null;
+    if (!part || part === "." || part === ".." || part.startsWith(".") || part.endsWith(".") || part.endsWith(" ") || /[:*?"<>|\u0000-\u001f]/.test(part) || isDeviceName(part)) return null;
   }
   return parts.join("/");
+}
+
+/** Windows' reserved device names ("CON", "nul.txt", "COM1"...), never usable as file names. */
+export function isDeviceName(part) {
+  const stem = String(part).split(".")[0].toUpperCase();
+  return ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].includes(stem) || /^(COM|LPT)\d$/.test(stem);
 }
 
 /** A project folder name: "Bakery website!" -> "bakery-website". Same rule as valid_folder_name in Rust. */
@@ -120,6 +127,7 @@ export function memoryIO(start = {}) {
       this.commands.push([program, ...args]);
       return [0, `(${program} ran in the preview)`];
     },
+    async stopRun() {},
     async checkpoint(folder, label, paths = null) {
       const files = project(folder);
       const list = paths ?? [...files.keys()];
@@ -135,6 +143,7 @@ export function memoryIO(start = {}) {
       const files = project(folder);
       const entry = (checkpoints.get(folder) ?? []).find((c) => c.id === id);
       if (!entry) throw new Error("That checkpoint isn't there any more.");
+      await this.checkpoint(folder, `Undo of: ${entry.label}`, entry.kind === "all" ? null : entry.files.map((f) => f.path)); // like Rust: Undo can be undone
       const changed = [];
       for (const f of entry.files) {
         if (f.text === null) files.delete(f.path);

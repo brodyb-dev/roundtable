@@ -80,6 +80,15 @@ export async function saveProject(project) {
   await projectIO().writeMeta(project.folder, JSON.stringify(keep, null, 1));
 }
 
+/** Commands running now (run ids), so Stop can end them. */
+const running = new Set();
+let runCount = 0;
+
+/** Stop every command that's running (the Stop button). */
+export async function stopCommands() {
+  for (const id of running) await projectIO().stopRun?.(id);
+}
+
 /** The files API the run loop uses, bound to one project folder. */
 export function filesFor(folder) {
   const io = projectIO();
@@ -89,6 +98,14 @@ export function filesFor(folder) {
     write: (path, text) => io.writeFile(folder, path, text),
     remove: (path) => io.deleteFile(folder, path),
     checkpoint: (label, paths) => io.checkpoint(folder, label, paths),
-    run: (program, args) => io.run(folder, program, args),
+    run: async (program, args) => {
+      const id = `r${Date.now().toString(36)}${(runCount++).toString(36)}`;
+      running.add(id);
+      try {
+        return await io.run(folder, program, args, id);
+      } finally {
+        running.delete(id);
+      }
+    },
   };
 }

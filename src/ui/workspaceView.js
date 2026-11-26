@@ -8,18 +8,19 @@
 // draws it and connects it to the real AIs, files and approval clicks.
 // Matches the approved mockup (docs/REWORK_PLAN.md, "Visual direction").
 
-import { h, icon, render, announce } from "./dom.js";
+import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
 import { state, usableModels, setMode } from "../state.js";
 import { send, findModel, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
 import { infoDialog, confirmDialog } from "./focus.js";
 import { showMessage } from "./banner.js";
 import { projectIO } from "../lib/workspace/fs.js";
-import { listProjects, createProject, loadProject, saveProject, filesFor } from "../lib/workspace/projects.js";
+import { listProjects, createProject, loadProject, saveProject, filesFor, stopCommands } from "../lib/workspace/projects.js";
 import { intake, runPlan, messageSeat } from "../lib/workspace/loop.js";
 import { progressText } from "../lib/workspace/plan.js";
 import { suggestSeating, seatBadge, canEditFiles, mentionedSeat, AGENT_TOOLS, SEAT_ROLES } from "../lib/workspace/seats.js";
-import { rangeText, callCost } from "../lib/workspace/costGuard.js";
+import { rangeText, callCost, DEFAULT_LIMIT } from "../lib/workspace/costGuard.js";
+import { DEFAULT_CAP } from "../lib/workspace/loop.js";
 import { TEMPLATES } from "../lib/workspace/templates.js";
 import { pushGate } from "../lib/workspace/gates.js";
 import { notesFor, queueSuggestions, writeNote } from "../lib/brain/store.js";
@@ -40,6 +41,8 @@ const ws = {
   live: null, // { seat, text } while an AI is answering
   draft: "",
   previewPage: null,
+  controller: null, // aborts the AI answer being written (Stop)
+  preview: null, // { key, frame }: the Preview frame, kept between redraws so it doesn't reload
 };
 
 export function initWorkspace(container) {
@@ -63,7 +66,9 @@ export async function renderWorkspace({ reload = true } = {}) {
 function draw() {
   if (!viewEl) return;
   const p = ws.project;
-  render(
+  const old = viewEl.querySelector(".ws-msgs");
+  const atBottom = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 60;
+  renderKeepingFocus(
     viewEl,
     h(
       "div",
@@ -74,7 +79,7 @@ function draw() {
     ),
   );
   const list = viewEl.querySelector(".ws-msgs");
-  if (list) list.scrollTop = list.scrollHeight;
+  if (list && atBottom) list.scrollTop = list.scrollHeight;
 }
 
 const strip = (num, title, end = null) => h("div", { class: "ws-strip" }, h("span", { class: "ws-num" }, num), h("span", { class: "ws-strip-title" }, title), h("span", { class: "grow" }), end);
@@ -99,9 +104,9 @@ function projectList() {
 }
 
 async function openProject(folder) {
-  if (ws.busy && ws.project?.folder !== folder) {
-    const leave = await confirmDialog({ title: "Leave this project?", message: "The table is still working. It keeps working in the background, but you won't see it until you come back.", confirmLabel: "Switch project" });
-    if (!leave) return;
+  if (ws.busy) {
+    if (ws.project?.folder !== folder) showMessage("The table is still working on this project. Press Stop (or wait for it to finish) before opening another one.");
+    return;
   }
   try {
     ws.project = await loadProject(folder);
@@ -267,6 +272,7 @@ function conversation(p) {
   const run = p.run;
   const msgs = p.messages.map((m) => messageView(p, m));
   if (ws.live) msgs.push(h("div", { class: "ws-msg is-live", style: `--seat:${seatColor(p, ws.live.role)}` }, h("div", { class: "ws-msg-who" }, h("b", {}, ws.live.seat), " · ", modelLabel(ws.live.modelId), " · writing..."), h("div", { class: "ws-msg-text md", "aria-busy": "true" }, liveText(ws.live.text))));
+  // While an AI writes, only this bubble changes (updateLive), so the page stays light on slow PCs.
   msgs.unshift(h("div", { class: "ws-goalbox" }, h("span", { class: "ws-mono faint" }, "GOAL"), h("p", {}, p.goal || "Tell the table what to make: type it below.")));
   return h(
     "div",
@@ -278,10 +284,27 @@ function conversation(p) {
   );
 }
 
+const liveHtml = (text) => renderMarkdown(String(text ?? "").replace(/<rt-file\s+path="([^"]+)"[\s\S]*?(<\/rt-file>|$)/g, "[writing $1]"));
+
 function liveText(text) {
   const el = h("div");
-  el.innerHTML = renderMarkdown(String(text ?? "").replace(/<rt-file\s+path="([^"]+)"[\s\S]*?(<\/rt-file>|$)/g, "[writing $1]"));
+  el.innerHTML = liveHtml(text);
   return el;
+}
+
+/** New words from the AI: update only the live bubble (no full redraw). */
+let liveTimer = 0;
+function updateLive() {
+  if (liveTimer) return;
+  liveTimer = setTimeout(() => {
+    liveTimer = 0;
+    const box = viewEl?.querySelector(".ws-msg.is-live .ws-msg-text");
+    if (!box) return draw(); // the bubble isn't on screen yet
+    const list = viewEl.querySelector(".ws-msgs");
+    const atBottom = list && list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    box.innerHTML = liveHtml(ws.live?.text);
+    if (list && atBottom) list.scrollTop = list.scrollHeight;
+  }, 150);
 }
 
 const seatColor = (p, role) => p.seats.find((s) => s.role === role)?.color ?? "#8a92a0";
@@ -324,7 +347,7 @@ function approvalCard(m) {
 /** The buttons under the conversation for the run's state: Run, Continue, Try again, Stop. */
 function actionBar(p) {
   const run = p.run;
-  if (ws.busy) return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn", onclick: () => ((ws.stop = true), announce("Stopping after this step")) }, icon("stop"), "Stop after this step"));
+  if (ws.busy) return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn", onclick: stopNow }, icon("stop"), "Stop"));
   if (!run || ["idle", "done"].includes(run.status)) {
     if (!p.goal) return null;
     const lead = p.seats.find((s) => s.role === "lead");
@@ -335,7 +358,7 @@ function actionBar(p) {
     return h(
       "div",
       { class: "ws-plan-card" },
-      h("div", { class: "ws-plan-head" }, h("b", {}, `Plan: ${run.plan.tasks.length} ${run.plan.tasks.length === 1 ? "task" : "tasks"}`), h("span", { class: "faint" }, `Estimated ${rangeText(run.estimate ?? { low: 0, high: 0 })} · stops at $${run.limit.toFixed(2)} to ask`)),
+      h("div", { class: "ws-plan-head" }, h("b", {}, `Plan: ${run.plan.tasks.length} ${run.plan.tasks.length === 1 ? "task" : "tasks"}`), h("span", { class: "faint" }, `Estimated ${rangeText(run.estimate ?? { low: 0, high: 0 })} · stops at $${run.limit.toFixed(2)} to ask${run.estimate?.unknown ? " (AIs with no known price aren't counted toward the limit)" : ""}`)),
       h("ol", { class: "ws-plan-tasks" }, run.plan.tasks.map((t) => h("li", {}, h("b", {}, t.title), h("span", { class: "faint" }, ` · ${p.seats.find((s) => s.role === t.seat)?.name ?? t.seat}`), h("ul", {}, t.checks.map((c) => h("li", { class: "faint" }, c)))))),
       h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Run"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again")),
     );
@@ -375,6 +398,14 @@ function composer(p) {
       return step(() => intake(p, deps(p), { answers: text }));
     }
     // A new request: it becomes the goal for the next plan.
+    if (p.run?.plan && ["ready", "paused", "stopped", "stuck"].includes(p.run.status)) {
+      return confirmDialog({ title: "Start a new plan?", message: "This replaces the current plan with a new one for this request. Files the table already made are kept. To talk to one seat without replanning, start the message with @Builder (or another seat's name).", confirmLabel: "New plan" }).then((ok) => {
+        if (!ok) return (ws.draft = text), draw();
+        p.messages.push({ id: `y${Date.now()}`, from: "you", kind: "goal", text, at: new Date().toISOString() });
+        p.goal = `${p.goal}\n\nNext request: ${text}`;
+        return step(() => intake(p, deps(p)));
+      });
+    }
     p.messages.push({ id: `y${Date.now()}`, from: "you", kind: "goal", text, at: new Date().toISOString() });
     p.goal = p.goal && p.run?.status === "done" ? `${p.goal}\n\nNext request: ${text}` : text;
     if (p.run?.status === "done") p.run = { ...p.run, status: "idle", plan: null, taskIndex: 0, spent: 0, results: [] };
@@ -391,11 +422,24 @@ function composer(p) {
 
 // ---------- Running steps ----------
 
+/** Stop: end the AI's answer and any command now, and answer waiting cards with "no". */
+function stopNow() {
+  ws.stop = true;
+  ws.controller?.abort();
+  stopCommands();
+  for (const [id, resolve] of ws.waiting) {
+    ws.waiting.delete(id);
+    resolve(false);
+  }
+  announce("Stopping");
+}
+
 /** Run one loop step (plan, run, a message), keeping the screen up to date. */
 async function step(fn) {
   if (ws.busy) return;
   ws.busy = true;
   ws.stop = false;
+  ws.controller = new AbortController();
   draw();
   try {
     await fn();
@@ -404,6 +448,7 @@ async function step(fn) {
   } finally {
     ws.busy = false;
     ws.live = null;
+    ws.controller = null;
     await refreshFiles();
     ws.projects = await listProjects().catch(() => ws.projects);
     draw();
@@ -423,7 +468,7 @@ function deps(p) {
       ws.live = { seat: seat.name, role: seat.role, modelId, text: "" };
       drawSoon();
       try {
-        const res = await send({ modelId, system, messages: [{ role: "user", content: prompt }], kind: "agent", onToken: (t) => ((ws.live.text += t), drawSoon()) });
+        const res = await send({ modelId, system, messages: [{ role: "user", content: prompt }], kind: "agent", signal: ws.controller?.signal, onToken: (t) => ((ws.live.text += t), updateLive()) });
         return { text: res.text, costUsd: res.costUsd ?? 0 };
       } finally {
         ws.live = null;
@@ -433,7 +478,7 @@ function deps(p) {
       ws.live = { seat: seat.name, role: seat.role, modelId, text: "" };
       drawSoon();
       try {
-        const res = await send({ modelId, messages: [{ role: "user", content: prompt }], kind: "agent", agentFolder: p.folder, onToken: (t) => ((ws.live.text += t), drawSoon()) });
+        const res = await send({ modelId, messages: [{ role: "user", content: prompt }], kind: "agent", agentFolder: p.folder, signal: ws.controller?.signal, onToken: (t) => ((ws.live.text += t), updateLive()) });
         return { text: res.text, costUsd: res.costUsd ?? 0 };
       } finally {
         ws.live = null;
@@ -447,6 +492,7 @@ function deps(p) {
     files: filesFor(p.folder),
     approve: (gate) =>
       new Promise((resolve) => {
+        if (ws.stop) return resolve(false); // Stop was pressed: nothing new happens
         const card = p.messages.findLast((m) => m.gate === gate);
         ws.waiting.set(card?.id, resolve);
         draw();
@@ -472,10 +518,34 @@ function projectPanel(p) {
   return h("div", { class: "ws-panel" }, h("div", { class: "ws-tabs", role: "tablist", "aria-label": "Project panel" }, tab("plan", "Plan"), tab("files", "Files"), tab("preview", "Preview"), tab("run", "Run map")), h("div", { class: "ws-panel-body", role: "tabpanel" }, body));
 }
 
+/** The project's run settings: when to stop and ask about money, and how many review rounds. */
+function runSettings(p) {
+  const limit = h("input", { class: "input ws-num-input", type: "number", min: "0.05", step: "0.05", value: String(p.limit ?? DEFAULT_LIMIT), "aria-label": "Stop to ask when a run would cost more than this many dollars", disabled: ws.busy ? true : null });
+  limit.addEventListener("change", async () => {
+    const v = Number(limit.value);
+    p.limit = Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : DEFAULT_LIMIT;
+    await saveProject(p);
+    draw();
+  });
+  const cap = h("select", { class: "input ws-num-input", "aria-label": "Review rounds before the table stops and asks you", disabled: ws.busy ? true : null }, [1, 2, 3, 4, 5].map((n) => h("option", { value: String(n), selected: n === (p.cap ?? DEFAULT_CAP) ? true : null }, String(n))));
+  cap.addEventListener("change", async () => {
+    p.cap = Number(cap.value);
+    await saveProject(p);
+    draw();
+  });
+  return h(
+    "div",
+    { class: "ws-pad ws-run-settings" },
+    h("label", {}, "Stop and ask past $", limit, h("span", { class: "faint" }, " per run")),
+    h("label", {}, "Review rounds per task: ", cap),
+    h("p", { class: "faint" }, "Both apply to the next plan. Local AIs and your subscription plans cost nothing here; AIs with no known price aren't counted."),
+  );
+}
+
 function planTab(p) {
   const tasks = p.run?.plan?.tasks ?? [];
   if (!tasks.length) {
-    return [strip("04", "Pipeline"), h("div", { class: "ws-pad" }, h("p", { class: "faint" }, "No plan yet. The Lead writes one when you press Plan it."), p.checks?.length ? [h("p", {}, h("b", {}, "Project done checks")), h("ul", { class: "ws-plain" }, p.checks.map((c) => h("li", {}, c)))] : null)];
+    return [strip("04", "Pipeline"), h("div", { class: "ws-pad" }, h("p", { class: "faint" }, "No plan yet. The Lead writes one when you press Plan it."), p.checks?.length ? [h("p", {}, h("b", {}, "Project done checks")), h("ul", { class: "ws-plain" }, p.checks.map((c) => h("li", {}, c)))] : null), runSettings(p)];
   }
   return [
     strip("04", "Pipeline", h("span", { class: "faint" }, progressText(tasks))),
@@ -496,6 +566,7 @@ function planTab(p) {
       ),
       p.run?.spent ? h("p", { class: "faint" }, `This run: $${p.run.spent.toFixed(3)} of a $${p.run.limit.toFixed(2)} limit. All runs: $${(p.spentTotal ?? 0).toFixed(3)}.`) : null,
     ),
+    runSettings(p),
   ];
 }
 
@@ -507,19 +578,24 @@ function filesTab(p) {
   const viewer = ws.openFile
     ? h("div", { class: "ws-viewer" }, h("div", { class: "ws-viewer-head" }, h("b", {}, ws.openFile.path), h("span", { class: "faint" }, " · read only")), h("pre", { class: "ws-code" }, ws.openFile.text.split("\n").map((line, i) => h("span", { class: "ws-line" }, h("span", { class: "ws-ln", "aria-hidden": "true" }, String(i + 1)), line, "\n"))))
     : null;
+  // "Undo last change" steps back through the table's changes (not through earlier Undos).
+  const undoable = ws.checkpoints.filter(([id, label]) => !label.startsWith("Undo of:") && !(p.undone ?? []).includes(id));
   const undo = async () => {
-    const last = ws.checkpoints[0];
+    const last = undoable[0];
     if (!last) return;
     const ok = await confirmDialog({ title: "Undo the last change?", message: `Puts the files back as they were before "${last[1]}" (${last[2]} ${last[2] === 1 ? "file" : "files"}).`, confirmLabel: "Undo" });
     if (!ok) return;
-    await restore(p, last[0]);
+    if (await restore(p, last[0])) {
+      p.undone = [...(p.undone ?? []), last[0]].slice(-100);
+      await saveProject(p);
+    }
   };
   return [
     strip("05", "Files", h("span", { class: "faint" }, `${ws.files.length}`)),
     h(
       "div",
       { class: "ws-pad ws-file-tools" },
-      h("button", { type: "button", class: "btn", disabled: !ws.checkpoints.length || ws.busy ? true : null, onclick: undo }, "Undo last change"),
+      h("button", { type: "button", class: "btn", disabled: !undoable.length || ws.busy ? true : null, onclick: undo }, "Undo last change"),
       h("button", { type: "button", class: "btn", disabled: !ws.checkpoints.length ? true : null, onclick: () => timelineDialog(p) }, `Checkpoints (${ws.checkpoints.length})`),
       isTauri() ? h("button", { type: "button", class: "btn", onclick: () => io.openFolder(p.folder) }, icon("folder"), "Open folder") : null,
       h("button", { type: "button", class: "btn", onclick: () => exportZip(p) }, "Export as zip"),
@@ -542,21 +618,23 @@ async function openFile(p, path) {
 async function restore(p, id) {
   try {
     const changed = await projectIO().restoreCheckpoint(p.folder, id);
-    p.messages.push({ id: `u${Date.now()}`, from: "app", kind: "note", text: `Undone: ${changed.length ? changed.join(", ") : "no files"} put back.`, at: new Date().toISOString() });
+    p.messages.push({ id: `u${Date.now()}`, from: "app", kind: "note", text: `Undone: ${changed.length ? changed.join(", ") : "no files"} put back. (The files as they were just before are saved as a checkpoint too, under Checkpoints.)`, at: new Date().toISOString() });
     await saveProject(p);
     ws.openFile = null;
     await refreshFiles();
     draw();
     announce("Undone");
+    return true;
   } catch (err) {
     showMessage(err?.message ?? String(err));
+    return false;
   }
 }
 
 function timelineDialog(p) {
   const rows = ws.checkpoints.map(([id, label, count]) => {
     const when = /^\d{13}$/.test(id) ? new Date(Number(id)).toLocaleString() : "";
-    return h("li", { class: "ws-cp" }, h("span", {}, h("b", {}, label), h("span", { class: "faint" }, ` · ${count} ${count === 1 ? "file" : "files"}${when ? ` · ${when}` : ""}`)), h("button", { type: "button", class: "btn", onclick: async () => {
+    return h("li", { class: "ws-cp" }, h("span", {}, h("b", {}, label), h("span", { class: "faint" }, ` · ${count} ${count === 1 ? "file" : "files"}${when ? ` · ${when}` : ""}`)), h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: async () => {
       const ok = await confirmDialog({ title: "Go back to this checkpoint?", message: `Puts back the files as they were before "${label}". Later changes to those files are undone.`, confirmLabel: "Go back" });
       if (ok) (close(), restore(p, id));
     } }, "Go back"));
@@ -598,7 +676,8 @@ function pushDialog(p) {
     if (!ok) return announce("Not pushed");
     step(async () => {
       const files = filesFor(p.folder);
-      const steps = [["init"], ["add", "-A"], ["-c", "user.name=Roundtable", "-c", "user.email=roundtable@localhost", "commit", "-m", `Roundtable: ${p.name}`, "--allow-empty"], ["push", remote, "HEAD:main"]];
+      // Roundtable's own data (.roundtable: the conversation) and big tool folders are never sent.
+      const steps = [["init"], ["add", "-A", "--", ".", ":(exclude).roundtable", ":(exclude)node_modules", ":(exclude).venv", ":(exclude)venv", ":(exclude)__pycache__"], ["-c", "user.name=Roundtable", "-c", "user.email=roundtable@localhost", "commit", "-m", `Roundtable: ${p.name}`, "--allow-empty"], ["push", remote, "HEAD:main"]];
       const out = [];
       for (const args of steps) {
         const [code, text] = await files.run("git", args);
@@ -617,7 +696,11 @@ function previewTab(p) {
   if (!pages.length) return [strip("06", "Preview"), h("p", { class: "faint ws-pad" }, "Nothing to preview yet. Pages (.html files) show here once the Builder makes them. For a Python script, ask @Builder to run it.")];
   const current = ws.previewPage && pages.includes(ws.previewPage) ? ws.previewPage : pages.includes("index.html") ? "index.html" : pages[0];
   const url = projectIO().previewUrl(p.folder, current);
+  // Same page and same files as last time: keep the frame, so it doesn't reload on every redraw.
+  const key = `${p.folder}/${current}/${ws.files.map((f) => `${f[0]}:${f[1]}:${f[2]}`).join("|")}/${ws.previewBump ?? 0}`;
+  if (ws.preview?.key === key) return [strip("06", "Preview", h("button", { type: "button", class: "btn-text", onclick: () => ((ws.previewBump = (ws.previewBump ?? 0) + 1), draw()) }, "Reload")), h("div", { class: "ws-pad ws-preview-tools" }, previewPicker(pages, current)), ws.preview.frame];
   const frame = h("iframe", { class: "ws-preview", title: `Preview of ${current}`, sandbox: "allow-scripts allow-forms", ...(url ? { src: `${url}?t=${Date.now()}` } : {}) });
+  ws.preview = { key, frame };
   if (!url) {
     // Browser preview of the app: show the page's own text in a locked-down frame.
     projectIO()
@@ -625,9 +708,13 @@ function previewTab(p) {
       .then((text) => (frame.srcdoc = text))
       .catch(() => {});
   }
+  return [strip("06", "Preview", h("button", { type: "button", class: "btn-text", onclick: () => ((ws.previewBump = (ws.previewBump ?? 0) + 1), draw()) }, "Reload")), h("div", { class: "ws-pad ws-preview-tools" }, previewPicker(pages, current)), frame];
+}
+
+function previewPicker(pages, current) {
   const picker = h("select", { class: "input", "aria-label": "Page to preview" }, pages.map((x) => h("option", { value: x, selected: x === current ? true : null }, x)));
   picker.addEventListener("change", () => ((ws.previewPage = picker.value), draw()));
-  return [strip("06", "Preview", h("button", { type: "button", class: "btn-text", onclick: draw }, "Reload")), h("div", { class: "ws-pad ws-preview-tools" }, picker), frame];
+  return picker;
 }
 
 function runMapTab(p) {

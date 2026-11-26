@@ -173,6 +173,16 @@ Owner-approved 2026-11-12, matched to the owner's two mockups (the board and the
 - [ ] **Dock rows:** portrait, name and **+ Pull**; the pencil (Edit) shows on hover or keyboard focus, and the ⋯ menu has Edit and Pull too. **+ New Agent** sits at the bottom of the list.
 - [x] Tests and build pass (318 JS tests on 2026-11-12, including `tests/loopLayout.test.js`).
 
+## Rework phases 3 and 4 – Workspace (built 2026-11-26)
+Owner asked to build phases 3 and 4 of `docs/REWORK_PLAN.md` together, plus a Brain helper. Built and reviewed by the `reviewer` agent; each item still waits on the owner's hands-on test in the desktop app.
+- [ ] **Workspace page** (sidebar): projects as real folders, seats (Lead, Builder, Reviewer, Researcher) with suggested seating and badges, the conversation, approval cards, and Plan | Files | Preview | Run map.
+- [ ] **Run loop:** Lead questions or plan with done checks, Run after seeing the cost, Builder then Reviewer per task (1 to 5 rounds, set per project), spending limit per project with Continue, Lead summary with Brain suggestions. @Seat talks to one seat.
+- [ ] **Safety:** checkpoint before every change (and before every command), Undo and a checkpoint timeline, approvals for delete / run / install / network, paths checked in Rust, git ignores hooks planted in the project.
+- [ ] **Preview** (private `rtpreview` address), **Export as zip**, **Push to GitHub** (after approval; Roundtable's own data is never sent).
+- [ ] **Claude Code in agent mode** (edits files only, no commands or network). Codex stays chat-only: its sandbox still runs commands.
+- [ ] **Brain helper** ("Ask an AI" on the Brain page) and the **3D Brain map**.
+- [x] Tests: 410 JS and 29 Rust tests pass (2026-11-26).
+
 ## Fix before 1.0 (logged 2026-11-14, not built yet)
 - [ ] **Gemini "your Google account" no longer works.** Google stopped Google-account sign-in for Gemini CLI on 2026-06-18 for individual accounts (including Google AI Pro/Ultra). Sign-in now fails with "This client is no longer supported for Gemini Code Assist for individuals… migrate to Antigravity" ([Google's release notes](https://docs.cloud.google.com/gemini/docs/codeassist/release-notes), [gemini-cli issue #28229](https://github.com/google-gemini/gemini-cli/issues/28229)). To do:
   - Remove or relabel the `sub:gemini` option (`src/lib/providers/cli.js`, the Gemini wording in `src/lib/recommended.js`, the `gemini` tool in `src-tauri/src/cli.rs`, README and Settings > Subscriptions). Point people to the free AI Studio key instead.
