@@ -22,6 +22,8 @@ export const MAX_CHANGES = 6;
 
 /** Ready-made requests for the buttons above the box. */
 export const STARTERS = [
+  { label: "Tidy up my Brain", text: "TIDY", tidy: true },
+  { label: "Sort my inbox", text: "Sort my inbox.md: put each item into the right note (a project's progress or decisions, me/, learnings.md, or a new note), as suggested changes. Then suggest replacing inbox.md with just its heading, so it's empty again. Ask me if something is unclear." },
   { label: "What do you know about me?", text: "Summarize what my Brain says about me, my preferences and my projects. Point out anything that looks out of date or missing." },
   { label: "Tidy up learnings.md", text: "Tidy up learnings.md: merge duplicates, group related items under short headings, and keep every date and project name. Suggest the new version." },
   { label: "Start notes for a project", text: "I want to start notes for a new project. Ask me what you need to know (one question at a time), then suggest the README, decisions and progress notes." },

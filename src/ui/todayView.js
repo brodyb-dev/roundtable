@@ -1,0 +1,238 @@
+// todayView.js – the Today page: the place to start each day.
+//
+//   - Quick capture: dump a thought in seconds (it goes to inbox.md in the Brain)
+//   - Your tasks across every project, soonest due first, with Mark done and Focus
+//   - "What should I do now?" from the time and energy you have
+//   - The next step for each project
+//   - Gentle reminders worked out from saved dates
+//   - Weekly review (an AI call, its cost shown first) and a calendar file
+//
+// Everything except the weekly review is free: it only reads what's saved.
+// The thinking is in src/lib/today.js (tested).
+
+import { h, icon, render, announce } from "./dom.js";
+import { state, usableModels, saveSettings, setMode } from "../state.js";
+import { send, modelLabel } from "../lib/providers/index.js";
+import { renderMarkdown } from "./markdown.js";
+import { confirmDialog } from "./focus.js";
+import { showMessage } from "./banner.js";
+import { saveTextFile } from "../actions.js";
+import { listProjects, loadProject, saveProject } from "../lib/workspace/projects.js";
+import { markYoursDone } from "../lib/workspace/loop.js";
+import { callCost } from "../lib/workspace/costGuard.js";
+import { yourTasks, nextStep, pickForNow, nudges, inboxItems, captureLine, toIcs, weeklyPrompt, dueText } from "../lib/today.js";
+import { appendToNote, readNote, listNotes, loadQueue, queueSuggestions } from "../lib/brain/store.js";
+import { takeSuggestions, SUGGEST_HOW } from "../lib/brain/suggest.js";
+import { openWorkspaceProject } from "./workspaceView.js";
+import { openFocus } from "./focusSession.js";
+import { showInBrain } from "./brainView.js";
+
+let viewEl;
+const tv = { projects: [], rows: [], tasks: [], notes: [], waitingOk: 0, inbox: 0, pick: null, review: null, busy: false };
+
+export function initToday(container) {
+  viewEl = container;
+}
+
+/** Read everything the page shows (all from saved data). */
+async function load() {
+  try {
+    tv.rows = await listProjects();
+  } catch {
+    tv.rows = [];
+  }
+  tv.projects = [];
+  for (const r of tv.rows) {
+    try {
+      tv.projects.push(await loadProject(r.folder));
+    } catch {
+      // a folder without a Roundtable record is skipped
+    }
+  }
+  tv.tasks = yourTasks(tv.projects);
+  try {
+    tv.notes = await listNotes();
+    tv.waitingOk = (await loadQueue()).length;
+    tv.inbox = inboxItems((await readNote("inbox.md")) ?? "").length;
+  } catch {
+    tv.notes = [];
+  }
+}
+
+export async function renderToday() {
+  await load();
+  draw();
+}
+
+function draw() {
+  if (!viewEl) return;
+  const hour = new Date().getHours();
+  const hello = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  render(
+    viewEl,
+    h(
+      "div",
+      { class: "td" },
+      h("header", { class: "td-head" }, h("h1", {}, hello), h("p", { class: "muted" }, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))),
+      capture(),
+      h("div", { class: "td-cols" }, h("div", { class: "td-col" }, tasksBlock(), whatNow()), h("div", { class: "td-col" }, projectsBlock(), reminders(), weekly())),
+      settingsRow(),
+    ),
+  );
+}
+
+const block = (title, ...children) => h("section", { class: "td-block", "aria-label": title }, h("h2", { class: "td-h2" }, title), ...children);
+
+// ---------- Quick capture ----------
+
+function capture() {
+  const box = h("input", { class: "input td-capture", type: "text", placeholder: "Dump a thought, a to-do or a link. Enter saves it to your inbox.", "aria-label": "Quick capture" });
+  const save = async () => {
+    const text = box.value.trim();
+    if (!text) return;
+    const r = await appendToNote("inbox.md", captureLine(text), { seat: "You", approver: "you" });
+    if (!r.ok) return showMessage(r.error);
+    box.value = "";
+    tv.inbox++;
+    announce("Saved to your inbox");
+    draw();
+    viewEl.querySelector(".td-capture")?.focus();
+  };
+  box.addEventListener("keydown", (e) => e.key === "Enter" && save());
+  return h("div", { class: "td-capture-row" }, box, h("button", { type: "button", class: "btn", onclick: save }, "Save"), tv.inbox ? h("button", { type: "button", class: "btn-text", onclick: () => showInBrain({ path: "inbox.md", view: "helper" }) }, `Sort my inbox (${tv.inbox})`) : null);
+}
+
+// ---------- Your tasks ----------
+
+function tasksBlock() {
+  if (!tv.tasks.length) {
+    return block("Your tasks", h("p", { class: "muted" }, tv.projects.length ? "Nothing waiting on you right now. When the Lead gives you a step (a call, a booking, a decision), it shows up here." : "No projects yet. Start one in the Workspace with one goal."), tv.projects.length ? null : h("button", { type: "button", class: "btn btn-primary", onclick: () => setMode("workspace") }, "Go to the Workspace"));
+  }
+  return block(
+    "Your tasks",
+    h(
+      "ul",
+      { class: "td-tasks" },
+      tv.tasks.map((t) =>
+        h(
+          "li",
+          { class: `td-task${t.days !== null && t.days < 0 ? " is-late" : ""}` },
+          h("div", { class: "td-task-main" }, h("b", {}, t.title), h("span", { class: "faint" }, ` · ${t.project}${t.due ? ` · ${dueText(t.due)}` : ""}${t.waiting ? " · the table is waiting on this" : ""}`)),
+          h("div", { class: "td-task-btns" }, h("button", { type: "button", class: "btn", onclick: () => markDone(t) }, "Mark done"), h("button", { type: "button", class: "btn", onclick: () => focus(t) }, "Focus 25 min"), h("button", { type: "button", class: "btn-text", onclick: () => openWorkspaceProject(t.folder) }, "Open")),
+        ),
+      ),
+    ),
+    tv.tasks.some((t) => t.due) ? h("button", { type: "button", class: "btn-text", onclick: exportCalendar }, "Add due dates to my calendar (.ics file)") : null,
+  );
+}
+
+async function markDone(t, note = "") {
+  if (t.waiting) {
+    // The table is waiting on this one: the Workspace marks it done and carries on with the next task.
+    return openWorkspaceProject(t.folder, { doneTask: t.n });
+  }
+  const p = tv.projects.find((x) => x.folder === t.folder);
+  if (!p) return;
+  await markYoursDone(p, { save: (proj) => saveProject(proj) }, t.n, note);
+  announce(`Done: ${t.title}`);
+  await renderToday();
+}
+
+function focus(t) {
+  openFocus({
+    title: t.title,
+    project: t.project,
+    onEnd: async ({ done, note }) => {
+      if (done) return markDone(t, note);
+      if (note) {
+        const p = tv.projects.find((x) => x.folder === t.folder);
+        if (p) {
+          p.messages.push({ id: `f${Date.now()}`, from: "you", kind: "focus", text: `Focus session on "${t.title}": ${note}`, at: new Date().toISOString() });
+          await saveProject(p);
+        }
+      }
+    },
+  });
+}
+
+async function exportCalendar() {
+  await saveTextFile("roundtable-tasks.ics", toIcs(tv.tasks));
+}
+
+// ---------- What should I do now? ----------
+
+function whatNow() {
+  const minutes = h("select", { class: "input td-mini", "aria-label": "Time I have" }, [[15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [120, "2 hours or more"]].map(([v, l]) => h("option", { value: String(v), selected: v === 30 ? true : null }, l)));
+  const energy = h("select", { class: "input td-mini", "aria-label": "My energy" }, [["low", "Low energy"], ["ok", "OK"], ["high", "Lots of energy"]].map(([v, l]) => h("option", { value: v, selected: v === "ok" ? true : null }, l)));
+  const pick = () => {
+    tv.pick = pickForNow(tv.tasks, Number(minutes.value), energy.value) ?? { none: true };
+    draw();
+  };
+  const result = tv.pick
+    ? tv.pick.none
+      ? h("p", { class: "muted" }, "Nothing of yours is waiting. Good time to rest, or to start something new with one goal in the Workspace.")
+      : h("div", { class: "td-pick" }, h("p", {}, "Try this: ", h("b", {}, tv.pick.title), h("span", { class: "faint" }, ` (${tv.pick.project}${tv.pick.due ? `, ${dueText(tv.pick.due)}` : ""})`)), h("div", { class: "td-task-btns" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => focus(tv.pick) }, "Focus on it for 25 min"), h("button", { type: "button", class: "btn", onclick: () => markDone(tv.pick) }, "Already done")))
+    : null;
+  return block("What should I do now?", h("div", { class: "td-row" }, minutes, energy, h("button", { type: "button", class: "btn", onclick: pick, disabled: tv.tasks.length ? null : true }, "Pick one for me")), result);
+}
+
+// ---------- Projects and reminders ----------
+
+function projectsBlock() {
+  if (!tv.projects.length) return null;
+  return block(
+    "Next step per project",
+    h("ul", { class: "td-projects" }, tv.projects.map((p) => h("li", {}, h("button", { type: "button", class: "td-proj", onclick: () => openWorkspaceProject(p.folder) }, h("b", {}, p.name), h("span", { class: "faint" }, nextStep(p)), icon("chevron-right"))))),
+  );
+}
+
+function reminders() {
+  const list = nudges({ projects: tv.rows, notes: tv.notes, waitingOk: tv.waitingOk, inbox: tv.inbox });
+  if (!list.length) return null;
+  return block("Gentle reminders", h("ul", { class: "td-nudges" }, list.map((n) => h("li", {}, n))));
+}
+
+// ---------- Weekly review ----------
+
+function weekly() {
+  const models = usableModels();
+  const modelId = models.some((m) => m.id === state.settings.weeklyModel) ? state.settings.weeklyModel : models[0]?.id;
+  const go = async () => {
+    if (!modelId) return showMessage("Add an AI first (+ Add an AI), then the weekly review can run.");
+    const prompt = weeklyPrompt(tv.projects.map((p) => ({ ...p, status: tv.rows.find((r) => r.folder === p.folder)?.status })), tv.tasks);
+    const cost = callCost(modelId, prompt, "summary");
+    const ok = await confirmDialog({ title: "Run the weekly review?", message: `${modelLabel(modelId)} looks at your projects and tasks and suggests next week's three most important steps. Cost: ${cost === null ? "unknown" : cost === 0 ? "free" : `about $${cost.toFixed(4)}`}.`, confirmLabel: "Run it" });
+    if (!ok) return;
+    tv.busy = true;
+    tv.review = { text: "Thinking..." };
+    draw();
+    try {
+      const res = await send({ modelId, system: `You are a kind, practical coach inside the Roundtable app.\n\n${SUGGEST_HOW}`, messages: [{ role: "user", content: prompt }], kind: "chat" });
+      const { text, suggestions } = takeSuggestions(res.text);
+      const queued = suggestions.length ? await queueSuggestions(suggestions, { seat: "Weekly review", modelId, from: "Weekly review", why: "From your weekly review" }) : [];
+      tv.review = { text, cost: res.costUsd, queued: queued.filter((q) => q.ok).map((q) => q.file) };
+    } catch (err) {
+      tv.review = { text: err?.message || "The weekly review couldn't run. Try again or pick another AI." };
+    } finally {
+      tv.busy = false;
+      draw();
+    }
+  };
+  const picker = h("select", { class: "input td-mini", "aria-label": "AI for the weekly review" }, models.map((m) => h("option", { value: m.id, selected: m.id === modelId ? true : null }, m.label)));
+  picker.addEventListener("change", () => saveSettings({ weeklyModel: picker.value }).then(draw));
+  const body = h("div", { class: "md td-review" });
+  if (tv.review) body.innerHTML = renderMarkdown(tv.review.text);
+  return block(
+    "Weekly review",
+    h("p", { class: "muted" }, "Once a week: what moved, what's stuck, and the three most important steps for next week."),
+    h("div", { class: "td-row" }, picker, h("button", { type: "button", class: "btn", disabled: tv.busy || !modelId ? true : null, onclick: go }, "Run my weekly review")),
+    tv.review ? body : null,
+    tv.review?.queued?.length ? h("p", { class: "faint" }, `Suggested for your Brain (waiting for your OK): ${tv.review.queued.join(", ")}`) : null,
+  );
+}
+
+function settingsRow() {
+  const box = h("input", { type: "checkbox", checked: state.settings.todayFirst !== false ? true : null });
+  box.addEventListener("change", () => saveSettings({ todayFirst: box.checked }));
+  return h("label", { class: "td-setting faint" }, box, " Open this page when Roundtable starts");
+}

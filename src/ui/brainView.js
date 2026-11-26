@@ -90,6 +90,7 @@ async function loadAll() {
   ui.texts = new Map(all.files.map((f) => [f.path, f.text]));
   ui.blocked = new Set(all.blocked);
   ui.unreadable = new Set(all.unreadable);
+  ui.private = new Set(all.private ?? []);
   ui.skills = (await loadSkills()).length;
   ui.queue = await loadQueue();
   ui.changes = recentChanges(ui.texts.get("changelog.md") ?? (await readNote("changelog.md")) ?? "", 30);
@@ -122,7 +123,7 @@ function statsStrip() {
     stat(ui.queue.length, "Waiting for your OK", ui.queue.length ? " brain-stat-warn" : ""),
     stat(projects, "Projects"),
     stat(last, "Last change", " brain-stat-wide"),
-    h("div", { class: "brain-stats-end" }, sendSwitch, isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad("") }, icon("folder"), "Open folder") : null),
+    h("div", { class: "brain-stats-end" }, h("button", { type: "button", class: "btn", title: "An AI suggests what to archive, delete, merge or save as a template. Nothing changes until you approve.", onclick: () => ((ui.view = "helper"), renderBrain({ reload: false })) }, "Tidy up"), sendSwitch, isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad("") }, icon("folder"), "Open folder") : null),
   );
 }
 
@@ -208,6 +209,7 @@ function fileRows() {
             lit.has(f.path) ? h("span", { class: "visually-hidden" }, " (read by the AI)") : null,
             ui.blocked.has(f.path) ? h("span", { class: "brain-file-flag", title: "Not sent to the AIs: it looks like it holds a key or password" }, "not sent") : null,
             ui.unreadable.has(f.path) ? h("span", { class: "brain-file-flag", title: "Roundtable can't open this note (not UTF-8 text, or too big)" }, "can't open") : null,
+            ui.private?.has(f.path) ? h("span", { class: "brain-file-flag", title: "Private: never sent to an AI (it's in a private/ folder or starts with private: true)" }, "private") : null,
           ),
         ),
       ),
