@@ -292,7 +292,34 @@ Done checks:
 3. A first run with a fake AI takes under 2 minutes in a click-through test.
 4. Private memory with the drawer closed, measured with `scripts/measure-ram.ps1`, is at most 230 MB (today: 189 MB).
 
-### Phase 7: Docs and README
+### Phase 7: The final release (combined): a second brain that helps finish things, then docs
+
+The owner's goal (2026-11-26): "use this project to help me complete things in my life that I seem to have trouble with ... almost my second brain." So the last phase adds the owner's Workspace ideas and the features below, then the docs. Build order is top to bottom; each item gets a mockup first where it's visual. Rules that still hold: nothing spends AI tokens without showing the cost first, everything new is opt-in, no telemetry, no new dependencies without asking.
+
+**A. The owner's Workspace ideas (2026-11-26)**
+1. Spending limit default about **$1** per run (was $0.50).
+2. **The Plan view explains how the table works** in one plain paragraph, and each task shows who does it, who checks it, and who it goes to next.
+3. **The Lead decides who works with whom:** the plan names, per task, the doer, the checker and the handoff (Researcher, then Builder, then Reviewer, or any order that fits). The person can change it before Run, and the Run map draws exactly that plan. Limits: only seats that exist, every task has a checker, a round cap per task, and no re-routing mid-run. This replaces the fixed "round table" order in the Workspace.
+4. **"Run to the end"** (a switch, off by default): after the last task, the Lead checks the PROJECT's done checks and, if any fail, plans a short fix round, up to 3 times. It still stops for every approval and at the spending limit.
+
+**B. You are a seat at the table (life projects, not just code)**
+5. A **"You" seat**: the Lead can give tasks to the person ("Book the hotel", "Call the bakery about prices"), each with a due date and a "done" checkbox. The run waits for You when a later task depends on it. Most life goals are mostly things only the person can do; the AIs plan, research, draft and remind.
+6. **Life templates:** Trip or event, Job search, Move or big purchase, Learn a skill, Health or habit goal, Paperwork (taxes, forms), Blank life goal. Done checks the person ticks, plus the research and drafting the AIs do (packing lists, cover letters, comparison tables).
+
+**C. Getting started and keeping going (what helps people who struggle to finish)**
+7. **"Too big? Break it down"** on any task (yours or an AI's): splits it into smaller steps, with a slider for how small. Inspired by Goblin Tools' adjustable "spiciness" breakdown, a free tool built for executive dysfunction.
+8. **"Just the next step"**: one button on a project that answers with the single smallest thing to do now (no list).
+9. **Today page** (opens first, can be switched off): your open You-tasks across all projects, due ones first, the one next step per project, and what the table did since you last looked. Built from saved data only, so it costs nothing. An AI "morning note" is a separate button that shows its cost first.
+10. **Focus session**: "Work on this for 25 minutes" starts a timer with the task on screen (like body doubling with Focusmate, but no other person). At the end: "What got done?" One line goes to the project's progress.md as a suggestion you approve.
+11. **Weekly review** (button, cost shown first): the Lead goes through each project's progress, says what moved, what's stuck and why, and suggests next week's three most important steps. Updates go to the review queue.
+
+**D. A Brain that stays alive**
+12. **Quick capture / Inbox**: one box (and a keyboard shortcut) to dump a thought, a link or a to-do in seconds, into inbox.md. The Brain helper can sort the inbox into the right notes later, as suggestions you approve. Many "second brain" setups are said to die after a few months because filing feels like work; capture-now, sort-later avoids that.
+13. **Gentle nudges (free, local):** "This project hasn't moved in 14 days", "learnings.md hasn't changed in 2 months", "3 suggestions are waiting". Computed from file dates, no AI. Shown on Today, never as pop-ups.
+14. **Search by meaning (optional):** if Ollama is running, a small local embedding model (for example nomic-embed-text) lets the Brain pick notes by meaning, not just matching words. Free and private; falls back to today's word matching. Uses Ollama's API, so no new library.
+15. **Make a template from a finished project:** its plan, seats and done checks become a starter for next time ("never start from an empty chat").
+
+**E. Docs (as before)**
 - Rewrite `README.md` (formal and simple, no emojis, per the owner's rule), `ROADMAP.md`, `CLAUDE.md` (the main feature is no longer comparison) and `docs/TESTING-CHECKLIST.md`.
 - Screenshots of staged sample projects.
 - A plain-words wrap-up: what changed, what was removed, what the owner needs to do, test results.

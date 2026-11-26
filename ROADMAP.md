@@ -184,6 +184,7 @@ Owner asked to build phases 3 and 4 of `docs/REWORK_PLAN.md` together, plus a Br
 - [x] Tests: 410 JS and 29 Rust tests pass (2026-11-26).
 
 ## Owner ideas after v0.99.10 (logged 2026-11-26, not built yet)
+These, plus the second-brain features (You seat, life templates, Break it down, Next step, Today page, Focus session, Weekly review, Quick capture, nudges, search by meaning, templates from projects), are now one combined list in `docs/REWORK_PLAN.md` Phase 7 ("The final release (combined)"), built before the docs.
 - [ ] **Spending limit default about $1** (now $0.50). `DEFAULT_LIMIT` in `src/lib/workspace/costGuard.js`; existing projects keep their own value.
 - [ ] **Explain the round table on the Plan view:** say plainly who does what and in what order (Lead plans, seats work, Reviewer checks, back to the Lead). Files: `planTab` and `runMapTab` in `src/ui/workspaceView.js`.
 - [ ] **The Lead decides who talks to whom and when:** instead of the fixed Builder then Reviewer pairing, the plan says for each task which seat works, who checks it, and who hands off to whom (the Run map draws that). The person can change it before Run. Files: `src/lib/workspace/plan.js` (plan shape), `loop.js` (`doTask`).
