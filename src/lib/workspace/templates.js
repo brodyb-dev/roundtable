@@ -42,7 +42,9 @@ const STARTERS = {
 };
 
 /** Every template: { id, name, brief, checks }. */
-export const TEMPLATES = PROJECT_KINDS.map((k) => ({ id: k.id, name: k.name, brief: k.brief, checks: k.checks.length ? k.checks : BLANK_CHECKS }));
+export const TEMPLATES = PROJECT_KINDS.map((k) =>
+  k.checks.length ? { id: k.id, name: k.name, brief: k.brief, checks: k.checks } : { id: k.id, name: k.name, brief: "Just a folder and the table. You describe the goal; change the starter checks any time.", checks: BLANK_CHECKS },
+);
 
 export function templateById(id) {
   return TEMPLATES.find((t) => t.id === id) ?? TEMPLATES.at(-1);

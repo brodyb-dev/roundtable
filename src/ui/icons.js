@@ -38,5 +38,6 @@ export const ICONS = {
   brain: svg('<circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="18" r="2"/><path d="m6.5 7.5 3.7 3M17.5 7.5l-3.7 3M7.5 17.5l2.8-3.6M16.5 16.5l-2.8-2.8"/>'),
   flag: svg('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'),
   // Two people: the Agents link and the Team plan card.
+  table: svg('<circle cx="12" cy="12" r="6"/><circle cx="12" cy="3.5" r="1.6"/><circle cx="20.5" cy="14" r="1.6"/><circle cx="3.5" cy="14" r="1.6"/><circle cx="12" cy="20.5" r="1.6"/>'),
   people: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5a5 5 0 0 1 4.5 5.5"/>'),
 };

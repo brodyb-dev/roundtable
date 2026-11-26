@@ -236,7 +236,7 @@ test("file actions: blocks are taken out of the answer, bad paths and programs a
   const { text, actions, problems } = takeActions(answer);
   assert.deepEqual(actions.map((a) => a.type), ["write", "delete", "run"]);
   assert.equal(actions[0].text, "<h1>Hi</h1>\n", "a code fence around the file is removed");
-  assert.match(text, /\[wrote index\.html\]/);
+  assert.equal(text, "I made the page.");
   assert.doesNotMatch(text, /rt-file/);
   assert.equal(problems.length, 2);
   assert.match(problems.join(" "), /escape\.txt/);
