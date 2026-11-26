@@ -1,0 +1,452 @@
+// workspace/loop.js – the table at work on a project. No screen code, so the
+// whole loop is tested with fake AIs (tests/fakes/).
+//
+//   1. Intake: the Lead reads the goal, the project's files and the Brain, then
+//      asks the questions it really needs, or writes a plan of tasks with done checks.
+//   2. You see the plan and its cost estimate, and press Run (nothing is spent before).
+//   3. Each task: its seat works (the Builder changes files), then the Reviewer
+//      checks it against the done checks. A failed check goes back to the Builder,
+//      up to `cap` rounds (3 by default). Still failing after that: the run stops
+//      and says what's failing, in plain words.
+//   4. Finish: the Lead sums up and may suggest Brain notes (they wait for your OK).
+//
+// Safety: a checkpoint before every file change; deletes, commands, installs and
+// pushes wait for your Approve click; before every AI call the cost guard checks
+// the run's limit and pauses with "Continue" if it would go over. The project's
+// state is saved after every step, so pausing or closing the app loses nothing.
+//
+// Everything outside (AIs, files, approvals, the Brain) comes in through `deps`:
+//   ask({ seat, modelId, system, prompt, kind }) -> { text, costUsd }
+//   runAgent?({ seat, modelId, prompt }) -> { text, costUsd }   (subscription apps in agent mode)
+//   isAgent?(modelId) -> boolean
+//   canEdit(modelId) -> boolean                                 (seats.canEditFiles for that model)
+//   files: { list(), read(path), write(path, text), remove(path), checkpoint(label, paths|null), run(program, args) }
+//   approve(gate) -> Promise<boolean>                           (the approval card)
+//   notes?(question) -> { notes: {path, text}[] }               (the Brain)
+//   queueSuggestions?(suggestions, info)                        (Brain suggestions -> review queue)
+//   save(project), emit?(event), stopped?() -> boolean, labelOf?(modelId), now?() -> Date
+
+import { intakePrompt, parseIntake, reviewPrompt, parseReview, stuckMessage } from "./plan.js";
+import { takeActions, ACTIONS_HOW } from "./actions.js";
+import { gateFor } from "./gates.js";
+import { callCost, overLimit, estimateRun, DEFAULT_LIMIT } from "./costGuard.js";
+import { systemWithBrain } from "../brain/context.js";
+import { takeSuggestions, SUGGEST_HOW } from "../brain/suggest.js";
+import { friendlyError } from "../errors.js";
+
+export const DEFAULT_CAP = 3;
+/** About how much of the project's text goes into a prompt (characters). */
+export const FILE_BUDGET = 24000;
+const TEXT_FILE = /\.(html?|css|js|mjs|json|md|txt|py|csv|svg|xml|ya?ml|toml|ini|sql|r|ts)$/i;
+
+const ROLE_HOW = {
+  lead: "You are the Lead of a small AI team in the Roundtable app. You plan the work, keep it small and clear, and sum up at the end in plain words for someone who isn't technical.",
+  builder: "You are the Builder of a small AI team in the Roundtable app. You do the task you're given by changing the project's files. Make small, clear changes that meet every done check. Use plain, readable code.",
+  reviewer: "You are the Reviewer of a small AI team in the Roundtable app. You check work against its done checks by reading the files. Answer only in the JSON you're asked for.",
+  researcher: "You are the Researcher of a small AI team in the Roundtable app. You find facts, compare options and write short, clear notes. Say when you're not sure. You don't change files.",
+};
+
+/** A fresh project record (saved as .roundtable/project.json). */
+export function newProject({ folder, name, kind, goal = "", checks = [], seats = [] }) {
+  return { v: 1, folder, name, kind, goal, checks, seats, messages: [], run: null, spentTotal: 0, created: new Date().toISOString() };
+}
+
+/** After a restart: a run that was mid-step can't still be running, so it's paused, and waiting cards expire. */
+export function resumeState(project) {
+  for (const m of project.messages ?? []) if (m.gate?.state === "waiting") m.gate.state = "expired";
+  if (project.run && ["running", "planning"].includes(project.run.status)) {
+    project.run.status = project.run.plan ? "paused" : "idle";
+    project.run.pausedFor = "closed";
+  }
+  return project;
+}
+
+/** The project's files as prompt text: every name, plus the text of small text files up to a budget. */
+export async function fileContext(files, budget = FILE_BUDGET) {
+  const rows = await files.list();
+  if (!rows.length) return "The project has no files yet.";
+  const lines = [`Files in the project (${rows.length}): ${rows.map(([p]) => p).join(", ")}`];
+  let left = budget;
+  for (const [path, bytes] of [...rows].sort((a, b) => a[1] - b[1])) {
+    if (!TEXT_FILE.test(path) || bytes > left) continue;
+    let text;
+    try {
+      text = await files.read(path);
+    } catch {
+      continue;
+    }
+    left -= text.length;
+    lines.push(`\n--- ${path} ---\n${text}`);
+  }
+  if (left <= 0 || lines.length - 1 < rows.length) lines.push("\n(Some files aren't shown in full, to keep this short.)");
+  return lines.join("\n");
+}
+
+const seatFor = (project, role) => project.seats.find((s) => s.role === role);
+const stamp = (deps) => (deps.now ? deps.now() : new Date()).toISOString();
+let counter = 0;
+const newId = () => `m${Date.now().toString(36)}${(counter++).toString(36)}`;
+
+function say(project, deps, msg) {
+  const m = { id: newId(), at: stamp(deps), ...msg };
+  project.messages.push(m);
+  deps.emit?.({ type: "message", message: m });
+  return m;
+}
+
+async function saveNow(project, deps) {
+  await deps.save(project);
+  deps.emit?.({ type: "status", run: project.run });
+}
+
+/**
+ * Check the cost guard before a call. Returns false (and pauses the run) when the call could go over the limit.
+ */
+async function canSpend(project, deps, modelId, prompt, kind) {
+  const run = project.run;
+  const next = callCost(modelId, prompt, kind) ?? 0;
+  if (!overLimit(run.spent, next, run.limit)) return true;
+  run.status = "paused";
+  run.pausedFor = "limit";
+  say(project, deps, { from: "app", kind: "note", text: `Paused: the next step could take this run past its limit of $${run.limit.toFixed(2)} (spent so far: $${run.spent.toFixed(2)}). Press Continue to go on (the limit grows by the same amount again), or Stop. Nothing is lost.` });
+  await saveNow(project, deps);
+  return false;
+}
+
+async function askSeat(project, deps, seat, { system, prompt, kind }) {
+  const res = await deps.ask({ seat, modelId: seat.modelId, system, prompt, kind });
+  const cost = Number(res.costUsd) || 0;
+  project.run.spent += cost;
+  project.spentTotal = (project.spentTotal ?? 0) + cost;
+  return { text: String(res.text ?? ""), cost };
+}
+
+// ---------- 1. Intake ----------
+
+/**
+ * The Lead reads the goal and either asks questions or writes a plan.
+ * @param {string} [answers]  the person's answers to the Lead's questions
+ */
+export async function intake(project, deps, { answers = "" } = {}) {
+  const lead = seatFor(project, "lead");
+  if (!lead?.modelId) {
+    say(project, deps, { from: "app", kind: "note", text: "Pick an AI for the Lead seat first (Your table, on the left)." });
+    return saveNow(project, deps);
+  }
+  const cap = project.run?.cap ?? DEFAULT_CAP;
+  const limit = project.run?.limit ?? DEFAULT_LIMIT;
+  project.run = { status: "planning", plan: null, taskIndex: 0, spent: project.run?.spent ?? 0, limit, cap, answers: answers || project.run?.answers || "", results: [] };
+  await saveNow(project, deps);
+  const { notes = [] } = (await deps.notes?.(`${project.name} ${project.goal}`)) ?? {};
+  const working = project.seats.filter((s) => ["builder", "researcher"].includes(s.role) && s.modelId);
+  const files = (await deps.files.list()).map(([p]) => p);
+  const prompt = intakePrompt({ goal: project.goal, projectName: project.name, kind: project.kind, checks: project.checks, files, seats: working, answers: project.run.answers });
+  const system = systemWithBrain(ROLE_HOW.lead, notes);
+  if (!(await canSpend(project, deps, lead.modelId, system + prompt, "plan"))) return;
+  let res;
+  try {
+    res = await askSeat(project, deps, lead, { system, prompt, kind: "plan" });
+  } catch (err) {
+    project.run.status = "idle";
+    say(project, deps, { from: "app", kind: "error", text: errorText(err) });
+    return saveNow(project, deps);
+  }
+  const parsed = parseIntake(res.text, working.map((s) => s.role), notes.map((n) => n.path));
+  if (parsed.error) {
+    project.run.status = "idle";
+    say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "error", text: parsed.error, cost: res.cost });
+  } else if (parsed.questions) {
+    project.run.status = "questions";
+    say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "questions", text: `Before I plan, I need to know:\n${parsed.questions.map((q, i) => `${i + 1}. ${q}`).join("\n")}`, cost: res.cost });
+  } else {
+    project.run.plan = parsed;
+    project.run.status = "ready";
+    project.run.estimate = estimateRun({ tasks: parsed.tasks, seats: project.seats, promptChars: system.length + 6000, cap });
+    say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "plan", text: parsed.summary || "Here's the plan.", chips: parsed.notesUsed, cost: res.cost });
+  }
+  return saveNow(project, deps);
+}
+
+// ---------- 2-3. Running the tasks ----------
+
+/** Press Run (or Continue after a pause, or Try again after a stop). */
+export async function runPlan(project, deps) {
+  const run = project.run;
+  if (!run?.plan) return;
+  if (run.status === "paused" && run.pausedFor === "limit") run.limit += run.limit > 0 ? run.limit : DEFAULT_LIMIT; // Continue: one more limit's worth
+  if (run.status === "stuck") {
+    const t = run.plan.tasks[run.taskIndex];
+    if (t) (t.round = 0), (t.state = "todo"); // Try again: a fresh set of rounds for the stuck task
+  }
+  run.status = "running";
+  run.pausedFor = undefined;
+  await saveNow(project, deps);
+  while (run.taskIndex < run.plan.tasks.length) {
+    if (deps.stopped?.()) return stopRun(project, deps);
+    const task = run.plan.tasks[run.taskIndex];
+    if (task.state === "passed") {
+      run.taskIndex++;
+      continue;
+    }
+    const outcome = await doTask(project, deps, task);
+    if (outcome !== "passed") return; // paused, stuck, stopped or failed: already saved
+    run.taskIndex++;
+    await saveNow(project, deps);
+  }
+  return finish(project, deps);
+}
+
+async function stopRun(project, deps) {
+  project.run.status = "stopped";
+  say(project, deps, { from: "app", kind: "note", text: "Stopped. Press Continue to pick up where the table left off." });
+  return saveNow(project, deps);
+}
+
+/** One task: work, then review, up to `cap` rounds. Returns "passed", "paused", "stuck", "stopped" or "failed". */
+async function doTask(project, deps, task) {
+  const run = project.run;
+  const seat = seatFor(project, task.seat) ?? seatFor(project, "builder");
+  const reviewer = seatFor(project, "reviewer");
+  if (!seat?.modelId) return blocked(project, deps, `Task ${task.n} needs an AI in the ${seat?.name ?? task.seat} seat. Pick one under Your table, then press Continue.`);
+  if (seat.role === "builder" && !deps.canEdit(seat.modelId)) {
+    return blocked(project, deps, `The AI in the Builder seat (${deps.labelOf?.(seat.modelId) ?? seat.modelId}) can't change files (its badge says "Chat only"). Pick a bigger or cloud AI for the Builder, then press Continue.`);
+  }
+  while (task.round < run.cap) {
+    if (deps.stopped?.()) {
+      await stopRun(project, deps);
+      return "stopped";
+    }
+    // Work
+    task.state = "working";
+    deps.emit?.({ type: "task", task });
+    const work = await workOn(project, deps, seat, task);
+    if (work.status !== "done") return work.status;
+    // Review
+    if (!reviewer?.modelId) {
+      task.state = "passed";
+      say(project, deps, { from: "app", kind: "note", text: `Task ${task.n} done. (No Reviewer seat, so it wasn't checked.)` });
+      return "passed";
+    }
+    task.state = "review";
+    deps.emit?.({ type: "task", task });
+    const files = await fileContext(deps.files);
+    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: work.text });
+    if (!(await canSpend(project, deps, reviewer.modelId, ROLE_HOW.reviewer + prompt, "review"))) return "paused";
+    let res;
+    try {
+      res = await askSeat(project, deps, reviewer, { system: ROLE_HOW.reviewer, prompt, kind: "review" });
+    } catch (err) {
+      return failed(project, deps, err);
+    }
+    const verdict = parseReview(res.text, task);
+    task.round++;
+    task.lastReview = verdict.checks;
+    const roundText = `round ${task.round} of ${run.cap}`;
+    say(project, deps, { from: "reviewer", seat: reviewer.name, modelId: reviewer.modelId, kind: "review", task: task.n, round: task.round, checks: verdict.checks, text: verdict.pass ? `Task ${task.n} passes every check (${roundText}). ${verdict.summary}`.trim() : `Task ${task.n}: ${verdict.failing.length} of ${task.checks.length} ${task.checks.length === 1 ? "check fails" : "checks fail"} (${roundText}). ${verdict.summary}`.trim(), cost: res.cost });
+    if (verdict.pass) {
+      task.state = "passed";
+      task.feedback = undefined;
+      deps.emit?.({ type: "task", task });
+      return "passed";
+    }
+    task.feedback = verdict.checks.filter((c) => !c.pass).map((c) => `- ${c.check}${c.why ? `: ${c.why}` : ""}`).join("\n");
+    await saveNow(project, deps);
+  }
+  task.state = "failed";
+  run.status = "stuck";
+  say(project, deps, { from: "app", kind: "stuck", text: stuckMessage(task, (task.lastReview ?? []).filter((c) => !c.pass).map((c) => c.check), run.cap) });
+  await saveNow(project, deps);
+  return "stuck";
+}
+
+async function blocked(project, deps, text) {
+  project.run.status = "paused";
+  project.run.pausedFor = "seat";
+  say(project, deps, { from: "app", kind: "note", text });
+  await saveNow(project, deps);
+  return "paused";
+}
+
+async function failed(project, deps, err) {
+  project.run.status = "paused";
+  project.run.pausedFor = "error";
+  say(project, deps, { from: "app", kind: "error", text: `${errorText(err)} The run is paused; press Continue to try this step again.` });
+  await saveNow(project, deps);
+  return "failed";
+}
+
+/** The worker's prompt for a task (with the Reviewer's notes on a later round). */
+function workPrompt(project, task, files) {
+  const earlier = (project.run.results ?? []).slice(-4).map((r) => `Task ${r.n} (${r.seat}): ${r.text}`).join("\n\n");
+  return `Project: ${project.name}
+Goal: ${project.goal}
+
+Your task (${task.n} of ${project.run.plan.tasks.length}): ${task.title}
+It's done when every check passes:
+${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
+${task.feedback ? `\nThe Reviewer sent it back. Fix these:\n${task.feedback}\n` : ""}${earlier ? `\nWhat the team did before:\n${earlier}\n` : ""}
+${files}`;
+}
+
+/** The seat does its part of the task. Returns { status: "done", text } or { status } when the run had to stop. */
+async function workOn(project, deps, seat, task) {
+  const files = await fileContext(deps.files);
+  const prompt = workPrompt(project, task, files);
+  const kind = seat.role === "builder" ? "build" : "research";
+  const system = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
+  if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };
+  let text;
+  let cost;
+  let lines = [];
+  try {
+    if (seat.role === "builder" && deps.isAgent?.(seat.modelId)) {
+      // A subscription app edits the files itself (files only). Checkpoint the whole project first.
+      await deps.files.checkpoint(`${seat.name}: task ${task.n} (before ${deps.labelOf?.(seat.modelId) ?? "the app"} ran)`, null);
+      const res = await deps.runAgent({ seat, modelId: seat.modelId, prompt });
+      cost = Number(res.costUsd) || 0;
+      project.run.spent += cost;
+      project.spentTotal = (project.spentTotal ?? 0) + cost;
+      text = String(res.text ?? "");
+    } else {
+      ({ text, cost } = await askSeat(project, deps, seat, { system, prompt, kind }));
+      if (seat.role === "builder") {
+        const taken = takeActions(text);
+        text = taken.text;
+        lines = await applyActions(project, deps, taken.actions, `${seat.name}: task ${task.n}`, seat.name);
+        lines.push(...taken.problems);
+      }
+    }
+  } catch (err) {
+    return { status: await failed(project, deps, err) };
+  }
+  const shown = [text, ...lines].filter(Boolean).join("\n\n");
+  say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "work", task: task.n, text: shown || "(no answer)", cost });
+  project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== task.n), { n: task.n, seat: seat.name, text: (text || lines.join(" ")).slice(0, 1500) }];
+  await saveNow(project, deps);
+  return { status: "done", text: shown };
+}
+
+/**
+ * Apply an AI's file actions: one checkpoint first, writes straight away,
+ * deletes and commands only after the person approves each one.
+ * @returns {string[]} plain-words lines for the conversation
+ */
+export async function applyActions(project, deps, actions, label, seatName = "An AI") {
+  const lines = [];
+  const touched = [...new Set(actions.filter((a) => a.type === "write" || a.type === "delete").map((a) => a.path))];
+  if (touched.length) await deps.files.checkpoint(label, touched);
+  for (const a of actions) {
+    const gate = gateFor(a, seatName);
+    if (gate) {
+      const card = say(project, deps, { from: "app", kind: "approval", gate: { ...gate, state: "waiting" }, text: gate.title });
+      await deps.save(project);
+      const ok = await deps.approve(card.gate);
+      card.gate.state = ok ? "approved" : "rejected";
+      deps.emit?.({ type: "gate", message: card });
+      if (!ok) {
+        lines.push(a.type === "delete" ? `You said no, so ${a.path} was kept.` : `You said no, so "${a.command}" didn't run.`);
+        continue;
+      }
+    }
+    try {
+      if (a.type === "write") {
+        await deps.files.write(a.path, a.text);
+        lines.push(`Saved ${a.path}.`);
+      } else if (a.type === "delete") {
+        await deps.files.remove(a.path);
+        lines.push(`Deleted ${a.path}.`);
+      } else if (a.type === "run") {
+        const [code, output] = await deps.files.run(a.program, a.args);
+        const out = String(output ?? "").trim();
+        lines.push(`Ran "${a.command}" (${code === 0 ? "finished OK" : `exit code ${code}`}).${out ? `\n${out.slice(0, 2000)}` : ""}`);
+      }
+    } catch (err) {
+      lines.push(`Couldn't ${a.type === "run" ? `run "${a.command}"` : `${a.type} ${a.path}`}: ${errorText(err)}`);
+    }
+  }
+  return lines;
+}
+
+// ---------- 4. Finish ----------
+
+async function finish(project, deps) {
+  const run = project.run;
+  const lead = seatFor(project, "lead");
+  const summaryPrompt = `The team finished every task for "${project.name}".
+Goal: ${project.goal}
+Tasks:
+${run.plan.tasks.map((t) => `${t.n}. ${t.title}: ${t.state === "passed" ? "passed" : t.state}`).join("\n")}
+What the team said:
+${(run.results ?? []).map((r) => `Task ${r.n} (${r.seat}): ${r.text}`).join("\n\n")}
+
+Sum up for the person in a few plain sentences: what was made, how to open or use it, and anything they should check themselves.`;
+  const system = `${ROLE_HOW.lead}\n\n${SUGGEST_HOW}`;
+  if (lead?.modelId && (await canSpend(project, deps, lead.modelId, system + summaryPrompt, "summary"))) {
+    try {
+      const res = await askSeat(project, deps, lead, { system, prompt: summaryPrompt, kind: "summary" });
+      const { text, suggestions } = takeSuggestions(res.text);
+      let queued = [];
+      if (suggestions.length && deps.queueSuggestions) queued = await deps.queueSuggestions(suggestions, { seat: lead.name, seatId: "lead", modelId: lead.modelId, from: project.name, why: `From the "${project.name}" project` });
+      say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "summary", text, cost: res.cost, brainQueued: queued.filter((q) => q.ok).map((q) => q.file) });
+    } catch (err) {
+      say(project, deps, { from: "app", kind: "error", text: `Every task passed, but the Lead's summary failed: ${errorText(err)}` });
+    }
+  } else if (run.status === "paused") {
+    return; // the cost guard paused before the summary
+  }
+  run.status = "done";
+  return saveNow(project, deps);
+}
+
+// ---------- Talking to one seat (@Builder ...) ----------
+
+/**
+ * Send a message to one seat only. A Builder may change files (checkpointed, gated).
+ */
+export async function messageSeat(project, deps, seat, text) {
+  say(project, deps, { from: "you", kind: "chat", to: seat.name, text: `@${seat.name} ${text}` });
+  if (!seat.modelId) {
+    say(project, deps, { from: "app", kind: "note", text: `Pick an AI for the ${seat.name} seat first.` });
+    return saveNow(project, deps);
+  }
+  project.run ??= { status: "idle", plan: null, taskIndex: 0, spent: 0, limit: DEFAULT_LIMIT, cap: DEFAULT_CAP, results: [] };
+  const builder = seat.role === "builder" && deps.canEdit(seat.modelId);
+  const files = await fileContext(deps.files);
+  const recent = project.messages.slice(-8, -1).map((m) => `${m.from === "you" ? "Person" : m.seat ?? "App"}: ${String(m.text ?? "").slice(0, 600)}`).join("\n");
+  const prompt = `Project: ${project.name}\nGoal: ${project.goal}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}\n\n${files}`;
+  const system = builder ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
+  if (!(await canSpend(project, deps, seat.modelId, system + prompt, builder ? "build" : "chat"))) return;
+  try {
+    let answer;
+    let cost;
+    let lines = [];
+    if (builder && deps.isAgent?.(seat.modelId)) {
+      await deps.files.checkpoint(`${seat.name}: your message (before ${deps.labelOf?.(seat.modelId) ?? "the app"} ran)`, null);
+      const res = await deps.runAgent({ seat, modelId: seat.modelId, prompt });
+      cost = Number(res.costUsd) || 0;
+      project.run.spent += cost;
+      project.spentTotal = (project.spentTotal ?? 0) + cost;
+      answer = String(res.text ?? "");
+    } else {
+      ({ text: answer, cost } = await askSeat(project, deps, seat, { system, prompt, kind: builder ? "build" : "chat" }));
+      if (builder) {
+        const taken = takeActions(answer);
+        answer = taken.text;
+        lines = [...(await applyActions(project, deps, taken.actions, `${seat.name}: your message`, seat.name)), ...taken.problems];
+      }
+    }
+    say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "chat", text: [answer, ...lines].filter(Boolean).join("\n\n") || "(no answer)", cost });
+  } catch (err) {
+    say(project, deps, { from: "app", kind: "error", text: errorText(err) });
+  }
+  return saveNow(project, deps);
+}
+
+function errorText(err) {
+  if (typeof err === "string") return err;
+  try {
+    return friendlyError(err).message || err?.message || "Something went wrong.";
+  } catch {
+    return err?.message || "Something went wrong.";
+  }
+}
