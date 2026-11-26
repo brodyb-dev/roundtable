@@ -12,13 +12,14 @@
 // The camera lives outside the canvas, so the view stays put when the page redraws.
 
 import { h } from "./dom.js";
-import { projectPoint, centerOf, clamp, ZOOM } from "../lib/brain/mapLayout3d.js";
+import { projectPoint, centerOf, clamp, easeCamera, ZOOM } from "../lib/brain/mapLayout3d.js";
 
 const HOME = { yaw: 0.6, pitch: -0.25, dist: ZOOM.home, tx: 0, ty: 0, tz: 0 };
 const view = { cam: { ...HOME }, goal: null, spin: false, litKey: "" };
 let current = null; // the live map, so a new one (or leaving the page) can stop the old one
 
-const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+let motionQuery = null; // asked once, then reused every frame
+const reducedMotion = () => (motionQuery ??= window.matchMedia("(prefers-reduced-motion: reduce)")).matches;
 
 /** Stop the 3D map (call when leaving the Brain page). */
 export function stopMap3d() {
@@ -27,10 +28,11 @@ export function stopMap3d() {
 }
 
 /**
- * @param {{ nodes, edges, lit: Set<string>, litLabel?: string, selected: string,
- *           onSelect: (path) => void, onOpen: (path) => void }} opts
+ * @param {{ nodes, edges, lit: Set<string>, litLabel?: string, selected: string, count?: number,
+ *           onSelect: (path) => boolean, onOpen: (path) => void }} opts
+ *   onSelect returns false to refuse (the page keeps another note selected).
  */
-export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, onOpen }) {
+export function map3d({ nodes, edges, lit, litLabel = "", selected, count = nodes.length, onSelect, onOpen }) {
   stopMap3d();
   const byPath = new Map(nodes.map((n) => [n.path, n]));
   if (!byPath.has(selected)) selected = "map.md";
@@ -39,6 +41,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, on
   let raf = 0;
   let W = 0;
   let H = 0;
+  let scale = 1; // the app's text size (CSS zoom), so labels grow with it
   let colors = {};
   const screen = new Map(); // path -> { sx, sy, r, depth } from the last frame, for clicks
 
@@ -49,7 +52,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, on
     tabindex: "0",
     role: "application",
     "aria-roledescription": "3D map",
-    "aria-label": `3D map of ${nodes.length} notes. Arrow keys turn it, plus and minus zoom, left and right brackets step through the notes, Enter opens the selected note, Home resets the view.`,
+    "aria-label": `3D map of ${count} ${count === 1 ? "note" : "notes"}. Arrow keys turn it, plus and minus zoom, left and right brackets step through the notes, Enter opens the selected note, Home resets the view.`,
   }, canvas);
   const selName = h("span", { class: "brain-3d-sel-name" });
   const selRead = h("span", { class: "faint" });
@@ -64,7 +67,8 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, on
     spinBtn,
     h("button", { type: "button", class: "btn", onclick: resetView }, "Reset view"),
   );
-  const root = h("div", { class: "brain-3d" }, stage, h("div", { class: "brain-3d-bar" }, caption, controls));
+  const hint = h("p", { class: "brain-3d-hint faint" }, "Drag to turn, scroll to zoom, double-click a note to fly to it. Keys: arrows turn, + and - zoom, [ and ] step through the notes, Enter opens.");
+  const root = h("div", { class: "brain-3d" }, stage, h("div", { class: "brain-3d-bar" }, caption, controls), hint);
 
   // ---- Colors come from the theme, so light and dark both work.
   function readColors() {
@@ -74,13 +78,14 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, on
     for (const g of ["map", "me", "projects", "skills", "learnings", "other"]) colors[g] = get(`--g-${g}`);
   }
   readColors();
-  const themeWatch = new MutationObserver(() => (readColors(), wake()));
+  const themeWatch = new MutationObserver(() => (readColors(), resize(), wake())); // theme or text size changed
   themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style", "class"] });
   const sizeWatch = new ResizeObserver(() => (resize(), wake()));
   sizeWatch.observe(stage);
 
   function resize() {
     const r = stage.getBoundingClientRect();
+    scale = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = r.width;
     H = r.height;
@@ -99,17 +104,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, on
     if (!canvas.isConnected) return destroy();
     const cam = view.cam;
     if (view.spin && !view.goal && !drag) cam.yaw += 0.0016;
-    if (view.goal) {
-      // Ease toward the goal: move 12% of the way each frame, so it slows down as it arrives.
-      const k = reducedMotion() ? 1 : 0.12;
-      let done = true;
-      for (const key of Object.keys(view.goal)) {
-        cam[key] += (view.goal[key] - cam[key]) * k;
-        if (Math.abs(view.goal[key] - cam[key]) > 0.5) done = false;
-        else if (k === 1) cam[key] = view.goal[key];
-      }
-      if (done) view.goal = null;
-    }
+    if (view.goal && easeCamera(cam, view.goal, reducedMotion() ? 1 : 0.12)) view.goal = null;
     draw();
     if (view.spin || view.goal) wake();
   }
@@ -131,7 +126,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, on
     let near = Infinity;
     let far = -Infinity;
     for (const { p } of shown) (near = Math.min(near, p.depth)), (far = Math.max(far, p.depth));
-    const fog = (d) => 1 - 0.7 * ((d - near) / Math.max(far - near, 1)); // far things fade
+    const fog = (d) => 1 - 0.55 * ((d - near) / Math.max(far - near, 1)); // far things fade
 
     for (const e of edges) {
       const a = screen.get(e.from);
@@ -179,14 +174,16 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, on
       }
     }
 
-    // Labels only where they help: map.md, lit, selected, hovered, and the 6 nearest notes.
+    // Labels only where they help: map.md, selected, hovered, the 6 nearest notes,
+    // and up to 12 of the lit notes (the nearest ones), so they don't pile up.
     ctx.globalAlpha = 1;
-    ctx.font = `11px ${colors.mono}`;
+    ctx.font = `${11 * scale}px ${colors.mono}`;
     ctx.textAlign = "center";
     const nearest = new Set(shown.slice(-6).map((o) => o.n.path));
+    const litNames = new Set(shown.filter((o) => lit.has(o.n.path)).slice(-12).map((o) => o.n.path));
     for (const { n, p, r } of shown) {
-      if (!(n.hub || lit.has(n.path) || n.path === selected || n.path === hover || nearest.has(n.path))) continue;
-      const y = p.sy + r + 15;
+      if (!(n.hub || litNames.has(n.path) || n.path === selected || n.path === hover || nearest.has(n.path))) continue;
+      const y = p.sy + r + 15 * scale;
       ctx.lineWidth = 3;
       ctx.strokeStyle = colors.bg;
       ctx.strokeText(n.name, p.sx, y);
@@ -208,12 +205,15 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, on
     return best;
   }
 
-  function select(path, { fly = false } = {}) {
+  function select(path, { fly = false, tell = true } = {}) {
     if (!byPath.has(path)) return;
+    if (tell && path !== selected && onSelect(path) === false) {
+      selRead.textContent = `(${selected} has unsaved changes: open it to save them first)`;
+      return;
+    }
     selected = path;
     selName.textContent = path;
     selRead.textContent = lit.has(path) ? "(read by the AI)" : "";
-    onSelect(path);
     if (fly) flyTo(path);
     wake();
   }
@@ -235,12 +235,16 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, on
   // ---- Moving around: drag to turn, wheel or pinch to zoom, click to select, double-click to fly.
   const pointers = new Map();
   stage.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return; // left button only
     stage.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, e);
-    drag = { x: e.clientX, y: e.clientY, moved: 0, pinch: null };
+    if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, moved: 0, pinch: null };
+    else if (drag) (drag.moved += 10), (drag.pinch = null); // a second finger: a pinch, never a tap
     view.goal = null;
   });
   stage.addEventListener("pointermove", (e) => {
+    if (drag && e.pointerType === "mouse" && e.buttons === 0) return forget(e.pointerId); // let go outside the window
+    if (drag && !pointers.has(e.pointerId)) return;
     if (!drag) {
       const was = hover;
       hover = pick(e);
@@ -266,17 +270,26 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, on
     view.cam.pitch = clamp(view.cam.pitch + dy * 0.006, -1.4, 1.4);
     wake();
   });
-  const endDrag = (e) => {
-    pointers.delete(e.pointerId);
-    if (drag && drag.moved < 5 && !pointers.size) {
-      const path = pick(e);
-      if (path) select(path);
+  /** A finger or the mouse is done. If one finger is left after a pinch, carry on turning from where it is. */
+  function forget(id, tap = null) {
+    if (!pointers.delete(id)) return;
+    if (!pointers.size) {
+      if (tap && drag && drag.moved < 5) {
+        const path = pick(tap);
+        if (path) select(path);
+      }
+      drag = null;
+    } else if (drag) {
+      const [rest] = pointers.values();
+      drag.x = rest.clientX;
+      drag.y = rest.clientY;
+      drag.pinch = null;
     }
-    if (!pointers.size) drag = null;
     wake();
-  };
-  stage.addEventListener("pointerup", endDrag);
-  stage.addEventListener("pointercancel", endDrag);
+  }
+  stage.addEventListener("pointerup", (e) => forget(e.pointerId, e));
+  stage.addEventListener("pointercancel", (e) => forget(e.pointerId));
+  stage.addEventListener("lostpointercapture", (e) => forget(e.pointerId));
   stage.addEventListener("pointerleave", () => {
     if (hover && !drag) (hover = null), wake();
   });
@@ -295,6 +308,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, on
     if (path) select(path, { fly: true });
   });
   stage.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return; // leave shortcuts like Ctrl+= to the app
     const cam = view.cam;
     const step = (by) => {
       const i = nodes.findIndex((n) => n.path === selected);
@@ -337,7 +351,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, on
   view.litKey = litKey;
   if (litLabel) stage.setAttribute("aria-description", `Lit up: ${litLabel}`);
 
-  select(selected);
+  select(selected, { tell: false }); // show it; don't change the page's selection just by drawing
   current = { root, destroy };
   return root;
 }

@@ -71,6 +71,7 @@ export async function showInBrain({ path, lit = null, view = "map" }) {
 /** Draw the page. `reload` reads the folder and queue again. */
 export async function renderBrain({ reload = true } = {}) {
   if (reload) await loadAll();
+  if (state.mode !== "brain") return; // the person left while the notes were loading
   stopMap3d(); // the old canvas is about to go; a new one starts if the map is shown
   render(viewEl, h("div", { class: "brain" }, statsStrip(), h("div", { class: "brain-cols" }, fileColumn(), mainColumn(), queueColumn())));
   if (ui.view === "note") drawNoteText();
@@ -277,13 +278,14 @@ function leftOutNote() {
 }
 
 async function selectNote(path, view = ui.view) {
-  if (ui.draft !== null && path !== ui.selected) {
+  const same = path === ui.selected;
+  if (ui.draft !== null && !same) {
     const leave = await confirmDialog({ title: "Leave without saving?", message: `Your changes to ${ui.selected} aren't saved yet.`, confirmLabel: "Leave without saving", danger: true });
     if (!leave) return;
   }
   ui.selected = path;
   ui.view = view;
-  ui.draft = null;
+  if (!same) ui.draft = null; // reopening the same note keeps the unsaved typing
   renderBrain({ reload: false });
 }
 
@@ -352,9 +354,10 @@ function map3dView() {
     edges,
     lit: new Set(ui.lit?.paths ?? []),
     litLabel: ui.lit?.label ?? "",
+    count: ui.files.length,
     selected: ui.selected,
     onSelect: (path) => {
-      if (ui.draft !== null) return; // keep an unsaved draft's note selected; Open asks first
+      if (ui.draft !== null && path !== ui.selected) return false; // keep the note with unsaved changes selected
       ui.selected = path;
       for (const row of viewEl.querySelectorAll(".brain-file")) {
         const on = row.title === path;
@@ -362,6 +365,7 @@ function map3dView() {
         if (on) row.setAttribute("aria-current", "true");
         else row.removeAttribute("aria-current");
       }
+      return true;
     },
     onOpen: (path) => selectNote(path, "note"),
   });

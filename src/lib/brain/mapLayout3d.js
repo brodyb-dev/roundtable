@@ -102,6 +102,23 @@ export function centerOf(nodes) {
   return { x: sum("x"), y: sum("y"), z: sum("z") };
 }
 
+/**
+ * Move the camera part of the way toward `goal` (k = 0.12 is 12% per frame, so it
+ * slows as it arrives; k = 1 jumps). Returns true once it has arrived, and then
+ * snaps exactly onto the goal. Angles (yaw, pitch) need a much finer "close enough"
+ * than distances, because 0.5 of a radian is about 29 degrees.
+ */
+export function easeCamera(cam, goal, k) {
+  let done = true;
+  for (const key of Object.keys(goal)) {
+    cam[key] += (goal[key] - cam[key]) * k;
+    const closeEnough = key === "yaw" || key === "pitch" ? 0.002 : 0.5;
+    if (Math.abs(goal[key] - cam[key]) > closeEnough) done = false;
+  }
+  if (done) Object.assign(cam, goal);
+  return done;
+}
+
 export const ZOOM = { min: 180, max: 1400, home: 620 };
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const round = (n) => Math.round(n * 10) / 10;
