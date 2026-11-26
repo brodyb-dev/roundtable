@@ -328,7 +328,7 @@ The owner's goal (2026-11-26): "use this project to help me complete things in m
 21. **Due dates to your calendar:** export You-tasks with due dates as a calendar file (.ics) that Outlook, Google Calendar or the phone can import. No account or connection needed.
 22. **One goal at a time on first run:** the first-run setup asks for ONE thing the person wants to get done and starts there, instead of showing every feature.
 
-**Built 2026-11-26 (v0.99.11)** and what differs: A1-A4, B5-B6, C7-C11, D12-D13, D15, F16-F22 are built. Not built yet: **D14 search by meaning** (needs an embeddings step; word matching is still used). Tidy up's Delete moves notes to `archive/deleted/` in the Brain (recoverable, emptied by hand in File Explorer) instead of a 30-day trash. "What should I do now?" is free only (no AI pick). Coach mode is a Lead instruction (the Lead gives the person the parts worth learning).
+**Built 2026-11-26 (v0.99.11)** and what differs: A1-A4, B5-B6, C7-C11, D12-D13, D15, F16-F22 are built. D14 search by meaning was added the same night (opt-in on the Brain page, nomic-embed-text through Ollama, falls back to words after 8 seconds). Tidy up's Delete moves notes to `archive/deleted/` in the Brain (recoverable, emptied by hand in File Explorer) instead of a 30-day trash. "What should I do now?" is free only (no AI pick). Coach mode is a Lead instruction (the Lead gives the person the parts worth learning).
 
 **E. Docs (as before)**
 - Rewrite `README.md` (formal and simple, no emojis, per the owner's rule), `ROADMAP.md`, `CLAUDE.md` (the main feature is no longer comparison) and `docs/TESTING-CHECKLIST.md`.

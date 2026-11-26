@@ -9,13 +9,12 @@
 // Numbers are saved per note (with a fingerprint of its text), so a note is only
 // processed again after it changes.
 
-import { httpFetch } from "../http.js";
-import { OLLAMA_URL } from "../providers/ollama.js";
+import { ollamaFetch } from "../providers/ollama.js";
 import { get, set } from "../storage.js";
 
 export const EMBED_MODEL = "nomic-embed-text";
 /** How close (0 to 1) a note must be to count as a match. */
-export const MIN_SCORE = 0.55;
+export const MIN_SCORE = 0.6;
 export const MAX_MEANING = 2;
 const STORE = "brainVectors";
 
@@ -41,14 +40,36 @@ export function fingerprint(text) {
 
 /** Ask Ollama for the numbers of some texts (nomic-embed-text wants a task prefix). */
 async function embed(texts, kind = "search_document") {
-  const res = await httpFetch(`${OLLAMA_URL}/api/embed`, {
+  // ollamaFetch removes the app's Origin header (Ollama refuses it with 403 otherwise).
+  // keep_alive "1m": the small model leaves memory soon after, so a local chat model has room.
+  const res = await ollamaFetch("/api/embed", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: EMBED_MODEL, input: texts.map((t) => `${kind}: ${t.slice(0, 4000)}`) }),
+    body: JSON.stringify({ model: EMBED_MODEL, input: texts.map((t) => `${kind}: ${t.slice(0, 4000)}`), keep_alive: "1m" }),
   });
   if (!res.ok) throw new Error(`Ollama couldn't make embeddings (error ${res.status}).`);
   const data = await res.json();
   return data.embeddings ?? [];
+}
+
+/** How long the first question may wait for notes to be processed before falling back to words. */
+export const WAIT_MS = 8000;
+
+let inFlight = null; // one shared run, so several AIs asking at once don't each process every note
+
+/**
+ * meaningMatches with a time limit and one shared run at a time. On a slow PC the
+ * first question after switching on falls back to words; processing goes on and the
+ * next question gets the results.
+ */
+export async function meaningMatchesQuick(question, files, opts) {
+  const run = (inFlight ??= meaningMatches(question, files, opts).finally(() => (inFlight = null)));
+  const ownRun = run;
+  const timeout = new Promise((resolve) => setTimeout(() => resolve(null), WAIT_MS));
+  const first = await Promise.race([ownRun, timeout]);
+  if (first === null) return [];
+  // The shared run answered a different question: ask again for this one (notes are cached now).
+  return first.question === question ? first.hits : (await meaningMatches(question, files, opts)).hits;
 }
 
 /** True when the embedding model is downloaded in Ollama. */
@@ -68,25 +89,27 @@ export async function modelReady(listModels) {
  * @returns {Promise<{path: string, score: number}[]>}
  */
 export async function meaningMatches(question, files, { embedFn = embed, store = { get, set } } = {}) {
-  if (!question.trim() || !files.length) return [];
+  if (!question.trim() || !files.length) return { question, hits: [] };
   const saved = (await store.get(STORE, null)) ?? {};
   const vectors = saved.model === EMBED_MODEL ? { ...saved.items } : {};
   const stale = files.filter((f) => vectors[f.path]?.fp !== fingerprint(f.text));
   // Only new or changed notes are processed, a few at a time.
+  const keep = new Set(files.map((f) => f.path));
+  for (const path of Object.keys(vectors)) if (!keep.has(path)) delete vectors[path]; // notes that are gone
   for (let i = 0; i < stale.length; i += 16) {
     const batch = stale.slice(i, i + 16);
     const got = await embedFn(batch.map((f) => `${f.path}\n${f.text}`), "search_document");
     batch.forEach((f, j) => {
       if (got[j]) vectors[f.path] = { fp: fingerprint(f.text), vec: got[j].map((n) => Math.round(n * 10000) / 10000) };
     });
+    await store.set(STORE, { model: EMBED_MODEL, items: vectors }); // saved after each batch, so nothing is redone
   }
-  const keep = new Set(files.map((f) => f.path));
-  for (const path of Object.keys(vectors)) if (!keep.has(path)) delete vectors[path]; // notes that are gone
-  if (stale.length || Object.keys(saved.items ?? {}).length !== Object.keys(vectors).length) await store.set(STORE, { model: EMBED_MODEL, items: vectors });
+  if (!stale.length && Object.keys(saved.items ?? {}).length !== Object.keys(vectors).length) await store.set(STORE, { model: EMBED_MODEL, items: vectors });
   const [q] = await embedFn([question], "search_query");
-  if (!q) return [];
-  return files
+  if (!q) return { question, hits: [] };
+  const hits = files
     .map((f) => ({ path: f.path, score: vectors[f.path] ? cosine(q, vectors[f.path].vec) : 0 }))
     .filter((x) => x.score >= MIN_SCORE)
     .sort((a, b) => b.score - a.score);
+  return { question, hits };
 }

@@ -70,7 +70,7 @@ export async function startOllama() {
 }
 
 /** Wrap fetch so "connection refused" becomes a friendly OLLAMA_NOT_RUNNING error. */
-async function ollamaFetch(path, init = {}, baseUrl = OLLAMA_URL) {
+export async function ollamaFetch(path, init = {}, baseUrl = OLLAMA_URL) {
   // In the desktop app, send an empty Origin so the HTTP plugin removes the
   // header. The packaged app's origin (http://tauri.localhost) isn't on
   // Ollama's allow-list, and Ollama would answer 403 Forbidden.
