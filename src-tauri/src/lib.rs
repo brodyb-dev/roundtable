@@ -8,6 +8,7 @@
 // `invoke("function_name")` from @tauri-apps/api/core.
 
 mod brain;
+mod project_fs;
 mod cli;
 mod ollama_dir;
 mod secrets;
@@ -410,6 +411,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_store::Builder::default().build())
+        // The Workspace's Preview tab: rtpreview://<project>/<file> serves only that project's files.
+        .register_uri_scheme_protocol("rtpreview", |ctx, request| project_fs::preview_response(ctx.app_handle(), &request))
         .invoke_handler(tauri::generate_handler![
             system_ram_gb,
             start_ollama,
@@ -436,7 +439,22 @@ pub fn run() {
             brain::brain_open,
             brain::brain_version_save,
             brain::brain_version_list,
-            brain::brain_version_read
+            brain::brain_version_read,
+            cli::cli_run_agent,
+            project_fs::project_list,
+            project_fs::project_create,
+            project_fs::project_files,
+            project_fs::project_read,
+            project_fs::project_write,
+            project_fs::project_delete,
+            project_fs::project_meta_read,
+            project_fs::project_meta_write,
+            project_fs::project_open,
+            project_fs::project_export_zip,
+            project_fs::project_run,
+            project_fs::checkpoint_save,
+            project_fs::checkpoint_list,
+            project_fs::checkpoint_restore
         ])
         .run(tauri::generate_context!())
         .expect("error while running Roundtable");

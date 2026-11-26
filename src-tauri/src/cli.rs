@@ -107,7 +107,7 @@ fn search_dirs() -> Vec<PathBuf> {
 }
 
 /// Like the `where` command: the full path of a program, or None.
-fn find_program(name: &str) -> Option<PathBuf> {
+pub(crate) fn find_program(name: &str) -> Option<PathBuf> {
     let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
     for dir in search_dirs() {
         for ext in exts {
@@ -182,15 +182,83 @@ pub fn cli_run(tool_id: String, prompt: String, run_id: String, on_line: Channel
     let exe = find_program(t.program).ok_or("That app isn't installed yet (or Roundtable can't find it).")?;
     let folder = std::env::temp_dir().join("roundtable-cli").join(&run_id);
     std::fs::create_dir_all(&folder).map_err(|e| format!("Couldn't make a folder for the app ({e})."))?;
+    let result = run_in(exe, t.args, t.strip_env, &folder, prompt, &run_id, on_line);
+    let _ = std::fs::remove_dir_all(&folder);
+    result
+}
 
+// ---------- Agent mode (rework D4) ----------
+// In a Workspace project, Claude Code and Codex may read and EDIT FILES inside
+// the project folder, and nothing else: no commands, no network. Roundtable
+// takes a checkpoint of the whole project first, so "Undo last change" works.
+// Commands, installs and pushes always go through Roundtable's own gated tools.
+
+const AGENT_PROMPT: &str = "You are a member of a small AI team inside the Roundtable app, working in this project folder. Read and edit files here only. You cannot run commands or use the internet. When you finish, say in a few plain sentences what you changed and why.";
+
+/// The fixed arguments for a tool's agent mode, or None if it has none (Gemini CLI stays chat-only).
+pub fn agent_args(tool_id: &str) -> Option<&'static [&'static str]> {
+    match tool_id {
+        "claude-code" => Some(&[
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--no-session-persistence",
+            "--strict-mcp-config",
+            // Edits are accepted without asking, but only these file tools exist at all:
+            "--permission-mode",
+            "acceptEdits",
+            "--tools",
+            "Read,Edit,Write,Glob,Grep",
+            "--disallowedTools",
+            "Bash,WebFetch,WebSearch",
+            "--append-system-prompt",
+            AGENT_PROMPT,
+        ]),
+        "codex" => Some(&[
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            // May write inside this folder only; the network is switched off.
+            "--sandbox",
+            "workspace-write",
+            "-c",
+            "sandbox_workspace_write.network_access=false",
+            "-",
+        ]),
+        _ => None,
+    }
+}
+
+/// Like cli_run, but in the project folder with the tool's agent arguments.
+#[tauri::command(async)]
+pub fn cli_run_agent(app: tauri::AppHandle, tool_id: String, prompt: String, run_id: String, folder: String, on_line: Channel<String>) -> Result<(i32, String), String> {
+    let t = tool(&tool_id)?;
+    let args = agent_args(&tool_id).ok_or("That app can't edit project files, so it can only chat.")?;
+    if !valid_run_id(&run_id) {
+        return Err("Bad run id.".to_string());
+    }
+    let exe = find_program(t.program).ok_or("That app isn't installed yet (or Roundtable can't find it).")?;
+    let root = tauri::Manager::path(&app).document_dir().map_err(|_| "Couldn't find your Documents folder.".to_string())?.join(crate::project_fs::FOLDER_NAME);
+    let project = crate::project_fs::project_dir(&root, &folder)?;
+    if !project.is_dir() {
+        return Err("That project folder isn't there any more.".to_string());
+    }
+    run_in(exe, args, t.strip_env, &project, prompt, &run_id, on_line)
+}
+
+/// Start the app in `folder`, send the prompt, stream its output lines. Returns (exit code, last error lines).
+fn run_in(exe: PathBuf, args: &[&str], strip_env: &[&str], folder: &std::path::Path, prompt: String, run_id: &str, on_line: Channel<String>) -> Result<(i32, String), String> {
+    let run_id = run_id.to_string();
     let mut cmd = Command::new(exe);
-    cmd.args(t.args)
-        .current_dir(&folder)
+    cmd.args(args)
+        .current_dir(folder)
         .env("PATH", full_path_var())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for var in t.strip_env {
+    for var in strip_env {
         cmd.env_remove(var);
     }
     #[cfg(windows)]
@@ -243,7 +311,6 @@ pub fn cli_run(tool_id: String, prompt: String, run_id: String, on_line: Channel
     let err_text = err_reader.join().unwrap_or_default();
     let tail: Vec<&str> = err_text.lines().rev().take(8).collect();
     let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
-    let _ = std::fs::remove_dir_all(&folder);
     Ok((code, tail))
 }
 
@@ -262,6 +329,24 @@ mod tests {
         assert!(tool("claude-code").is_ok());
         assert!(tool("cmd").is_err());
         assert!(tool("../claude").is_err());
+    }
+
+    #[test]
+    fn agent_mode_edits_files_only() {
+        // Rework D4 done check 6: no command or network permission in the exact arguments.
+        let claude = agent_args("claude-code").unwrap();
+        let after = |flag: &str| claude.iter().position(|a| *a == flag).map(|i| claude[i + 1]);
+        assert_eq!(after("--permission-mode"), Some("acceptEdits"));
+        assert_eq!(after("--tools"), Some("Read,Edit,Write,Glob,Grep"));
+        assert!(after("--disallowedTools").unwrap().contains("Bash"));
+        assert!(after("--disallowedTools").unwrap().contains("WebFetch"));
+        assert!(!claude.iter().any(|a| a.contains("bypassPermissions") || a.contains("dangerously")));
+        let codex = agent_args("codex").unwrap();
+        assert!(codex.windows(2).any(|w| w == ["--sandbox", "workspace-write"]));
+        assert!(codex.contains(&"sandbox_workspace_write.network_access=false"));
+        assert!(!codex.iter().any(|a| a.contains("danger-full-access") || a.contains("bypass")));
+        assert!(agent_args("gemini").is_none(), "Gemini CLI stays chat-only");
+        assert!(agent_args("ollama").is_none());
     }
 
     #[test]

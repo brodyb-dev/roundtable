@@ -29,6 +29,7 @@
         "style-src-attr": "'unsafe-inline'",
         "img-src": "'self' data: https: blob:",
         "font-src": "'self'",
+        "frame-src": "rtpreview: http://rtpreview.localhost",
         "connect-src": [
           "'self'",
           "ipc:",
