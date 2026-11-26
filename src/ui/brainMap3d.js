@@ -1,0 +1,343 @@
+// brainMap3d.js – the 3D Brain map, drawn on a plain <canvas> (no 3D library).
+//
+// How it works: every note has an x/y/z spot (lib/brain/mapLayout3d.js). Each
+// frame we turn those spots by the camera angle, squash them onto the screen
+// (things further away get smaller and fainter), and draw lines, then dots
+// from far to near so near dots sit on top.
+//
+// Easy on slow PCs: it only redraws while something moves (a drag, a zoom, a
+// fly-to, or "Slow spin" if you turned it on). When it's still, it uses no CPU.
+// It stops for good when the page redraws or you leave the Brain page.
+//
+// The camera lives outside the canvas, so the view stays put when the page redraws.
+
+import { h } from "./dom.js";
+import { projectPoint, centerOf, clamp, ZOOM } from "../lib/brain/mapLayout3d.js";
+
+const HOME = { yaw: 0.6, pitch: -0.25, dist: ZOOM.home, tx: 0, ty: 0, tz: 0 };
+const view = { cam: { ...HOME }, goal: null, spin: false, litKey: "" };
+let current = null; // the live map, so a new one (or leaving the page) can stop the old one
+
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Stop the 3D map (call when leaving the Brain page). */
+export function stopMap3d() {
+  current?.destroy();
+  current = null;
+}
+
+/**
+ * @param {{ nodes, edges, lit: Set<string>, litLabel?: string, selected: string,
+ *           onSelect: (path) => void, onOpen: (path) => void }} opts
+ */
+export function map3d({ nodes, edges, lit, litLabel = "", selected, onSelect, onOpen }) {
+  stopMap3d();
+  const byPath = new Map(nodes.map((n) => [n.path, n]));
+  if (!byPath.has(selected)) selected = "map.md";
+  let hover = null;
+  let drag = null;
+  let raf = 0;
+  let W = 0;
+  let H = 0;
+  let colors = {};
+  const screen = new Map(); // path -> { sx, sy, r, depth } from the last frame, for clicks
+
+  const canvas = h("canvas", { "aria-hidden": "true" });
+  const ctx = canvas.getContext("2d");
+  const stage = h("div", {
+    class: "brain-3d-stage",
+    tabindex: "0",
+    role: "application",
+    "aria-roledescription": "3D map",
+    "aria-label": `3D map of ${nodes.length} notes. Arrow keys turn it, plus and minus zoom, left and right brackets step through the notes, Enter opens the selected note, Home resets the view.`,
+  }, canvas);
+  const selName = h("span", { class: "brain-3d-sel-name" });
+  const selRead = h("span", { class: "faint" });
+  const caption = h("div", { class: "brain-3d-caption", "aria-live": "polite" }, h("span", { class: "faint" }, "Selected:"), selName, selRead);
+  const spinBtn = h("button", { type: "button", class: "btn", "aria-pressed": String(view.spin), onclick: () => toggleSpin() }, "Slow spin");
+  const controls = h(
+    "div",
+    { class: "brain-3d-controls" },
+    h("button", { type: "button", class: "btn", onclick: () => flyTo(selected) }, "Fly to it"),
+    h("button", { type: "button", class: "btn btn-primary", onclick: () => onOpen(selected) }, "Open note"),
+    h("span", { class: "grow" }),
+    spinBtn,
+    h("button", { type: "button", class: "btn", onclick: resetView }, "Reset view"),
+  );
+  const root = h("div", { class: "brain-3d" }, stage, h("div", { class: "brain-3d-bar" }, caption, controls));
+
+  // ---- Colors come from the theme, so light and dark both work.
+  function readColors() {
+    const css = getComputedStyle(document.documentElement);
+    const get = (k) => css.getPropertyValue(k).trim();
+    colors = { edge: get("--control-border") || "#555", accent: get("--accent"), text: get("--text"), bg: get("--bg"), mono: get("--mono") || "monospace" };
+    for (const g of ["map", "me", "projects", "skills", "learnings", "other"]) colors[g] = get(`--g-${g}`);
+  }
+  readColors();
+  const themeWatch = new MutationObserver(() => (readColors(), wake()));
+  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style", "class"] });
+  const sizeWatch = new ResizeObserver(() => (resize(), wake()));
+  sizeWatch.observe(stage);
+
+  function resize() {
+    const r = stage.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = r.width;
+    H = r.height;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  /** Ask for one more frame (does nothing if one is already coming). */
+  function wake() {
+    if (!raf) raf = requestAnimationFrame(frame);
+  }
+
+  function frame() {
+    raf = 0;
+    if (!canvas.isConnected) return destroy();
+    const cam = view.cam;
+    if (view.spin && !view.goal && !drag) cam.yaw += 0.0016;
+    if (view.goal) {
+      // Ease toward the goal: move 12% of the way each frame, so it slows down as it arrives.
+      const k = reducedMotion() ? 1 : 0.12;
+      let done = true;
+      for (const key of Object.keys(view.goal)) {
+        cam[key] += (view.goal[key] - cam[key]) * k;
+        if (Math.abs(view.goal[key] - cam[key]) > 0.5) done = false;
+        else if (k === 1) cam[key] = view.goal[key];
+      }
+      if (done) view.goal = null;
+    }
+    draw();
+    if (view.spin || view.goal) wake();
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    if (!W || !H) return;
+    const cam = view.cam;
+    screen.clear();
+    const shown = [];
+    for (const n of nodes) {
+      const p = projectPoint(n, cam, W, H);
+      if (!p) continue;
+      const r = Math.max(2, n.r * p.f);
+      screen.set(n.path, { ...p, r });
+      shown.push({ n, p, r });
+    }
+    if (!shown.length) return;
+    let near = Infinity;
+    let far = -Infinity;
+    for (const { p } of shown) (near = Math.min(near, p.depth)), (far = Math.max(far, p.depth));
+    const fog = (d) => 1 - 0.7 * ((d - near) / Math.max(far - near, 1)); // far things fade
+
+    for (const e of edges) {
+      const a = screen.get(e.from);
+      const b = screen.get(e.to);
+      if (!a || !b) continue;
+      const on = lit.has(e.from) && lit.has(e.to);
+      ctx.globalAlpha = on ? 0.95 : 0.7 * fog((a.depth + b.depth) / 2);
+      ctx.strokeStyle = on ? colors.accent : colors.edge;
+      ctx.lineWidth = on ? 2 : 1;
+      ctx.setLineDash(e.kind === "link" && !on ? [4, 4] : []);
+      ctx.beginPath();
+      ctx.moveTo(a.sx, a.sy);
+      ctx.lineTo(b.sx, b.sy);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    shown.sort((u, v) => v.p.depth - u.p.depth); // far first
+    for (const { n, p, r } of shown) {
+      const isLit = lit.has(n.path);
+      const isSel = n.path === selected;
+      if (isLit) {
+        ctx.globalAlpha = 0.2;
+        ctx.fillStyle = colors.accent;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, r * 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = isLit || isSel ? 1 : fog(p.depth);
+      // A light spot up and to the left makes each dot look like a small ball.
+      const c = colors[n.group] || colors.other;
+      const shine = ctx.createRadialGradient(p.sx - r * 0.35, p.sy - r * 0.35, r * 0.1, p.sx, p.sy, r);
+      shine.addColorStop(0, "#ffffff");
+      shine.addColorStop(0.3, c);
+      shine.addColorStop(1, c);
+      ctx.fillStyle = shine;
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, r, 0, Math.PI * 2);
+      ctx.fill();
+      if (isSel || n.path === hover) {
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = isSel ? colors.text : colors.accent;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+
+    // Labels only where they help: map.md, lit, selected, hovered, and the 6 nearest notes.
+    ctx.globalAlpha = 1;
+    ctx.font = `11px ${colors.mono}`;
+    ctx.textAlign = "center";
+    const nearest = new Set(shown.slice(-6).map((o) => o.n.path));
+    for (const { n, p, r } of shown) {
+      if (!(n.hub || lit.has(n.path) || n.path === selected || n.path === hover || nearest.has(n.path))) continue;
+      const y = p.sy + r + 15;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = colors.bg;
+      ctx.strokeText(n.name, p.sx, y);
+      ctx.fillStyle = colors.text;
+      ctx.fillText(n.name, p.sx, y);
+    }
+  }
+
+  // ---- Picking a note under the pointer (the nearest one wins).
+  function pick(e) {
+    const r = stage.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    let best = null;
+    let bestDepth = Infinity;
+    for (const [path, s] of screen) {
+      if (Math.hypot(s.sx - x, s.sy - y) < Math.max(s.r + 6, 12) && s.depth < bestDepth) (best = path), (bestDepth = s.depth);
+    }
+    return best;
+  }
+
+  function select(path, { fly = false } = {}) {
+    if (!byPath.has(path)) return;
+    selected = path;
+    selName.textContent = path;
+    selRead.textContent = lit.has(path) ? "(read by the AI)" : "";
+    onSelect(path);
+    if (fly) flyTo(path);
+    wake();
+  }
+  function flyTo(path) {
+    const n = byPath.get(path);
+    if (n) view.goal = { tx: n.x, ty: n.y, tz: n.z, dist: 300 };
+    wake();
+  }
+  function resetView() {
+    view.goal = { ...HOME, yaw: view.cam.yaw };
+    wake();
+  }
+  function toggleSpin() {
+    view.spin = !view.spin;
+    spinBtn.setAttribute("aria-pressed", String(view.spin));
+    wake();
+  }
+
+  // ---- Moving around: drag to turn, wheel or pinch to zoom, click to select, double-click to fly.
+  const pointers = new Map();
+  stage.addEventListener("pointerdown", (e) => {
+    stage.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, e);
+    drag = { x: e.clientX, y: e.clientY, moved: 0, pinch: null };
+    view.goal = null;
+  });
+  stage.addEventListener("pointermove", (e) => {
+    if (!drag) {
+      const was = hover;
+      hover = pick(e);
+      stage.style.cursor = hover ? "pointer" : "";
+      if (hover !== was) wake();
+      return;
+    }
+    pointers.set(e.pointerId, e);
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      if (drag.pinch) view.cam.dist = clamp(view.cam.dist * (drag.pinch / d), ZOOM.min, ZOOM.max);
+      drag.pinch = d;
+      drag.moved += 10;
+      return wake();
+    }
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    drag.moved += Math.abs(dx) + Math.abs(dy);
+    view.cam.yaw += dx * 0.006;
+    view.cam.pitch = clamp(view.cam.pitch + dy * 0.006, -1.4, 1.4);
+    wake();
+  });
+  const endDrag = (e) => {
+    pointers.delete(e.pointerId);
+    if (drag && drag.moved < 5 && !pointers.size) {
+      const path = pick(e);
+      if (path) select(path);
+    }
+    if (!pointers.size) drag = null;
+    wake();
+  };
+  stage.addEventListener("pointerup", endDrag);
+  stage.addEventListener("pointercancel", endDrag);
+  stage.addEventListener("pointerleave", () => {
+    if (hover && !drag) (hover = null), wake();
+  });
+  stage.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      view.cam.dist = clamp(view.cam.dist * (1 + e.deltaY * 0.0012), ZOOM.min, ZOOM.max);
+      view.goal = null;
+      wake();
+    },
+    { passive: false },
+  );
+  stage.addEventListener("dblclick", (e) => {
+    const path = pick(e);
+    if (path) select(path, { fly: true });
+  });
+  stage.addEventListener("keydown", (e) => {
+    const cam = view.cam;
+    const step = (by) => {
+      const i = nodes.findIndex((n) => n.path === selected);
+      select(nodes[(i + by + nodes.length) % nodes.length].path, { fly: true });
+    };
+    const keys = {
+      ArrowLeft: () => (cam.yaw -= 0.15),
+      ArrowRight: () => (cam.yaw += 0.15),
+      ArrowUp: () => (cam.pitch = clamp(cam.pitch - 0.15, -1.4, 1.4)),
+      ArrowDown: () => (cam.pitch = clamp(cam.pitch + 0.15, -1.4, 1.4)),
+      "+": () => (cam.dist = clamp(cam.dist * 0.85, ZOOM.min, ZOOM.max)),
+      "=": () => (cam.dist = clamp(cam.dist * 0.85, ZOOM.min, ZOOM.max)),
+      "-": () => (cam.dist = clamp(cam.dist * 1.15, ZOOM.min, ZOOM.max)),
+      "]": () => step(1),
+      "[": () => step(-1),
+      Home: resetView,
+      Enter: () => onOpen(selected),
+    };
+    if (!keys[e.key]) return;
+    e.preventDefault();
+    if (e.key !== "]" && e.key !== "[" && e.key !== "Home") view.goal = null;
+    keys[e.key]();
+    wake();
+  });
+
+  function destroy() {
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+    themeWatch.disconnect();
+    sizeWatch.disconnect();
+    if (current?.root === root) current = null;
+  }
+
+  // A new set of lit notes (from a "What it saw" chip): fly over to them once.
+  const litKey = [...lit].sort().join("|");
+  if (litKey && litKey !== view.litKey) {
+    const c = centerOf([...lit].map((p) => byPath.get(p)).filter(Boolean));
+    view.goal = { tx: c.x, ty: c.y, tz: c.z, dist: 520 };
+  }
+  view.litKey = litKey;
+  if (litLabel) stage.setAttribute("aria-description", `Lit up: ${litLabel}`);
+
+  select(selected);
+  current = { root, destroy };
+  return root;
+}
