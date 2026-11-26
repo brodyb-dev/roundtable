@@ -1,0 +1,264 @@
+// The Workspace (rework phases 3 and 4): the run loop with fake AIs, gates,
+// the cost guard, seating, @mentions, templates and the file-action format.
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { fakeAis } from "./fakes/fakeAis.js";
+import { memoryIO, setProjectIO, cleanFilePath, folderFor } from "../src/lib/workspace/fs.js";
+import { createProject, loadProject, filesFor, saveProject, statusOf } from "../src/lib/workspace/projects.js";
+import { intake, runPlan, messageSeat, applyActions, resumeState } from "../src/lib/workspace/loop.js";
+import { takeActions, parseCommand, unfence } from "../src/lib/workspace/actions.js";
+import { gateFor } from "../src/lib/workspace/gates.js";
+import { parseIntake, parseReview, progressText } from "../src/lib/workspace/plan.js";
+import { suggestSeating, seatBadge, canEditFiles, mentionedSeat, CHAT_ONLY_BADGE } from "../src/lib/workspace/seats.js";
+import { estimateRun, overLimit, callCost } from "../src/lib/workspace/costGuard.js";
+import { TEMPLATES, starterFiles } from "../src/lib/workspace/templates.js";
+
+const SEATS = [
+  { role: "lead", name: "Lead", modelId: "claude-opus-5-5" },
+  { role: "builder", name: "Builder", modelId: "claude-sonnet-5-5" },
+  { role: "reviewer", name: "Reviewer", modelId: "deepseek-chat" },
+  { role: "researcher", name: "Researcher", modelId: "ollama:qwen3:8b" },
+];
+
+let io;
+beforeEach(() => {
+  io = memoryIO();
+  setProjectIO(io);
+});
+
+/** deps for the loop: fake AIs, the in-memory folder, and an approver that answers `approveAll`. */
+function depsFor(project, ais, { approveAll = true, notes = [] } = {}) {
+  const approvals = [];
+  return {
+    approvals,
+    ask: ais.ask,
+    canEdit: () => true,
+    files: filesFor(project.folder),
+    approve: async (gate) => (approvals.push(gate), approveAll),
+    notes: async () => ({ notes }),
+    queueSuggestions: async (s) => s.map((x) => ({ file: x.file, ok: true })),
+    save: (p) => saveProject(p),
+  };
+}
+
+async function newSite(goal = "A one-page bakery site") {
+  return createProject({ name: "Rosie's Bakery", kind: "website", goal, seats: structuredClone(SEATS) });
+}
+
+test("done check 3.1 + 4.3: a goal runs intake -> plan -> build -> review -> finish with fake AIs, and the page is there to preview", async () => {
+  const project = await newSite();
+  const ais = fakeAis();
+  const deps = depsFor(project, ais);
+  await intake(project, deps);
+  assert.equal(project.run.status, "ready", "the plan waits for Run");
+  assert.equal(project.run.plan.tasks.length, 2);
+  assert.ok(project.run.estimate, "a cost estimate is shown before anything runs");
+  const callsBeforeRun = ais.calls.length;
+  assert.equal(callsBeforeRun, 1, "only the Lead was asked before Run");
+  await runPlan(project, deps);
+  assert.equal(project.run.status, "done");
+  assert.equal(progressText(project.run.plan.tasks), "2 / 2 done");
+  assert.deepEqual(ais.calls.map((c) => c.role), ["lead", "builder", "reviewer", "builder", "reviewer", "lead"]);
+  const page = await io.readFile(project.folder, "index.html");
+  assert.match(page, /<h1>Rosie's Bakery<\/h1>/);
+  assert.equal((await loadProject(project.folder)).run.status, "done", "the run is saved with the project");
+  assert.equal((await io.listCheckpoints(project.folder)).length, 2, "a checkpoint before each change");
+});
+
+test("done check 3.2: a Reviewer that keeps failing stops at the cap and says what's failing", async () => {
+  const project = await newSite();
+  const ais = fakeAis({ reviewPasses: false });
+  const deps = depsFor(project, ais);
+  await intake(project, deps);
+  await runPlan(project, deps);
+  assert.equal(project.run.status, "stuck");
+  assert.equal(ais.calls.filter((c) => c.role === "reviewer").length, 3, "3 rounds, then stop");
+  assert.equal(ais.calls.filter((c) => c.role === "builder").length, 3);
+  const last = project.messages.at(-1);
+  assert.equal(last.kind, "stuck");
+  assert.match(last.text, /still fails after 3 rounds/);
+  assert.match(last.text, /"index\.html has a heading"/);
+  assert.match(ais.calls.filter((c) => c.role === "builder")[1].prompt, /The Reviewer sent it back/, "round 2 gets the Reviewer's notes");
+  // Try again: a fresh set of rounds, and this time it passes.
+  const again = fakeAis();
+  await runPlan(project, depsFor(project, again));
+  assert.equal(project.run.status, "done");
+});
+
+test("done check 3.3: every gated action waits for a click, and Reject leaves no change", async () => {
+  const project = await newSite();
+  await io.writeFile(project.folder, "old.html", "keep me");
+  const actions = [
+    { type: "delete", path: "old.html" },
+    ...["python main.py", "npm install left-pad", "git push origin main"].map((c) => ({ type: "run", command: c, ...parseCommand(c) })),
+  ];
+  const kinds = actions.map((a) => gateFor(a).kind);
+  assert.deepEqual(kinds, ["delete", "run", "install", "push"]);
+  const deps = depsFor(project, fakeAis(), { approveAll: false });
+  project.run = { status: "idle", spent: 0, limit: 1, cap: 3, results: [] };
+  const lines = await applyActions(project, deps, actions, "test");
+  assert.equal(deps.approvals.length, 4, "each one asked");
+  assert.equal(await io.readFile(project.folder, "old.html"), "keep me");
+  assert.equal(io.commands.length, 0, "nothing ran");
+  assert.match(lines.join(" "), /You said no, so old\.html was kept/);
+  assert.equal(gateFor({ type: "write", path: "a.html", text: "x" }), null, "writes are checkpointed instead of asking");
+  // Approve: they happen.
+  const yes = depsFor(project, fakeAis(), { approveAll: true });
+  await applyActions(project, yes, actions, "test");
+  assert.equal(io.commands.length, 3);
+  await assert.rejects(io.readFile(project.folder, "old.html"));
+});
+
+test("done check 3.4: hitting the spending limit mid-run pauses with Continue, and nothing is lost", async () => {
+  const project = await newSite();
+  const ais = fakeAis({ costEach: 0.2 });
+  const deps = depsFor(project, ais);
+  project.run = { limit: 0.5, cap: 3, spent: 0 };
+  await intake(project, deps); // $0.20
+  await runPlan(project, deps); // builder $0.40, then the reviewer would pass $0.50
+  assert.equal(project.run.status, "paused");
+  assert.equal(project.run.pausedFor, "limit");
+  assert.match(project.messages.at(-1).text, /Press Continue/);
+  const saved = await loadProject(project.folder);
+  assert.equal(saved.run.status, "paused", "the pause is saved");
+  assert.equal(await io.readFile(project.folder, "index.html").then((t) => t.includes("Rosie")), true, "the Builder's work is kept");
+  const before = ais.calls.length;
+  const resumeAt = project.run.taskIndex;
+  await runPlan(project, deps); // Continue
+  assert.ok(ais.calls.length > before, "Continue goes on from the same step");
+  assert.ok(project.run.taskIndex >= resumeAt);
+  assert.ok(project.run.limit > 0.5, "the limit grows by one more limit's worth");
+  assert.ok(callCost("claude-opus-5-5", "x".repeat(4000), "build") > 0);
+  assert.equal(callCost("ollama:qwen3:8b", "x".repeat(4000), "build"), 0, "local AIs are free");
+  assert.equal(overLimit(0.45, 0.1, 0.5), true);
+  assert.equal(overLimit(0.3, 0.1, 0.5), false);
+});
+
+test("done check 3.5: a small local model goes in a chat-only seat, with the exact badge", () => {
+  const tiny = { id: "ollama:qwen3:1.7b", name: "qwen3:1.7b", kind: "local", provider: "ollama", sizeGb: 1.4, label: "Qwen 3 1.7B" };
+  const big = { id: "ollama:qwen3:14b", name: "qwen3:14b", kind: "local", provider: "ollama", sizeGb: 9, label: "Qwen 3 14B" };
+  assert.equal(canEditFiles(tiny), false);
+  assert.equal(canEditFiles(big), true);
+  assert.equal(seatBadge({ role: "builder" }, tiny), "Chat only: can't change files");
+  assert.equal(CHAT_ONLY_BADGE, "Chat only: can't change files");
+  const only = suggestSeating([tiny]);
+  assert.equal(only.seats.find((s) => s.role === "builder").modelId, null, "never seated as Builder");
+  assert.equal(only.seats.find((s) => s.role === "researcher").modelId, tiny.id);
+  const gemini = { id: "sub:gemini", provider: "cli", tool: "gemini", kind: "cloud", subscription: true };
+  assert.equal(canEditFiles(gemini), false, "Gemini CLI stays chat-only");
+  assert.equal(canEditFiles({ id: "sub:claude-code", provider: "cli", tool: "claude-code", kind: "cloud" }), true);
+});
+
+test("suggested seating: a different company reviews, a local AI researches", () => {
+  const models = [
+    { id: "claude-opus-5-5", provider: "claude", kind: "cloud", label: "Claude Opus 5.5" },
+    { id: "deepseek-chat", provider: "deepseek", kind: "cloud", label: "DeepSeek V4 Flash" },
+    { id: "ollama:qwen3:8b", name: "qwen3:8b", provider: "ollama", kind: "local", label: "Qwen 3 8B", sizeGb: 5 },
+  ];
+  const { seats, reason } = suggestSeating(models);
+  const by = Object.fromEntries(seats.map((s) => [s.role, s.modelId]));
+  assert.equal(by.lead, "claude-opus-5-5");
+  assert.equal(by.builder, "claude-opus-5-5");
+  assert.equal(by.reviewer, "deepseek-chat");
+  assert.equal(by.researcher, "ollama:qwen3:8b");
+  assert.match(reason, /a different AI checks the work/);
+});
+
+test("done check 3.6: @Builder sends only to that seat", async () => {
+  const project = await newSite();
+  const ais = fakeAis();
+  const deps = depsFor(project, ais);
+  const m = mentionedSeat("@Builder make the title bigger", project.seats);
+  assert.equal(m.seat.role, "builder");
+  assert.equal(m.text, "make the title bigger");
+  assert.equal(mentionedSeat("@nobody hi", project.seats), null);
+  await messageSeat(project, deps, m.seat, m.text);
+  assert.deepEqual(ais.calls.map((c) => c.role), ["builder"]);
+  assert.equal(ais.calls[0].modelId, "claude-sonnet-5-5");
+  assert.match(await io.readFile(project.folder, "index.html"), /Rosie/, "the Builder may change files from a message");
+});
+
+test("done check 3.7: a learning from an earlier run is cited on the next project's plan", async () => {
+  const project = await newSite();
+  const notes = [{ path: "learnings.md", text: "# Learnings\n\n- 2026-11-20 (Bakery): forms need a thank-you message." }];
+  const ais = fakeAis({ cite: "learnings.md" });
+  await intake(project, depsFor(project, ais, { notes }));
+  assert.match(ais.calls[0].system, /forms need a thank-you message/, "the Lead was given the note");
+  const plan = project.messages.find((m) => m.kind === "plan");
+  assert.deepEqual(plan.chips, ["learnings.md"], "the plan shows the note as a chip");
+  assert.deepEqual(parseIntake(JSON.stringify({ tasks: [{ title: "x" }], notes_used: ["made-up.md"] }), ["builder"], ["learnings.md"]).notesUsed, [], "only notes it was given can be cited");
+});
+
+test("the Lead can ask questions first, and the answers go into the next plan", async () => {
+  const project = await newSite();
+  const ais = fakeAis({ questions: ["What are the opening hours?"] });
+  const deps = depsFor(project, ais);
+  await intake(project, deps);
+  assert.equal(project.run.status, "questions");
+  assert.match(project.messages.at(-1).text, /opening hours/);
+  await intake(project, deps, { answers: "8am to 2pm" });
+  assert.equal(project.run.status, "ready");
+  assert.match(ais.calls[1].prompt, /8am to 2pm/);
+});
+
+test("after a restart a half-done run is paused and waiting cards expire", () => {
+  const p = resumeState({ messages: [{ gate: { state: "waiting" } }], run: { status: "running", plan: { tasks: [] } } });
+  assert.equal(p.run.status, "paused");
+  assert.equal(p.messages[0].gate.state, "expired");
+  assert.equal(statusOf({ run: { status: "stuck" } }), "Needs you");
+});
+
+test("done check 4.7: every template ships a brief and at least 3 done checks", () => {
+  assert.ok(TEMPLATES.length >= 6);
+  for (const t of TEMPLATES) {
+    assert.ok(t.brief.length > 10, `${t.id} brief`);
+    assert.ok(t.checks.length >= 3, `${t.id} has ${t.checks.length} checks`);
+    const files = starterFiles("Test", t.id, "goal");
+    assert.equal(files[0].path, "README.md");
+    assert.match(files[0].text, /## Done checks/);
+  }
+  assert.ok(starterFiles("Site", "website").some((f) => f.path === "index.html"));
+});
+
+test("file actions: blocks are taken out of the answer, bad paths and programs are refused", () => {
+  const answer = [
+    "I made the page.",
+    '<rt-file path="index.html">',
+    "```html",
+    "<h1>Hi</h1>",
+    "```",
+    "</rt-file>",
+    '<rt-file path="../escape.txt">x</rt-file>',
+    '<rt-delete path="old.html"/>',
+    "<rt-run>python main.py</rt-run>",
+    "<rt-run>cmd /c del *</rt-run>",
+  ].join("\n");
+  const { text, actions, problems } = takeActions(answer);
+  assert.deepEqual(actions.map((a) => a.type), ["write", "delete", "run"]);
+  assert.equal(actions[0].text, "<h1>Hi</h1>\n", "a code fence around the file is removed");
+  assert.match(text, /\[wrote index\.html\]/);
+  assert.doesNotMatch(text, /rt-file/);
+  assert.equal(problems.length, 2);
+  assert.match(problems.join(" "), /escape\.txt/);
+  assert.match(problems.join(" "), /only python, py, node, npm, git/);
+  const cut = takeActions('Working...\n<rt-file path="a.html">\n<h1>half');
+  assert.equal(cut.actions.length, 0);
+  assert.match(cut.problems[0], /stopped part-way through a\.html/);
+  assert.deepEqual(parseCommand('python "my script.py" --n 3'), { program: "python", args: ["my script.py", "--n", "3"] });
+  assert.equal(unfence("\nabc  \n\n"), "abc\n");
+});
+
+test("paths and folder names follow the same rules as Rust", () => {
+  for (const bad of ["../x", "a/../b", "/abs", "C:/x", ".roundtable/project.json", "", "a\u0000b"]) assert.equal(cleanFilePath(bad), null, bad);
+  assert.equal(cleanFilePath("pages\\menu.html"), "pages/menu.html");
+  assert.equal(folderFor("Rosie's Bakery!"), "rosie-s-bakery");
+  assert.equal(folderFor("***"), "project");
+});
+
+test("the Reviewer's verdict: unreadable answers fail, so nothing slips through", () => {
+  const task = { n: 1, title: "x", checks: ["a", "b"] };
+  assert.equal(parseReview("looks fine to me", task).pass, false);
+  const v = parseReview('{"checks":[{"pass":true},{"pass":false,"why":"too small"}]}', task);
+  assert.deepEqual(v.failing, ["b"]);
+  assert.equal(estimateRun({ tasks: [{ seat: "builder" }], seats: SEATS, cap: 3 }).high > estimateRun({ tasks: [{ seat: "builder" }], seats: SEATS, cap: 3 }).low, true);
+});

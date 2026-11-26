@@ -1,0 +1,62 @@
+// workspace/costGuard.js – what a run may cost, and when it pauses.
+//
+// Before a run: an estimate (low to high) from rough token counts.
+// During it: a running total. Before each AI call: if this call could take the
+// run past its limit, the run pauses and asks; "Continue" picks up exactly
+// where it stopped. Local and subscription AIs cost nothing here.
+
+import { priceFor, estimateTokens } from "../pricing.js";
+
+export const DEFAULT_LIMIT = 0.5; // dollars per run (Settings can change it)
+
+/** Rough tokens an answer of each kind takes. */
+export const OUT_TOKENS = { plan: 600, build: 2500, research: 900, review: 400, summary: 300, chat: 600 };
+
+/** Cost of one call in dollars (0 for free and plan AIs; null when the price is unknown). */
+export function callCost(modelId, promptText, kind = "chat", overrides = {}) {
+  if (!modelId) return 0;
+  const price = priceFor(modelId, overrides);
+  if (!price) return null;
+  const inTok = estimateTokens(promptText);
+  const outTok = OUT_TOKENS[kind] ?? OUT_TOKENS.chat;
+  return (inTok * price.input + outTok * price.output) / 1_000_000;
+}
+
+/**
+ * Estimate for running a plan: each task's worker call plus 1 review (low) up
+ * to `cap` rounds of both (high), plus the Lead's summary.
+ * @param {{tasks, seats, promptChars: number, cap: number, overrides?}} p
+ * @returns {{ low: number, high: number, unknown: boolean }}  unknown = some model has no known price
+ */
+export function estimateRun({ tasks, seats, promptChars = 4000, cap = 3, overrides = {} }) {
+  const prompt = "x".repeat(promptChars);
+  let low = 0;
+  let high = 0;
+  let unknown = false;
+  const add = (modelId, kind, times) => {
+    const c = callCost(modelId, prompt, kind, overrides);
+    if (c === null) unknown = true;
+    return (c ?? 0) * times;
+  };
+  const seatOf = (role) => seats.find((s) => s.role === role)?.modelId;
+  for (const t of tasks) {
+    const worker = seatOf(t.seat);
+    const kind = t.seat === "builder" ? "build" : "research";
+    low += add(worker, kind, 1) + add(seatOf("reviewer"), "review", 1);
+    high += add(worker, kind, cap) + add(seatOf("reviewer"), "review", cap);
+  }
+  const summary = add(seatOf("lead"), "summary", 1);
+  return { low: low + summary, high: high + summary, unknown };
+}
+
+/** Should the run pause before a call that may cost `next`? */
+export function overLimit(spent, next, limit = DEFAULT_LIMIT) {
+  return limit > 0 && spent + (next ?? 0) > limit + 1e-9;
+}
+
+/** "$0.04 to $0.12" (or "Free" when it costs nothing). */
+export function rangeText({ low, high, unknown }) {
+  const f = (n) => (n < 0.01 && n > 0 ? "under $0.01" : `$${n.toFixed(2)}`);
+  if (!high && !unknown) return "Free (local AIs or your plan)";
+  return `${f(low)} to ${f(high)}${unknown ? ", plus AIs with no known price" : ""}`;
+}
