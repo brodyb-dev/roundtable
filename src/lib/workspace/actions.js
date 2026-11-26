@@ -88,20 +88,20 @@ export function takeActions(answer) {
     const clean = cleanFilePath(path);
     if (!clean) problems.push(`"${path}" isn't a file name inside the project, so it wasn't written.`);
     else add({ type: "write", path: clean, text: unfence(body) });
-    return clean ? `[wrote ${clean}]` : "";
+    return ""; // the loop reports what happened ("Saved menu.html.")
   });
   text = text.replace(DELETE_BLOCK, (_, path) => {
     const clean = cleanFilePath(path);
     if (!clean) problems.push(`"${path}" isn't a file name inside the project, so it wasn't deleted.`);
     else add({ type: "delete", path: clean });
-    return clean ? `[asks to delete ${clean}]` : "";
+    return "";
   });
   text = text.replace(RUN_BLOCK, (_, line) => {
     const command = line.trim().replace(/\s+/g, " ");
     const parsed = parseCommand(command);
     if (!parsed) problems.push(`"${command}" wasn't run: only ${ALLOWED_PROGRAMS.join(", ")} can run in a project.`);
     else add({ type: "run", command, ...parsed });
-    return parsed ? `[asks to run: ${command}]` : "";
+    return "";
   });
   // A file block cut off (Stop, or the answer hit its length limit): drop it, and say so.
   const cut = text.match(/<rt-file\s+path\s*=\s*["']([^"'<>]{1,240})["'][\s\S]*$/i);

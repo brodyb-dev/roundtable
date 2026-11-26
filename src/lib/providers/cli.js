@@ -260,7 +260,11 @@ export async function loadPlanUsage(now = Date.now()) {
  * Token counts are estimates (about 4 characters per token) because the apps
  * add their own large built-in instructions, which the plan covers.
  */
-export async function chatStream({ model, messages, system, onToken, onThinking, signal }) {
+/**
+ * `folder` (a Workspace project folder): run the app in AGENT MODE in that folder,
+ * where it may read and edit the project's files only (cli_run_agent in cli.rs).
+ */
+export async function chatStream({ model, messages, system, onToken, onThinking, signal, folder = null }) {
   if (!isTauri()) throw new AppError("CLI_FAILED", "Subscription apps only work in the Roundtable desktop app, not the browser preview.");
   const { invoke, Channel } = await import("@tauri-apps/api/core");
   const prompt = flatten(messages, system);
@@ -298,7 +302,9 @@ export async function chatStream({ model, messages, system, onToken, onThinking,
 
   let code, stderr;
   try {
-    [code, stderr] = await invoke("cli_run", { toolId: model.tool, prompt, runId, onLine: channel });
+    [code, stderr] = folder
+      ? await invoke("cli_run_agent", { toolId: model.tool, prompt, runId, folder, onLine: channel })
+      : await invoke("cli_run", { toolId: model.tool, prompt, runId, onLine: channel });
   } catch (err) {
     throw new AppError("CLI_FAILED", String(err), { provider: "cli" });
   } finally {

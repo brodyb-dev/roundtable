@@ -665,12 +665,15 @@
   padding-left: calc(var(--s2) + var(--depth, 0) * 12px);
   width: 100%;
 }
+/* New project box: wide enough for two columns of cards, one column when narrow.
+   No scroll area of its own, so the whole box scrolls in one place. */
+.dialog-body:has(.brain-kinds) {
+  width: min(620px, 92vw);
+}
 .brain-kinds {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
   gap: var(--s2);
-  max-height: 46vh;
-  overflow: auto;
 }
 .brain-kind {
   display: flex;
@@ -681,6 +684,10 @@
   border-radius: var(--r-md);
   cursor: pointer;
 }
+.brain-goal {
+  resize: vertical;
+  min-height: 110px;
+}
 .brain-kind:has(input:checked) {
   border-color: var(--accent);
   background: var(--accent-tint);
@@ -689,6 +696,7 @@
   margin-top: 4px;
 }
 .brain-kind-text {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;

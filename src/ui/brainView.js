@@ -229,7 +229,7 @@ function newProject() {
       ),
     ),
   );
-  const goal = h("textarea", { class: "input", rows: 3, placeholder: "What should it do? (optional, you can write it later)", "aria-label": "Goal" });
+  const goal = h("textarea", { class: "input brain-goal", rows: 5, placeholder: "What should it do? (optional, you can write it later)", "aria-label": "Goal" });
   const error = h("p", { class: "saw-save-error", role: "alert", hidden: true });
   const make = h("button", { type: "button", class: "btn btn-primary" }, "Make project");
   const cancel = h("button", { type: "button", class: "btn" }, "Cancel");

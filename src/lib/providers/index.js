@@ -237,6 +237,7 @@ export function resolveServedBy(requestedId, reported) {
  *        ("manager" = the Agent desk's Manager planning or combining; "reviewer" = the plan check;
  *        "agent" = one agent's step)
  * @param {string} [p.qid]  question id: answers to the same question share it
+ * @param {string} [p.agentFolder]  Workspace project folder: a subscription app runs there in agent mode (edits files only)
  * @returns {Promise<{text, inputTokens, outputTokens, ms, costUsd, cached, refused, servedBy, reportedModel, estimated, imagesDropped}>}
  *          costUsd is null when the price is unknown. servedBy is the model that really answered.
  *          reportedModel is the model name a subscription app said it used (undefined if it didn't say).
@@ -244,7 +245,7 @@ export function resolveServedBy(requestedId, reported) {
  *          true = it can't see pictures; "too-large" = they were too big for the service.
  * On Stop, throws AppError ABORTED with `estimatedCostUsd` set (paid models only).
  */
-export async function send({ modelId, messages, system, onToken, onThinking, signal, cacheMode = "off", kind = "chat", qid, category }) {
+export async function send({ modelId, messages, system, onToken, onThinking, signal, cacheMode = "off", kind = "chat", qid, category, agentFolder = null }) {
   const model = findModel(modelId);
   if (!model) throw new AppError("UNKNOWN", `Roundtable doesn't know the model "${modelId}".`);
 
@@ -306,7 +307,8 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
       const p = providerById(model.service);
       result = await openai.chatStream({ p, apiKey: apiKeys[p.id]?.trim(), model: model.model, messages: toSend, system, onToken: collect, onThinking, signal });
     } else if (model.provider === "cli") {
-      result = await cli.chatStream({ model, messages: toSend, system, onToken: collect, onThinking, signal });
+      // agentFolder: a Workspace Builder seat; the app edits that project's files (files only).
+      result = await cli.chatStream({ model, messages: toSend, system, onToken: collect, onThinking, signal, folder: agentFolder });
     } else {
       const apiKeys = await getApiKeys();
       const apiKey = apiKeys[model.provider]?.trim();
