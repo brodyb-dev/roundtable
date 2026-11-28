@@ -72,7 +72,7 @@ const toFile = (canvas) =>
  * The crop dialog. Resolves to a File, or null if cancelled.
  * @param {HTMLCanvasElement} shot
  */
-function cropDialog(shot) {
+function cropDialog(shot, title = "Screen snap") {
   return new Promise((resolve) => {
     const returnTo = document.activeElement;
     let box = null; // in canvas pixels
@@ -124,7 +124,7 @@ function cropDialog(shot) {
       h(
         "div",
         { class: "dialog-body" },
-        h("h2", { id: "snap-title" }, "Screen snap"),
+        h("h2", { id: "snap-title" }, title),
         view,
         status,
         h(
@@ -146,6 +146,23 @@ function cropDialog(shot) {
     dialog.showModal();
     window.addEventListener("resize", drawSel);
   });
+}
+
+/** Crop a picture file (a pasted screenshot). Resolves to a File, or null if cancelled. */
+export async function cropPicture(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    return await cropDialog(canvas, "Pasted picture");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /**

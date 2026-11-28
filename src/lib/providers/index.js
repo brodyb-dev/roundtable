@@ -12,6 +12,7 @@
 // Names on screen: every screen gets a model's name from `findModel(id).label`
 // or `modelLabel(id)` here, so a better label in this folder shows up everywhere.
 
+import { IMAGE_MODELS } from "../images.js";
 import * as ollama from "./ollama.js";
 import * as claude from "./claude.js";
 import * as deepseek from "./deepseek.js";
@@ -175,7 +176,7 @@ export function findModel(modelId) {
 
 /** Short display name for any model id (falls back to the id itself). */
 export function modelLabel(modelId) {
-  return findModel(modelId)?.label ?? modelId;
+  return findModel(modelId)?.label ?? IMAGE_MODELS.find((m) => m.id === modelId)?.label ?? modelId;
 }
 
 /**
