@@ -13,6 +13,7 @@ mod cli;
 mod ollama_dir;
 mod secrets;
 mod mcp;
+mod jobs;
 
 use std::process::{Command, Stdio};
 use sysinfo::System;

@@ -986,6 +986,7 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = cmd.spawn().map_err(|e| format!("Couldn't start {program} ({e})."))?;
+    crate::jobs::adopt(&child); // ends with Roundtable, even after a crash
     let mut stdout = child.stdout.take().ok_or("Couldn't read the output.")?;
     let mut stderr = child.stderr.take().ok_or("Couldn't read the output.")?;
     runs().lock().unwrap().insert(run_id.clone(), child);

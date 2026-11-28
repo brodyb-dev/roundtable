@@ -27,4 +27,4 @@ sysinfo = "0.40.1"
 # Windows only: DPAPI, to keep API keys locked on disk (secrets.rs). Owner-approved
 # 2026-11-25. Same version Tauri already uses, so nothing new is downloaded.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_JobObjects", "Win32_System_Threading"] }
