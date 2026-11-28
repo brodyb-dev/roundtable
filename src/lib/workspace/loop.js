@@ -351,7 +351,7 @@ function workPrompt(project, task, files, { savesFor = false } = {}) {
 Project: ${project.name}
 Goal: ${project.goal}
 
-Your task (${task.n} of ${project.run.plan.tasks.length}): ${task.title}${savesFor ? `\nYou don't change files: write your whole result as your answer. Roundtable saves it to ${notesPath(task)} for you, and that counts as saved in the project.` : ""}
+Your task (${task.n} of ${project.run.plan.tasks.length}): ${task.title}${savesFor ? `\nYou don't change files: write your whole result as your answer. Roundtable saves it to ${notesPath(task)} for you, and that counts as saved in the project. Keep it short (about 500 words at most; put comparisons in a small table): every extra word costs the person money.` : ""}
 It's done when every check passes:
 ${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
 ${task.feedback ? `\nThe Reviewer sent it back. Fix these:\n${task.feedback}\n` : ""}${earlier ? `\nWhat the team did before:\n${earlier}\n` : ""}
