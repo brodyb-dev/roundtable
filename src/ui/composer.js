@@ -18,6 +18,7 @@ import { TEAM_ID } from "../lib/orchestrator.js";
 import { managerModelFor } from "./orchestrationView.js";
 import { showMessage, showBanner } from "./banner.js";
 import { prepareImage } from "./pictures.js";
+import { snapScreen, canSnapScreen } from "./screenSnap.js";
 import { pendingFileCard } from "./fileCards.js";
 import { openModelPicker } from "./modelPicker.js";
 import { openPopover, closePopover } from "./focus.js";
@@ -38,6 +39,7 @@ const SYMBOL_HELP = [
 
 let hintLine; // the "Press Enter to send" line
 let textarea, sendBtn, modelBtn, personaSelect, helpBtn, promptsBtn, attachBtn, fileInput, toRow, toLabel, routeEl, hint, form, wrap;
+let snapBtn;
 let attachRow; // the thumbnails and file cards waiting to be sent
 let planCheck, planCheckLabel; // Team mode: "Show the plan first" (the same setting as in Settings > Agents)
 let pending = []; // pictures waiting to be sent: [{ name, mediaType, data }]
@@ -141,6 +143,20 @@ export function initComposer(container, onSend) {
     },
     icon("clip"),
   );
+  // Snap screen: one picture of a screen or window, attached like a pasted screenshot.
+  snapBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "icon-btn box-btn",
+      "aria-label": "Snap screen: attach a picture of your screen",
+      "aria-keyshortcuts": "Control+Shift+S",
+      title: "Snap screen (Ctrl+Shift+S): pick a screen or window, crop it, and it's attached. Nothing is sent until you press Send.",
+      hidden: !canSnapScreen(),
+      onclick: () => snapIntoComposer(),
+    },
+    icon("pc"),
+  );
   promptsBtn.classList.add("box-btn");
   helpBtn.classList.add("box-btn");
 
@@ -156,7 +172,7 @@ export function initComposer(container, onSend) {
   modeSwitch = h("div", { class: "segmented team-switch", role: "group", "aria-label": "Solo or Team" }, soloBtn, teamBtn);
   toRow = h("div", { class: "composer-to" }, modeSwitch, toLabel, modelBtn, personaSelect, routeEl, planCheckLabel);
   attachRow = h("ul", { class: "attach-row", "aria-label": "Files and pictures to send", hidden: true });
-  form = h("form", { class: "composer", "aria-label": "Message box" }, attachBtn, promptsBtn, helpBtn, textarea, sendBtn, fileInput);
+  form = h("form", { class: "composer", "aria-label": "Message box" }, attachBtn, snapBtn, promptsBtn, helpBtn, textarea, sendBtn, fileInput);
   hintLine = h(
     "p",
     { class: "composer-hint-line" },
@@ -297,6 +313,24 @@ export async function addComposerFiles(files) {
     }
   }
   if (messages.length) showMessage(messages.join(" "));
+}
+
+/** Snap screen (button or Ctrl+Shift+S): take a picture of a screen and attach it. */
+export async function snapIntoComposer() {
+  if (!snapBtn || snapBtn.hidden || snapBtn.disabled) return;
+  snapBtn.disabled = true;
+  try {
+    const file = await snapScreen();
+    if (file) {
+      await addComposerFiles([file]);
+      announce("Screen snap attached");
+    }
+  } catch (err) {
+    showMessage(err.message);
+  } finally {
+    snapBtn.disabled = false;
+    textarea?.focus();
+  }
 }
 
 /** Ctrl+V with a picture on the clipboard (e.g. a screenshot) attaches it. */
