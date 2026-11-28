@@ -184,7 +184,8 @@ export function initComposer(container, onSend) {
   modeSwitch = h("div", { class: "segmented team-switch", role: "group", "aria-label": "Solo or Team" }, soloBtn, teamBtn);
   toRow = h("div", { class: "composer-to" }, modeSwitch, toLabel, modelBtn, personaSelect, routeEl, planCheckLabel);
   attachRow = h("ul", { class: "attach-row", "aria-label": "Files and pictures to send", hidden: true });
-  form = h("form", { class: "composer", "aria-label": "Message box" }, attachBtn, snapBtn, picBtn, promptsBtn, helpBtn, textarea, sendCostEl, sendBtn, fileInput);
+  // The text box first, so Tab reaches it before the tools (CSS puts the tools on its left).
+  form = h("form", { class: "composer", "aria-label": "Message box" }, textarea, attachBtn, snapBtn, picBtn, promptsBtn, helpBtn, sendCostEl, sendBtn, fileInput);
   hintLine = h(
     "p",
     { class: "composer-hint-line" },

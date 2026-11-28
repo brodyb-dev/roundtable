@@ -355,6 +355,8 @@
   gap: var(--s2);
   padding: var(--s4) var(--s3);
   border-left: 1px solid var(--divider);
+  border-bottom: 1px solid var(--divider);
+  border-bottom-left-radius: var(--r-md); /* ends with a soft corner above the message box */
   background: var(--surface);
 }
 .dock-head {

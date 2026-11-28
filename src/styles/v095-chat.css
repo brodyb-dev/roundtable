@@ -122,22 +122,37 @@
     width: 100%;
   }
 }
-/* The text box gets its own full-width line; the tool icons and Send sit under it.
-   (order: -1 moves the text box first without changing the page's tab order much.) */
+/* Up to 720px: the message box uses the full width, and the route/status line wraps to its
+   own line under Solo/Team instead of being cut off. */
+@media (max-width: 720px) {
+  .composer-wrap {
+    padding-left: var(--s4);
+    padding-right: var(--s4);
+  }
+  .composer-to {
+    flex-wrap: wrap;
+    row-gap: var(--s2);
+  }
+  .composer-to .route-note {
+    flex-basis: 100%;
+    order: 10;
+    white-space: normal;
+  }
+}
+/* Up to 600px: the text box gets its own full-width line (it's first in the page, so the tab
+   order matches); the tool icons and Send sit under it. */
 @media (max-width: 600px) {
   .composer {
     flex-wrap: wrap;
   }
   .composer textarea {
     flex: 1 1 100%;
-    order: -1;
+  }
+  .composer .box-btn {
+    order: 0;
   }
   .composer .send-btn {
     margin-left: auto;
-  }
-  .composer-to {
-    flex-wrap: wrap;
-    row-gap: var(--s2);
   }
   .composer-to .to-label {
     display: none;
