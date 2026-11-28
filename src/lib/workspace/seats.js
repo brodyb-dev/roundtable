@@ -53,8 +53,9 @@ export function seatBadge(seat, model) {
 export function strength(model) {
   const id = String(model.id ?? "").toLowerCase();
   if (model.provider === "cli") return AGENT_TOOLS.includes(model.tool) ? 95 : 60;
-  if (/opus|gpt-5(?!.*mini)|o3|grok-4|gemini-.*pro/.test(id)) return 90;
-  if (/sonnet|deepseek-v4-pro|large/.test(id)) return 80;
+  // Checked 2026-11-28. Newest first; older names stay so saved setups still score.
+  if (/fable|opus|gpt-6(\.\d)?-astra|grok-4\.7|gemini-.*pro|gpt-5(?!.*(mini|nano))|o3/.test(id)) return 90;
+  if (/sonnet|gpt-6(\.\d)?-sol|grok-4|deepseek-v4-pro|gemini-3\.8-flash|large/.test(id)) return 80;
   if (model.kind !== "local") {
     const size = sizeClass(model.model ?? model.id);
     return size === "small" ? 55 : 70;
