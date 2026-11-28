@@ -45,3 +45,22 @@ test("a team seat can work as one of the person's Agents", async () => {
   assert.equal(withAgent("You are the Researcher.", null), "You are the Researcher.");
   assert.match(withAgent("You are the Researcher.", { name: "Travel Planner", instructions: "Plan trips for couples." }), /You are the Researcher\.\n\nYou work as the person's agent "Travel Planner"\. Its instructions: Plan trips for couples\./);
 });
+
+test("two Builders can be compared: attempts in their own folders, the checker's pick is read safely", async () => {
+  const { attemptFolder, comparePrompt, parseCompare } = await import("../src/lib/workspace/loop.js");
+  const { newSeat, seatByKey } = await import("../src/lib/workspace/seats.js");
+  const seats = [{ role: "builder", name: "Builder" }];
+  const b2 = newSeat(seats, "builder");
+  assert.deepEqual([b2.key, b2.name], ["builder-2", "Builder 2"]);
+  seats.push(b2);
+  assert.equal(seatByKey(seats, "builder-2"), b2);
+  assert.equal(seatByKey(seats, "builder").name, "Builder");
+  assert.equal(attemptFolder(b2), "attempts/builder-2/");
+  const task = { n: 1, title: "Page", checks: ["has a title", "has a button"] };
+  assert.match(comparePrompt({ goal: "g", task, files: "", a: { name: "Builder", dir: "attempts/builder/" }, b: { name: "Builder 2", dir: "attempts/builder-2/" } }), /Attempt B: Builder 2, files in attempts\/builder-2\//);
+  const v = parseCompare('{"winner":"B","why":"B has both","checks":[{"pass":true},{"pass":true}]}', task);
+  assert.equal(v.winner, "B");
+  assert.equal(v.pass, true);
+  assert.equal(parseCompare("garbled", task).winner, "A");
+  assert.equal(parseCompare("garbled", task).pass, false);
+});
