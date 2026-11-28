@@ -74,8 +74,9 @@ export function initSidebar(nav, app) {
   on("mode", refreshReviewDot);
   on("brain", refreshReviewDot); // a new suggestion or an approval
   refreshReviewDot();
-  // Crossing the narrow width redraws the list: wide shows it in the page, narrow keeps it
-  // as a closed drawer (the ≡ button opens it). Before, it stayed in the page until a redraw.
+  // Crossing the narrow width redraws the list: wide shows it in the page, narrow keeps it as a
+  // closed drawer (click the open section's rail icon, or Ctrl+B, to open it). Before, it
+  // stayed in the page until something else redrew it.
   let wasNarrow = isNarrow();
   window.addEventListener("resize", () => {
     if (isNarrow() !== wasNarrow) {

@@ -201,8 +201,10 @@
   align-items: center;
   gap: var(--s2);
 }
-.td-mini {
+/* .input sets width: 100%; this small menu keeps its own size, so the button stays beside it. */
+.td-row > .input.td-mini {
   width: auto;
+  max-width: 280px;
   min-height: 32px;
 }
 .td-pick {
