@@ -9,7 +9,7 @@
 // Matches the approved mockup (docs/REWORK_PLAN.md, "Visual direction").
 
 import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
-import { listBody } from "./sidebar.js";
+import { listBody, refreshAttention } from "./sidebar.js";
 import { state, usableModels, setMode } from "../state.js";
 import { send, findModel, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
@@ -738,7 +738,7 @@ function deps(p) {
       }),
     notes: (q) => notesFor(q),
     queueSuggestions,
-    save: (proj) => saveProject(proj),
+    save: (proj) => saveProject(proj).then(() => refreshAttention()), // the Projects dot follows the run
     emit: (ev) => {
       if (ev.type === "message" && ["work", "chat"].includes(ev.message.kind)) refreshFiles().then(drawSoon);
       drawSoon();

@@ -70,6 +70,7 @@ export function initSidebar(nav, app) {
 
   for (const event of ["chats", "activeChat", "mode", "settings", "settingsSection"]) on(event, renderSidebar);
   on("mode", refreshReviewDot);
+  on("brain", refreshReviewDot); // a new suggestion or an approval
   refreshReviewDot();
   window.addEventListener("resize", applyLayout);
   renderSidebar();
@@ -124,7 +125,15 @@ async function refreshReviewDot() {
   } catch {
     /* no Brain yet: no dot */
   }
+  // Projects whose run is waiting on you (an approval, a question, your own task).
+  try {
+    setAttention("approvalsProjects", (await listProjects()).filter((p) => p.status === "Needs you" || p.status === "Your turn").length);
+  } catch {
+    /* no projects folder */
+  }
 }
+/** Other parts of the app call this after something may need the person (e.g. a run paused). */
+export const refreshAttention = () => refreshReviewDot();
 
 /** A dot on a rail button, with the count in its name for screen readers. */
 function withDot(btn, n, what) {
