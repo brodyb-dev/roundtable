@@ -232,8 +232,6 @@ export function ensureManager(personas) {
 // Every other agent is a custom role. Names are NOT changed yet: the renames
 // (Manager -> Lead, ...) come with the new Workspace screen in phase 3.
 
-export const ROLES = ["lead", "builder", "reviewer", "researcher"];
-
 /** The Builder starter role, added once by id. */
 export const BUILDER_PRESET = {
   id: "builder",

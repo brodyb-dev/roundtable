@@ -8,19 +8,6 @@
   gap: var(--s2);
 }
 
-/* The little arrow on "More data" points up while the section is open. */
-.usage-more-btn .icon {
-  transition: transform var(--dur) var(--ease);
-}
-.usage-more-btn[aria-expanded="true"] .icon {
-  transform: rotate(180deg);
-}
-@media (prefers-reduced-motion: reduce) {
-  .usage-more-btn .icon {
-    transition: none;
-  }
-}
-
 /* Everything behind "More data". Same spacing as the page column it sits in. */
 .usage-more {
   display: grid;

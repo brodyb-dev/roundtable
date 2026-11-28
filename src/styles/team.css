@@ -100,32 +100,9 @@
   display: grid;
   gap: var(--s3);
 }
-.team-head {
-  display: grid;
-  gap: var(--s2);
-}
-.team-title {
-  display: grid;
-  justify-items: center;
-}
-.team-title p {
-  margin: 0;
-}
-.team-head-actions {
-  display: flex;
-  justify-content: flex-end;
-}
-.team-dock-btn .icon {
-  width: 16px;
-  height: 16px;
-}
 .team-note {
   margin: 0;
   text-align: center;
-}
-.team-runs {
-  display: grid;
-  gap: var(--s4);
 }
 .team-run {
   display: grid;
@@ -175,8 +152,7 @@
   overflow-wrap: anywhere;
   font: 500 var(--t-md) var(--font);
 }
-.team-manager,
-.team-pulled {
+.team-manager {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -196,14 +172,6 @@
   display: inline-flex;
   align-items: center;
   gap: var(--s2);
-}
-.team-pulled-chip {
-  gap: 2px;
-  padding-right: 2px;
-}
-.team-pulled-chip .icon-btn {
-  min-width: 24px;
-  min-height: 24px;
 }
 .team-plan {
   display: grid;
@@ -567,12 +535,6 @@
   height: 12px;
 }
 /* Chat, with a Team chat open: the note sits above the chat's regular answers. */
-.team-chat-note {
-  margin: var(--s4) auto;
-}
-.team-chat-note .empty {
-  margin-top: 0;
-}
 .answer.read-only .answer-actions {
   display: none;
 }
@@ -831,30 +793,6 @@ select.identity-input option {
 }
 
 /* ---------- v0.99.6: the Team board ---------- */
-.team-headline {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s3);
-}
-.team-headline .team-title {
-  justify-items: start;
-}
-.team-headline .page-title {
-  text-align: left;
-}
-.team-cost-pill,
-.board-cost {
-  padding: var(--s1) var(--s3);
-  font: 500 var(--t-sm) var(--font);
-  font-variant-numeric: tabular-nums;
-}
-.team-head-actions {
-  align-items: center;
-  gap: var(--s2);
-  justify-content: space-between;
-}
 
 /* Status chips: blue = active, amber = awaiting or revising, green = agreed or done, red = failed.
    Always with words; the tint behind them keeps text at 4.5:1 or more. */
@@ -945,8 +883,7 @@ select.identity-input option {
   font-weight: 600;
 }
 /* Every small sketch is exactly 20 x 20. */
-.agent-icon,
-.board-icon {
+.agent-icon {
   width: 20px;
   height: 20px;
   flex: none;

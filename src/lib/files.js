@@ -55,8 +55,6 @@ export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024; // 25 MB per PDF or Word fil
 /** The short list of working file types, for messages and tooltips (the full list is too long to read). */
 export const WORKS_TEXT =
   "Text files (.txt, .md, .csv), PDF and Word (.docx) files, and pictures (.png, .jpg, .gif, .webp) work, and so do code and data files such as .json, .py and .html.";
-/** Kept for older code: the text file types. */
-export const ALLOWED_EXTENSIONS = TEXT_EXTENSIONS;
 export const MAX_FILE_BYTES = 200 * 1024; // 200 KB of text per file
 export const MAX_TEXT_FILES = 4; // text files per message
 export const MAX_TEXT_TOTAL_BYTES = 500 * 1024; // all text files of one message together (keeps chats within what AIs can read)

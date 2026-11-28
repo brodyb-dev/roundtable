@@ -321,19 +321,6 @@
   justify-content: space-between;
   gap: var(--s2);
 }
-.td-size {
-  width: auto;
-  min-height: 26px;
-  padding: 0 6px;
-  font-size: 12px;
-  color: var(--muted);
-  background: transparent;
-  border-color: transparent;
-}
-.td-size:hover,
-.td-size:focus-visible {
-  border-color: var(--control-border);
-}
 /* Small calendar: day numbers and a dot for days with tasks. */
 .td-day.is-compact {
   min-height: 34px;
@@ -346,7 +333,4 @@
 }
 .td-day.is-compact.has-tasks .td-day-n::after {
   content: "";
-}
-.td-auto {
-  font-size: 12px;
 }
