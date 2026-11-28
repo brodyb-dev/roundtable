@@ -70,7 +70,9 @@ export function parseIntake(text, roles, sentNotes = []) {
   const tasks = raw
     .slice(0, MAX_TASKS)
     .map((t, i) => {
-      const seat = can.includes(String(t?.seat ?? "").toLowerCase()) ? String(t.seat).toLowerCase() : fallback;
+      let seat = can.includes(String(t?.seat ?? "").toLowerCase()) ? String(t.seat).toLowerCase() : fallback;
+      // Reviewers check work; they never do it (a Reviewer can't change files, so such a task could never pass).
+      if (/^reviewer/.test(seat)) seat = fallback;
       let checker = String(t?.checker ?? "").toLowerCase();
       // Every AI task gets a checker that isn't its own doer; the person's own tasks may have none.
       if (!checkers.includes(checker) || checker === seat) {

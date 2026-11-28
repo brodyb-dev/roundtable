@@ -64,3 +64,10 @@ test("two Builders can be compared: attempts in their own folders, the checker's
   assert.equal(parseCompare("garbled", task).winner, "A");
   assert.equal(parseCompare("garbled", task).pass, false);
 });
+
+test("the Lead can't give doing-work to a Reviewer seat", async () => {
+  const { parseIntake } = await import("../src/lib/workspace/plan.js");
+  const r = parseIntake('{"summary":"s","tasks":[{"title":"Make hello.txt","seat":"reviewer","checker":"builder","checks":["exists"]}]}', ["builder", "reviewer", "researcher"]);
+  assert.equal(r.tasks[0].seat, "builder");
+  assert.equal(r.tasks[0].checker, "reviewer");
+});

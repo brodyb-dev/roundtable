@@ -720,7 +720,7 @@ function compareControl(p, t) {
 
 /** One task in the plan card: who does it and who checks it can be changed before Run. */
 function planTaskEditor(p, t) {
-  const doers = [...p.seats.filter((s) => s.role !== "lead" && s.modelId).map(seatKey), "you"];
+  const doers = [...p.seats.filter((s) => s.role !== "lead" && s.role !== "reviewer" && s.modelId).map(seatKey), "you"]; // Reviewers check, they don't do
   const checkers = p.seats.filter((s) => s.role !== "lead" && s.modelId && seatKey(s) !== t.seat).map(seatKey);
   const pick = (label, value, options, onPick) => {
     const sel = h("select", { class: "input ws-mini-select", "aria-label": `${label} for task ${t.n}` }, options.map((r) => h("option", { value: r, selected: r === value ? true : null }, seatName(p, r))));
