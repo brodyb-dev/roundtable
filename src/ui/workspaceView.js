@@ -18,7 +18,7 @@ import { infoDialog, confirmDialog } from "./focus.js";
 import { showMessage } from "./banner.js";
 import { projectIO } from "../lib/workspace/fs.js";
 import { listProjects, createProject, loadProject, saveProject, filesFor, stopCommands } from "../lib/workspace/projects.js";
-import { intake, runPlan, messageSeat, markYoursDone } from "../lib/workspace/loop.js";
+import { intake, runPlan, messageSeat, markYoursDone, simpleAnswer, modeOf, answerFileName } from "../lib/workspace/loop.js";
 import { howItWorks, taskFlow } from "../lib/workspace/plan.js";
 import { estimateRun } from "../lib/workspace/costGuard.js";
 import { breakdownPrompt, parseSteps, STEP_SIZES, dueText, progressLine } from "../lib/today.js";
@@ -373,10 +373,28 @@ function conversation(p) {
   return h(
     "div",
     { class: "ws-conv" },
-    strip("03", p.name, h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run))),
+    strip("03", p.name, modeSwitch(p), h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, modeOf(p) === "simple" && !run?.plan ? "Simple" : statusText(run))),
     h("div", { class: "ws-msgs", role: "log", "aria-live": "polite", "aria-busy": ws.live ? "true" : null }, msgs, actionBar(p)),
     statusStrip(p),
     composer(p),
+  );
+}
+
+/** Simple | Team: one AI answering in one conversation, or the whole table with a plan. */
+function modeSwitch(p) {
+  const mode = modeOf(p);
+  const set = async (m) => {
+    if (m === mode) return;
+    p.mode = m;
+    await saveProject(p);
+    draw();
+    setTimeout(() => viewEl.querySelector(`.ws-mode button[data-mode="${m}"]`)?.focus(), 0);
+  };
+  return h(
+    "div",
+    { class: "segmented ws-mode", role: "group", "aria-label": "How this project works" },
+    h("button", { type: "button", "data-mode": "simple", "aria-pressed": String(mode === "simple"), title: "One AI answers in one conversation (cheapest)", onclick: () => set("simple") }, "Simple"),
+    h("button", { type: "button", "data-mode": "team", "aria-pressed": String(mode === "team"), title: "The Lead plans, the team works and checks (costs more)", onclick: () => set("team") }, "Team"),
   );
 }
 
@@ -417,10 +435,34 @@ function messageView(p, m) {
     { class: `ws-msg k-${m.kind ?? "chat"}${m.from === "app" ? " is-app" : ""}`, style: `--seat:${seatColor(p, m.from)}` },
     h("div", { class: "ws-msg-who" }, who, m.cost ? h("span", { class: "faint" }, ` · $${m.cost.toFixed(3)}`) : null),
     body,
+    m.kind === "answer" ? saveAnswerButton(p, m) : null,
     m.checks ? h("ul", { class: "ws-checks" }, m.checks.map((c) => h("li", {}, h("span", { class: c.pass ? "ws-pass" : "ws-fail" }, c.pass ? "PASS" : "FAIL"), ` ${c.check}`, c.why ? h("span", { class: "faint" }, ` · ${c.why}`) : null))) : null,
     m.chips?.length ? h("div", { class: "ws-chips" }, h("span", { class: "faint" }, "From your Brain:"), m.chips.map((c) => h("button", { type: "button", class: "ws-brainchip", onclick: () => showInBrain({ path: c, view: "note" }) }, c))) : null,
     m.brainQueued?.length ? h("p", { class: "faint" }, `Suggested for your Brain (waiting for your OK on the Brain page): ${m.brainQueued.join(", ")}`) : null,
   );
+}
+
+/** "Save to project": the answer becomes a note file in the project (kept, and seen by later answers). */
+function saveAnswerButton(p, m) {
+  if (m.savedAs) return h("p", { class: "faint" }, `Saved to ${m.savedAs}.`);
+  const btn = h("button", { type: "button", class: "btn btn-ghost" }, icon("note"), "Save to project");
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    try {
+      const n = (p.messages.filter((x) => x.savedAs).length ?? 0) + 1;
+      const path = answerFileName(m.text, n);
+      await deps(p).files.write(path, `${m.text}\n`);
+      m.savedAs = path;
+      await saveProject(p);
+      await refreshFiles();
+      announce(`Saved to ${path}`);
+      draw();
+    } catch (err) {
+      btn.disabled = false;
+      showMessage(`Couldn't save it (${err?.message ?? err}). Try again.`);
+    }
+  });
+  return h("div", { class: "ws-save-row" }, btn);
 }
 
 function approvalCard(m) {
@@ -445,6 +487,9 @@ function approvalCard(m) {
 function actionBar(p) {
   const run = p.run;
   if (ws.busy) return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn", onclick: stopNow }, icon("stop"), "Stop"));
+  if (modeOf(p) === "simple") { // a team plan from before stays on the Plan tab; here it's just the conversation
+    return p.goal ? h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn", title: "The Lead plans tasks, the Builder and Researcher work, the Reviewer checks. Costs more.", onclick: () => ((p.mode = "team"), step(() => intake(p, deps(p)))) }, "Plan and run with the team"), h("span", { class: "faint" }, "For tasks, a to-do list and checked work. Costs more than asking here.")) : null;
+  }
   if (!run || ["idle", "done"].includes(run.status)) {
     if (!p.goal) return null;
     const lead = p.seats.find((s) => s.role === "lead");
@@ -494,7 +539,7 @@ function composer(p) {
   const box = h("textarea", {
     class: "input ws-input",
     rows: 2,
-    placeholder: questions ? "Answer the Lead's questions" : "Talk to the table, or @Builder (or another seat) to talk to one seat",
+    placeholder: questions ? "Answer the Lead's questions" : modeOf(p) === "simple" ? "Ask anything about this project. One AI answers and remembers this conversation." : "Talk to the table, or @Builder (or another seat) to talk to one seat",
     "aria-label": "Message the table",
     disabled: ws.busy ? true : null,
   });
@@ -506,6 +551,11 @@ function composer(p) {
     ws.draft = "";
     const mention = mentionedSeat(text, p.seats);
     if (mention) return step(() => messageSeat(p, deps(p), mention.seat, mention.text));
+    // Simple mode: one AI answers right away, remembering this project's conversation.
+    if (modeOf(p) === "simple" && !questions) {
+      if (!p.goal) p.goal = text; // the first message is the goal
+      return step(() => simpleAnswer(p, deps(p), text));
+    }
     if (questions) {
       p.messages.push({ id: `y${Date.now()}`, from: "you", kind: "answers", text, at: new Date().toISOString() });
       return step(() => intake(p, deps(p), { answers: text }));

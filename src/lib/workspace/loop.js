@@ -81,7 +81,8 @@ export async function fileContext(files, budget = FILE_BUDGET, about = "") {
   const lines = [`Files in the project (${rows.length}): ${rows.map(([p]) => p).join(", ")}`];
   let left = budget;
   let othersLeft = othersBudget;
-  const mentioned = (path) => (about.includes(path) || about.includes(path.split("/").pop()) ? 0 : 1);
+  const own = (path) => path.startsWith("notes/") || /^(plan|readme)\.md$/i.test(path); // the project's own notes and plan
+  const mentioned = (path) => (own(path) || about.includes(path) || about.includes(path.split("/").pop()) ? 0 : 1);
   for (const [path, bytes] of [...rows].sort((a, b) => mentioned(a[0]) - mentioned(b[0]) || a[1] - b[1])) {
     const named = mentioned(path) === 0;
     if (!TEXT_FILE.test(path) || bytes > left || (!named && bytes > othersLeft)) continue;
@@ -139,6 +140,70 @@ async function askSeat(project, deps, seat, { system, prompt, kind }) {
   project.run.spent += cost;
   project.spentTotal = (project.spentTotal ?? 0) + cost;
   return { text: String(res.text ?? ""), cost };
+}
+
+// ---------- Simple mode: one AI answers, in one conversation ----------
+// For life projects (a trip, a move, a job search) a whole team is overkill. In simple mode
+// the person talks to one AI in the project's conversation; it sees the goal, the
+// conversation so far and the project's notes, and answers in ONE call. "Plan and run with
+// the team" is still there for when the person wants tasks and checking.
+
+/** Life projects start in simple mode; code projects with the team. */
+export const SIMPLE_KINDS = new Set(["trip", "job", "move", "learn", "habit", "paperwork", "blank"]);
+export const modeOf = (project) => project.mode ?? (SIMPLE_KINDS.has(project.kind) ? "simple" : "team");
+
+/** About 4,000 tokens of earlier conversation; the newest is kept, long answers are shortened. */
+export const SIMPLE_HISTORY_CHARS = 16000;
+
+const SIMPLE_HOW =
+  "You are the person's helper for this project in the Roundtable app. Answer directly and completely in one go: no team, no tasks, no asking to see files (what the project has is below). Build on the conversation so far and the project's notes. Be concise; put comparisons in a small table. Nobody can browse the web here: give clearly labeled estimates and say what to check before booking or buying.";
+
+/** Pure: the conversation so far as text, newest kept, within the budget. */
+export function conversationText(messages, budget = SIMPLE_HISTORY_CHARS) {
+  const rows = [];
+  let left = budget;
+  for (const m of [...messages].reverse()) {
+    if (!["chat", "answer", "goal", "answers", "work", "plan"].includes(m.kind)) continue;
+    const who = m.from === "you" ? "Person" : m.seat ?? "Helper";
+    const text = String(m.text ?? "").slice(0, 3000);
+    if (text.length + 20 > left) break;
+    left -= text.length + 20;
+    rows.unshift(`${who}: ${text}`);
+  }
+  return rows.join("\n\n");
+}
+
+/** The helper: the Lead's AI (the strongest chat AI at the table). */
+const helperSeat = (project) => {
+  const lead = seatFor(project, "lead");
+  return { role: "researcher", name: "Helper", color: lead?.color ?? "#7aa7ff", modelId: lead?.modelId ?? project.seats.find((s) => s.modelId)?.modelId ?? null };
+};
+
+export async function simpleAnswer(project, deps, text) {
+  const seat = helperSeat(project);
+  const history = conversationText(project.messages);
+  say(project, deps, { from: "you", kind: "chat", text });
+  if (!seat.modelId) {
+    say(project, deps, { from: "app", kind: "note", text: "Pick an AI for the Lead seat first (Your table, on the left): it answers in simple mode." });
+    return saveNow(project, deps);
+  }
+  project.run ??= { status: "idle", plan: null, taskIndex: 0, spent: 0, limit: project.limit ?? DEFAULT_LIMIT, cap: project.cap ?? DEFAULT_CAP, results: [] };
+  const { text: files } = await fileContext(deps.files, FILE_BUDGET, text);
+  const prompt = `Today is ${today()}.\nProject: ${project.name}\nGoal: ${project.goal || "(not written yet)"}\n\n${history ? `The conversation so far:\n${history}\n\n` : ""}${files}\n\nThe person says: ${text}`;
+  try {
+    const { text: answer, cost } = await askSeat(project, deps, seat, { system: SIMPLE_HOW, prompt, kind: "chat" });
+    say(project, deps, { from: "helper", seat: "Helper", modelId: seat.modelId, kind: "answer", text: answer || "(no answer)", cost });
+  } catch (err) {
+    say(project, deps, { from: "app", kind: "error", text: err?.message ?? String(err) });
+  }
+  return saveNow(project, deps);
+}
+
+/** Pure: a file name for saving an answer ("notes/3-trip-options.md" from its first heading or line). */
+export function answerFileName(text, n = 1) {
+  const first = String(text ?? "").split("\n").find((l) => l.trim()) ?? "answer";
+  const slug = first.replace(/^#+\s*/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "answer";
+  return `notes/${n}-${slug}.md`;
 }
 
 // ---------- 1. Intake ----------

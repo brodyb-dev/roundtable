@@ -22,3 +22,20 @@ test("workspace seats know today's date; a Researcher's result has a notes file;
   assert.match(r, new RegExp(`Today is ${today()}`));
   assert.match(r, /labeled estimates count/);
 });
+
+test("simple mode: life projects start simple, the conversation is carried (newest first kept), answers get a file name", async () => {
+  const { modeOf, conversationText, answerFileName } = await import("../src/lib/workspace/loop.js");
+  assert.equal(modeOf({ kind: "trip" }), "simple");
+  assert.equal(modeOf({ kind: "website" }), "team");
+  assert.equal(modeOf({ kind: "trip", mode: "team" }), "team");
+  const msgs = [
+    { from: "you", kind: "chat", text: "old ".repeat(3000) },
+    { from: "helper", seat: "Helper", kind: "answer", text: "Option A, B, C" },
+    { from: "app", kind: "note", text: "ignored" },
+    { from: "you", kind: "chat", text: "Not Chicago" },
+  ];
+  const t = conversationText(msgs, 200);
+  assert.match(t, /Helper: Option A, B, C\n\nPerson: Not Chicago$/);
+  assert.doesNotMatch(t, /ignored/);
+  assert.equal(answerFileName("## 3 trip options for 2027\nmore", 2), "notes/2-3-trip-options-for-2027.md");
+});
