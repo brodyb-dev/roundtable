@@ -153,7 +153,9 @@ export const SIMPLE_KINDS = new Set(["trip", "job", "move", "learn", "habit", "p
 export const modeOf = (project) => project.mode ?? (SIMPLE_KINDS.has(project.kind) ? "simple" : "team");
 
 /** About 4,000 tokens of earlier conversation; the newest is kept, long answers are shortened. */
-export const SIMPLE_HISTORY_CHARS = 16000;
+export const SIMPLE_HISTORY_CHARS = 12000;
+/** About 2,500 tokens of the project's notes and files per answer (smallest first; the newest notes are usually what matters). */
+export const SIMPLE_FILES_CHARS = 10000;
 
 const SIMPLE_HOW =
   "You are the person's helper for this project in the Roundtable app. Answer directly and completely in one go: no team, no tasks, no asking to see files (what the project has is below). Build on the conversation so far and the project's notes. Be concise; put comparisons in a small table. Nobody can browse the web here: give clearly labeled estimates and say what to check before booking or buying.";
@@ -163,7 +165,7 @@ export function conversationText(messages, budget = SIMPLE_HISTORY_CHARS) {
   const rows = [];
   let left = budget;
   for (const m of [...messages].reverse()) {
-    if (!["chat", "answer", "goal", "answers", "work", "plan"].includes(m.kind)) continue;
+    if (!["chat", "answer", "goal", "answers"].includes(m.kind)) continue; // the team's work is in the notes files
     const who = m.from === "you" ? "Person" : m.seat ?? "Helper";
     const text = String(m.text ?? "").slice(0, 3000);
     if (text.length + 20 > left) break;
@@ -188,7 +190,7 @@ export async function simpleAnswer(project, deps, text) {
     return saveNow(project, deps);
   }
   project.run ??= { status: "idle", plan: null, taskIndex: 0, spent: 0, limit: project.limit ?? DEFAULT_LIMIT, cap: project.cap ?? DEFAULT_CAP, results: [] };
-  const { text: files } = await fileContext(deps.files, FILE_BUDGET, text);
+  const { text: files } = await fileContext(deps.files, SIMPLE_FILES_CHARS, text);
   const prompt = `Today is ${today()}.\nProject: ${project.name}\nGoal: ${project.goal || "(not written yet)"}\n\n${history ? `The conversation so far:\n${history}\n\n` : ""}${files}\n\nThe person says: ${text}`;
   try {
     const { text: answer, cost } = await askSeat(project, deps, seat, { system: SIMPLE_HOW, prompt, kind: "chat" });
