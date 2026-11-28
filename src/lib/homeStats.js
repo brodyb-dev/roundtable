@@ -29,7 +29,7 @@ export function boxState(task) {
  * @param {object[]} projects  project records (project.json), as Home loads them into tv.projects
  * @returns {{ folder: string, name: string, mode: "team"|"simple", kind: "tasks"|"notes",
  *   boxes: { n: number, title: string, state: string }[], done: boolean, notes: number }[]}
- *   kind "tasks": a box per task in the plan; done = every task passed.
+ *   kind "tasks": a box per task in the plan; done = every task passed and the run is done.
  *   kind "notes": no plan yet (Simple mode); notes = how many answers were saved to the project.
  */
 export function projectProgress(projects) {
@@ -44,7 +44,8 @@ export function projectProgress(projects) {
       mode: modeOf(p ?? {}),
       kind: boxes.length ? "tasks" : "notes",
       boxes,
-      done: boxes.length > 0 && boxes.every((b) => b.state === "passed"),
+      // Done: every task passed AND the run finished (the Lead may still add a fix round or sum up).
+      done: boxes.length > 0 && boxes.every((b) => b.state === "passed") && p?.run?.status === "done",
       notes,
     };
   });
