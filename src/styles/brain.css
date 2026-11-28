@@ -44,50 +44,21 @@
   height: 100%;
   min-height: 0;
 }
-.brain-stats {
-  display: flex;
-  align-items: stretch;
-  flex-wrap: wrap;
-  border-bottom: 1px solid var(--divider);
-  background: var(--surface);
-}
-.brain-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: var(--s2) var(--s4);
-  border-right: 1px solid var(--divider);
-}
-.brain-stat-v {
-  font: 600 var(--t-lg) var(--mono);
-}
-.brain-stat-wide .brain-stat-v {
-  font-size: 15px;
-  line-height: 30px;
-}
-.brain-stat-warn .brain-stat-v {
-  color: var(--warn);
-}
-.brain-stat-l {
-  font: 500 11px/16px var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--faint);
-}
-.brain-stats-end {
-  margin-left: auto;
+/* v1.0 header: one quiet row (title, counts, "to review", Tidy up, Options). */
+.brain-head {
   display: flex;
   align-items: center;
   gap: var(--s3);
-  padding: var(--s2) var(--s4);
   flex-wrap: wrap;
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--divider);
 }
-.brain-stats-end .toggle::before {
-  content: "Send notes with questions";
-  margin-right: var(--s2);
-  color: var(--muted);
-  font-size: 13px;
-}
+.brain-title { margin: 0; font: 600 var(--t-md) var(--font); }
+.brain-review-on { border-color: var(--accent); color: var(--accent); }
+.brain-opts { width: min(380px, 92vw); display: grid; gap: var(--s3); padding: var(--s3); }
+.brain-opt { display: flex; align-items: center; gap: var(--s3); }
+.brain-opt > div { flex: 1; min-width: 0; }
+.brain-opt p { margin: 2px 0 0; }
 
 .brain-cols {
   flex: 1;
@@ -95,6 +66,9 @@
   display: grid;
   grid-template-columns: min(var(--br-left, 260px), 30vw) minmax(0, 1fr) min(var(--br-right, 340px), 35vw);
   position: relative; /* the column dividers are placed in here */
+}
+.brain-cols-two {
+  grid-template-columns: min(var(--br-left, 260px), 30vw) minmax(0, 1fr);
 }
 .brain-right-divider {
   display: contents;
@@ -887,3 +861,8 @@
   display: flex;
   gap: var(--s2);
 }
+
+/* v1.0: quieter map controls and a folded "How to move around" help. */
+.brain-3d-controls .btn { min-height: 30px; padding: 0 var(--s3); font-size: 13px; }
+.brain-3d-hint summary { cursor: pointer; width: fit-content; }
+.brain-3d-hint p { margin: var(--s1) 0 0; }

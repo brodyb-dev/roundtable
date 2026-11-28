@@ -25,7 +25,7 @@ import { EMBED_MODEL, modelReady } from "../lib/brain/meaning.js";
 import { listModels as listOllamaModels, pullModel, isRunning as ollamaRunning } from "../lib/providers/ollama.js";
 import { friendlyError } from "../lib/errors.js";
 import { brainLinks } from "./brainSaw.js";
-import { confirmDialog, infoDialog } from "./focus.js";
+import { confirmDialog, infoDialog, openPopover } from "./focus.js";
 import { PROJECT_KINDS, projectFolder, projectFiles } from "../lib/brain/projects.js";
 import { isTauri } from "../lib/http.js";
 
@@ -46,6 +46,7 @@ const ui = {
   unreadable: new Set(), // notes the app can't read (not UTF-8, too big)
   loaded: null, // { path, text } as read from disk when the note was opened (Save checks it's unchanged), or { path, error }
   editingId: null, // the queue card being edited
+  showQueue: false, // v1.0: the review queue + changelog column opens from the "to review" button
   error: null,
 };
 
@@ -78,14 +79,14 @@ export async function renderBrain({ reload = true } = {}) {
   if (reload) await loadAll();
   if (state.mode !== "brain") return; // the person left while the notes were loading
   stopMap3d(); // the old canvas is about to go; a new one starts if the map is shown
-  const cols = h("div", { class: "brain-cols" }, fileColumn(), mainColumn(), queueColumn());
-  render(viewEl, h("div", { class: "brain" }, statsStrip(), cols));
+  // v1.0: calm by default. Notes on the left, the map or note in the middle; the review
+  // queue and changelog only open (as a third column) from the "to review" button.
+  const cols = h("div", { class: `brain-cols${ui.showQueue ? "" : " brain-cols-two"}` }, fileColumn(), mainColumn(), ui.showQueue ? queueColumn() : null);
+  render(viewEl, h("div", { class: "brain" }, brainHeader(), cols));
   // Drag the column edges to make the notes list or the review queue wider (kept in Settings).
   applyWidths(cols, ["--br-left", "--br-right"]);
-  cols.append(
-    columnDivider({ container: cols, cssVar: "--br-left", edge: "right", min: 180, max: 520, maxShare: 0.3, start: 260, label: "the notes list" }),
-    h("div", { class: "brain-right-divider" }, columnDivider({ container: cols, cssVar: "--br-right", edge: "left", min: 260, max: 760, maxShare: 0.35, start: 340, label: "the review queue" })),
-  );
+  cols.append(columnDivider({ container: cols, cssVar: "--br-left", edge: "right", min: 180, max: 520, maxShare: 0.3, start: 260, label: "the notes list" }));
+  if (ui.showQueue) cols.append(h("div", { class: "brain-right-divider" }, columnDivider({ container: cols, cssVar: "--br-right", edge: "left", min: 260, max: 760, maxShare: 0.35, start: 340, label: "the review queue" })));
   if (ui.view === "note") drawNoteText();
 }
 
@@ -112,12 +113,40 @@ async function loadAll() {
   }
 }
 
-// ---------- Stats strip ----------
+// ---------- Header ----------
+// One quiet row: the title and a count, then "N to review", Tidy up and Options.
+// The switches live in the Options menu, each with its own label.
 
-function statsStrip() {
-  const stat = (value, label, extra = "") => h("div", { class: `brain-stat${extra}` }, h("span", { class: "brain-stat-v" }, String(value)), h("span", { class: "brain-stat-l" }, label));
-  const last = ui.changes[0]?.when ?? "None yet";
-  const projects = new Set(ui.files.filter((f) => f.path.startsWith("projects/") && f.path.split("/").length > 2).map((f) => f.path.split("/")[1])).size;
+function brainHeader() {
+  const last = ui.changes[0]?.when;
+  const n = ui.queue.length;
+  const reviewBtn = h(
+    "button",
+    {
+      type: "button",
+      class: `btn${n ? " brain-review-on" : ""}`,
+      "aria-pressed": String(ui.showQueue),
+      title: "Changes the AIs suggested for your notes, and the changelog",
+      onclick: () => ((ui.showQueue = !ui.showQueue), renderBrain({ reload: false })),
+    },
+    n ? `${n} to review` : "Changelog",
+  );
+  const optionsBtn = h("button", { type: "button", class: "btn", "aria-haspopup": "dialog", onclick: (e) => openBrainOptions(e.currentTarget) }, "Options");
+  return h(
+    "div",
+    { class: "brain-head" },
+    h("h1", { class: "brain-title" }, "Brain"),
+    h("span", { class: "faint" }, `${ui.files.length} ${ui.files.length === 1 ? "note" : "notes"}${ui.skills ? ` · ${ui.skills} skills` : ""}${last ? ` · changed ${last}` : ""}`),
+    h("span", { class: "grow" }),
+    reviewBtn,
+    h("button", { type: "button", class: "btn", title: "An AI suggests what to archive, delete, merge or save as a template. Nothing changes until you approve.", onclick: () => ((ui.view = "helper"), renderBrain({ reload: false })) }, "Tidy up"),
+    optionsBtn,
+  );
+}
+
+/** The Brain's switches and the folder button, in a small menu. */
+function openBrainOptions(anchor) {
+  const row = (title, note, control) => h("div", { class: "brain-opt" }, h("div", {}, h("div", { class: "setting-title" }, title), h("p", { class: "faint" }, note)), control);
   const sendSwitch = toggle({
     label: "Send notes with questions",
     checked: state.settings.brainInPrompts !== false,
@@ -126,16 +155,16 @@ function statsStrip() {
       announce(on ? "The AIs get your Brain notes with each question" : "The AIs no longer get your Brain notes");
     },
   });
-  return h(
-    "div",
-    { class: "brain-stats" },
-    stat(ui.files.length, "Notes"),
-    stat(ui.skills, "Skills (/commands)"),
-    stat(ui.queue.length, "Waiting for your OK", ui.queue.length ? " brain-stat-warn" : ""),
-    stat(projects, "Projects"),
-    stat(last, "Last change", " brain-stat-wide"),
-    h("div", { class: "brain-stats-end" }, meaningSwitch(), h("button", { type: "button", class: "btn", title: "An AI suggests what to archive, delete, merge or save as a template. Nothing changes until you approve.", onclick: () => ((ui.view = "helper"), renderBrain({ reload: false })) }, "Tidy up"), sendSwitch, isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad("") }, icon("folder"), "Open folder") : null),
-  );
+  openPopover({
+    anchor,
+    label: "Brain options",
+    className: "brain-opts",
+    content: [
+      row("Send notes with questions", "The AIs get the notes that match each question.", sendSwitch),
+      row("Find notes by meaning", "A small free model on this PC finds notes about the same thing, even with different words.", meaningSwitch()),
+      isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad("") }, icon("folder"), "Open the Brain folder") : null,
+    ],
+  });
 }
 
 /**
@@ -448,7 +477,7 @@ function mapLegend() {
 function litNote() {
   return ui.lit
     ? h("div", { class: "brain-lit-note" }, h("span", { class: "brain-dot is-lit g-map", "aria-hidden": "true" }), `Lit up: ${ui.lit.label} (${ui.lit.paths.length})`, h("button", { type: "button", class: "btn-text", onclick: () => ((ui.lit = null), renderBrain({ reload: false })) }, "Clear"))
-    : h("div", { class: "brain-lit-note faint" }, "Open \"What it saw\" under an answer and click a note to light up what that AI read.");
+    : null; // the how-to lives in the map's "How to move around" help
 }
 
 function mapView() {
@@ -713,8 +742,9 @@ function queueCard(p) {
 
 // ---------- Bits ----------
 
-function strip(num, label, ...end) {
-  return h("div", { class: "brain-strip" }, h("span", { class: "brain-num", "aria-hidden": "true" }, num), h("span", { class: "brain-strip-label" }, label), h("span", { class: "grow" }), ...end);
+function strip(_num, label, ...end) {
+  // v1.0: no panel numbers; the order isn't information the reader needs.
+  return h("div", { class: "brain-strip" }, h("span", { class: "brain-strip-label" }, label), h("span", { class: "grow" }), ...end);
 }
 
 function showError(message) {
