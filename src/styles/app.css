@@ -266,6 +266,7 @@ textarea.input {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  background: var(--page-bg); /* a faint light from the top (tokens.css) */
 }
 .main-col > .topbar {
   height: var(--topbar-h);
@@ -308,9 +309,10 @@ textarea.input {
   background: none;
   color: var(--muted);
   padding: 4px 0;
+  transition: box-shadow var(--dur) var(--ease), background var(--dur) var(--ease); /* none with "reduce motion" */
 }
 .rail-btn:hover { background: var(--hover); color: var(--text); }
-.rail-btn[aria-current="page"] { background: var(--accent-tint); color: var(--accent); }
+.rail-btn[aria-current="page"] { background: var(--accent-tint); color: var(--accent); box-shadow: var(--glow-in); }
 .rail-btn .icon { width: 20px; height: 20px; }
 .rail-label { font: 500 11px/14px var(--font); white-space: nowrap; }
 .rail-dot {
@@ -1801,11 +1803,11 @@ body.is-resizing {
 
 /* ---------- Settings > Subscriptions ---------- */
 .sub-card {
+  background: var(--card-bg);
   display: grid;
   gap: var(--s2);
   padding: var(--s3) var(--s4);
   margin-bottom: var(--s3);
-  background: var(--surface);
   border: 1px solid var(--divider);
   border-radius: var(--r-md);
 }
