@@ -40,7 +40,9 @@ import { systemWithBrain, promptPicture } from "../lib/brain/context.js";
  * in the system prompt, and `saw` records what this agent was sent ("What it saw").
  */
 async function brainFor(goal, step, agent, task, attachments, { suggest = false } = {}) {
-  const { notes, blocked } = await notesFor(`${goal ?? ""} ${step.task ?? ""}`);
+  // Each helper gets half the usual notes: a Team run has several steps, and the same notes
+  // sent to every one of them would multiply the cost.
+  const { notes, blocked } = await notesFor(`${goal ?? ""} ${step.task ?? ""}`, { budget: 3000 });
   suggest = suggest && brainOn();
   return {
     suggest,

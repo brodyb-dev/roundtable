@@ -38,6 +38,8 @@ export const DEFAULT_CAP = 3;
 /** About how much of the project's text goes into a prompt (characters). The Builder gets more. */
 export const FILE_BUDGET = 24000;
 export const BUILDER_BUDGET = 60000;
+/** Of a budget, at most this much goes to files the task doesn't name (about 2,000 tokens). */
+export const OTHERS_BUDGET = 8000;
 const TEXT_FILE = /\.(html?|css|js|mjs|json|md|txt|py|csv|svg|xml|ya?ml|toml|ini|sql|r|ts)$/i;
 
 const ROLE_HOW = {
@@ -69,14 +71,19 @@ export function resumeState(project) {
  *   (an AI may only replace a file it was shown; see applyActions)
  */
 export async function fileContext(files, budget = FILE_BUDGET, about = "") {
+  // Files the task names get the full budget; every other file shares a small part of it,
+  // so a one-file task doesn't send the whole project on every call (it costs the person tokens).
+  const othersBudget = Math.min(OTHERS_BUDGET, budget);
   const rows = await files.list();
   const shown = new Set();
   if (!rows.length) return { text: "The project has no files yet.", shown };
   const lines = [`Files in the project (${rows.length}): ${rows.map(([p]) => p).join(", ")}`];
   let left = budget;
+  let othersLeft = othersBudget;
   const mentioned = (path) => (about.includes(path) || about.includes(path.split("/").pop()) ? 0 : 1);
   for (const [path, bytes] of [...rows].sort((a, b) => mentioned(a[0]) - mentioned(b[0]) || a[1] - b[1])) {
-    if (!TEXT_FILE.test(path) || bytes > left) continue;
+    const named = mentioned(path) === 0;
+    if (!TEXT_FILE.test(path) || bytes > left || (!named && bytes > othersLeft)) continue;
     let text;
     try {
       text = await files.read(path);
@@ -84,6 +91,7 @@ export async function fileContext(files, budget = FILE_BUDGET, about = "") {
       continue;
     }
     left -= text.length;
+    if (!named) othersLeft -= text.length;
     shown.add(path);
     lines.push(`\n--- ${path} ---\n${text}`);
   }

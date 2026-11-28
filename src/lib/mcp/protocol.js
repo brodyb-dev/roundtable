@@ -115,11 +115,22 @@ export function splitCommand(line) {
  * Roundtable uses a text block (like its file blocks) so every AI can use tools,
  * including ones without native tool calling.
  */
+export const TOOLS_PROMPT_CHARS = 6000; // about 1,500 tokens at most, added to each question while tools are on
+
 export function toolsPrompt(tools) {
   if (!tools.length) return "";
-  const list = tools
-    .map((t) => `- ${t.server}.${t.name}: ${(t.description ?? "").replace(/\s+/g, " ").slice(0, 300)}\n  arguments (JSON schema): ${JSON.stringify(t.inputSchema ?? {}).slice(0, 800)}`)
-    .join("\n");
+  const lines = [];
+  let used = 0;
+  for (const t of tools) {
+    const line = `- ${t.server}.${t.name}: ${(t.description ?? "").replace(/\s+/g, " ").slice(0, 200)}\n  arguments (JSON schema): ${JSON.stringify(t.inputSchema ?? {}).slice(0, 500)}`;
+    if (used + line.length > TOOLS_PROMPT_CHARS) {
+      lines.push(`- (${tools.length - lines.length} more tools not listed to save cost: limit a server to certain projects in Settings > Tools)`);
+      break;
+    }
+    lines.push(line);
+    used += line.length;
+  }
+  const list = lines.join("\n");
   return [
     "You can use these tools. To use one, write exactly one block and then stop writing:",
     '<rt-tool name="server.tool">{"argument": "value"}</rt-tool>',

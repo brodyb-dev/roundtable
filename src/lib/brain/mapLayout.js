@@ -77,7 +77,10 @@ export function findLinks(files) {
     for (const m of refs) {
       const raw = (m[1] ?? m[2] ?? m[3] ?? "").trim().replace(/\\/g, "/");
       const withMd = /\.md$/i.test(raw) ? raw : `${raw}.md`;
-      const target = paths.has(withMd) ? withMd : byBase.get(baseName(withMd).toLowerCase());
+      // A bare name ("decisions.md") means the note next to this one first (projects/rpg/decisions.md),
+      // and only then any note with that name. Otherwise every project's "decisions.md" pointed at one project.
+      const folder = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/") + 1) : "";
+      const target = paths.has(withMd) ? withMd : paths.has(folder + withMd) ? folder + withMd : byBase.get(baseName(withMd).toLowerCase());
       if (target && target !== f.path && !seen.has(target)) {
         seen.add(target);
         out.push([f.path, target]);

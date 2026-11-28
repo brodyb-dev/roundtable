@@ -22,7 +22,7 @@ import { openWizard } from "./ui/wizard.js";
 import { initShortcuts } from "./ui/shortcuts.js";
 import { closeDisagreePanel } from "./ui/disagreePanel.js";
 import { newChat } from "./ui/sidebar.js";
-import { showMessage } from "./ui/banner.js";
+import { showMessage, showBanner } from "./ui/banner.js";
 import { onStorageFull } from "./lib/storage.js";
 import { h } from "./ui/dom.js";
 import { getRamGb } from "./lib/ram.js";
@@ -201,7 +201,7 @@ async function start() {
 /** One calm line at startup when a saved model stops working within 2 weeks (or already has). */
 function warnAboutRetiringModels() {
   const soon = retiringModels(savedModelIds(state.settings, state.personas)).filter((r) => !r.rerouted && r.days <= 14);
-  if (soon.length) showMessage(`${soon[0].text} Settings > API keys has a one-click switch.`);
+  if (soon.length) showBanner({ message: soon[0].text, actionLabel: "Switch it", action: "openKeys", warn: true });
 }
 
 start();
