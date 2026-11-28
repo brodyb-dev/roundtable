@@ -594,9 +594,8 @@ textarea.input {
   display: flex;
   align-items: center;
   gap: var(--s3);
-  /* In the page flow, as wide as the chat's text column (not over the first message). */
+  /* In the page flow, as wide as the page (in Chat: the text column, see below). */
   width: calc(100% - 2 * var(--s5));
-  max-width: var(--content-w);
   margin: var(--s3) auto 0;
   padding: var(--s2) var(--s2) var(--s2) var(--s3);
   background: var(--danger-tint);
@@ -620,6 +619,10 @@ textarea.input {
 }
 .banner.banner-warn .icon {
   color: var(--warn);
+}
+/* In Chat the banner matches the messages' column. :has() asks "does it contain...?" */
+.main-col:has(#view-chat:not([hidden])) > .banner {
+  max-width: var(--content-w);
 }
 .banner-text {
   flex: 1;
@@ -1624,9 +1627,16 @@ body.is-resizing {
 /* The Welcome step and Settings > About start with the wordmark: their text lines up with it. */
 .wizard:has(> .rt-wordmark) h2,
 .wizard:has(> .rt-wordmark) > p:first-of-type,
-.settings-body > div:has(> .rt-wordmark) > h1,
-.settings-body > div:has(> .rt-wordmark) > p.muted:first-of-type {
+.settings-body > div:has(> .rt-wordmark) > h1 {
   text-align: left;
+}
+/* About: the tagline and "No tracking" read as one short block. */
+.about-lead {
+  display: grid;
+  gap: var(--s1);
+}
+.about-lead p {
+  margin: 0;
 }
 
 /* ---------- Connect cards ---------- */

@@ -138,3 +138,22 @@ export function tokensPerDay(events, { days = 7, mode = "all", modelId = "", now
   }
   return { days: keys, series: [line(shown, "all")] };
 }
+
+/**
+ * Pure: move label positions apart so no two are closer than `gap` (lines that end at the
+ * same value would otherwise print their names on top of each other), kept within lo..hi.
+ * @param {number[]} ys  wanted y positions (any order)
+ * @returns {number[]} new positions, in the same order as `ys`
+ */
+export function spreadLabels(ys, gap = 14, lo = -Infinity, hi = Infinity) {
+  const order = ys.map((y, i) => [y, i]).sort((a, b) => a[0] - b[0]);
+  const out = order.map(([y]) => Math.min(Math.max(y, lo), hi));
+  for (let i = 1; i < out.length; i++) out[i] = Math.max(out[i], out[i - 1] + gap); // push down
+  if (out.length) out[out.length - 1] = Math.min(out[out.length - 1], hi);
+  for (let i = out.length - 2; i >= 0; i--) out[i] = Math.min(out[i], out[i + 1] - gap); // pull up if the bottom ran out
+  if (out.length) out[0] = Math.max(out[0], lo);
+  for (let i = 1; i < out.length; i++) out[i] = Math.max(out[i], out[i - 1] + gap); // if the top ran out too, the gap wins
+  const result = new Array(ys.length);
+  order.forEach(([, i], k) => (result[i] = out[k]));
+  return result;
+}

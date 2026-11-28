@@ -685,8 +685,7 @@ function experiments() {
 function about() {
   return [
     wordmark({ className: "rt-wordmark-lg" }),
-    h("p", {}, `Roundtable ${pkg.version} · Your AI team and second brain.`),
-    h("p", { class: "muted" }, "No tracking. Chats, keys and settings are saved only on this computer."),
+    h("div", { class: "about-lead" }, h("p", {}, `Roundtable ${pkg.version} · Your AI team and second brain.`), h("p", { class: "muted" }, "No tracking. Chats, keys and settings are saved only on this computer.")),
     h("div", {}, h("button", { type: "button", class: "btn", onclick: () => hooks.openWizard("welcome") }, "Run setup again")),
     h("h2", {}, "Error log"),
     h("p", { class: "muted" }, "Errors are written to a log on this PC, for fixing problems. Keys and tokens are blanked out; nothing is sent anywhere."),

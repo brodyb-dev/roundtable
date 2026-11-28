@@ -1,7 +1,7 @@
 // Home card data: project progress boxes and tokens per day (checked against the Usage page's totals).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { projectProgress, boxState, tokensPerDay, lastDays, progressWord, niceTicks, groupSeries } from "../src/lib/homeStats.js";
+import { projectProgress, boxState, tokensPerDay, lastDays, progressWord, niceTicks, groupSeries, spreadLabels } from "../src/lib/homeStats.js";
 import { filterPeriod, summarize, perModel, perDay } from "../src/lib/costs.js";
 
 // ---------- projectProgress ----------
@@ -154,4 +154,12 @@ test("groupSeries: at most 5 lines, the rest added up as Other", () => {
   assert.deepEqual(out[4].values, [3, 0]);
   assert.equal(out[4].total, 3);
   assert.equal(groupSeries(six.slice(0, 5)).length, 5, "five or fewer stay as they are");
+});
+
+test("spreadLabels: names at least 14px apart, inside the plot, in the original order", () => {
+  assert.deepEqual(spreadLabels([50, 50, 50], 14, 0, 200), [50, 64, 78], "three lines ending at the same value");
+  assert.deepEqual(spreadLabels([100, 20], 14, 0, 200), [100, 20], "far apart: unchanged");
+  assert.deepEqual(spreadLabels([195, 195], 14, 0, 200), [186, 200], "near the bottom: pushed up, not out");
+  assert.deepEqual(spreadLabels([-5], 14, 10, 200), [10], "clamped to the top");
+  assert.deepEqual(spreadLabels([]), []);
 });

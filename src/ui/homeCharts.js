@@ -3,9 +3,8 @@
 // Plain SVG, no chart library. The numbers come from tokensPerDay() in lib/homeStats.js.
 
 import { h, svgEl as svg } from "./dom.js";
-import { tokensPerDay, niceTicks, groupSeries } from "../lib/homeStats.js";
+import { tokensPerDay, niceTicks, groupSeries, spreadLabels } from "../lib/homeStats.js";
 import { formatCount } from "../lib/format.js";
-
 
 /** Line colors in a fixed order (--line-N in tokens.css: the chart series colors, with darker
     steps in the light theme so every line has 3:1 against the card); "Other" is grey. */
@@ -78,6 +77,8 @@ function chart(days, series, { split, name }) {
   const grid = ticks.map((t) => [svg("line", { class: "td-tok-grid", x1: pad.l, x2: W - pad.r, y1: y(t), y2: y(t) }), svg("text", { class: "td-tok-ax", x: pad.l - 8, y: y(t) + 4, "text-anchor": "end" }, compact(t))]);
   const mid = Math.floor((days.length - 1) / 2);
   const xLabels = [0, mid, days.length - 1].map((i, k) => svg("text", { class: "td-tok-ax", x: x(i), y: H - 8, "text-anchor": ["start", "middle", "end"][k] }, short(days[i])));
+  // Where each name goes: next to its line's end, spread at least 14px apart, inside the plot.
+  const labelY = spreadLabels(series.map((s) => y(s.values.at(-1))), 14, pad.t + 4, H - pad.b - 4);
   const lines = series.map((s, i) => {
     const other = s.modelId === "other";
     const color = split ? (other ? "var(--line-other)" : COLORS[i % COLORS.length]) : "var(--accent)";
@@ -87,7 +88,7 @@ function chart(days, series, { split, name }) {
     // Split lines are named at their right end, so the legend sits on the line itself.
     // The name is in --text (readable in both themes), after a short swatch of the line itself.
     const ex = x(days.length - 1);
-    const ey = y(s.values.at(-1));
+    const ey = labelY[i];
     const label = split
       ? [svg("line", { x1: ex + 6, x2: ex + 20, y1: ey, y2: ey, stroke: color, "stroke-width": 2, "stroke-dasharray": dash }), svg("text", { class: "td-tok-lab", x: ex + 24, y: ey + 4 }, name(s.modelId).slice(0, 14))]
       : null;
