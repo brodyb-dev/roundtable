@@ -3,20 +3,21 @@
 import { h } from "./dom.js";
 import { state, setMode } from "../state.js";
 import { infoDialog, isPopoverOpen, closePopover } from "./focus.js";
-import { toggleSidebar, newChat, focusSearch, isOverlayOpen } from "./sidebar.js";
+import { toggleSidebar, newChat, isOverlayOpen } from "./sidebar.js";
 import { openComposerModelPicker, isComposerFocused, snapIntoComposer } from "./composer.js";
 import { openDisagree } from "./compareView.js";
 import { isDisagreeOpen, closeDisagreePanel } from "./disagreePanel.js";
 import { openQuickCapture } from "./todayView.js";
+import { openGoTo } from "./goTo.js";
 
 export const SHORTCUTS = [
   ["Ctrl+N", "New chat"],
   ["Ctrl+Shift+N", "Quick capture (a thought or to-do, saved to your inbox)"],
   ["Ctrl+Shift+S", "Snap screen: attach a picture of your screen to the message"],
-  ["Ctrl+B", "Show or hide sidebar"],
+  ["Ctrl+B", "Show or hide the chat list"],
   ["Enter / Shift+Enter", "Send / new line (Ctrl+Enter also sends)"],
   ["Ctrl+1", "Back to chat"],
-  ["Ctrl+K", "Search chats"],
+  ["Ctrl+K", "Go to anything: a chat, project, Brain note or setting"],
   ["Ctrl+M", "Open model picker"],
   ["Ctrl+,", "Settings"],
   ["Ctrl+D", "Where do they disagree? (in second opinions)"],
@@ -61,7 +62,7 @@ export function initShortcuts() {
         closeDisagreePanel();
       } else if (isOverlayOpen()) {
         toggleSidebar(false);
-        document.querySelector(".sb-head button")?.focus();
+        document.querySelector(".sb-rail .rail-btn")?.focus();
       }
       return;
     }
@@ -82,7 +83,7 @@ export function initShortcuts() {
         n: newChat,
         b: () => toggleSidebar(),
         1: () => setMode("chat"),
-        k: focusSearch,
+        k: () => openGoTo(),
         m: () => openComposerModelPicker(),
         ",": () => setMode("settings"),
         d: () => openDisagree(),
