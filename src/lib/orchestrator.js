@@ -222,12 +222,25 @@ export function stepPrompt(goal, step, earlierSteps, agentName = (id) => id) {
     "",
     earlier.length ? `What the team found so far:\n\n${earlier.join("\n\n")}\n` : "",
     `Your task: ${step.task.trim()}`,
-    "Do only your task. Be clear and fairly brief; the Manager will combine everyone's work.",
+    "You are a helper, not the one who answers. Never reply to the person directly: return your findings to the Manager only.",
+    "Start with a one-line summary, then the details. Do only your task. Be clear and fairly brief; the Manager will combine everyone's work.",
   ].join("\n");
 }
 
 /** At most this many feedback loops per run: a checking step can send one earlier step back once. */
 export const MAX_LOOPS = 1;
+
+/** The default spending limit for one Team run, in US dollars (Agents > Team settings). 0 = no limit. */
+export const DEFAULT_RUN_LIMIT = 1;
+
+/**
+ * Pure: has this run reached its limit? Returns null, or a plain-English message.
+ * `spentUsd` = what the run's calls have cost so far.
+ */
+export function runLimitReached(spentUsd, limitUsd = DEFAULT_RUN_LIMIT) {
+  if (!limitUsd || limitUsd <= 0 || spentUsd < limitUsd) return null;
+  return `Paused: this run has spent $${spentUsd.toFixed(2)}, which reaches its $${limitUsd.toFixed(2)} limit. Raise the limit in Agents > Team settings, then press Continue the run.`;
+}
 
 /**
  * The fields a Team message forgets when it's planned again (Re-plan, Try again).
