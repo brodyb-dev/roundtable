@@ -29,6 +29,7 @@ import { h } from "./ui/dom.js";
 import { getRamGb } from "./lib/ram.js";
 import { retiringModels, savedModelIds } from "./lib/retired.js";
 import { maybeShowWhatsNew } from "./ui/whatsNew.js";
+import { initGroom } from "./ui/groom.js";
 import pkg from "../package.json";
 
 const $ = (id) => document.getElementById(id);
@@ -193,6 +194,7 @@ async function start() {
   else {
     checkOllamaAtStartup();
     warnAboutRetiringModels();
+    initGroom(); // does nothing unless "Free clean-up suggestions" is on
   }
 }
 

@@ -8,6 +8,7 @@
 // draws it and connects it to the real AIs, files and approval clicks.
 // Matches the approved mockup (docs/REWORK_PLAN.md, "Visual direction").
 
+import { projectFolder } from "../lib/brain/projects.js";
 import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
 import { listBody, refreshAttention } from "./sidebar.js";
 import { state, usableModels, setMode } from "../state.js";
@@ -736,7 +737,7 @@ function deps(p) {
         draw();
         announce(`Needs your OK: ${gate.title}`);
       }),
-    notes: (q) => notesFor(q),
+    notes: (q) => notesFor(q, { project: ws.project ? projectFolder(ws.project.name) : null }), // the project brief is pinned
     queueSuggestions,
     save: (proj) => saveProject(proj).then(() => refreshAttention()), // the Projects dot follows the run
     emit: (ev) => {

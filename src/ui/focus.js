@@ -177,6 +177,13 @@ export function menuKeys(menu) {
  * Esc closes it, and focus goes back to whatever opened it.
  * @param {{title: string, content: any, actions?: any}} p
  */
+/** Pinned buttons: the main (primary) button always goes last, on the right; Cancel and the rest on the left. */
+function orderActions(actions) {
+  const list = [actions].flat().filter(Boolean);
+  const isMain = (b) => b?.classList?.contains("btn-primary");
+  return [...list.filter((b) => !isMain(b)), ...list.filter(isMain)];
+}
+
 export function infoDialog({ title, content, actions }) {
   const returnTo = document.activeElement;
   // v1.0: every pop-out is the same side panel: a title row with a close button,
@@ -195,7 +202,7 @@ export function infoDialog({ title, content, actions }) {
         h("button", { type: "button", class: "icon-btn", "aria-label": "Close", onclick: () => close() }, icon("close")),
       ),
       h("div", { class: "sheet-scroll" }, content),
-      h("div", { class: "dialog-actions" }, actions ?? h("button", { type: "button", class: "btn", onclick: () => close() }, "Close")),
+      h("div", { class: "dialog-actions" }, actions ? orderActions(actions) : h("button", { type: "button", class: "btn", onclick: () => close() }, "Close")),
     ),
   );
   dialog.addEventListener("close", () => {

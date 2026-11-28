@@ -171,6 +171,11 @@ function openBrainOptions(anchor) {
     content: [
       row("Send notes with questions", "The AIs get the notes that match each question.", sendSwitch),
       row("Find notes by meaning", "A small free model on this PC finds notes about the same thing, even with different words.", meaningSwitch()),
+      row(
+        "Free clean-up suggestions",
+        "Once a day, when Roundtable has been idle for 2 minutes, a model on this PC suggests merges and clean-ups. They wait for your OK. Never uses a paid AI.",
+        toggle({ label: "Free clean-up suggestions", checked: Boolean(state.settings.brainGroomLocal), onChange: (on) => saveSettings({ brainGroomLocal: on }) }),
+      ),
       isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad("") }, icon("folder"), "Open the Brain folder") : null,
     ],
   });
@@ -385,6 +390,16 @@ async function selectNote(path, view = ui.view) {
 }
 
 /** "New note": ask for a name, then make the file with a heading. */
+/**
+ * A new note starts with a small header (YAML front matter) the AIs and search can read:
+ * id, project, tags, updated_at and a one-line summary to fill in.
+ */
+export function noteStarter(path, title, today = new Date()) {
+  const project = path.startsWith("projects/") ? path.split("/")[1] ?? "" : "";
+  const id = path.replace(/\.md$/i, "").replace(/[^a-z0-9]+/gi, "-").toLowerCase();
+  return `---\nid: ${id}\nproject: ${project}\ntags: []\nupdated_at: ${today.toISOString().slice(0, 10)}\nsummary: \n---\n\n# ${title}\n\n`;
+}
+
 function newNote(start = "") {
   const input = h("input", { class: "input", type: "text", value: typeof start === "string" ? start : "", placeholder: "me/writing-voice.md", "aria-label": "Note name" });
   const error = h("p", { class: "saw-save-error", role: "alert", hidden: true });
@@ -407,7 +422,7 @@ function newNote(start = "") {
       return selectNote(path, "note");
     }
     const title = path.split("/").pop().replace(/\.md$/i, "").replace(/[-_]+/g, " ");
-    const result = await writeNote(path, `# ${title}\n\n`, { action: "create" });
+    const result = await writeNote(path, noteStarter(path, title), { action: "create" });
     if (!result.ok) {
       error.hidden = false;
       error.textContent = result.error;
@@ -741,7 +756,16 @@ function queueCard(p) {
   return h(
     "article",
     { class: "brain-card" },
-    h("div", {}, h("b", {}, p.seat), ` wants to ${verb} `, h("span", { class: "mono" }, p.file)),
+    h(
+      "div",
+      {},
+      // Every suggestion is one of three kinds: a new fact, a change to an old one, or removing what's out of date.
+      h("span", { class: `chip mem-op mem-${move ? "delete" : verb === "rewrite" ? "update" : "add"}` }, move ? "DELETE" : verb === "rewrite" ? "UPDATE" : "ADD"),
+      " ",
+      h("b", {}, p.seat),
+      ` wants to ${verb} `,
+      h("span", { class: "mono" }, p.file),
+    ),
     editing && !move ? editBox : diffEl,
     p.why ? h("p", { class: "faint brain-why" }, p.why) : null,
     h("div", { class: "row-actions" }, approveBtn, editBtn, rejectBtn),

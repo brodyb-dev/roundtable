@@ -1,5 +1,6 @@
 // chatView.js – the Chat screen: messages, streaming answers, prompt starters.
 
+import { projectFolder } from "../lib/brain/projects.js";
 import { h, icon, render, kindChip, announce } from "./dom.js";
 import {
   state,
@@ -1001,7 +1002,9 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
   // Discussion turns build their own prompt and get no notes; a rework does (corrections.md matters most there).
   const useBrain = !messagesOverride || extra?.reworkOf;
   const matchText = messages.slice(-3).map((m) => (typeof m.content === "string" ? m.content : "")).join(" ");
-  const { notes, blocked } = useBrain ? await notesFor(matchText) : { notes: [], blocked: [] };
+  // A chat linked to a project gets that project's brief and notes first (Brain folder projects/<name>).
+  const project = chat.projectName ? projectFolder(chat.projectName) : null;
+  const { notes, blocked } = useBrain ? await notesFor(matchText, { project }) : { notes: [], blocked: [] };
   const suggest = Boolean(useBrain) && brainOn(); // the AI may suggest Brain changes (they go to the review queue)
   const saw = promptPicture({ instructions, notes, blocked, suggest, history: messages.slice(0, -1), question: questionText, files: question.files ?? [], pictures: question.images?.length ?? 0 });
   let ok = false;
