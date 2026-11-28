@@ -476,6 +476,9 @@ async function compareBuilders(project, deps, task, seatA, reviewer) {
   const copies = [];
   for (const path of theirs) copies.push({ type: "write", path: path.slice(winDir.length), text: await deps.files.read(path) });
   const lines = copies.length ? await applyActions(project, deps, copies, `${winner.name} won task ${task.n}`, winner.name) : [];
+  // What later tasks and the Lead's summary read: the WINNER's work, now in the project itself.
+  const winText = results[verdict.winner === "B" ? 1 : 0] ?? "";
+  project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== task.n), { n: task.n, seat: winner.name, text: `${winner.name} won the comparison; its files were copied to the project (${copies.map((c) => c.path).join(", ") || "none"}). ${winText}`.slice(0, 1500) }];
   task.round++;
   task.lastReview = verdict.checks;
   task.seat = seatKey(winner); // the winner owns the task from here
