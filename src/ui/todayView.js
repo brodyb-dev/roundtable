@@ -14,7 +14,7 @@ import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
 import { state, usableModels, saveSettings, setMode } from "../state.js";
 import { send, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
-import { confirmDialog } from "./focus.js";
+import { confirmDialog, openPopover, closePopover } from "./focus.js";
 import { showMessage } from "./banner.js";
 import { saveTextFile } from "../actions.js";
 import { listProjects, loadProject, saveProject } from "../lib/workspace/projects.js";
@@ -115,11 +115,33 @@ function draw() {
         h("div", { class: "td-head-stats" }, stat(tv.tasks.length, tv.tasks.length === 1 ? "task for you" : "tasks for you"), stat(tv.tasks.filter((t) => t.days !== null && t.days <= 0).length, "due or late"), stat(tv.projects.length, tv.projects.length === 1 ? "project" : "projects")),
       ),
       capture(),
-      h("div", { class: "td-grid" }, calendar(), tasksBlock(), whatNow(), morning(), projectsBlock(), reminders(), weekly()),
+      cards(),
       settingsRow(),
     ),
   );
 }
+
+/** The cards in the saved order, packed tightly (no holes). */
+function cards() {
+  const built = [calendar(), tasksBlock(), whatNow(), morning(), projectsBlock(), reminders(), weekly()].filter(Boolean);
+  const byTitle = new Map(built.map((el) => [el.dataset.widget, el]));
+  const order = orderCards([...byTitle.keys()], state.settings.homeOrder ?? []);
+  const grid = h("div", { class: "td-grid" }, order.map((t) => byTitle.get(t)));
+  for (const el of grid.children) packer.observe(el);
+  return grid;
+}
+
+// Packing: the grid's rows are 4 px tall and each card covers as many as its height needs,
+// so a short card slides up next to a tall one instead of leaving a gap (like a card board).
+const ROW = 4;
+const CARD_GAP = 16;
+const packer = new ResizeObserver((entries) => {
+  for (const e of entries) {
+    const el = e.target;
+    const rows = Math.ceil((el.getBoundingClientRect().height + CARD_GAP) / ROW);
+    if (el.style.gridRowEnd !== `span ${rows}`) el.style.gridRowEnd = `span ${rows}`;
+  }
+});
 
 const stat = (n, label) => h("div", { class: "td-stat" }, h("span", { class: "td-stat-n" }, String(n)), h("span", { class: "td-stat-l" }, label));
 
@@ -152,7 +174,7 @@ function calendar() {
     ),
   );
   const picked = tv.day ? tv.tasks.filter((t) => t.due === tv.day) : null;
-  if (sizeOf("Calendar") === "s") for (const cell of cells) cell.classList.add("is-compact");
+  if (spanOf("Calendar") <= 5) for (const cell of cells) cell.classList.add("is-compact"); // a narrow calendar shows dots, not task names
   return block(
     "Calendar",
     h("div", { class: "td-cal-head" }, h("button", { type: "button", class: "icon-btn", "aria-label": "Previous month", onclick: () => move(-1) }, icon("chevron-left")), h("b", { class: "td-cal-title" }, grid.label), h("button", { type: "button", class: "icon-btn", "aria-label": "Next month", onclick: () => move(1) }, icon("chevron-right")), h("span", { class: "grow" }), tv.month ? h("button", { type: "button", class: "btn-text", onclick: () => ((tv.month = null), (tv.day = null), draw()) }, "Today") : null),
@@ -161,50 +183,155 @@ function calendar() {
   );
 }
 
-/** Widget sizes on Home: how wide each one is (in a 12-column grid). Kept in Settings. */
-const SIZES = [
-  ["s", "Small"],
-  ["m", "Medium"],
-  ["l", "Large"],
-  ["full", "Full width"],
-];
-const DEFAULT_SIZE = { Calendar: "m", "Your tasks": "m", "What should I do now?": "s", "Morning note": "s", "Next step per project": "s", "Gentle reminders": "m", "Weekly review": "m" };
-const sizeOf = (title) => state.settings.homeSizes?.[title] ?? DEFAULT_SIZE[title] ?? "m";
+// ---------- Home layout: drag to resize, saved ----------
+// Like a dashboard (Outlook's My Day, Slack, calendar apps on GitHub): a wide "today"
+// column and a narrow side column by default. Every card can be resized by dragging
+// its corner (both ways), its right edge (wider/narrower, snapping to the 12-column
+// grid) or its bottom edge (taller/shorter). The ⋯ menu does the same from the keyboard
+// and moves cards up or down. Sizes and order are kept in Settings.
 
-/** A Home widget: a title, a size menu, and its content. Drag its bottom-right corner to change its height (kept). */
+const COLS = 12;
+const MIN_SPAN = 3;
+const MIN_HEIGHT = 110;
+const DEFAULT_SPAN = { "Your tasks": 8, Calendar: 4, "Next step per project": 8, "What should I do now?": 4, "Gentle reminders": 8, "Morning note": 4, "Weekly review": 8 };
+const DEFAULT_ORDER = ["Your tasks", "Calendar", "Next step per project", "What should I do now?", "Gentle reminders", "Morning note", "Weekly review"];
+const OLD_SIZES = { s: 4, m: 6, l: 8, full: 12 }; // the earlier size menu, carried over once
+
+/** Pure: a card's width in columns (saved, else the earlier menu size, else the default). */
+export function spanOf(title, settings = state.settings) {
+  const saved = settings.homeSpans?.[title];
+  if (saved) return Math.max(MIN_SPAN, Math.min(COLS, saved));
+  const old = OLD_SIZES[settings.homeSizes?.[title]];
+  return old ?? DEFAULT_SPAN[title] ?? 6;
+}
+
+/** Pure: the cards in their saved order (new cards go at their default place). */
+export function orderCards(titles, saved = []) {
+  const known = saved.filter((t) => titles.includes(t));
+  const rest = titles.filter((t) => !known.includes(t)).sort((x, y) => DEFAULT_ORDER.indexOf(x) - DEFAULT_ORDER.indexOf(y));
+  return [...known, ...rest];
+}
+
+/** Pure: the span a drag gives (snaps to whole columns). */
+export function spanFromWidth(px, gridWidth, gap = 16) {
+  const col = (gridWidth - gap * (COLS - 1)) / COLS;
+  return Math.max(MIN_SPAN, Math.min(COLS, Math.round((px + gap) / (col + gap))));
+}
+
+const saveLayout = (patch) => saveSettings(patch);
+const setSpan = (title, span) => saveLayout({ homeSpans: { ...(state.settings.homeSpans ?? {}), [title]: span } });
+const setHeight = (title, px) => {
+  const heights = { ...(state.settings.homeHeights ?? {}) };
+  if (px) heights[title] = Math.max(MIN_HEIGHT, Math.round(px));
+  else delete heights[title];
+  return saveLayout({ homeHeights: heights });
+};
+function moveCard(title, by) {
+  const order = orderCards(DEFAULT_ORDER, state.settings.homeOrder ?? []);
+  const i = order.indexOf(title);
+  const j = Math.max(0, Math.min(order.length - 1, i + by));
+  if (i < 0 || i === j) return;
+  order.splice(j, 0, order.splice(i, 1)[0]);
+  return saveLayout({ homeOrder: order });
+}
+
+/** A Home card: a title, its ⋯ menu, its content and resize handles. */
 const block = (title, ...children) => {
-  const size = sizeOf(title);
-  const picker = h("select", { class: "input td-size", "aria-label": `Size of ${title}` }, SIZES.map(([v, l]) => h("option", { value: v, selected: v === size ? true : null }, l)));
-  picker.addEventListener("change", async () => {
-    await saveSettings({ homeSizes: { ...(state.settings.homeSizes ?? {}), [title]: picker.value } });
-    draw();
-  });
+  const span = spanOf(title);
   const height = state.settings.homeHeights?.[title];
-  const el = h("section", { class: `td-block size-${size}`, "aria-label": title, "data-widget": title, style: height ? `height:${height}px` : null }, h("div", { class: "td-block-head" }, h("h2", { class: "td-h2" }, title), picker, height ? h("button", { type: "button", class: "btn-text td-auto", title: "Back to its natural height", onclick: () => saveHeight(title, null).then(draw) }, "Auto height") : null), ...children);
-  heightWatch.observe(el);
+  const menuBtn = h("button", { type: "button", class: "icon-btn td-card-menu", "aria-label": `Arrange ${title}`, "aria-haspopup": "menu", title: "Size and position" }, icon("more"));
+  const el = h(
+    "section",
+    { class: "td-block", "aria-label": title, "data-widget": title, style: `--span:${span};${height ? `height:${height}px;` : ""}` },
+    h("div", { class: "td-block-head" }, h("h2", { class: "td-h2" }, title), menuBtn),
+    h("div", { class: "td-block-body" }, ...children),
+    h("span", { class: "td-grip td-grip-x", "aria-hidden": "true" }),
+    h("span", { class: "td-grip td-grip-y", "aria-hidden": "true" }),
+    h("button", { type: "button", class: "td-grip td-grip-xy", "aria-label": `Resize ${title}: arrow keys change width and height`, title: "Drag to resize" }),
+  );
+  menuBtn.addEventListener("click", () => openCardMenu(title, menuBtn));
+  for (const [cls, axes] of [["td-grip-x", "x"], ["td-grip-y", "y"], ["td-grip-xy", "xy"]]) {
+    el.querySelector(`.${cls}`).addEventListener("pointerdown", (e) => startResize(e, el, title, axes));
+  }
+  el.querySelector(".td-grip-xy").addEventListener("keydown", (e) => keyResize(e, el, title));
   return el;
 };
 
-// A widget dragged taller or shorter (its bottom-right corner) keeps that height.
-// The browser writes the new height on the element itself; it's saved once dragging stops.
-let heightTimer = 0;
-const heightWatch = new ResizeObserver((entries) => {
-  clearTimeout(heightTimer);
-  heightTimer = setTimeout(() => {
-    for (const e of entries) {
-      const el = e.target;
-      const px = parseInt(el.style.height, 10);
-      const title = el.dataset.widget;
-      if (el.isConnected && px && px !== state.settings.homeHeights?.[title]) saveHeight(title, px);
-    }
-  }, 500);
-});
+function openCardMenu(title, anchor) {
+  const span = spanOf(title);
+  const item = (label, fn, disabled = false) => h("button", { type: "button", class: "menu-item", role: "menuitem", disabled: disabled || null, onclick: async () => (closePopover(), await fn(), draw(), setTimeout(() => viewEl.querySelector(`[aria-label="Arrange ${title}"]`)?.focus(), 0)) }, label);
+  const order = orderCards(DEFAULT_ORDER, state.settings.homeOrder ?? []);
+  const i = order.indexOf(title);
+  openPopover({
+    anchor,
+    label: `Arrange ${title}`,
+    content: h(
+      "div",
+      { role: "menu", style: "min-width:190px" },
+      item("Wider", () => setSpan(title, Math.min(COLS, span + 1)), span >= COLS),
+      item("Narrower", () => setSpan(title, Math.max(MIN_SPAN, span - 1)), span <= MIN_SPAN),
+      item("Full width", () => setSpan(title, COLS), span === COLS),
+      item("Move up", () => moveCard(title, -1), i <= 0),
+      item("Move down", () => moveCard(title, 1), i >= order.length - 1),
+      item("Reset size", () => saveLayout({ homeSpans: { ...(state.settings.homeSpans ?? {}), [title]: DEFAULT_SPAN[title] ?? 6 }, homeHeights: Object.fromEntries(Object.entries(state.settings.homeHeights ?? {}).filter(([k]) => k !== title)) })),
+    ),
+  });
+}
 
-function saveHeight(title, px) {
-  const heights = { ...(state.settings.homeHeights ?? {}) };
-  if (px) heights[title] = px;
-  else delete heights[title];
-  return saveSettings({ homeHeights: heights });
+/** Drag a handle: width snaps to columns, height follows the pointer. A badge shows the size; saved on release. */
+function startResize(e, el, title, axes) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  const grid = el.parentElement;
+  const start = { x: e.clientX, y: e.clientY, w: el.getBoundingClientRect().width, h: el.getBoundingClientRect().height };
+  const gap = parseFloat(getComputedStyle(grid).columnGap) || 16;
+  let span = spanOf(title);
+  let height = start.h;
+  const badge = h("span", { class: "td-size-badge", "aria-hidden": "true" });
+  el.append(badge);
+  el.classList.add("is-resizing");
+  const show = () => (badge.textContent = `${axes.includes("x") ? `${span} of ${COLS} columns` : ""}${axes === "xy" ? " · " : ""}${axes.includes("y") ? `${Math.round(height)} px` : ""}`);
+  show();
+  const move = (ev) => {
+    if (axes.includes("x")) {
+      span = spanFromWidth(start.w + ev.clientX - start.x, grid.getBoundingClientRect().width, gap);
+      el.style.setProperty("--span", span);
+    }
+    if (axes.includes("y")) {
+      height = Math.max(MIN_HEIGHT, start.h + ev.clientY - start.y);
+      el.style.height = `${height}px`;
+    }
+    show();
+  };
+  const up = async () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    badge.remove();
+    el.classList.remove("is-resizing");
+    if (axes.includes("x") && span !== spanOf(title)) await setSpan(title, span);
+    if (axes.includes("y")) await setHeight(title, height);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+
+/** Keyboard on the corner handle: Left/Right = narrower/wider, Up/Down = shorter/taller (by 40 px). */
+async function keyResize(e, el, title) {
+  const span = spanOf(title);
+  const height = el.getBoundingClientRect().height;
+  const keys = {
+    ArrowLeft: () => setSpan(title, Math.max(MIN_SPAN, span - 1)),
+    ArrowRight: () => setSpan(title, Math.min(COLS, span + 1)),
+    ArrowUp: () => setHeight(title, height - 40),
+    ArrowDown: () => setHeight(title, height + 40),
+  };
+  if (!keys[e.key]) return;
+  e.preventDefault();
+  await keys[e.key]();
+  draw();
+  const again = viewEl.querySelector(`[data-widget="${CSS.escape(title)}"] .td-grip-xy`);
+  again?.focus();
+  announce(`${title}: ${spanOf(title)} of ${COLS} columns, ${Math.round(state.settings.homeHeights?.[title] ?? height)} pixels tall`);
 }
 
 // ---------- Quick capture ----------

@@ -246,47 +246,59 @@
   font-size: 12px;
 }
 
-/* Home widgets: a 12-column grid that fills the window. Each widget's size is
-   picked from its menu (Small 4, Medium 6, Large 8, Full 12 columns); drag the
-   bottom-right corner to make one taller. */
+/* Home cards: a 12-column grid, packed tightly (dense), each card as wide as its
+   --span. Drag the corner, right edge or bottom edge to resize (todayView.js). */
 .td-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: var(--s4, 16px);
+  grid-auto-flow: row dense;
+  grid-auto-rows: 4px; /* each card spans as many 4 px rows as it needs (todayView.js packer) */
+  column-gap: var(--s4, 16px);
+  row-gap: 0;
   align-items: start;
 }
 .td-grid > .td-block {
-  grid-column: span 6;
-  resize: vertical;
-  overflow: auto;
-  min-height: 120px;
+  position: relative;
+  grid-column: span var(--span, 6);
+  display: flex;
+  flex-direction: column;
+  min-height: 110px;
+  margin-bottom: var(--s4, 16px); /* the space between rows (the grid's row gap is 0 for packing) */
+  overflow: hidden;
+  transition: box-shadow var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
-.td-grid > .size-s {
-  grid-column: span 4;
+.td-block-body { flex: 1; min-height: 0; overflow: auto; display: grid; gap: var(--s3); align-content: start; }
+.td-grid > .td-block:hover,
+.td-grid > .td-block:focus-within { border-color: var(--control-border); }
+.td-grid > .td-block.is-resizing { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 8px 24px rgba(0, 0, 0, 0.25); user-select: none; }
+@media (max-width: 900px) {
+  .td-grid > .td-block { grid-column: 1 / -1; }
 }
-.td-grid > .size-m {
-  grid-column: span 6;
+
+/* Resize handles: invisible until you hover the card, then a soft accent line or corner. */
+.td-grip { position: absolute; z-index: 2; background: none; border: 0; padding: 0; opacity: 0; transition: opacity var(--dur) var(--ease); }
+.td-block:hover .td-grip,
+.td-block.is-resizing .td-grip,
+.td-grip:focus-visible { opacity: 1; }
+.td-grip-x { top: 12px; bottom: 12px; right: 0; width: 8px; cursor: ew-resize; }
+.td-grip-x::after { content: ""; position: absolute; top: 50%; right: 2px; width: 3px; height: 32px; margin-top: -16px; border-radius: 2px; background: var(--control-border); }
+.td-grip-y { left: 12px; right: 12px; bottom: 0; height: 8px; cursor: ns-resize; }
+.td-grip-y::after { content: ""; position: absolute; left: 50%; bottom: 2px; height: 3px; width: 32px; margin-left: -16px; border-radius: 2px; background: var(--control-border); }
+.td-grip-xy { right: 0; bottom: 0; width: 22px; height: 22px; cursor: nwse-resize; border-radius: 0 0 var(--r-lg) 0; }
+.td-grip-xy::after {
+  content: ""; position: absolute; right: 5px; bottom: 5px; width: 10px; height: 10px;
+  border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); border-radius: 0 0 4px 0;
 }
-.td-grid > .size-l {
-  grid-column: span 8;
+.td-grip-x:hover::after, .td-grip-y:hover::after, .is-resizing .td-grip::after { background: var(--accent); }
+.td-grip-xy:hover::after, .td-grip-xy:focus-visible::after, .is-resizing .td-grip-xy::after { border-color: var(--accent); background: none; }
+.td-size-badge {
+  position: absolute; right: 28px; bottom: 8px; z-index: 3;
+  padding: 2px 8px; border-radius: var(--r-pill);
+  background: var(--accent); color: var(--bg);
+  font: 600 12px/18px var(--font); pointer-events: none;
 }
-.td-grid > .size-full {
-  grid-column: 1 / -1;
-}
-@media (max-width: 1100px) {
-  .td-grid > .size-s {
-    grid-column: span 6;
-  }
-  .td-grid > .size-m,
-  .td-grid > .size-l {
-    grid-column: 1 / -1;
-  }
-}
-@media (max-width: 760px) {
-  .td-grid > .td-block {
-    grid-column: 1 / -1;
-  }
-}
+.td-card-menu { opacity: 0.6; }
+.td-block:hover .td-card-menu, .td-card-menu:focus-visible, .td-card-menu[aria-expanded="true"] { opacity: 1; }
 .td-block-head {
   display: flex;
   align-items: center;
