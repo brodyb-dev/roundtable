@@ -53,8 +53,8 @@ Default window 1100x720, minimum 800x560. Dark theme, one blue-grey color family
 +-----------+----------------------------------------------------------------+
 ```
 **Sidebar**
-- 264px wide, `--surface` background. Collapses to a 56px icon rail with Ctrl+B or the [=] button.
-- Below a 960px window width it collapses automatically. Opening it then overlays the main area with a dim scrim.
+- v0.99.12: a 72px icon rail (places, each with a short label under its icon) plus a 264px chat panel (`--surface`). The panel shows only on Home, Chat and Second opinions; pages with their own left column (Brain, Workspace, Settings) don't get it. Ctrl+B, the Chats button (while in a chat) or the panel's [=] button hide and show it.
+- Below a 960px window width the rail stays and the chat panel overlays the main area with a dim scrim.
 - The collapsed or open state is remembered between sessions.
 - Chat rows are 36px tall, with the title on one line and ellipsis if it's too long. The active row gets a `--raised` background and a 3px accent bar on its left edge.
 - Hovering or focusing a row shows a "..." menu: Rename, Export as Markdown, Delete (Delete asks to confirm).
@@ -217,10 +217,10 @@ A 360px popover that opens from the composer or a column header. It has a search
 | Keys | Action |
 |---|---|
 | Ctrl+N | New chat |
-| Ctrl+B | Show or hide sidebar |
+| Ctrl+B | Show or hide the chat list |
 | Enter / Shift+Enter | Send / new line (Ctrl+Enter also sends) |
 | Ctrl+1 / 2 / 3 | Chat / Compare / Blind test |
-| Ctrl+K | Search chats and commands |
+| Ctrl+K | Go to anything: chats, projects, Brain notes, settings |
 | Ctrl+M | Open model picker |
 | Ctrl+, | Settings |
 | Ctrl+D | Where do they disagree? (in Compare) |

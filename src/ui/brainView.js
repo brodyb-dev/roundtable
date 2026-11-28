@@ -127,7 +127,8 @@ function brainHeader() {
       class: `btn${n ? " brain-review-on" : ""}`,
       "aria-pressed": String(ui.showQueue),
       title: "Changes the AIs suggested for your notes, and the changelog",
-      onclick: () => ((ui.showQueue = !ui.showQueue), renderBrain({ reload: false })),
+      "data-focus": "brain-review",
+      onclick: () => ((ui.showQueue = !ui.showQueue), redrawKeepingFocus("brain-review")),
     },
     n ? `${n} to review` : "Changelog",
   );
@@ -139,9 +140,15 @@ function brainHeader() {
     h("span", { class: "faint" }, `${ui.files.length} ${ui.files.length === 1 ? "note" : "notes"}${ui.skills ? ` · ${ui.skills} skills` : ""}${last ? ` · changed ${last}` : ""}`),
     h("span", { class: "grow" }),
     reviewBtn,
-    h("button", { type: "button", class: "btn", title: "An AI suggests what to archive, delete, merge or save as a template. Nothing changes until you approve.", onclick: () => ((ui.view = "helper"), renderBrain({ reload: false })) }, "Tidy up"),
+    h("button", { type: "button", class: "btn", "data-focus": "brain-tidy", title: "An AI suggests what to archive, delete, merge or save as a template. Nothing changes until you approve.", onclick: () => ((ui.view = "helper"), redrawKeepingFocus("brain-tidy")) }, "Tidy up"),
     optionsBtn,
   );
+}
+
+/** Redraw the page, then put keyboard focus back on the (new) button that was pressed. */
+async function redrawKeepingFocus(key) {
+  await renderBrain({ reload: false });
+  viewEl.querySelector(`[data-focus="${key}"]`)?.focus();
 }
 
 /** The Brain's switches and the folder button, in a small menu. */

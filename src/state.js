@@ -359,6 +359,8 @@ export function activeChat() {
 export function setMode(mode, { settingsSection } = {}) {
   state.mode = mode === "notes" ? "brain" : mode; // the old Notes page is now the Brain
   if (settingsSection) state.settingsSection = settingsSection;
+  // "Settings" (rail, Ctrl+,, Go to) never lands on the Agents page: Agents has its own rail button.
+  else if (mode === "settings" && state.settingsSection === "personas") state.settingsSection = "models";
   state.sidebarOverlayOpen = false;
   emit("mode");
 }

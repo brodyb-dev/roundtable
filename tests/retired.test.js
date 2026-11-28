@@ -46,3 +46,16 @@ test("swapModelInSettings swaps everywhere and never adds a duplicate", () => {
   assert.deepEqual(out.compareModelIds, ["api:openai/gpt-6.1-sol"]);
   assert.equal("judgeModelId" in out, false);
 });
+
+test("savedModelIds collects every place a model can be saved", async () => {
+  const { savedModelIds } = await import("../src/lib/retired.js");
+  const ids = savedModelIds({ addedModels: [{ provider: "openai", model: "o3" }], defaultModelId: "a", judgeModelId: "b", compareModelIds: ["c"] }, [{ modelId: "d" }, {}]);
+  assert.deepEqual(ids, ["api:openai/o3", "a", "b", "c", "d"]);
+});
+
+test("swapModelInSeats swaps a project's seats, or returns null when nothing changes", async () => {
+  const { swapModelInSeats } = await import("../src/lib/retired.js");
+  const seats = [{ role: "builder", modelId: "api:openai/o3" }, { role: "reviewer", modelId: "x" }];
+  assert.deepEqual(swapModelInSeats(seats, "api:openai/o3", "api:openai/gpt-6.1-sol"), [{ role: "builder", modelId: "api:openai/gpt-6.1-sol" }, { role: "reviewer", modelId: "x" }]);
+  assert.equal(swapModelInSeats(seats, "nope", "y"), null);
+});

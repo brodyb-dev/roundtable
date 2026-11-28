@@ -17,10 +17,13 @@ export const canSnapScreen = () => Boolean(navigator.mediaDevices?.getDisplayMed
  */
 async function grabFrame() {
   let stream;
+  const asked = Date.now();
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: false });
   } catch (err) {
-    if (err?.name === "NotAllowedError" || err?.name === "AbortError") return null; // pressed Cancel
+    if (err?.name === "AbortError") return null; // pressed Cancel
+    // NotAllowedError is Cancel too, unless it came back instantly: then the web view blocked it.
+    if (err?.name === "NotAllowedError") return Date.now() - asked < 300 ? Promise.reject(new Error("blocked")) : null;
     throw err;
   }
   try {
@@ -134,13 +137,14 @@ function cropDialog(shot) {
       ),
     );
     dialog.addEventListener("close", () => {
+      window.removeEventListener("resize", drawSel);
       dialog.remove();
       returnTo?.focus?.();
       resolve(result);
     });
     document.body.append(dialog);
     dialog.showModal();
-    window.addEventListener("resize", drawSel, { once: true });
+    window.addEventListener("resize", drawSel);
   });
 }
 

@@ -336,7 +336,7 @@ async function subs() {
       h("div", { class: "addai-text" }, h("div", { class: "setting-title" }, title, " ", h("span", { class: "chip" }, tag)), h("p", { class: "muted" }, text), status ? h("p", { class: "ok-line" }, icon("check"), status) : null),
       button,
     );
-  const rows = CLI_MODELS.map((m) => {
+  const rows = CLI_MODELS.filter((m) => m.offered !== false).map((m) => {
     const installed = state.cliFound.includes(m.tool);
     const added = installed && on[m.tool];
     const button = added
