@@ -283,6 +283,7 @@ fn run_in(exe: PathBuf, args: &[&str], strip_env: &[&str], folder: &std::path::P
     }
 
     let mut child = cmd.spawn().map_err(|e| format!("Couldn't start the app ({e})."))?;
+    crate::jobs::adopt(&child); // ends with Roundtable, even after a crash
     let mut stdin = child.stdin.take().ok_or("Couldn't talk to the app.")?;
     let stdout = child.stdout.take().ok_or("Couldn't read the app's answer.")?;
     let mut stderr = child.stderr.take().ok_or("Couldn't read the app's errors.")?;

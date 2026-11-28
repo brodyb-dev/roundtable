@@ -68,6 +68,7 @@ pub fn mcp_start(id: String, command: String, args: Vec<String>, env: HashMap<St
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = cmd.spawn().map_err(|e| format!("Couldn't start {command} ({e}). Check the program name and that it's installed."))?;
+    crate::jobs::adopt(&child); // ends with Roundtable, even after a crash
     let stdin = child.stdin.take().ok_or("Couldn't talk to the server.")?;
     let stdout = child.stdout.take().ok_or("Couldn't read the server's answers.")?;
     let mut stderr = child.stderr.take().ok_or("Couldn't read the server's errors.")?;
