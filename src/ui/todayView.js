@@ -127,7 +127,7 @@ function cards() {
   const byTitle = new Map(built.map((el) => [el.dataset.widget, el]));
   const order = orderCards([...byTitle.keys()], state.settings.homeOrder ?? []);
   const grid = h("div", { class: "td-grid" }, order.map((t) => byTitle.get(t)));
-  for (const el of grid.children) packer.observe(el);
+  for (const el of grid.children) packer().observe(el);
   return grid;
 }
 
@@ -135,13 +135,15 @@ function cards() {
 // so a short card slides up next to a tall one instead of leaving a gap (like a card board).
 const ROW = 4;
 const CARD_GAP = 16;
-const packer = new ResizeObserver((entries) => {
-  for (const e of entries) {
-    const el = e.target;
-    const rows = Math.ceil((el.getBoundingClientRect().height + CARD_GAP) / ROW);
-    if (el.style.gridRowEnd !== `span ${rows}`) el.style.gridRowEnd = `span ${rows}`;
-  }
-});
+let packObserver = null; // made the first time Home draws (only the app's browser has ResizeObserver)
+const packer = () =>
+  (packObserver ??= new ResizeObserver((entries) => {
+    for (const e of entries) {
+      const el = e.target;
+      const rows = Math.ceil((el.getBoundingClientRect().height + CARD_GAP) / ROW);
+      if (el.style.gridRowEnd !== `span ${rows}`) el.style.gridRowEnd = `span ${rows}`;
+    }
+  }));
 
 const stat = (n, label) => h("div", { class: "td-stat" }, h("span", { class: "td-stat-n" }, String(n)), h("span", { class: "td-stat-l" }, label));
 
