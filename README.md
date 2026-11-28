@@ -4,7 +4,7 @@ Roundtable is a desktop application for working with several AI models in one pl
 
 The application is intended for users who are new to AI and for modest hardware. It does not require a GPU, and it can be used with cloud services only.
 
-**Status:** version 0.99.8, in testing. It is not yet published as a release.
+**Status:** version 1.0.0 for Windows. The macOS build and the final device tests are still to come; it is not yet published as a release.
 
 ---
 

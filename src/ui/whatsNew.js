@@ -7,6 +7,14 @@ import { infoDialog } from "./focus.js";
 
 /** What changed, newest version first. Keep each line short and plain. */
 export const CHANGES = {
+  "1.0.0": [
+    "Roundtable 1.0.",
+    "Projects have a Simple mode: for a trip, a move or a job search, one AI answers in the project and remembers the conversation. The full team is one click away.",
+    "Home is a dashboard: drag a card's corner or edges to resize it, and use its ... menu to move it. Your layout is saved.",
+    "Fewer tokens: long chats send only the recent part, and Brain notes are matched more carefully.",
+    "Costs show before they happen: Retry, the Team Manager, the disagreement check and tools all say what they cost.",
+    "Programs Roundtable starts close when Roundtable closes, even after a crash.",
+  ],
   "0.99.13": [
     "Each place has its own list next to the left bar: chats, projects, Brain notes, agents, settings.",
     "Tools: connect MCP tool servers in Settings > Tools (files, GitHub, a browser, databases...). Your AIs ask before each use.",
