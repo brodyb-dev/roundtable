@@ -854,3 +854,9 @@
     display: none;
   }
 }
+
+/* v1.0: the project list moved to the app's list column; the left column only shows seats. */
+.ws.no-left { grid-template-columns: minmax(0, 1fr) min(var(--ws-right, 380px), 45vw); }
+.ws.no-left.no-right { grid-template-columns: minmax(0, 1fr); }
+.ws.no-left > .ws-left, .ws.no-left > .col-divider.is-right { display: none; }
+.ws-list-head { display: flex; justify-content: flex-end; padding: 0 var(--s2); }

@@ -67,9 +67,9 @@
   grid-template-columns: min(var(--br-left, 260px), 30vw) minmax(0, 1fr) min(var(--br-right, 340px), 35vw);
   position: relative; /* the column dividers are placed in here */
 }
-.brain-cols-two {
-  grid-template-columns: min(var(--br-left, 260px), 30vw) minmax(0, 1fr);
-}
+.brain-cols-one { grid-template-columns: minmax(0, 1fr); }
+.brain-cols:not(.brain-cols-one) { grid-template-columns: minmax(0, 1fr) min(var(--br-right, 340px), 35vw); }
+.brain-notes-list { display: flex; flex-direction: column; gap: var(--s2); min-height: 0; flex: 1; }
 .brain-right-divider {
   display: contents;
 }

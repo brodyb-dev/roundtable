@@ -23,6 +23,8 @@ import { managerPrompt, estimatePlanningCost, planGoalTokens } from "../lib/orch
 import { planCard, planningRow, managerModelFor } from "./orchestrationView.js";
 import { hooks, openExternal } from "../actions.js";
 import { openIdentityDialog, agentIconFor } from "./agentIdentity.js";
+import { listBody } from "./sidebar.js";
+import { render } from "./dom.js";
 
 let redraw = () => {};
 
@@ -30,6 +32,8 @@ let redraw = () => {};
 // example after flipping a switch) doesn't throw it away: agent id -> fields.
 const drafts = new Map();
 const openEditors = new Set(); // agents whose "Edit" fold is open
+const highlighted = new Set(); // agents in the picked "Way to work"
+let pickedWay = null;
 
 // The "Preview a plan" box. Kept here (not in the page) so it survives redraws.
 const preview = {
@@ -64,6 +68,7 @@ export function agentsPage(rerender) {
     icon("plus"),
     "New agent",
   );
+  render(listBody("agents"), agentsList(newBtn));
   // v1.0 order: your agents first (as a grid), then proven ways to work, then the
   // plan preview; the team switches are folded away under "Team settings".
   return [
@@ -78,12 +83,43 @@ export function agentsPage(rerender) {
       h("span", { class: "grow" }),
       newBtn,
     ),
-    h("div", { class: "agent-grid" }, agentCards()),
-    h("h2", {}, "Ways to work"),
     waysToWork(),
+    h("div", { class: "agent-grid" }, agentCards()),
     h("h2", {}, "Preview a plan"),
     previewBox(),
     h("details", { class: "sub-card agents-settings" }, h("summary", { class: "setting-title" }, "Team settings"), howItWorks()),
+  ];
+}
+
+/** The list column: + New agent, then YOUR AGENTS (click one to jump to its card). */
+function agentsList(newBtn) {
+  const add = h("button", { type: "button", class: "btn sb-add", onclick: () => newBtn.click() }, icon("plus"), "New agent");
+  const manager = managerAgent(state.personas);
+  const list = [manager, ...state.personas.filter((p) => p !== manager)].filter(Boolean);
+  return [
+    add,
+    h("h2", { class: "sb-group-label" }, "Your agents"),
+    h(
+      "div",
+      { class: "sb-agents" },
+      list.map((a) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: `sub-link${highlighted.has(a.id) ? " is-hl" : ""}`,
+            onclick: () => {
+              const card = document.querySelector(`.agent-card[data-agent="${a.id}"]`);
+              card?.scrollIntoView({ block: "center", behavior: "smooth" });
+              card?.querySelector("summary, select, button")?.focus({ preventScroll: true });
+            },
+          },
+          agentIconFor(a, "agent-list-icon"),
+          h("span", {}, a.name),
+          a.onTeam || a.manager ? h("span", { class: "faint sb-agent-on" }, "Active") : null,
+        ),
+      ),
+    ),
   ];
 }
 
@@ -155,27 +191,49 @@ const WAYS_TO_WORK = [
   },
 ];
 
+/** Which agents take part in a way of working (highlighted on the cards and in the list). */
+function agentsIn(way) {
+  const active = state.personas.filter((p) => p.onTeam && !p.manager);
+  const manager = managerAgent(state.personas);
+  const by = (id) => state.personas.filter((p) => p.id === id);
+  return {
+    "Lead + helpers": [manager, ...active],
+    Chain: active,
+    "Maker + checker": [...active.filter((p) => p.id !== "reviewer"), ...by("reviewer")],
+    "Side by side": [],
+    Research: by("researcher"),
+  }[way].filter(Boolean);
+}
+
+/** A bar of the ways to work; picking one explains it and lights up the agents in it. */
 function waysToWork() {
+  const pick = (name) => {
+    pickedWay = pickedWay === name ? null : name;
+    highlighted.clear();
+    if (pickedWay) for (const a of agentsIn(pickedWay)) highlighted.add(a.id);
+    redraw();
+    setTimeout(() => document.querySelector(`.way-pill[data-way="${name}"]`)?.focus(), 0);
+  };
+  const w = WAYS_TO_WORK.find((x) => x.name === pickedWay);
   return h(
-    "div",
-    { class: "ways-grid" },
-    WAYS_TO_WORK.map((w) =>
-      h(
-        "article",
-        { class: "way-card" },
-        h("div", { class: "setting-title" }, w.name),
-        h("p", {}, w.what),
-        h("p", { class: "faint" }, h("b", {}, "In Roundtable: "), w.how),
-        h("p", { class: "faint" }, w.source),
-        w.action ? h("div", {}, h("button", { type: "button", class: "btn", onclick: w.action[1] }, w.action[0])) : null,
-      ),
-    ),
+    "section",
+    { class: "ways", "aria-label": "Ways to work" },
     h(
-      "p",
-      { class: "faint ways-sources" },
-      "Sources: ",
-      Object.values(GUIDES).map((g, i) => [i ? " · " : "", h("button", { type: "button", class: "btn-text", onclick: () => openExternal(g.url) }, g.name)]),
+      "div",
+      { class: "ways-bar", role: "group", "aria-label": "Ways to work" },
+      h("span", { class: "faint" }, "Ways to work:"),
+      WAYS_TO_WORK.map((x) => h("button", { type: "button", class: "way-pill", "data-way": x.name, "aria-pressed": String(pickedWay === x.name), onclick: () => pick(x.name) }, x.name)),
     ),
+    w
+      ? h(
+          "article",
+          { class: "way-card" },
+          h("p", {}, h("b", {}, `${w.name}: `), w.what),
+          h("p", { class: "faint" }, h("b", {}, "In Roundtable: "), w.how, highlighted.size ? ` Highlighted: ${[...highlighted].map((id) => state.personas.find((p) => p.id === id)?.name).join(", ")}.` : ""),
+          h("p", { class: "faint" }, w.source, " ", Object.values(GUIDES).map((g, i) => [i ? " · " : "", h("button", { type: "button", class: "btn-text", onclick: () => openExternal(g.url) }, g.name)])),
+          w.action ? h("div", {}, h("button", { type: "button", class: "btn", onclick: w.action[1] }, w.action[0])) : null,
+        )
+      : null,
   );
 }
 
@@ -454,7 +512,7 @@ function agentCard(agent) {
 
   return h(
     "article",
-    { class: "sub-card agent-card", "aria-label": agent.name },
+    { class: `sub-card agent-card${highlighted.has(agent.id) ? " is-hl" : ""}`, "aria-label": agent.name, "data-agent": agent.id },
     h(
       "div",
       { class: "setting-row" },

@@ -142,3 +142,15 @@
 .agent-model-row .input { flex: 1; min-width: 0; min-height: 34px; font-size: 13px; }
 .help-tip { left: 0; transform: none; }
 .help-wrap.is-dismissed .help-tip { visibility: hidden; opacity: 0; }
+/* Ways to work bar + highlighted agents (v1.0) */
+.ways { display: grid; gap: var(--s2); }
+.ways-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.way-pill { border: 1px solid var(--control-border); border-radius: var(--r-pill); background: none; color: var(--text); padding: 4px 12px; min-height: 30px; font: var(--t-sm) var(--font); }
+.way-pill[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.agent-card.is-hl { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.sb-agents { display: grid; gap: 2px; }
+.sb-agents .sub-link { gap: var(--s2); }
+.sb-agents .sub-link.is-hl { color: var(--accent); }
+.sb-agent-on { margin-left: auto; font-size: 11px; }
+.agent-list-icon { width: 18px; height: 18px; flex: none; }
+.sb-add { justify-content: flex-start; }

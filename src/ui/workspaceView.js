@@ -9,6 +9,7 @@
 // Matches the approved mockup (docs/REWORK_PLAN.md, "Visual direction").
 
 import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
+import { listBody } from "./sidebar.js";
 import { state, usableModels, setMode } from "../state.js";
 import { send, findModel, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
@@ -111,7 +112,11 @@ function draw() {
   const old = c.center.querySelector(".ws-msgs");
   const atBottom = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 60;
   c.root.classList.toggle("no-right", !p);
-  renderKeepingFocus(c.left, projectList(), p ? seatList(p) : null);
+  // The project list lives in the app's list column; the page's left column shows the open project's seats.
+  renderKeepingFocus(listBody("projects"), projectList());
+  c.root.classList.toggle("no-left", !p);
+  c.left.hidden = !p;
+  renderKeepingFocus(c.left, p ? seatList(p) : null);
   c.center.setAttribute("aria-label", p ? `Conversation: ${p.name}` : "Workspace");
   renderKeepingFocus(c.center, p ? conversation(p) : welcome());
   c.right.hidden = !p;
@@ -138,7 +143,7 @@ function projectList() {
   return h(
     "div",
     { class: "ws-block" },
-    strip("01", "Projects", isTauri() ? h("button", { type: "button", class: "btn-text", onclick: () => projectIO().openFolder(""), title: "Open Documents\\Round Table Projects" }, "Open folder") : null),
+    h("div", { class: "ws-list-head" }, isTauri() ? h("button", { type: "button", class: "btn-text", onclick: () => projectIO().openFolder(""), title: "Open Documents\\Round Table Projects" }, "Open folder") : null),
     h("div", { class: "ws-projs" }, rows.length ? rows : h("p", { class: "ws-empty" }, "No projects yet."), h("button", { type: "button", class: "ws-proj ws-proj-new", onclick: newProjectDialog }, icon("plus"), "New project")),
   );
 }
