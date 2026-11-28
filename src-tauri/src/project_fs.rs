@@ -248,6 +248,31 @@ pub fn delete_file(project: &Path, rel: &str) -> Result<(), String> {
     std::fs::remove_file(&path).map_err(|e| format!("Couldn't delete {rel} ({e})."))
 }
 
+/// Where deleted projects go: a .deleted folder inside the projects folder.
+/// The project list skips it (its name starts with "."), and the files stay
+/// there so a project deleted by mistake can still be moved back by hand.
+pub const DELETED_DIR: &str = ".deleted";
+
+/// "Delete" a project: move its whole folder into .deleted\<folder>-<time in ms>.
+/// Returns where it went. Nothing is erased.
+pub fn remove_project(root: &Path, folder: &str, stamp: u128) -> Result<PathBuf, String> {
+    let dir = project_dir(root, folder)?;
+    let meta = std::fs::symlink_metadata(&dir).map_err(|_| format!("The project \"{folder}\" isn't there any more."))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!("\"{folder}\" is a link to another folder, so Roundtable won't move it. Delete the link in File Explorer instead."));
+    }
+    if !meta.is_dir() {
+        return Err(format!("The project \"{folder}\" isn't there any more."));
+    }
+    let bin = root.join(DELETED_DIR);
+    std::fs::create_dir_all(&bin).map_err(|e| format!("Couldn't make the deleted-projects folder ({e})."))?;
+    let target = bin.join(format!("{folder}-{stamp}"));
+    std::fs::rename(&dir, &target).map_err(|e| {
+        format!("Couldn't delete the project ({e}). Close any program or File Explorer window using its files (or restart Roundtable), then try again.")
+    })?;
+    Ok(target)
+}
+
 // ---------- Commands the JavaScript side calls ----------
 
 #[tauri::command]
@@ -280,6 +305,19 @@ pub fn project_delete(app: tauri::AppHandle, folder: String, path: String) -> Re
     delete_file(&project_dir(&projects_root(&app)?, &folder)?, &path)
 }
 
+/// Delete a whole project: its folder moves to Round Table Projects\.deleted
+/// (kept, not erased) and its Undo checkpoints are removed, so a new project
+/// with the same name starts clean. Returns where the files went.
+#[tauri::command]
+pub fn project_remove(app: tauri::AppHandle, folder: String) -> Result<String, String> {
+    let moved = remove_project(&projects_root(&app)?, &folder, now_ms())?;
+    // The checkpoints were only for Undo inside this project; a failure here doesn't matter.
+    if let Ok(store) = checkpoints_root(&app) {
+        let _ = std::fs::remove_dir_all(store.join(&folder));
+    }
+    Ok(moved.to_string_lossy().into_owned())
+}
+
 /// Roundtable's own data for a project (plan, seats, conversation) as JSON text, or "" if none yet.
 #[tauri::command]
 pub fn project_meta_read(app: tauri::AppHandle, folder: String) -> Result<String, String> {
@@ -296,7 +334,12 @@ pub fn project_meta_write(app: tauri::AppHandle, folder: String, text: String) -
     if text.len() as u64 > 20 * MAX_BYTES {
         return Err("The project's data got too big to save.".to_string());
     }
-    let dir = project_dir(&projects_root(&app)?, &folder)?.join(META_DIR);
+    let project = project_dir(&projects_root(&app)?, &folder)?;
+    // A late save must never bring a deleted project back.
+    if !project.is_dir() {
+        return Err("That project isn't there any more (it may have been deleted).".to_string());
+    }
+    let dir = project.join(META_DIR);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't save the project's data ({e})."))?;
     // Write to a temporary file first, then swap it in, so a crash can't leave half a file.
     let tmp = dir.join("project.json.tmp");
@@ -1077,6 +1120,22 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rt-proj-test-{name}-{}", now_ms()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn deleting_a_project_moves_it_aside() {
+        let root = temp("remove");
+        let name = create_project(&root, "trip-plan").unwrap();
+        write_file(&root.join(&name), "notes.md", "hello").unwrap();
+        let moved = remove_project(&root, &name, 123).unwrap();
+        assert!(!root.join(&name).exists());
+        assert_eq!(std::fs::read_to_string(moved.join("notes.md")).unwrap(), "hello");
+        // The hidden .deleted folder never shows in the project list.
+        assert!(list_projects(&root).is_empty());
+        // Bad names and missing projects are refused.
+        assert!(remove_project(&root, "..", 1).is_err());
+        assert!(remove_project(&root, "nope", 1).is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
