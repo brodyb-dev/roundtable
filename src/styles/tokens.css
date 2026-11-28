@@ -37,6 +37,13 @@
   --series-4: #c98500;
   --series-5: #d55181;
   --series-other: #6b7280;
+  /* Lines on the Home token chart: the same colors in the dark theme. */
+  --line-1: var(--series-1);
+  --line-2: var(--series-2);
+  --line-3: var(--series-3);
+  --line-4: var(--series-4);
+  --line-5: var(--series-5);
+  --line-other: var(--series-other);
 
   /* spacing (4px base) */
   --s1: 4px;
@@ -117,6 +124,13 @@
   --series-4: #eda100;
   --series-5: #e87ba4;
   --series-other: #9aa0aa;
+  /* Darker line steps for the light theme: each has at least 3:1 on white (4.4 to 5.7:1). */
+  --line-1: #2a78d6;
+  --line-2: #c4501f;
+  --line-3: #12805a;
+  --line-4: #9a6a00;
+  --line-5: #b8336a;
+  --line-other: #6b7280;
   --glow-color: rgba(36, 86, 196, 0.2);
   --page-bg: linear-gradient(180deg, #ffffff 0%, #fbfbfc 18%, #f8f9fa 36%, #f6f7f9 55%);
   --card-bg: var(--surface);
