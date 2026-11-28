@@ -2,8 +2,9 @@
 // "Which way should I connect?" choices for the big services.
 // Pure data and functions, so they're tested.
 //
-// Model names come from each service's own docs. Checked 2026-11-11:
-//   OpenAI:   https://developers.openai.com/api/docs/models
+// Model names come from each service's own docs. Checked 2026-11-27:
+//   OpenAI:   https://developers.openai.com/api/docs/pricing
+//   xAI:      https://docs.x.ai/docs/models
 //   Gemini:   https://aistudio.google.com/docs/models
 //   DeepSeek: https://api-docs.deepseek.com/quick_start/pricing (built in, see deepseek.js)
 // A recommended model only shows if the service's live list really has it,
@@ -18,8 +19,8 @@ export const TAGS = ["Smartest", "Balanced", "Fast and cheap", "Small"];
  */
 export const RECOMMENDED = {
   openai: [
-    { model: "gpt-6-astra", tag: "Smartest", note: "OpenAI's most capable model. Slower and costs the most.", price: { input: 10, output: 50 } },
-    { model: "gpt-6.1-sol", tag: "Balanced", note: "Nearly as good for everyday questions, at a fifth of the price.", price: { input: 2, output: 10 } },
+    { model: "gpt-6.2-astra", tag: "Smartest", note: "OpenAI's most capable model (Nov 2026). Slower and costs the most.", price: { input: 8, output: 40 } },
+    { model: "gpt-6.2-sol", tag: "Balanced", note: "Nearly as good for everyday questions, at a quarter of the price.", price: { input: 2, output: 10 } },
     { model: "gpt-6.1-terra", tag: "Fast and cheap", note: "Quick answers at a low price.", price: { input: 1, output: 5 } },
     { model: "gpt-6-luna", tag: "Small", note: "OpenAI's most efficient model. A fair match for local AIs.", price: { input: 0.1, output: 0.5 } },
   ],
@@ -28,6 +29,10 @@ export const RECOMMENDED = {
     { model: "gemini-3.6-flash", tag: "Balanced", note: "Stable, quick and good at most things." },
     { model: "gemini-3.5-flash-lite", tag: "Fast and cheap", note: "Google's fastest, lowest-cost model in this line." },
     { model: "gemini-3.1-flash-lite", tag: "Small", note: "A lighter model. A fair match for local AIs." },
+  ],
+  grok: [
+    { model: "grok-4.7", tag: "Smartest", note: "xAI's newest and most capable model." },
+    { model: "grok-4.6", tag: "Balanced", note: "The previous version. Good at most things." },
   ],
 };
 
@@ -92,20 +97,8 @@ export const WAYS = {
 export const BIG_SERVICES = [
   { name: "Claude", company: "Anthropic", ways: [{ way: "plan", tool: "claude-code" }, { way: "key", keyProvider: "claude" }] },
   { name: "ChatGPT", company: "OpenAI", ways: [{ way: "plan", tool: "codex" }, { way: "key", keyProvider: "openai" }] },
-  {
-    name: "Gemini",
-    company: "Google",
-    ways: [
-      {
-        way: "plan",
-        tool: "gemini",
-        // Gemini CLI works with any Google account (paid plans get higher limits), so the plan wording changes.
-        title: "Your Google account",
-        line: "Uses your Google account through the Gemini CLI app. No cost per question; daily limits apply (higher with a paid Google plan).",
-        pickIf: "Pick this if you have a Google account and don't want to manage a key.",
-      },
-      { way: "free", keyProvider: "gemini" },
-    ],
-  },
+  // Google ended Google-account sign-in for Gemini CLI on 2026-06-18, so Gemini is offered with a free AI Studio key only.
+  { name: "Gemini", company: "Google", ways: [{ way: "free", keyProvider: "gemini" }] },
+  { name: "Grok", company: "xAI", ways: [{ way: "key", keyProvider: "grok" }] },
   { name: "DeepSeek", company: "DeepSeek", ways: [{ way: "key", keyProvider: "deepseek" }] },
 ];

@@ -28,6 +28,7 @@ import { showMessage } from "./ui/banner.js";
 import { onStorageFull } from "./lib/storage.js";
 import { h } from "./ui/dom.js";
 import { getRamGb } from "./lib/ram.js";
+import { retiringModels } from "./lib/retired.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -174,7 +175,18 @@ async function start() {
   state.ramGb = await getRamGb(); // used to decide if local models take turns in Compare
   await refreshModels();
   if (!state.settings.wizardDone) openWizard();
-  else checkOllamaAtStartup();
+  else {
+    checkOllamaAtStartup();
+    warnAboutRetiringModels();
+  }
+}
+
+/** One calm line at startup when a saved model stops working within 2 weeks (or already has). */
+function warnAboutRetiringModels() {
+  const s = state.settings;
+  const ids = [...(s.addedModels ?? []).map((a) => `api:${a.provider}/${a.model}`), s.defaultModelId, ...state.personas.map((p) => p.modelId)].filter(Boolean);
+  const soon = retiringModels(ids).filter((r) => !r.rerouted && r.days <= 14);
+  if (soon.length) showMessage(`${soon[0].text} Settings > API keys has a one-click switch.`);
 }
 
 start();

@@ -73,6 +73,7 @@ test("registry: cloud models need a key; private mode hides them", () => {
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
+    "claude-fable-5-2",
   ]);
   assert.deepEqual(ids(filterModels(local, { privateMode: true }, { claude: "k", deepseek: "k" })), ["ollama:qwen3:8b"]);
   assert.deepEqual(ids(filterModels([], {}, { deepseek: "k" })), ["deepseek-chat", "deepseek-v4-pro"]);

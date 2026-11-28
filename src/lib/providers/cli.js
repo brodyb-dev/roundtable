@@ -54,6 +54,9 @@ export const CLI_MODELS = [
     app: "Gemini CLI",
     getUrl: "https://github.com/google-gemini/gemini-cli",
     signIn: "Choose 'Login with Google' in the window that opens, then come back.",
+    // Google ended Google-account sign-in for Gemini CLI on 2026-06-18. Kept so existing
+    // setups (Gemini CLI with its own key) keep working, but no longer offered in "Add an AI".
+    offered: false,
   },
 ].map((m) => ({
   ...m,
@@ -146,7 +149,7 @@ export const OTHER_PLANS = [
   },
   { kind: "key", provider: "perplexity", service: "Perplexity", plan: "Perplexity Pro", about: "Pro plans have included monthly API credit. Create a key on Perplexity's API page, then connect Perplexity here." },
   { kind: "key", provider: "grok", service: "Grok", plan: "xAI / X Premium", about: "Grok in other apps uses an xAI API key. Create one at console.x.ai, then connect Grok here." },
-  { kind: "key", provider: "gemini", service: "Gemini", plan: "Google AI Pro", about: "Gemini CLI (above) uses your Google account. Or make a free AI Studio key and connect Gemini here." },
+  { kind: "key", provider: "gemini", service: "Gemini", plan: "Google AI Pro", about: "Google AI plans can't be used by other apps. Make a free AI Studio key and connect Gemini here." },
   { kind: "key", provider: "openrouter", service: "OpenRouter", plan: "OpenRouter credits", about: "Buy credits once and use hundreds of models with one key, or use the free ones." },
   { kind: "key", provider: "huggingface", service: "Hugging Face", plan: "Hugging Face PRO", about: "PRO accounts get more monthly credit. Use an access token as the key." },
   { kind: "none", service: "ChatGPT, Claude.ai, Le Chat, Copilot, Meta AI, Character.AI", about: "Their website and phone-app logins can't be used by other apps. Use the official apps above, or an API key instead." },

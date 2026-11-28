@@ -9,6 +9,7 @@
 import { contentText } from "./providers/vision.js";
 
 export const PRICES = {
+  "claude-fable-5-2": { input: 8, output: 40 },
   "claude-opus-5-5": { input: 4, output: 20 },
   "claude-sonnet-5-5": { input: 2, output: 10 },
   "claude-haiku-5-5": { input: 0.1, output: 0.5 },
@@ -16,7 +17,9 @@ export const PRICES = {
   // (off-peak is half), cache-miss input. Marked "est." because the real price depends on the hour.
   "deepseek-chat": { input: 0.3, output: 1.2, estimate: true }, // sent as deepseek-flash
   "deepseek-v4-pro": { input: 1.32, output: 3.96, estimate: true },
-  // From https://developers.openai.com/api/docs/models (2026-11-11), for the API key route.
+  // From https://developers.openai.com/api/docs/pricing (2026-11-27), for the API key route.
+  "api:openai/gpt-6.2-astra": { input: 8, output: 40 },
+  "api:openai/gpt-6.2-sol": { input: 2, output: 10 },
   "api:openai/gpt-6-astra": { input: 10, output: 50 },
   "api:openai/gpt-6.1-sol": { input: 2, output: 10 },
   "api:openai/gpt-6.1-terra": { input: 1, output: 5 },
@@ -24,7 +27,7 @@ export const PRICES = {
 };
 
 /** When the built-in prices above were last checked (shown in Settings > Pricing). */
-export const PRICES_UPDATED = "2026-11-11";
+export const PRICES_UPDATED = "2026-11-27";
 
 /**
  * Rough token count: about 4 characters per token for English text.

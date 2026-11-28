@@ -8,8 +8,8 @@ import { apiModelName, DEEPSEEK_MODELS } from "../src/lib/providers/deepseek.js"
 import { priceFor } from "../src/lib/pricing.js";
 
 test("only models the service really lists are recommended", () => {
-  const got = recommendedFor("openai", ["gpt-6-luna", "text-embedding-3-small", "gpt-6-astra"]);
-  assert.deepEqual(got.map((r) => r.model), ["gpt-6-astra", "gpt-6-luna"]); // in Smartest -> Small order
+  const got = recommendedFor("openai", ["gpt-6-luna", "text-embedding-3-small", "gpt-6.2-astra"]);
+  assert.deepEqual(got.map((r) => r.model), ["gpt-6.2-astra", "gpt-6-luna"]); // in Smartest -> Small order
   assert.deepEqual(recommendedFor("openai", []), []);
   assert.deepEqual(recommendedFor("groq", ["llama-3.1-8b-instant"]), []); // no list for this service
 });
@@ -43,7 +43,7 @@ test("every big-service way points at something that exists", () => {
       if (w.keyProvider && !["claude", "deepseek"].includes(w.keyProvider)) assert.ok(providerById(w.keyProvider), w.keyProvider);
     }
   }
-  assert.deepEqual(BIG_SERVICES.map((s) => s.name), ["Claude", "ChatGPT", "Gemini", "DeepSeek"]);
+  assert.deepEqual(BIG_SERVICES.map((s) => s.name), ["Claude", "ChatGPT", "Gemini", "Grok", "DeepSeek"]);
 });
 
 test("DeepSeek: the retired name isn't sent any more, and both models have prices", () => {
