@@ -93,6 +93,8 @@ could use, and whether more options would help users or just clutter.
 ## 7. Rule for all of the above
 - Keep as much existing code as possible. Add the new features; change older code only
   where a bug exists or is likely to show up.
+- Owner, 2026-11-28: reuse existing helpers, stores, components and CSS before writing new
+  ones, so we don't add bugs or spend time redoing code that already works.
 
 ## 8. Six logo options (mockup)
 - The idea behind the app now: a round table of AIs and agents that plan, build, check
