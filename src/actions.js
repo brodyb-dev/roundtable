@@ -136,6 +136,9 @@ export async function runAction(action, info = {}) {
     case "newChat":
       hooks.newChat?.();
       break;
+    case "openKeys":
+      hooks.openSettings?.("keys");
+      break;
     case "undoTrash":
       await hooks.undoTrash?.();
       break;

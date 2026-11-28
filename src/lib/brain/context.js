@@ -18,7 +18,16 @@ export const MAX_PROJECT = 3; // other notes in the linked project
 
 const ALWAYS = ["map.md", "corrections.md"];
 const NEVER = new Set(["changelog.md"]);
-const STOP = new Set("the a an and or of to in on for with is are was be it this that what how why can you me my i do does from at by as about please".split(" "));
+// Common words that say nothing about the topic. Without them, "say done" matched every
+// project note with a "done" checklist and sent notes the question had nothing to do with.
+const STOP = new Set(
+  (
+    "the a an and or of to in on for with is are was be it this that what how why can you me my i do does from at by as about please " +
+    "use using used then than say said tell give make made get got want need help just like will would could should also into out " +
+    "done do did doing one two new now all any some more most very really thing things word words way back time first last next " +
+    "here there they them their our your yours its who which when where while each other only same such know think see look let"
+  ).split(" "),
+);
 
 /** Lowercase words of 3+ letters, without common filler words. */
 export function wordsOf(text) {

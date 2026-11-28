@@ -53,6 +53,38 @@ export function toApiMessages(messages, upToIndex = messages.length - 1) {
     });
 }
 
+/** About 6,000 tokens of earlier conversation per question; older messages are left out. */
+export const HISTORY_CHARS = 24000;
+
+/**
+ * Pure: the conversation to send, trimmed so long chats don't cost more and more.
+ * - Keeps the newest messages whose text fits HISTORY_CHARS (always the newest question).
+ * - Pictures are re-sent only with the last `keepPicturesIn` questions; older ones become a note.
+ * - Starts with a question (some services require it).
+ * Returns { messages, dropped } (dropped = how many older messages were left out).
+ */
+export function trimForSending(messages, { maxChars = HISTORY_CHARS, keepPicturesIn = 2 } = {}) {
+  const size = (m) => (typeof m.content === "string" ? m.content.length : 0) + (m.files ?? []).reduce((n, f) => n + (f.text?.length ?? 0), 0);
+  let used = 0;
+  let start = messages.length - 1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    used += size(messages[i]);
+    if (used > maxChars && i < messages.length - 1) break;
+    start = i;
+  }
+  while (start < messages.length - 1 && messages[start].role !== "user") start++;
+  let questionsSeen = 0;
+  const kept = messages.slice(start).reverse().map((m) => {
+    if (m.role !== "user") return m;
+    questionsSeen++;
+    if (!m.images?.length || questionsSeen <= keepPicturesIn) return m;
+    const { images, ...rest } = m;
+    return { ...rest, content: `${rest.content ?? ""}
+(${images.length} earlier ${images.length === 1 ? "picture" : "pictures"} not sent again)`.trim() };
+  }).reverse();
+  return { messages: kept, dropped: start };
+}
+
 /** Text used for sidebar search: the question plus attached file and picture names (never whole files). */
 export function searchableText(msg) {
   return [msg?.content ?? "", fileNote(msg?.files), pictureNote(msg?.images)].filter((s) => s.trim()).join(" ");

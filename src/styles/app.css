@@ -610,6 +610,14 @@ textarea.input {
 .banner.banner-ok .icon {
   color: var(--accent);
 }
+.banner.banner-warn {
+  background: transparent;
+  border: 1px solid var(--warn);
+  border-left-width: 3px;
+}
+.banner.banner-warn .icon {
+  color: var(--warn);
+}
 .banner-text {
   flex: 1;
 }

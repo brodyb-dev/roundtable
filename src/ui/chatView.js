@@ -22,7 +22,7 @@ import {
 } from "../state.js";
 import { mentionTargets, findMentions, parseMentions } from "../lib/mentions.js";
 import { send, findModel, modelLabel, answerLabel } from "../lib/providers/index.js";
-import { createChat, titleFromPrompt, toApiMessages, newId, firstVisibleIndex } from "../lib/chats.js";
+import { createChat, titleFromPrompt, toApiMessages, trimForSending, newId, firstVisibleIndex } from "../lib/chats.js";
 import { parseSymbol } from "../lib/symbols.js";
 import { formatStats, formatCost } from "../lib/format.js";
 import { createStream, createScroller } from "./streamView.js";
@@ -1065,7 +1065,8 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
     thinkingText += t;
     if (!stream.text()) foot.textContent = `Thinking... (${thinkingText.trim().split(/\s+/).length} words so far)`;
   };
-  const messages = messagesOverride ?? toApiMessages(chat.messages, upToIndex);
+  // Long chats send only the newest part (and recent pictures), so each question doesn't cost more and more.
+  const messages = messagesOverride ?? trimForSending(toApiMessages(chat.messages, upToIndex)).messages;
   const qid = newId();
   const category = chat.messages.slice(0, upToIndex + 1).findLast((m) => m.role === "user" && !m.reworkOf)?.category;
   // Keep the question's pictures when only its text is swapped for this AI's part.
