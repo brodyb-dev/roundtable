@@ -6,7 +6,7 @@ import { h, icon, render, toggle, announce } from "./dom.js";
 import { state, saveSettings, saveApiKeys } from "../state.js";
 import { infoDialog, confirmDialog } from "./focus.js";
 import { newId } from "../lib/chats.js";
-import { listTools, disconnect, serverHandle } from "../lib/mcp/servers.js";
+import { listTools, disconnect, serverHandle, envKeyName, parseEnvLine } from "../lib/mcp/servers.js";
 import { listProjects } from "../lib/workspace/projects.js";
 import { openExternal } from "../actions.js";
 
@@ -89,7 +89,17 @@ async function editServer(existing, rerender, returnTo) {
   const token = h("input", { class: "input", id: "mcp-token", type: "password", value: state.apiKeys[`mcp:${s.id}`] ?? "", placeholder: "Only if the server asks for one", autocomplete: "off" });
   const command = h("input", { class: "input", id: "mcp-cmd", value: s.command ?? "", placeholder: "npx -y @modelcontextprotocol/server-filesystem C:\\Users\\me\\Documents" });
   const remoteBox = h("div", { class: "field-group" }, h("label", { class: "field" }, h("span", {}, "Address"), url), h("label", { class: "field" }, h("span", {}, "Access token (optional)"), token));
-  const localBox = h("div", { class: "field-group" }, h("label", { class: "field" }, h("span", {}, "Program and arguments"), command), h("p", { class: "faint" }, "Roundtable starts this program when a chat first needs it and stops it when Roundtable closes."));
+  // Optional key the program reads from its environment (e.g. MESHY_API_KEY=...). A password
+  // field, so it isn't shown on screen; it's saved with the API keys, never in the settings file.
+  const envKey = h("input", { class: "input", id: "mcp-env", type: "password", value: state.apiKeys[envKeyName(s.id)] ?? "", placeholder: "NAME=value, e.g. MESHY_API_KEY=your-key", autocomplete: "off", "aria-describedby": "mcp-env-hint" });
+  const localBox = h(
+    "div",
+    { class: "field-group" },
+    h("label", { class: "field" }, h("span", {}, "Program and arguments"), command),
+    h("p", { class: "faint" }, "Roundtable starts this program when a chat first needs it and stops it when Roundtable closes."),
+    h("label", { class: "field" }, h("span", {}, "Key for the program (optional)"), envKey),
+    h("p", { class: "faint", id: "mcp-env-hint" }, "Only if the server's instructions ask for one. It's locked with your API keys and given to this program only."),
+  );
   const showKind = () => ((remoteBox.hidden = kind.value !== "http"), (localBox.hidden = kind.value !== "stdio"));
   kind.addEventListener("change", showKind);
   showKind();
@@ -129,6 +139,7 @@ async function editServer(existing, rerender, returnTo) {
     if (!(await confirmDialog({ title: `Remove ${s.name}?`, message: "Its tools stop being offered to your AIs.", confirmLabel: "Remove", danger: true }))) return;
     await disconnect(s);
     delete state.apiKeys[`mcp:${s.id}`];
+    delete state.apiKeys[envKeyName(s.id)];
     await saveApiKeys();
     await save(servers().filter((x) => x.id !== s.id));
     close();
@@ -140,10 +151,15 @@ async function editServer(existing, rerender, returnTo) {
     const problem = !next.name ? "Give it a name." : next.kind === "http" && !/^https?:\/\//.test(next.url) ? "The address starts with https://" : next.kind === "stdio" && !next.command ? "Type the program to start." : "";
     if (problem) return Object.assign(error, { hidden: false, textContent: problem });
     if (servers().some((x) => x.id !== s.id && serverHandle(x) === serverHandle(next))) return Object.assign(error, { hidden: false, textContent: "Another server has that name. Pick a different one." });
+    const envProblem = next.kind === "stdio" ? parseEnvLine(envKey.value).error : "";
+    if (envProblem) return Object.assign(error, { hidden: false, textContent: envProblem });
     await disconnect(s);
     // The token goes with the API keys (locked on Windows), not in the settings file.
     if (token.value.trim()) state.apiKeys[`mcp:${s.id}`] = token.value.trim();
     else delete state.apiKeys[`mcp:${s.id}`];
+    // The program's key, the same way (kept only for a program on this PC).
+    if (next.kind === "stdio" && envKey.value.trim()) state.apiKeys[envKeyName(s.id)] = envKey.value.trim();
+    else delete state.apiKeys[envKeyName(s.id)];
     await saveApiKeys();
     await save(existing ? servers().map((x) => (x.id === s.id ? next : x)) : [...servers(), next]);
     close();
