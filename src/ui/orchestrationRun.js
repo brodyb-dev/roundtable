@@ -498,6 +498,13 @@ export async function runPlan(chat, msg) {
     }
 
     // 2. The Manager combines everything into the final answer, shown below the rows.
+    // The limit also covers the Manager's final answer.
+    const finalNote = runLimitReached(msg.stats?.costUsd ?? 0, state.settings.teamRunLimit ?? DEFAULT_RUN_LIMIT);
+    if (finalNote) {
+      Object.assign(msg, { status: "failed", finalStatus: "failed", finalError: finalNote });
+      announce(finalNote);
+      return;
+    }
     await finalAnswer();
   } finally {
     // The footer shows the whole team's time, tokens and cost: every call in msg.callLog.
@@ -534,7 +541,8 @@ export async function runPlan(chat, msg) {
     let note;
     if (v.unreadable) note = "No VERDICT line, so this counts as PASS.";
     else if (wantsFix && j < 0) note = v.targetName ? `The Reviewer asked to fix "${v.targetName}", who isn't on this team, so this counts as PASS.` : "The Reviewer asked for a fix without naming an agent, so this counts as PASS.";
-    const fixing = wantsFix && j >= 0 && (msg.loopsUsed ?? 0) < MAX_LOOPS;
+    // No fix round once the run has reached its spending limit (the Manager still writes the answer if allowed).
+    const fixing = wantsFix && j >= 0 && (msg.loopsUsed ?? 0) < MAX_LOOPS && !runLimitReached(msg.stats?.costUsd ?? 0, state.settings.teamRunLimit ?? DEFAULT_RUN_LIMIT);
     Object.assign(reviewer, { verdict: fixing ? "fix" : "pass", reviewNotes: v.notes || undefined, verdictNote: note });
     if (!fixing) {
       msg.loop = { status: "passed" };

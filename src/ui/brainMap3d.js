@@ -52,7 +52,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     tabindex: "0",
     role: "application",
     "aria-roledescription": "3D map",
-    "aria-label": `3D map of ${count} ${count === 1 ? "note" : "notes"}. Arrow keys turn it, plus and minus zoom, left and right brackets step through the notes, Enter opens the selected note, Home resets the view.`,
+    "aria-label": `3D map of ${count} ${count === 1 ? "note" : "notes"}. Arrow keys turn it, Shift with arrow keys pans it, plus and minus zoom, left and right brackets step through the notes, Enter opens the selected note, Home resets the view.`,
   }, canvas);
   const selName = h("span", { class: "brain-3d-sel-name" });
   const selRead = h("span", { class: "faint" });

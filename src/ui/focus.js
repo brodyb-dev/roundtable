@@ -189,16 +189,17 @@ export function infoDialog({ title, content, actions }) {
   // v1.0: every pop-out is the same side panel: a title row with a close button,
   // a body that scrolls, and the buttons pinned at the bottom (main button on the right).
   // Small yes/no questions (confirmDialog) stay as a small box in the middle.
+  const titleId = `info-title-${Math.random().toString(36).slice(2, 8)}`; // unique, so stacked panels keep their own names
   const dialog = h(
     "dialog",
-    { class: "sheet", "aria-labelledby": "info-title" },
+    { class: "sheet", "aria-labelledby": titleId },
     h(
       "div",
       { class: "dialog-body" },
       h(
         "div",
         { class: "sheet-head" },
-        h("h2", { id: "info-title" }, title),
+        h("h2", { id: titleId }, title),
         h("button", { type: "button", class: "icon-btn", "aria-label": "Close", onclick: () => close() }, icon("close")),
       ),
       h("div", { class: "sheet-scroll" }, content),

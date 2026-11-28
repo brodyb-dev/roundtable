@@ -21,7 +21,7 @@ export function groomDue({ on, lastDay, today, hasLocal }) {
   return Boolean(on && hasLocal && lastDay !== today);
 }
 
-const todayText = () => new Date().toISOString().slice(0, 10);
+const todayText = () => new Date().toLocaleDateString("en-CA"); // local date, YYYY-MM-DD
 const localModel = () => usableModels().find((m) => m.kind === "local")?.id ?? null;
 
 function onActivity() {

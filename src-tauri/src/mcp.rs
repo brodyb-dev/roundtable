@@ -9,7 +9,8 @@
 //!    one server's address at run time, so the app never gets "any website" access.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use tauri::ipc::Channel;
@@ -18,6 +19,27 @@ use tauri::Manager; // add_capability
 struct Server {
     child: Child,
     stdin: ChildStdin,
+    /// Which start this is. A stopped copy's reader thread must never stop a newer copy.
+    generation: u64,
+}
+
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// Pure: text as a JSON string (for the "closed" note with the server's last error lines).
+fn json_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            c if (c as u32) < 0x20 => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn servers() -> &'static Mutex<HashMap<String, Server>> {
@@ -34,7 +56,7 @@ pub fn mcp_start(id: String, command: String, args: Vec<String>, env: HashMap<St
     }
     let program = crate::cli::find_program(command.trim()).unwrap_or_else(|| command.trim().into());
     let mut cmd = Command::new(program);
-    cmd.args(&args).env("PATH", crate::cli::full_path_var()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.args(&args).env("PATH", crate::cli::full_path_var()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -47,7 +69,28 @@ pub fn mcp_start(id: String, command: String, args: Vec<String>, env: HashMap<St
     let mut child = cmd.spawn().map_err(|e| format!("Couldn't start {command} ({e}). Check the program name and that it's installed."))?;
     let stdin = child.stdin.take().ok_or("Couldn't talk to the server.")?;
     let stdout = child.stdout.take().ok_or("Couldn't read the server's answers.")?;
-    servers().lock().unwrap().insert(id.clone(), Server { child, stdin });
+    let mut stderr = child.stderr.take().ok_or("Couldn't read the server's errors.")?;
+    let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+    servers().lock().unwrap().insert(id.clone(), Server { child, stdin, generation });
+
+    // Keep the server's last error lines (shown if it stops, e.g. "package not found").
+    let err_tail = std::sync::Arc::new(Mutex::new(String::new()));
+    let tail = err_tail.clone();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 1024];
+        while let Ok(n) = stderr.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            let mut t = tail.lock().unwrap();
+            t.push_str(&String::from_utf8_lossy(&buf[..n]));
+            if t.len() > 2000 {
+                let cut = t.len() - 2000;
+                let cut = (cut..t.len()).find(|i| t.is_char_boundary(*i)).unwrap_or(t.len());
+                t.drain(..cut);
+            }
+        }
+    });
 
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
@@ -64,8 +107,10 @@ pub fn mcp_start(id: String, command: String, args: Vec<String>, env: HashMap<St
                 }
             }
         }
-        let _ = on_line.send("{\"roundtable\":\"closed\"}".to_string());
-        mcp_stop(id);
+        let last = err_tail.lock().map(|t| t.trim().lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n")).unwrap_or_default();
+        let _ = on_line.send(format!("{{\"roundtable\":\"closed\",\"stderr\":{}}}", json_string(&last)));
+        // Only clean up THIS copy: a newer start under the same id keeps running.
+        stop_if(&id, generation);
     });
     Ok(())
 }
@@ -81,14 +126,29 @@ pub fn mcp_send(id: String, line: String) -> Result<(), String> {
     server.stdin.write_all(format!("{line}\n").as_bytes()).and_then(|_| server.stdin.flush()).map_err(|e| format!("Couldn't reach the tool server ({e})."))
 }
 
-/// Stop a local server (closing its input first, then ending it).
+/// Stop a local server (closing its input first, then ending it and every program it started).
 #[tauri::command]
 pub fn mcp_stop(id: String) {
-    if let Some(mut s) = servers().lock().unwrap().remove(&id) {
-        drop(s.stdin);
-        let _ = s.child.kill();
-        let _ = s.child.wait();
+    let server = servers().lock().unwrap().remove(&id);
+    if let Some(s) = server {
+        end(s);
     }
+}
+
+fn stop_if(id: &str, generation: u64) {
+    let mut all = servers().lock().unwrap();
+    if all.get(id).map(|s| s.generation) == Some(generation) {
+        let s = all.remove(id).unwrap();
+        drop(all);
+        end(s);
+    }
+}
+
+fn end(mut s: Server) {
+    drop(s.stdin);
+    // npx runs through cmd on Windows, so end the whole tree, not just the top program.
+    crate::cli::kill_tree(&mut s.child);
+    let _ = s.child.wait();
 }
 
 /// Stop every local server (when Roundtable closes).
@@ -107,7 +167,8 @@ pub fn allowed_pattern(url: &str) -> Result<String, String> {
     let (scheme, rest) = rest.ok_or("A tool server address starts with https://")?;
     let host = rest.split('/').next().unwrap_or("");
     let bare = host.split(':').next().unwrap_or("");
-    if host.is_empty() || host.contains('@') || host.contains('*') {
+    // Only letters, digits, dots, dashes and a port: nothing that could change the allow rule.
+    if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == ':') {
         return Err("That address doesn't look right.".to_string());
     }
     if scheme == "http" && bare != "localhost" && bare != "127.0.0.1" {
@@ -139,5 +200,7 @@ mod tests {
         assert!(allowed_pattern("ftp://x").is_err());
         assert!(allowed_pattern("https://user@evil.com").is_err());
         assert!(allowed_pattern("https://*.com").is_err());
+        assert!(allowed_pattern("https://a.com\"},{\"url\":\"https://x").is_err());
+        assert_eq!(json_string("a\"b\\c\nd"), "\"a\\\"b\\\\c\\nd\"");
     }
 }
