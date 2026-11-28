@@ -175,26 +175,33 @@ export function conversationText(messages, budget = SIMPLE_HISTORY_CHARS) {
   return rows.join("\n\n");
 }
 
-/** The helper: the Lead's AI (the strongest chat AI at the table). */
-const helperSeat = (project) => {
+/** Who answers in simple mode: the AI picked for it (else the Lead's), named after the picked Agent. */
+const helperSeat = (project, agent = null) => {
   const lead = seatFor(project, "lead");
-  return { role: "researcher", name: "Helper", color: lead?.color ?? "#7aa7ff", modelId: lead?.modelId ?? project.seats.find((s) => s.modelId)?.modelId ?? null };
+  return {
+    role: "researcher",
+    name: agent?.name ?? "Helper",
+    color: lead?.color ?? "#7aa7ff",
+    modelId: project.simpleModelId ?? agent?.modelId ?? lead?.modelId ?? project.seats.find((s) => s.modelId)?.modelId ?? null,
+  };
 };
 
 export async function simpleAnswer(project, deps, text) {
-  const seat = helperSeat(project);
+  const agent = deps.agent?.(project.simpleAgentId) ?? null; // { name, instructions, modelId } from Agents
+  const seat = helperSeat(project, agent);
   const history = conversationText(project.messages);
   say(project, deps, { from: "you", kind: "chat", text });
   if (!seat.modelId) {
-    say(project, deps, { from: "app", kind: "note", text: "Pick an AI for the Lead seat first (Your table, on the left): it answers in simple mode." });
+    say(project, deps, { from: "app", kind: "note", text: "Pick an AI under Who answers (on the left) first." });
     return saveNow(project, deps);
   }
   project.run ??= { status: "idle", plan: null, taskIndex: 0, spent: 0, limit: project.limit ?? DEFAULT_LIMIT, cap: project.cap ?? DEFAULT_CAP, results: [] };
   const { text: files } = await fileContext(deps.files, SIMPLE_FILES_CHARS, text);
   const prompt = `Today is ${today()}.\nProject: ${project.name}\nGoal: ${project.goal || "(not written yet)"}\n\n${history ? `The conversation so far:\n${history}\n\n` : ""}${files}\n\nThe person says: ${text}`;
   try {
-    const { text: answer, cost } = await askSeat(project, deps, seat, { system: SIMPLE_HOW, prompt, kind: "chat" });
-    say(project, deps, { from: "helper", seat: "Helper", modelId: seat.modelId, kind: "answer", text: answer || "(no answer)", cost });
+    const system = agent?.instructions ? `${SIMPLE_HOW}\n\nYour role (from the person's Agents): ${agent.instructions}` : SIMPLE_HOW;
+    const { text: answer, cost } = await askSeat(project, deps, seat, { system, prompt, kind: "chat" });
+    say(project, deps, { from: "helper", seat: seat.name, modelId: seat.modelId, kind: "answer", text: answer || "(no answer)", cost });
   } catch (err) {
     say(project, deps, { from: "app", kind: "error", text: err?.message ?? String(err) });
   }
