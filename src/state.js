@@ -97,6 +97,7 @@ const listeners = new Map(); // event name -> Set of functions
 export function on(event, fn) {
   if (!listeners.has(event)) listeners.set(event, new Set());
   listeners.get(event).add(fn);
+  return () => listeners.get(event)?.delete(fn); // call to stop listening
 }
 
 /** Tell every listener of `event` that something changed. */

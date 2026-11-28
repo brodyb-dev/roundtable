@@ -2545,3 +2545,10 @@ body.canvas-open .main-col { margin-right: min(48vw, 820px); }
   .canvas-panel { width: 100vw; }
   body.canvas-open .main-col { margin-right: 0; }
 }
+/* With the canvas open on a medium window, give the chat room: the list column steps aside
+   (the rail button brings it back after the canvas closes). */
+@media (max-width: 1499px) {
+  body.canvas-open .sb-panel { display: none; }
+  body.canvas-open .chat-layout { grid-template-columns: minmax(0, 1fr) !important; }
+  body.canvas-open .team-dock { display: none; }
+}

@@ -577,7 +577,8 @@ function refresh() {
     const price = model && !empty ? priceFor(model.id, state.settings.priceOverrides) : null;
     const inTok = estimateTokens([textarea.value, filesBlock(pendingFiles)].join("\n\n"));
     const usd = price ? (inTok * price.input + 500 * price.output) / 1_000_000 : null;
-    sendCostEl.textContent = !model || empty ? "" : model.kind === "local" || model.subscription ? "Free" : usd == null ? "" : `about ${formatCost(usd)}`;
+    const mentions = /(^|\s)@\w/.test(textarea.value); // @name sends to other AIs too: one price would mislead
+    sendCostEl.textContent = !model || empty || mentions ? "" : model.kind === "local" || model.subscription ? "Free" : usd == null ? "" : `about ${formatCost(usd)}`;
     sendCostEl.title = sendCostEl.textContent ? "Estimate for this message: your text plus a typical answer" : "";
   }
 

@@ -47,7 +47,7 @@ function serverRow(s, rerender) {
       const tools = await listTools(s, { fresh: true });
       status.textContent = `Connected · ${tools.length} ${tools.length === 1 ? "tool" : "tools"}: ${tools.slice(0, 6).map((t) => t.name).join(", ")}${tools.length > 6 ? "..." : ""}`;
     } catch (err) {
-      status.textContent = `Couldn't connect: ${err.message}`;
+      status.textContent = `Couldn't connect: ${err?.message ?? err}`;
     } finally {
       test.disabled = false;
     }
@@ -149,6 +149,7 @@ async function editServer(existing, rerender, returnTo) {
     close();
     announce(existing ? "Saved" : `${next.name} added. Press Test to check it.`);
     rerender();
-    setTimeout(() => returnTo?.isConnected && returnTo.focus(), 0);
+    // The page was redrawn: put focus on the new Add button (the old one is gone).
+    setTimeout(() => (returnTo?.isConnected ? returnTo : [...document.querySelectorAll("#view-settings button")].find((b) => b.textContent.includes("Add a tool server")))?.focus(), 0);
   });
 }

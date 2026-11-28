@@ -45,6 +45,8 @@ export function initSettings(container) {
   for (const event of ["models", "personas"]) on(event, () => state.mode === "settings" && renderSettings());
 }
 
+let toolsModule = null;
+
 export function renderSettings() {
   const nav = h(
     "nav",
@@ -69,10 +71,13 @@ export function renderSettings() {
   );
   // The section list lives in the app's list column (next to the rail). Agents has its own list.
   if (state.settingsSection !== "personas") renderKeepingFocus(listBody("settings"), nav);
-  const builders = { models, appearance, keys, subscriptions, tools: () => {
-      // Settings > Tools loads its code the first time it opens.
+  const builders = { models, appearance, keys, subscriptions,     tools: () => {
+      // Settings > Tools loads its code the first time it opens; after that it draws at once.
+      if (toolsModule) return toolsModule.toolsPage(renderSettings);
       const box = h("div", {}, h("p", { class: "muted" }, "Loading..."));
-      import("./toolsSettings.js").then((m) => render(box, m.toolsPage(renderSettings)));
+      import("./toolsSettings.js")
+        .then((m) => ((toolsModule = m), render(box, m.toolsPage(renderSettings))))
+        .catch(() => render(box, h("p", { class: "muted" }, "The Tools page couldn't load. Open another Settings page and come back, or restart Roundtable.")));
       return box;
     }, personas, pricing, privacy, experiments, about };
   const section = SECTIONS.find((s) => s.id === state.settingsSection) ?? SECTIONS[0];

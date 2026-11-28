@@ -5,6 +5,7 @@
 // when it closes. That's called a "focus trap".
 
 import { h, icon } from "./dom.js";
+import { on } from "../state.js";
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -215,3 +216,7 @@ export function infoDialog({ title, content, actions }) {
   dialog.showModal();
   return close;
 }
+
+// A menu never outlives its page: switching page or chat closes it.
+on("mode", () => closePopover());
+on("activeChat", () => closePopover());

@@ -10,13 +10,29 @@ let wsMod = null;
 
 /** Load the Brain page (once). */
 export function loadBrain() {
-  brainLoad ??= import("./brainView.js").then((m) => (m.initBrain(document.getElementById("view-brain")), m));
+  brainLoad ??= import("./brainView.js")
+    .then((m) => (m.initBrain(document.getElementById("view-brain")), m))
+    .catch((err) => {
+      brainLoad = null; // try again next time
+      failed("Brain", err);
+      throw err;
+    });
   return brainLoad;
+}
+
+function failed(page, err) {
+  import("./banner.js").then((b) => b.showMessage(`The ${page} page couldn't open (${err?.message ?? err}). Try again, or restart Roundtable.`));
 }
 
 /** Load the Workspace page (once). */
 export function loadWorkspace() {
-  wsLoad ??= import("./workspaceView.js").then((m) => ((wsMod = m), m.initWorkspace(document.getElementById("view-workspace")), m));
+  wsLoad ??= import("./workspaceView.js")
+    .then((m) => ((wsMod = m), m.initWorkspace(document.getElementById("view-workspace")), m))
+    .catch((err) => {
+      wsLoad = null;
+      failed("Projects", err);
+      throw err;
+    });
   return wsLoad;
 }
 

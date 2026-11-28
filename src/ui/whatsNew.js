@@ -32,16 +32,23 @@ export function versionToAnnounce(current, last, wizardDone) {
   return last === current ? null : current;
 }
 
+/** Pure: is version a newer than version b? ("0.99.13" > "0.99.9") */
+export function newer(a, b) {
+  const pa = String(a).split(".").map(Number);
+  const pb = String(b).split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
+  return false;
+}
+
 export async function maybeShowWhatsNew(version) {
-  const v = versionToAnnounce(version, state.settings.lastSeenVersion, state.settings.wizardDone);
+  const last = state.settings.lastSeenVersion;
+  const v = versionToAnnounce(version, last, state.settings.wizardDone);
   if (state.settings.lastSeenVersion !== version) await saveSettings({ lastSeenVersion: version });
   if (!v) return;
+  // Everyone sees the notes of every version since the one they had (newest first).
+  const versions = Object.keys(CHANGES).filter((x) => !last || newer(x, last));
   infoDialog({
     title: `What's new in ${v}`,
-    content: h(
-      "ul",
-      { class: "whats-new" },
-      CHANGES[v].map((line) => h("li", {}, line)),
-    ),
+    content: versions.map((x) => [versions.length > 1 ? h("h3", { class: "addai-group" }, x) : null, h("ul", { class: "whats-new" }, CHANGES[x].map((line) => h("li", {}, line)))]),
   });
 }

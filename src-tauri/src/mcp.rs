@@ -18,7 +18,8 @@ use tauri::Manager; // add_capability
 
 struct Server {
     child: Child,
-    stdin: ChildStdin,
+    /// Shared, so a write happens without holding the list's lock (a stuck server can't freeze the app).
+    stdin: std::sync::Arc<Mutex<ChildStdin>>,
     /// Which start this is. A stopped copy's reader thread must never stop a newer copy.
     generation: u64,
 }
@@ -71,7 +72,10 @@ pub fn mcp_start(id: String, command: String, args: Vec<String>, env: HashMap<St
     let stdout = child.stdout.take().ok_or("Couldn't read the server's answers.")?;
     let mut stderr = child.stderr.take().ok_or("Couldn't read the server's errors.")?;
     let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
-    servers().lock().unwrap().insert(id.clone(), Server { child, stdin, generation });
+    let replaced = servers().lock().unwrap().insert(id.clone(), Server { child, stdin: std::sync::Arc::new(Mutex::new(stdin)), generation });
+    if let Some(old) = replaced {
+        end(old); // two starts at once: never leave the older program running
+    }
 
     // Keep the server's last error lines (shown if it stops, e.g. "package not found").
     let err_tail = std::sync::Arc::new(Mutex::new(String::new()));
@@ -116,14 +120,18 @@ pub fn mcp_start(id: String, command: String, args: Vec<String>, env: HashMap<St
 }
 
 /// Send one JSON-RPC message (one line) to a running local server.
+/// Async (off the window's thread), and the list's lock is let go before writing.
 #[tauri::command]
-pub fn mcp_send(id: String, line: String) -> Result<(), String> {
+pub async fn mcp_send(id: String, line: String) -> Result<(), String> {
     if line.contains('\n') {
         return Err("A message can't contain a line break.".to_string());
     }
-    let mut all = servers().lock().unwrap();
-    let server = all.get_mut(&id).ok_or("That tool server isn't running. Turn it on in Settings > Tools.")?;
-    server.stdin.write_all(format!("{line}\n").as_bytes()).and_then(|_| server.stdin.flush()).map_err(|e| format!("Couldn't reach the tool server ({e})."))
+    let stdin = {
+        let all = servers().lock().unwrap_or_else(|e| e.into_inner());
+        all.get(&id).map(|s| s.stdin.clone()).ok_or("That tool server isn't running. Turn it on in Settings > Tools.")?
+    };
+    let mut pipe = stdin.lock().unwrap_or_else(|e| e.into_inner());
+    pipe.write_all(format!("{line}\n").as_bytes()).and_then(|_| pipe.flush()).map_err(|e| format!("Couldn't reach the tool server ({e})."))
 }
 
 /// Stop a local server (closing its input first, then ending it and every program it started).
@@ -145,7 +153,7 @@ fn stop_if(id: &str, generation: u64) {
 }
 
 fn end(mut s: Server) {
-    drop(s.stdin);
+    drop(s.stdin); // the last copy closes the pipe (a write in progress finishes first)
     // npx runs through cmd on Windows, so end the whole tree, not just the top program.
     crate::cli::kill_tree(&mut s.child);
     let _ = s.child.wait();

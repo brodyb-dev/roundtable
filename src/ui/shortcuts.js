@@ -8,6 +8,7 @@ import { openComposerModelPicker, isComposerFocused, snapIntoComposer } from "./
 import { openDisagree } from "./compareView.js";
 import { isDisagreeOpen, closeDisagreePanel } from "./disagreePanel.js";
 import { openQuickCapture } from "./todayView.js";
+import { showMessage } from "./banner.js";
 
 export const SHORTCUTS = [
   ["Ctrl+N", "New chat"],
@@ -82,7 +83,7 @@ export function initShortcuts() {
         n: newChat,
         b: () => toggleSidebar(),
         1: () => setMode("chat"),
-        k: () => import("./goTo.js").then((m) => m.openGoTo()), // loaded on first use
+        k: () => import("./goTo.js").then((m) => m.openGoTo()).catch(() => showMessage("Go to couldn't open. Try again, or restart Roundtable.")), // loaded on first use
         m: () => openComposerModelPicker(),
         ",": () => setMode("settings"),
         d: () => openDisagree(),

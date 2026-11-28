@@ -126,7 +126,16 @@ function renderBlocks(text) {
  * Markdown text -> safe HTML string.
  * Works on half-finished text too (while streaming), e.g. an unclosed ``` block.
  */
-export function renderMarkdown(text) {
+export function renderMarkdown(text, { images = true } = {}) {
+  // { images: false } shows web pictures as links for this one render (e.g. answers that used tools).
+  if (!images && showImages) {
+    showImages = false;
+    try {
+      return renderMarkdown(text);
+    } finally {
+      showImages = true;
+    }
+  }
   const clean = String(text ?? "")
     .replace(/\u0000/g, "")
     .replace(/\r\n?/g, "\n");

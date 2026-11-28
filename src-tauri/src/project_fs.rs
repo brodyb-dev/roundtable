@@ -716,6 +716,21 @@ pub fn canvas_write(app: tauri::AppHandle, name: String, html: String) -> Result
 // command and waits for the person's Approve click before calling this.
 
 pub const ALLOWED_PROGRAMS: &[&str] = &["python", "py", "node", "npm", "git"];
+
+/// Read a program's output, keeping only the first MAX_OUTPUT bytes (the rest is read and dropped,
+/// so a chatty program can't fill the PC's memory, and it never blocks on a full pipe).
+fn read_capped(r: &mut impl Read) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut buf = [0u8; 8192];
+    while let Ok(n) = r.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        let room = MAX_OUTPUT.saturating_sub(kept.len());
+        kept.extend_from_slice(&buf[..n.min(room)]);
+    }
+    kept
+}
 const COMMAND_TIME_LIMIT: Duration = Duration::from_secs(180);
 const MAX_OUTPUT: usize = 64_000;
 
@@ -846,10 +861,20 @@ pub fn git_args_problem(args: &[String]) -> Option<String> {
         return Some(format!("Roundtable doesn't run git with options before the command (\"{first}\"): they could point git at other folders or settings."));
     }
     match first.to_ascii_lowercase().as_str() {
-        "config" => Some("Roundtable doesn't run \"git config\": it can change Git settings for this project or for every project on this PC.".to_string()),
-        "submodule" | "worktree" => Some(format!("Roundtable doesn't run \"git {first}\" in a project.")),
-        _ => None,
+        "config" => return Some("Roundtable doesn't run \"git config\": it can change Git settings for this project or for every project on this PC.".to_string()),
+        "submodule" | "worktree" => return Some(format!("Roundtable doesn't run \"git {first}\" in a project.")),
+        _ => {}
     }
+    // Options after the command that write files elsewhere or start other programs.
+    const RISKY: &[&str] = &["--output", "--upload-pack", "--receive-pack", "--exec", "--config", "--git-dir", "--work-tree", "--template", "--separate-git-dir", "-c"];
+    for arg in &args[1..] {
+        let a = arg.to_ascii_lowercase();
+        let name = a.split('=').next().unwrap_or("");
+        if RISKY.contains(&name) || a.starts_with("ext::") || a.contains("::") && a.starts_with("ext") {
+            return Some(format!("Roundtable doesn't run git with \"{arg}\": it could write outside the project or start another program."));
+        }
+    }
+    None
 }
 
 /// A .git folder or file BELOW the project's top folder (a nested repository), if any.
@@ -970,14 +995,10 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
     let (out_tx, out_rx) = std::sync::mpsc::channel();
     let (err_tx, err_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut s = Vec::new();
-        let _ = stdout.read_to_end(&mut s);
-        let _ = out_tx.send(s);
+        let _ = out_tx.send(read_capped(&mut stdout));
     });
     std::thread::spawn(move || {
-        let mut s = Vec::new();
-        let _ = stderr.read_to_end(&mut s);
-        let _ = err_tx.send(s);
+        let _ = err_tx.send(read_capped(&mut stderr));
     });
     let started = std::time::Instant::now();
     let code = loop {
@@ -1032,6 +1053,16 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn risky_git_options_refused() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(git_args_problem(&v(&["diff", "--output=../../x"])).is_some());
+        assert!(git_args_problem(&v(&["fetch", "--upload-pack=calc"])).is_some());
+        assert!(git_args_problem(&v(&["clone", "ext::sh -c calc"])).is_some());
+        assert!(git_args_problem(&v(&["status"])).is_none());
+        assert!(git_args_problem(&v(&["commit", "-m", "Add files"])).is_none());
+    }
 
     #[test]
     fn canvas_names() {

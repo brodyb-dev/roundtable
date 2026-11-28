@@ -98,7 +98,7 @@ async function loadAll() {
     ui.error = null;
   } catch (err) {
     ui.files = [];
-    ui.error = typeof err === "string" ? err : err?.message || "Couldn't open the Brain folder.";
+    ui.error = `${typeof err === "string" ? err : err?.message || "Couldn't open the Brain folder."} Check that Documents\\Roundtable\\Brain can be opened, then press Refresh.`;
   }
   const all = ui.error ? { files: [], blocked: [], unreadable: [] } : await readAllNotes();
   ui.texts = new Map(all.files.map((f) => [f.path, f.text]));

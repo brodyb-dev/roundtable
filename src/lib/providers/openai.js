@@ -167,9 +167,10 @@ export async function chatStream({ p, apiKey, model, messages, system, onToken, 
     if (signal?.aborted) throw new AppError("ABORTED", "", { cause: err, provider: p.id });
     throw err;
   }
-  // Some services don't report tokens; estimate (about 4 characters per token).
+  // Some services don't report tokens; estimate (about 4 characters per token) and say so.
+  const tokensEstimated = !outputTokens || !inputTokens;
   if (!outputTokens) outputTokens = Math.max(1, Math.round(text.length / 4));
   // Only the words count here: a picture's base64 letters aren't text.
   if (!inputTokens) inputTokens = Math.max(1, Math.round([system ?? "", ...messages.map((m) => contentText(m.content))].join(" ").length / 4));
-  return { text, thinking, inputTokens, outputTokens, ms: Math.round(performance.now() - started), imagesDropped };
+  return { text, thinking, inputTokens, outputTokens, tokensEstimated, ms: Math.round(performance.now() - started), imagesDropped };
 }

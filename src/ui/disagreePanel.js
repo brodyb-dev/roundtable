@@ -73,7 +73,7 @@ export function openDisagreePanel({ anchor, question, answers }) {
   run(chooseJudge(answers));
 
   /** Ask the judge and fill in the panel. */
-  async function run(judgeId) {
+  async function run(judgeId, { confirmed = false } = {}) {
     const judge = judgeId ? findModel(judgeId) : null;
     const changeBtn = h("button", { type: "button", class: "btn btn-ghost", "aria-haspopup": "dialog" }, judgeId ? "Change" : "Choose a model", icon("chevron"));
     changeBtn.addEventListener("click", () =>
@@ -95,6 +95,13 @@ export function openDisagreePanel({ anchor, question, answers }) {
         h("p", {}, changeBtn),
       );
       changeBtn.focus();
+      return;
+    }
+    // A paid judge only runs after a click that shows the price (owner rule: never spend on its own).
+    if (judge?.kind === "cloud" && !judge.subscription && !confirmed) {
+      const go = h("button", { type: "button", class: "btn btn-primary", onclick: () => run(judgeId, { confirmed: true }) }, "Check now");
+      render(body, h("p", {}, "Checked by: ", h("strong", {}, judge.label ?? judgeId), " ", changeBtn), h("p", { class: "muted" }, "This check is one call to a paid model: usually a few cents."), h("p", {}, go));
+      go.focus();
       return;
     }
     const cost = judge?.kind === "cloud" ? h("span", { class: "faint" }, " (costs a few cents)") : null;

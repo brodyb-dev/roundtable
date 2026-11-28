@@ -335,8 +335,10 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
   // Price by the model that really answered (if we know its price).
   const priceId = priceFor(servedBy, overrides) ? servedBy : modelId;
   const costUsd = costFor(priceId, result.inputTokens, result.outputTokens, overrides);
-  const estimated = Boolean(priceFor(priceId, overrides)?.estimate);
-  await recordUsage({ modelId, servedBy: usageId, inTok: result.inputTokens, outTok: result.outputTokens, costUsd: costUsd ?? 0, estimated, kind, qid, category });
+  // "estimated" when the price is an estimate, the service didn't report its tokens, or the price is unknown.
+  const priceUnknown = costUsd == null && model.kind !== "local" && !model.subscription;
+  const estimated = Boolean(priceFor(priceId, overrides)?.estimate || result.tokensEstimated || priceUnknown);
+  await recordUsage({ modelId, servedBy: usageId, inTok: result.inputTokens, outTok: result.outputTokens, costUsd: costUsd ?? 0, estimated, priceUnknown: priceUnknown || undefined, kind, qid, category });
 
   const answer = {
     text: result.text,
