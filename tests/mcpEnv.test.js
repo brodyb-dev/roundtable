@@ -1,7 +1,7 @@
 // Settings > Tools: the optional "Key for the program" (NAME=value) for a local tool server.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseEnvLine, envFor, envKeyName } from "../src/lib/mcp/servers.js";
+import { parseEnvLine, envFor, envKeyName, envLabel } from "../src/lib/mcp/servers.js";
 import { saveKeysWith, loadKeysWith } from "../src/lib/secrets.js";
 
 const FAKE = "test-value-not-a-real-key-123";
@@ -12,10 +12,19 @@ test("parseEnvLine reads NAME=value; blank means no key", () => {
   assert.deepEqual(parseEnvLine("TOKEN=abc=def"), { env: { TOKEN: "abc=def" }, error: "" }, "split at the first =");
   assert.deepEqual(parseEnvLine(""), { env: {}, error: "" });
   assert.deepEqual(parseEnvLine(null), { env: {}, error: "" });
+  assert.deepEqual(parseEnvLine(`KEY="${FAKE}"`).env, { KEY: FAKE }, "one pair of quotes is taken off");
+  assert.deepEqual(parseEnvLine("KEY='abc'").env, { KEY: "abc" });
+  assert.deepEqual(parseEnvLine(`KEY="abc'`).env, { KEY: `"abc'` }, "quotes that don't match stay");
+});
+
+test("envLabel shows which name is saved, never the value", () => {
+  assert.equal(envLabel(`MESHY_API_KEY=${FAKE}`), "MESHY_API_KEY=••••");
+  assert.equal(envLabel(""), "");
+  assert.equal(envLabel("broken"), "");
 });
 
 test("parseEnvLine refuses bad input with a next step, and never repeats the value", () => {
-  for (const bad of [FAKE, `=${FAKE}`, "NAME=", `MY KEY=${FAKE}`, `1KEY=${FAKE}`, `PATH=${FAKE}`, `path=${FAKE}`]) {
+  for (const bad of [FAKE, `=${FAKE}`, "NAME=", `MY KEY=${FAKE}`, `1KEY=${FAKE}`, `PATH=${FAKE}`, `path=${FAKE}`, `WINDIR=${FAKE}`, `UserProfile=${FAKE}`, `LOCALAPPDATA=${FAKE}`]) {
     const { env, error } = parseEnvLine(bad);
     assert.deepEqual(env, {}, bad);
     assert.ok(error.length > 0, `${bad} gives an error`);
