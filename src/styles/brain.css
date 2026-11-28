@@ -521,6 +521,48 @@
   border-radius: var(--r-md);
   gap: 6px;
 }
+/* "What it saw" in Chat: one line with a small bar; it opens the full card below. */
+.saw-line {
+  margin-top: var(--s2);
+}
+.saw-line > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 28px;
+  padding: 0 10px 0 var(--s2);
+  border: 1px solid var(--divider);
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font: var(--t-xs) var(--font);
+  list-style: none;
+  cursor: pointer;
+}
+.saw-line > summary::-webkit-details-marker {
+  display: none;
+}
+.saw-line > summary:hover {
+  color: var(--text);
+}
+.saw-line > summary .icon {
+  width: 12px;
+  height: 12px;
+}
+.saw-line[open] > summary .icon {
+  transform: rotate(180deg);
+}
+.saw-mini {
+  display: flex;
+  flex: none;
+  width: 56px;
+  height: 6px;
+  gap: 1px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.saw-line > .saw {
+  margin-top: var(--s2);
+}
 .saw-title {
   font-size: 13px;
   font-weight: 500;

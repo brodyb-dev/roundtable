@@ -64,7 +64,7 @@ export function sawPanel(saw, { who = "This AI" } = {}) {
         ),
       )
     : null;
-  // Always shown (no click to open): the owner wants the data in view.
+  // Always open on Team cards; in Chat it opens from the one-line sawLine below (owner pick, 2026-11-29).
   const title = h("div", { class: "saw-title" }, "What it saw ", h("span", { class: "faint" }, `about ${fmt(saw.total)} tokens${saw.notes?.length ? ` · ${saw.notes.length} Brain ${saw.notes.length === 1 ? "note" : "notes"}` : ""}`));
   const blocked = saw.blocked?.length
     ? h("p", { class: "saw-blocked" }, `Left out because ${saw.blocked.length === 1 ? "it looks" : "they look"} like ${saw.blocked.length === 1 ? "it holds" : "they hold"} a key or password: ${saw.blocked.join(", ")}. Remove it from the note to use it again.`)
@@ -82,6 +82,30 @@ export function sawPanel(saw, { who = "This AI" } = {}) {
       )
     : null;
   return h("div", { class: "saw-wrap saw" }, title, bar, legend, chips, suggested, blocked);
+}
+
+/**
+ * "What it saw" folded to one line (Chat): a 56px mini bar and the totals. Clicking the line
+ * opens the full card from sawPanel. <details>/<summary> is the browser's own open/close
+ * control, so the keyboard (Enter/Space) and screen readers work without extra code.
+ */
+export function sawLine(saw, opts = {}) {
+  const card = sawPanel(saw, opts);
+  if (!card) return null;
+  const total = Math.max(saw.total, 1);
+  const notes = saw.notes?.length ? `, ${saw.notes.length} Brain ${saw.notes.length === 1 ? "note" : "notes"}` : "";
+  return h(
+    "details",
+    { class: "saw-line" },
+    h(
+      "summary",
+      {},
+      h("span", { class: "saw-mini", "aria-hidden": "true" }, saw.parts.map((p) => h("span", { class: `saw-seg saw-${p.kind}`, style: `flex-grow:${Math.max(p.tokens / total, 0.02)}` }))),
+      `What it saw: ~${fmt(saw.total)} tokens${notes}`,
+      icon("chevron"),
+    ),
+    card,
+  );
 }
 
 /** Just the chips (Team cards show the bar inside the card's detail). */

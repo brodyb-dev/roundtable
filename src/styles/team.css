@@ -51,6 +51,11 @@
 .chat-scroll {
   min-height: 0;
   overflow-y: auto;
+  /* Room for the scrollbar on BOTH sides, so the messages and the message box share one
+     center line; and a thin dark scrollbar instead of Windows' light one with arrows. */
+  scrollbar-gutter: stable both-edges;
+  scrollbar-width: thin;
+  scrollbar-color: var(--field) transparent;
 }
 .chat-scroll.drop-over {
   outline: 2px dashed var(--accent);
