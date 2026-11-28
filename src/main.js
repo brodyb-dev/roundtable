@@ -28,6 +28,8 @@ import { onStorageFull } from "./lib/storage.js";
 import { h } from "./ui/dom.js";
 import { getRamGb } from "./lib/ram.js";
 import { retiringModels } from "./lib/retired.js";
+import { maybeShowWhatsNew } from "./ui/whatsNew.js";
+import pkg from "../package.json";
 
 const $ = (id) => document.getElementById(id);
 
@@ -183,6 +185,7 @@ async function start() {
   showView();
   state.ramGb = await getRamGb(); // used to decide if local models take turns in Compare
   await refreshModels();
+  maybeShowWhatsNew(pkg.version); // also remembers the version on a first run, so new installs never see it
   if (!state.settings.wizardDone) openWizard();
   else {
     checkOllamaAtStartup();
