@@ -525,7 +525,8 @@ function composer(p) {
       });
     }
     p.messages.push({ id: `y${Date.now()}`, from: "you", kind: "goal", text, at: new Date().toISOString() });
-    p.goal = p.goal && p.run?.status === "done" ? `${p.goal}\n\nNext request: ${text}` : text;
+    // Something more from you adds to the goal (a second message used to replace the whole goal).
+    p.goal = p.goal ? `${p.goal}\n\n${p.run?.status === "done" ? "Next request" : "More from you"}: ${text}` : text;
     if (p.run?.status === "done") p.run = { ...p.run, status: "idle", plan: null, taskIndex: 0, spent: 0, results: [] };
     return step(() => intake(p, deps(p)));
   };

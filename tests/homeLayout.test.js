@@ -13,3 +13,12 @@ test("Home card widths: saved, then the old size menu, then defaults; drags snap
   assert.equal(spanFromWidth(50, 1200), 3);
   assert.equal(spanFromWidth(5000, 1200), 12);
 });
+
+test("workspace seats know today's date; a Researcher's result has a notes file; the Reviewer accepts labeled estimates", async () => {
+  const { notesPath } = await import("../src/lib/workspace/loop.js");
+  const { reviewPrompt, today } = await import("../src/lib/workspace/plan.js");
+  assert.equal(notesPath({ n: 1, title: "Compare vacation options & budgets" }), "notes/task-1-compare-vacation-options-budgets.md");
+  const r = reviewPrompt({ goal: "Trip", task: { n: 1, title: "x", checks: ["a"] }, files: "", workerText: "" });
+  assert.match(r, new RegExp(`Today is ${today()}`));
+  assert.match(r, /labeled estimates count/);
+});
