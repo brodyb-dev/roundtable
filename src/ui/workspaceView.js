@@ -428,7 +428,7 @@ function oneGoal() {
 
 function statusText(run) {
   if (!run) return "Ready";
-  return { waiting: "Your turn", planning: "Planning", questions: "The Lead has questions", ready: "Plan ready: waiting for you", running: `Working: task ${Math.min(run.taskIndex + 1, run.plan?.tasks.length ?? 1)} of ${run.plan?.tasks.length ?? 1}`, paused: "Paused", stopped: "Stopped", stuck: "Needs you", done: "Done", idle: "Ready" }[run.status] ?? "Ready";
+  return { waiting: "Your turn", planning: "Planning", questions: "The Lead has questions", ready: "Plan ready: waiting for you", running: `Working: task ${Math.min(run.taskIndex + 1, run.plan?.tasks.length ?? 1)} of ${run.plan?.tasks.length ?? 1}`, paused: run.pausedFor === "needs-you" ? "Needs you" : "Paused", stopped: "Stopped", stuck: "Needs you", done: "Done", idle: "Ready" }[run.status] ?? "Ready";
 }
 
 function conversation(p) {
@@ -987,7 +987,7 @@ function planTab(p) {
         h(
           "details",
           { class: `ws-task t-${t.state}`, open: t.state !== "passed" && t.state !== "todo" ? true : null },
-          h("summary", {}, h("span", { class: "ws-mono ws-task-state" }, { todo: "TO DO", working: "WORKING", review: "REVIEW", passed: "PASSED", failed: "FAILED", yours: "YOUR TURN" }[t.state] ?? t.state), ` ${t.n}. ${t.title}`),
+          h("summary", {}, h("span", { class: "ws-mono ws-task-state" }, { todo: "TO DO", working: "WORKING", review: "REVIEW", passed: "PASSED", failed: "FAILED", yours: "YOUR TURN", "needs-you": "NEEDS YOU" }[t.state] ?? t.state), ` ${t.n}. ${t.title}`),
           h("p", { class: "faint ws-flow" }, taskFlow(t, (r) => seatName(p, r))),
           t.seat === "you" && t.state !== "passed" ? h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: () => doneDialog(p, t) }, "Mark done"), h("button", { type: "button", class: "btn", onclick: () => focusOn(p, t) }, "Focus 25 min")) : null,
           ["todo", "yours"].includes(t.state) && !ws.busy && p.run.status !== "running" ? h("button", { type: "button", class: "btn-text", onclick: () => breakDown(p, t) }, "Break it down") : null,
