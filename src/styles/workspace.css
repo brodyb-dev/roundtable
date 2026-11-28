@@ -865,3 +865,6 @@
 .ws-mode { margin-left: var(--s2); }
 .ws-mode button { min-height: 26px; padding: 0 10px; font-size: 12px; }
 .ws-save-row { display: flex; gap: var(--s2); margin-top: var(--s2); }
+.ws-seat-agent { margin-bottom: 4px; }
+.ws-seat-tools { display: flex; justify-content: flex-end; }
+.ws-add-seat { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; padding-top: var(--s2); }

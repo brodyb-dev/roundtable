@@ -28,7 +28,7 @@ import { openFocus } from "./focusSession.js";
 import { columnDivider, applyWidths } from "./splitter.js";
 import { progressText } from "../lib/workspace/plan.js";
 import { readAllNotes } from "../lib/brain/store.js";
-import { suggestSeating, seatBadge, canEditFiles, mentionedSeat, AGENT_TOOLS, SEAT_ROLES } from "../lib/workspace/seats.js";
+import { suggestSeating, seatBadge, canEditFiles, mentionedSeat, AGENT_TOOLS, SEAT_ROLES, seatKey, seatByKey, newSeat } from "../lib/workspace/seats.js";
 import { rangeText, callCost, DEFAULT_LIMIT } from "../lib/workspace/costGuard.js";
 import { DEFAULT_CAP } from "../lib/workspace/loop.js";
 import { TEMPLATES } from "../lib/workspace/templates.js";
@@ -318,16 +318,35 @@ function seatList(p) {
       await saveProject(p);
       draw();
     });
-    const task = currentTask(run, seat.role);
+    // Which of your Agents sits in this seat: the seat keeps its job (only the Builder changes files),
+    // and works with the Agent's instructions and name.
+    const agents = state.personas.filter((a) => !a.manager);
+    const agentSel = h(
+      "select",
+      { class: "input ws-seat-agent", "aria-label": `Agent in the ${seat.name} seat`, disabled: ws.busy ? true : null },
+      h("option", { value: "" }, `No agent (plain ${seat.name})`),
+      agents.map((a) => h("option", { value: a.id, selected: a.id === seat.agentId ? true : null }, a.name)),
+    );
+    agentSel.addEventListener("change", async () => {
+      seat.agentId = agentSel.value || null;
+      const a = agents.find((x) => x.id === seat.agentId);
+      const usual = a ? agentModelId(a, models) : null;
+      if (usual && !seat.modelId) seat.modelId = usual; // the Agent's usual AI fills an empty seat
+      await saveProject(p);
+      draw();
+    });
+    const task = currentTask(run, seat.role, seatKey(seat));
     const badge = seatBadge(seat, model);
     return h(
       "div",
       { class: "ws-seat", style: `--seat:${seat.color ?? "#7aa7ff"}` },
-      h("div", { class: "ws-seat-head" }, h("span", { class: "ws-seat-dot", "aria-hidden": "true" }), h("span", { class: "ws-seat-name" }, seat.name), h("span", { class: "ws-seat-role" }, seat.role.toUpperCase())),
+      h("div", { class: "ws-seat-head" }, h("span", { class: "ws-seat-dot", "aria-hidden": "true" }), h("span", { class: "ws-seat-name" }, seatTitle(seat)), h("span", { class: "ws-seat-role" }, seat.role.toUpperCase())),
+      agentSel,
       select,
       h("span", { class: `ws-chip${badge.startsWith("Chat only") ? " is-warn" : ""}` }, badge),
       h("span", { class: "ws-seat-task" }, task ?? SEAT_ROLES.find((r) => r.role === seat.role)?.job ?? ""),
-      h("span", { class: "ws-bar", "aria-hidden": "true" }, h("span", { style: `width:${seatProgress(run, seat.role)}%` })),
+      h("span", { class: "ws-bar", "aria-hidden": "true" }, h("span", { style: `width:${seatProgress(run, seat.role, seatKey(seat))}%` })),
+      seat.role === "lead" ? null : seatTools(p, seat),
     );
   });
   const suggestion = suggestSeating(models);
@@ -335,7 +354,7 @@ function seatList(p) {
     "div",
     { class: "ws-block" },
     strip("02", "Your table", h("span", { class: "faint" }, `${p.seats.filter((s) => s.modelId).length} seats`)),
-    h("div", { class: "ws-seats" }, cards),
+    h("div", { class: "ws-seats" }, cards, addSeatButton(p)),
     h(
       "div",
       { class: "ws-suggest" },
@@ -351,19 +370,19 @@ function seatList(p) {
 }
 
 /** What a seat is doing now, in one line (for its card and the status strip). */
-function currentTask(run, role) {
+function currentTask(run, role, key = role) {
   if (!run?.plan) return run?.status === "planning" && role === "lead" ? "Planning..." : null;
   const t = run.plan.tasks[run.taskIndex];
   if (run.status !== "running" || !t) return role === "lead" && run.status === "done" ? "Summed up" : null;
-  if (t.state === "working" && t.seat === role) return `Working on task ${t.n}: ${t.title}`;
-  if (t.state === "review" && role === "reviewer") return `Checking task ${t.n} (round ${t.round + 1} of ${run.cap})`;
+  if (t.state === "working" && t.seat === key) return `Working on task ${t.n}: ${t.title}`;
+  if (t.state === "review" && (t.checker ?? "reviewer") === key) return `Checking task ${t.n} (round ${t.round + 1} of ${run.cap})`;
   if (role === "lead") return "Watching";
   return null;
 }
 
-function seatProgress(run, role) {
+function seatProgress(run, role, key = role) {
   if (!run?.plan) return 0;
-  const mine = run.plan.tasks.filter((t) => t.seat === role || role === "reviewer" || role === "lead");
+  const mine = run.plan.tasks.filter((t) => t.seat === key || t.checker === key || role === "lead");
   if (!mine.length) return 0;
   return Math.round((100 * mine.filter((t) => t.state === "passed").length) / mine.length);
 }
@@ -470,12 +489,48 @@ function updateLive() {
   }, 150);
 }
 
+/** A seat's job (for added seats) and Remove. The Lead always stays: it plans. */
+function seatTools(p, seat) {
+  const inUse = (p.run?.plan?.tasks ?? []).some((t) => (t.seat === seatKey(seat) || t.checker === seatKey(seat)) && t.state !== "passed");
+  const remove = h("button", { type: "button", class: "btn-text", disabled: ws.busy || inUse ? true : null, title: inUse ? "A task in the current plan uses this seat: change it on the Plan tab first" : `Remove ${seat.name}` }, "Remove");
+  remove.addEventListener("click", async () => {
+    if (!(await confirmDialog({ title: `Remove ${seatTitle(seat)}?`, message: "This seat leaves the table. Its past messages stay in the conversation.", confirmLabel: "Remove" }))) return;
+    p.seats = p.seats.filter((s) => s !== seat);
+    await saveProject(p);
+    announce(`${seat.name} removed`);
+    draw();
+  });
+  return h("div", { class: "ws-seat-tools" }, remove);
+}
+
+/** + Add an agent: a new seat with a job (Researcher, Builder or Reviewer), then pick its Agent and AI. */
+function addSeatButton(p) {
+  const role = h("select", { class: "input ws-mini-select", "aria-label": "Job of the new seat" }, [["researcher", "Researcher"], ["builder", "Builder (changes files)"], ["reviewer", "Reviewer (checks work)"]].map(([v, l]) => h("option", { value: v }, l)));
+  const add = h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null }, icon("plus"), "Add an agent");
+  add.addEventListener("click", async () => {
+    const seat = newSeat(p.seats, role.value);
+    p.seats.push(seat);
+    await saveProject(p);
+    announce(`${seat.name} added. Pick its Agent and AI.`);
+    draw();
+    setTimeout(() => viewEl.querySelector(`[aria-label="Agent in the ${seat.name} seat"]`)?.focus(), 0);
+  });
+  return h("div", { class: "ws-add-seat" }, role, add);
+}
+
+/** "Researcher · Travel Planner" when an Agent sits in the seat. */
+function seatTitle(seat) {
+  const a = seat.agentId ? state.personas.find((x) => x.id === seat.agentId) : null;
+  return a ? `${seat.name} · ${a.name}` : seat.name;
+}
+
 const seatColor = (p, role) => p.seats.find((s) => s.role === role)?.color ?? "#8a92a0";
 
 function messageView(p, m) {
   if (m.from === "you") return h("div", { class: "ws-msg is-you" }, h("div", { class: "ws-msg-text" }, m.text));
   if (m.kind === "approval") return approvalCard(m);
-  const who = m.from === "app" ? h("b", {}, "Roundtable") : [h("b", {}, m.seat ?? m.from), m.modelId ? ` · ${modelLabel(m.modelId)}` : "", m.round ? ` · round ${m.round} of ${p.run?.cap ?? 3}` : ""];
+  const seatOf = p.seats.find((s) => s.name === m.seat);
+  const who = m.from === "app" ? h("b", {}, "Roundtable") : [h("b", {}, seatOf ? seatTitle(seatOf) : m.seat ?? m.from), m.modelId ? ` · ${modelLabel(m.modelId)}` : "", m.round ? ` · round ${m.round} of ${p.run?.cap ?? 3}` : ""];
   const body = h("div", { class: "ws-msg-text md" });
   body.innerHTML = renderMarkdown(m.text ?? "");
   return h(
@@ -636,12 +691,12 @@ function composer(p) {
 
 // ---------- Plan helpers (the final phase) ----------
 
-const seatName = (p, role) => (role === "you" ? "You" : role === "none" ? "nobody" : p.seats.find((s) => s.role === role)?.name ?? role);
+const seatName = (p, key) => (key === "you" ? "You" : key === "none" ? "nobody" : (() => { const s = seatByKey(p.seats, key); return s ? seatTitle(s) : key; })());
 
 /** One task in the plan card: who does it and who checks it can be changed before Run. */
 function planTaskEditor(p, t) {
-  const doers = [...p.seats.filter((s) => s.role !== "lead" && s.modelId).map((s) => s.role), "you"];
-  const checkers = p.seats.filter((s) => s.role !== "lead" && s.modelId && s.role !== t.seat).map((s) => s.role);
+  const doers = [...p.seats.filter((s) => s.role !== "lead" && s.modelId).map(seatKey), "you"];
+  const checkers = p.seats.filter((s) => s.role !== "lead" && s.modelId && seatKey(s) !== t.seat).map(seatKey);
   const pick = (label, value, options, onPick) => {
     const sel = h("select", { class: "input ws-mini-select", "aria-label": `${label} for task ${t.n}` }, options.map((r) => h("option", { value: r, selected: r === value ? true : null }, seatName(p, r))));
     sel.addEventListener("change", async () => {
@@ -660,7 +715,7 @@ function planTaskEditor(p, t) {
       h("label", {}, "Done by ", pick("Done by", t.seat, doers, (v) => {
         t.seat = v;
         if (v === "you") t.checker = "none";
-        else if (t.checker === v || !t.checker || t.checker === "none") t.checker = p.seats.find((s) => s.role !== "lead" && s.modelId && s.role !== v && s.role === "reviewer")?.role ?? p.seats.find((s) => s.role !== "lead" && s.modelId && s.role !== v)?.role ?? "none";
+        else if (t.checker === v || !t.checker || t.checker === "none") t.checker = seatKey(p.seats.find((s) => s.role === "reviewer" && s.modelId && seatKey(s) !== v) ?? p.seats.find((s) => s.role !== "lead" && s.modelId && seatKey(s) !== v)) ?? "none";
       })),
       h("label", {}, " checked by ", pick("Checked by", t.checker ?? "none", [...checkers, ...(t.seat === "you" ? ["none"] : [])], (v) => (t.checker = v))),
       t.uses?.length ? h("span", { class: "faint" }, ` · builds on ${t.uses.join(" and ")}`) : null,

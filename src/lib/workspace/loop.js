@@ -26,6 +26,7 @@
 //   queueSuggestions?(suggestions, info)                        (Brain suggestions -> review queue)
 //   save(project), emit?(event), stopped?() -> boolean, labelOf?(modelId), now?() -> Date
 
+import { seatByKey, seatKey } from "./seats.js";
 import { today } from "./plan.js";
 import { intakePrompt, parseIntake, reviewPrompt, parseReview, stuckMessage } from "./plan.js";
 import { takeActions, ACTIONS_HOW } from "./actions.js";
@@ -134,7 +135,14 @@ async function canSpend(project, deps, modelId, prompt, kind) {
   return false;
 }
 
+/** Pure: a seat's instructions with the person's chosen Agent added (the seat keeps its job and limits). */
+export function withAgent(system, agent) {
+  return agent?.instructions ? `${system}\n\nYou work as the person's agent "${agent.name}". Its instructions: ${agent.instructions}` : system;
+}
+
 async function askSeat(project, deps, seat, { system, prompt, kind }) {
+  // A seat can be given one of the person's Agents (its name and instructions), in Team mode too.
+  if (seat.agentId) system = withAgent(system, deps.agent?.(seat.agentId));
   const res = await deps.ask({ seat, modelId: seat.modelId, system, prompt, kind });
   const cost = Number(res.costUsd) || 0;
   project.run.spent += cost;
@@ -248,7 +256,7 @@ export async function intake(project, deps, { answers = "" } = {}) {
   const { notes = [] } = (await deps.notes?.(`${project.name} ${project.goal}`)) ?? {};
   const working = project.seats.filter((s) => s.role !== "lead" && s.modelId);
   const files = (await deps.files.list()).map(([p]) => p);
-  const prompt = intakePrompt({ goal: project.goal, projectName: project.name, kind: project.kind, checks: project.checks, files, seats: working, answers: project.run.answers, coach: Boolean(project.coach) });
+  const prompt = intakePrompt({ goal: project.goal, projectName: project.name, kind: project.kind, checks: project.checks, files, seats: working.map((s) => ({ ...s, title: deps.agent?.(s.agentId)?.name ? `${s.name}, working as ${deps.agent(s.agentId).name}` : s.name })), answers: project.run.answers, coach: Boolean(project.coach) });
   const system = systemWithBrain(ROLE_HOW.lead, notes);
   if (!(await canSpend(project, deps, lead.modelId, system + prompt, "plan"))) return;
   let res;
@@ -259,7 +267,7 @@ export async function intake(project, deps, { answers = "" } = {}) {
     say(project, deps, { from: "app", kind: "error", text: errorText(err) });
     return saveNow(project, deps);
   }
-  const parsed = parseIntake(res.text, working.map((s) => s.role), notes.map((n) => n.path));
+  const parsed = parseIntake(res.text, working.map((s) => seatKey(s)), notes.map((n) => n.path));
   if (parsed.error) {
     project.run.status = "idle";
     say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "error", text: parsed.error, cost: res.cost });
@@ -336,8 +344,8 @@ async function doTask(project, deps, task) {
     await saveNow(project, deps);
     return "waiting";
   }
-  const seat = seatFor(project, task.seat) ?? seatFor(project, "builder");
-  const reviewer = task.checker === "none" ? null : seatFor(project, task.checker ?? "reviewer") ?? seatFor(project, "reviewer");
+  const seat = seatByKey(project.seats, task.seat) ?? seatFor(project, "builder");
+  const reviewer = task.checker === "none" ? null : seatByKey(project.seats, task.checker ?? "reviewer") ?? seatFor(project, "reviewer");
   if (!seat?.modelId) return blocked(project, deps, `Task ${task.n} needs an AI in the ${seat?.name ?? task.seat} seat. Pick one under Your table, then press Continue.`);
   if (seat.role === "builder" && !deps.canEdit(seat.modelId)) {
     return blocked(project, deps, `The AI in the Builder seat (${deps.labelOf?.(seat.modelId) ?? seat.modelId}) can't change files (its badge says "Chat only"). Pick a bigger or cloud AI for the Builder, then press Continue.`);
@@ -571,7 +579,7 @@ async function fixRound(project, deps) {
   if (!(await canSpend(project, deps, lead.modelId, ROLE_HOW.lead + fixPrompt, "plan"))) return "paused";
   try {
     const res = await askSeat(project, deps, lead, { system: ROLE_HOW.lead, prompt: fixPrompt, kind: "plan" });
-    const parsed = parseIntake(res.text, working.map((s) => s.role));
+    const parsed = parseIntake(res.text, working.map((s) => seatKey(s)));
     if (!parsed.tasks?.length) return false;
     const start = run.plan.tasks.length;
     for (const t of parsed.tasks.slice(0, 4)) run.plan.tasks.push({ ...t, n: start + t.n, uses: (t.uses ?? []).map((u) => start + u), fix: true });
