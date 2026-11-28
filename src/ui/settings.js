@@ -22,6 +22,7 @@ import { recentLog, openLogFolder } from "../lib/applog.js";
 import { retiringModels, swapModelInSettings, savedModelIds, swapModelInSeats } from "../lib/retired.js";
 import { listProjects, loadProject, saveProject } from "../lib/workspace/projects.js";
 import { workspaceFolder } from "./lazyViews.js";
+import { wordmark } from "./logo.js";
 // Vite can import a JSON file directly. Reading the version from package.json
 // keeps the About page in step with the real version (no hand-typed number).
 import pkg from "../../package.json";
@@ -683,6 +684,7 @@ function experiments() {
 // ---------- About ----------
 function about() {
   return [
+    wordmark({ className: "rt-wordmark-lg" }),
     h("p", {}, `Roundtable ${pkg.version} · Ask once. See what every AI thinks.`),
     h("p", { class: "muted" }, "No tracking. Chats, keys and settings are saved only on this computer."),
     h("div", {}, h("button", { type: "button", class: "btn", onclick: () => hooks.openWizard("welcome") }, "Run setup again")),

@@ -295,6 +295,19 @@ textarea.input {
   overflow-y: auto;
 }
 .rail-spacer { flex: 1; }
+/* The logo: the ring at the top of the rail, and the wordmark (logo.js). */
+.rail-logo { display: grid; place-items: center; height: 44px; margin-bottom: var(--s1); }
+.rt-mark { display: inline-grid; color: var(--text); }
+.rt-mark svg { width: 28px; height: 28px; }
+.rt-wordmark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text);
+  font: 750 26px/1.2 var(--font);
+  letter-spacing: -0.035em;
+}
+.rt-wordmark svg { width: 0.8em; height: 0.8em; margin: 0 0.03em; transform: translateY(0.1em); }
+.rt-wordmark-lg { font-size: 32px; margin-bottom: var(--s2); }
 .rail-btn {
   position: relative;
   width: 60px;
