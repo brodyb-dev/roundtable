@@ -27,7 +27,7 @@ import { showMessage } from "./ui/banner.js";
 import { onStorageFull } from "./lib/storage.js";
 import { h } from "./ui/dom.js";
 import { getRamGb } from "./lib/ram.js";
-import { retiringModels } from "./lib/retired.js";
+import { retiringModels, savedModelIds } from "./lib/retired.js";
 import { maybeShowWhatsNew } from "./ui/whatsNew.js";
 import pkg from "../package.json";
 
@@ -45,13 +45,16 @@ const VIEWS = {
 };
 
 /** Usage is loaded only when it's first opened, so it costs nothing at startup. */
-let usageModule = null;
+let usageLoad = null; // one shared import, even if Usage is opened twice quickly
 async function showUsage() {
-  if (!usageModule) {
-    usageModule = await import("./ui/usage.js");
-    usageModule.initUsage($("view-usage"));
+  usageLoad ??= import("./ui/usage.js").then((m) => (m.initUsage($("view-usage")), m));
+  try {
+    const m = await usageLoad;
+    if (state.mode === "usage") m.renderUsage();
+  } catch {
+    usageLoad = null;
+    showMessage("The Usage page couldn't open. Try again, or restart Roundtable.");
   }
-  if (state.mode === "usage") usageModule.renderUsage();
 }
 
 /** Show only the current mode's view. */
@@ -195,9 +198,7 @@ async function start() {
 
 /** One calm line at startup when a saved model stops working within 2 weeks (or already has). */
 function warnAboutRetiringModels() {
-  const s = state.settings;
-  const ids = [...(s.addedModels ?? []).map((a) => `api:${a.provider}/${a.model}`), s.defaultModelId, ...state.personas.map((p) => p.modelId)].filter(Boolean);
-  const soon = retiringModels(ids).filter((r) => !r.rerouted && r.days <= 14);
+  const soon = retiringModels(savedModelIds(state.settings, state.personas)).filter((r) => !r.rerouted && r.days <= 14);
   if (soon.length) showMessage(`${soon[0].text} Settings > API keys has a one-click switch.`);
 }
 

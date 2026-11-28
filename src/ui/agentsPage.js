@@ -101,8 +101,17 @@ export function helpHint(label, text) {
     wrap.classList.toggle("is-open", open);
     btn.setAttribute("aria-expanded", String(open));
   });
-  btn.addEventListener("keydown", (e) => e.key === "Escape" && wrap.classList.contains("is-open") && (e.stopPropagation(), wrap.classList.remove("is-open"), btn.setAttribute("aria-expanded", "false")));
-  btn.addEventListener("blur", () => (wrap.classList.remove("is-open"), btn.setAttribute("aria-expanded", "false")));
+  // Esc hides the tip even while the button keeps focus (WCAG 1.4.13); leaving resets it.
+  btn.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || wrap.classList.contains("is-dismissed")) return;
+    e.stopPropagation();
+    wrap.classList.remove("is-open");
+    wrap.classList.add("is-dismissed");
+    btn.setAttribute("aria-expanded", "false");
+  });
+  const reset = () => (wrap.classList.remove("is-open", "is-dismissed"), btn.setAttribute("aria-expanded", "false"));
+  btn.addEventListener("blur", reset);
+  wrap.addEventListener("mouseleave", () => wrap.classList.remove("is-dismissed"));
   return wrap;
 }
 

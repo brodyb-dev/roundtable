@@ -62,7 +62,6 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
 
   --sidebar-w: 264px;
-  --sidebar-w-collapsed: 56px;
   --topbar-h: 52px;
   --reading-max: 720px;
 }

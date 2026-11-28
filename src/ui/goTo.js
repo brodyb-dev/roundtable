@@ -20,6 +20,7 @@ const PLACES = [
   ["History", "history", "clock"],
   ["Usage", "usage", "chart"],
   ["Settings", "settings", "gear"],
+  ["Agents", "agents", "people"],
 ];
 const SETTINGS = [
   ["Models", "models"],
@@ -35,10 +36,11 @@ const SETTINGS = [
 
 let dialog = null;
 
-async function gather() {
-  const items = [
-    ...PLACES.map(([label, mode, ic]) => ({ kind: "Place", label, icon: ic, run: () => setMode(mode) })),
-    ...SETTINGS.map(([label, id]) => ({ kind: "Settings", label, icon: "gear", run: () => setMode("settings", { settingsSection: id }) })),
+/** Places, settings and chats: already in memory, so they show at once. */
+function instantItems() {
+  return [
+    ...PLACES.map(([label, mode, ic]) => ({ kind: "Place", label, icon: ic, run: () => (mode === "agents" ? setMode("settings", { settingsSection: "personas" }) : setMode(mode)) })),
+    ...SETTINGS.filter(([, id]) => id !== "personas").map(([label, id]) => ({ kind: "Settings", label, icon: "gear", run: () => setMode("settings", { settingsSection: id }) })),
     ...liveItems(state.chats).map((c) => ({
       kind: "Chat",
       label: c.title || "Untitled chat",
@@ -46,7 +48,11 @@ async function gather() {
       run: () => openChat(c.id),
     })),
   ];
-  // Projects and notes: best effort (the browser preview has neither).
+}
+
+/** Projects and notes need disk reads; they're added when ready. Best effort (the browser preview has neither). */
+async function slowItems() {
+  const items = [];
   try {
     for (const p of await listProjects()) {
       items.push({ kind: "Project", label: p.name, icon: "table", run: () => openWorkspaceProject(p.folder) });
@@ -84,7 +90,8 @@ export async function openGoTo() {
   const draw = () => {
     shown = rankItems(items, input.value);
     active = Math.min(active, Math.max(0, shown.length - 1));
-    input.setAttribute("aria-activedescendant", shown.length ? `goto-${active}` : "");
+    if (shown.length) input.setAttribute("aria-activedescendant", `goto-${active}`);
+    else input.removeAttribute("aria-activedescendant");
     render(
       list,
       shown.length
@@ -97,7 +104,7 @@ export async function openGoTo() {
               h("span", { class: "faint goto-kind" }, it.detail && it.kind === "Note" ? it.detail : it.kind),
             ),
           )
-        : h("li", { class: "goto-empty muted" }, items.length ? "Nothing matches. Try fewer letters." : "Loading..."),
+        : h("li", { class: "goto-empty muted", role: "option", "aria-disabled": "true" }, "Nothing matches. Try fewer letters."),
     );
     list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   };
@@ -122,6 +129,10 @@ export async function openGoTo() {
   document.body.append(dialog);
   dialog.showModal();
   draw();
-  items = await gather();
+  items = instantItems();
+  draw();
+  const more = await slowItems();
+  if (!dialog) return; // closed meanwhile
+  items = [...items, ...more];
   draw();
 }

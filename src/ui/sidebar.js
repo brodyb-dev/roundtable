@@ -50,6 +50,8 @@ export function initSidebar(nav, app) {
 
 /** Show/hide the sidebar. `force` = true/false to set, undefined to flip. */
 export function toggleSidebar(force) {
+  // Pages with their own left column have no chat list to show or hide.
+  if (!isNarrow() && !PANEL_MODES.has(state.mode)) return;
   const next = force ?? !isOpen();
   if (isNarrow()) {
     state.sidebarOverlayOpen = next;
@@ -126,6 +128,7 @@ export function renderSidebar() {
   const chatsBtn = railBtn("chat", "chat", "Chats", {
     "aria-current": state.mode === "chat" || state.mode === "compare" ? "page" : null,
     "aria-keyshortcuts": "Control+B",
+    "aria-expanded": state.mode === "chat" ? String(panelShown || isOverlayOpen()) : null,
     onclick: () => (state.mode === "chat" ? toggleSidebar() : (setMode("chat"), toggleSidebar(true))),
   });
   const brainBtn = railBtn("brain", "brain", "Brain");
@@ -172,7 +175,7 @@ export function renderSidebar() {
       ),
       h(
         "button",
-        { type: "button", class: "icon-btn", "aria-label": "Hide chat list", title: "Hide chat list (Ctrl+B)", "aria-expanded": "true", onclick: () => toggleSidebar(false) },
+        { type: "button", class: "icon-btn", "aria-label": "Hide chat list", title: "Hide chat list (Ctrl+B)", onclick: () => toggleSidebar(false) },
         icon("menu"),
       ),
     ),
@@ -266,14 +269,6 @@ export function newChat() {
   setMode("chat"); // a new chat starts as a normal chat
   emit("activeChat");
   focusComposer();
-}
-
-export function focusSearch() {
-  if (!PANEL_MODES.has(state.mode)) setMode("chat");
-  toggleSidebar(true);
-  renderSidebar();
-  searchInput.focus();
-  searchInput.select();
 }
 
 function openRowMenu(chat, row, anchor) {

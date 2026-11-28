@@ -18,7 +18,9 @@ import { friendlyError } from "../lib/errors.js";
 import { confirmDialog } from "./focus.js";
 import { openExternal, startOllamaAndWait, hooks } from "../actions.js";
 import { THEMES, TEXT_SIZES } from "../lib/theme.js";
-import { retiringModels, swapModelInSettings } from "../lib/retired.js";
+import { retiringModels, swapModelInSettings, savedModelIds, swapModelInSeats } from "../lib/retired.js";
+import { listProjects, loadProject, saveProject } from "../lib/workspace/projects.js";
+import { workspaceFolder } from "./workspaceView.js";
 // Vite can import a JSON file directly. Reading the version from package.json
 // keeps the About page in step with the real version (no hand-typed number).
 import pkg from "../../package.json";
@@ -87,7 +89,7 @@ function row(title, description, control) {
 // ---------- Subscriptions (Advanced: use my subscription app) ----------
 function subscriptions() {
   const on = state.settings.subscriptions ?? {};
-  const cards = CLI_MODELS.map((m) => {
+  const cards = CLI_MODELS.filter((m) => m.offered !== false || on[m.tool]).map((m) => {
     const installed = state.cliFound.includes(m.tool);
     const usage = planUsage[m.tool];
     const status = installed
@@ -335,15 +337,7 @@ function memorySettings() {
 // ---------- Models being retired ----------
 // A yellow note for each saved model a company is shutting down, with a one-click switch.
 function retiringNotes() {
-  const st = state.settings;
-  const ids = [
-    ...(st.addedModels ?? []).map((a) => `api:${a.provider}/${a.model}`),
-    st.defaultModelId,
-    st.judgeModelId,
-    ...(st.compareModelIds ?? []),
-    ...state.personas.map((p) => p.modelId),
-  ].filter(Boolean);
-  const list = retiringModels(ids);
+  const list = retiringModels(savedModelIds(state.settings, state.personas));
   if (!list.length) return null;
   return h(
     "div",
@@ -357,9 +351,27 @@ function retiringNotes() {
           state.personas = state.personas.map((p) => (p.modelId === r.id ? { ...p, modelId: r.replacement } : p));
           await savePersonas();
         }
+        // Workspace projects keep their own seats; swap those too (not the one open right now,
+        // which would save its old seats over the change).
+        let skipped = null;
+        try {
+          for (const proj of await listProjects()) {
+            if (proj.folder === workspaceFolder()) {
+              skipped = proj.name;
+              continue;
+            }
+            const full = await loadProject(proj.folder).catch(() => null);
+            const seats = full && swapModelInSeats(full.seats, r.id, r.replacement);
+            if (seats) await saveProject({ ...full, seats });
+          }
+        } catch {
+          /* no projects folder (browser preview) */
+        }
         await refreshModels();
-        announce(`Switched to ${to}`);
+        announce(`Switched to ${to}${skipped ? `. The open project "${skipped}" wasn't changed; pick its seats again there.` : ""}`);
         renderSettings();
+        // The button is gone after the redraw; keep keyboard focus on the page.
+        setTimeout(() => (document.querySelector("#view-settings .retire-note button") ?? document.querySelector("#view-settings h1"))?.focus(), 0);
       });
       return h("div", { class: "retire-note" }, icon("alert"), h("span", {}, r.text), b);
     }),

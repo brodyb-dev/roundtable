@@ -62,7 +62,7 @@ export function initShortcuts() {
         closeDisagreePanel();
       } else if (isOverlayOpen()) {
         toggleSidebar(false);
-        document.querySelector(".sb-rail .rail-btn")?.focus();
+        document.querySelector(".sb-rail .rail-btn[aria-keyshortcuts='Control+B']")?.focus();
       }
       return;
     }

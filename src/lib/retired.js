@@ -100,3 +100,20 @@ export function swapModelInSettings(settings, fromId, toId) {
   }
   return out;
 }
+
+/** Pure: every model id the app has saved in settings and agents (where a retired one can hide). */
+export function savedModelIds(settings = {}, personas = []) {
+  return [
+    ...(settings.addedModels ?? []).map((a) => `api:${a.provider}/${a.model}`),
+    settings.defaultModelId,
+    settings.judgeModelId,
+    ...(settings.compareModelIds ?? []),
+    ...personas.map((p) => p.modelId),
+  ].filter(Boolean);
+}
+
+/** Pure: a project's seats with one model swapped. Returns null when nothing changes. */
+export function swapModelInSeats(seats, fromId, toId) {
+  if (!(seats ?? []).some((s) => s.modelId === fromId)) return null;
+  return seats.map((s) => (s.modelId === fromId ? { ...s, modelId: toId } : s));
+}
