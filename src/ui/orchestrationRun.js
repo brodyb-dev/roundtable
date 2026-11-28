@@ -21,7 +21,7 @@ import { newId, createChat, titleFromPrompt } from "../lib/chats.js";
 import { categorize } from "../lib/categories.js";
 import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
 import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, needsConfirm, planGoalTokens, recordCall, legacyCalls } from "../lib/orchestrator.js";
-import { checkPrompt, parseVerdict, revisionPrompt, checkTargetIndex, MAX_LOOPS, agentTitle, resetForReplan } from "../lib/orchestrator.js";
+import { checkPrompt, parseVerdict, revisionPrompt, checkTargetIndex, MAX_LOOPS, agentTitle, resetForReplan, runLimitReached, DEFAULT_RUN_LIMIT } from "../lib/orchestrator.js";
 import { reviewerLast, loopCheckPrompt, loopTargetIndex } from "../lib/orchestrator.js";
 import { agentName, managerModelFor, planEstimate, planCostText, toMessageSteps, planProblem } from "./orchestrationView.js";
 import { reviewerPrompt, parseReview } from "../lib/planReview.js";
@@ -412,6 +412,14 @@ export async function runPlan(chat, msg) {
     for (let i = 0; i < msg.steps.length; i++) {
       const step = msg.steps[i];
       if (step.status === "done") continue;
+      // The spending limit for one run: pause before the next paid call (Continue the run picks up here).
+      const limitNote = runLimitReached(msg.stats?.costUsd ?? 0, state.settings.teamRunLimit ?? DEFAULT_RUN_LIMIT);
+      if (limitNote) {
+        Object.assign(step, { status: "failed", error: limitNote });
+        msg.status = "failed";
+        announce(limitNote);
+        return; // the "finally" part below still runs and saves
+      }
       // A checking step reviews an earlier, finished step (and ends with a VERDICT line).
       const j = checkTargetIndex(msg.steps, i);
       const target = j >= 0 && msg.steps[j].status === "done" ? msg.steps[j] : null;

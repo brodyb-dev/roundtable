@@ -56,3 +56,11 @@ test("servers apply to every chat, or only to their projects", () => {
   assert.deepEqual(serversFor(all, "Garden").map((s) => s.name), ["GitHub", "Files"]);
   assert.equal(serverHandle({ name: "GitHub tools!" }), "github_tools");
 });
+
+test("a Team run pauses at its spending limit", async () => {
+  const { runLimitReached, stepPrompt } = await import("../src/lib/orchestrator.js");
+  assert.equal(runLimitReached(0.5, 1), null);
+  assert.match(runLimitReached(1.2, 1), /Paused: this run has spent \$1\.20/);
+  assert.equal(runLimitReached(50, 0), null); // 0 = no limit
+  assert.match(stepPrompt("Goal", { task: "Find facts" }, []), /Never reply to the person directly/);
+});

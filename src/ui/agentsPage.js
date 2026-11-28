@@ -264,6 +264,29 @@ function howItWorks() {
       }),
     ),
     reviewerSetting(),
+    runLimitSetting(),
+  );
+}
+
+/** The spending limit for one Team run, and the fixed number of fix rounds. */
+function runLimitSetting() {
+  const input = h("input", { class: "input", type: "number", min: "0", step: "0.5", id: "team-run-limit", style: "max-width:120px", value: String(state.settings.teamRunLimit ?? 1) });
+  input.addEventListener("change", () => {
+    const n = Math.max(0, Number(input.value) || 0);
+    input.value = String(n);
+    saveSettings({ teamRunLimit: n });
+    announce(n ? `Each run pauses at $${n.toFixed(2)}` : "No spending limit per run");
+  });
+  return h(
+    "div",
+    { class: "setting-row" },
+    h(
+      "div",
+      {},
+      h("label", { class: "setting-title", for: "team-run-limit" }, "Spending limit per run (US dollars)"),
+      h("p", {}, "A run pauses before the next paid call once it has cost this much; Continue the run carries on. 0 = no limit. Each run also has at most one fix round (the Reviewer checks, one agent fixes, the Reviewer checks again), and a helper never answers you directly: only the Manager does."),
+    ),
+    input,
   );
 }
 
