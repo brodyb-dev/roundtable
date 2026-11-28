@@ -2,7 +2,8 @@
 //
 // A server is saved in settings.mcpServers as
 //   { id, name, kind: "http" | "stdio", url?, command?, on, projects: [] }
-// The access token (if any) is saved with the API keys as "mcp:<id>".
+// The access token (if any) is saved with the API keys as "mcp:<id>"; a local
+// program's key (NAME=value, optional) as "mcpenv:<id>".
 // `projects` empty = every chat; otherwise only chats/projects with those names.
 // Local ("stdio") servers start only when first used (no cost at startup) and
 // stop when Roundtable closes. Each tool use is approved by the person (chat side).
@@ -13,6 +14,38 @@ import { state } from "../../state.js";
 
 /** A server's access token is kept with the API keys (locked on Windows), never in settings. */
 const tokenOf = (server) => state.apiKeys?.[`mcp:${server.id}`] ?? "";
+
+// ---------- "Key for the program" (local servers) ----------
+// Some programs need a key in their environment, e.g. MESHY_API_KEY=... The person types it
+// as NAME=value; it's saved with the API keys (locked on Windows) under "mcpenv:<id>" and
+// handed to the program when it starts. The value is never logged or shown in messages.
+
+/** Where a server's program key is kept in the API keys. */
+export const envKeyName = (id) => `mcpenv:${id}`;
+
+/** Names the program needs from Windows itself; replacing them would stop it from starting. */
+const RESERVED = new Set(["PATH", "PATHEXT", "SYSTEMROOT", "COMSPEC", "TEMP", "TMP"]);
+
+/**
+ * Pure: read "NAME=value". Blank means no key.
+ * @returns {{ env: object, error: string }}  error is "" when it's fine (it never repeats the value)
+ */
+export function parseEnvLine(text) {
+  const line = String(text ?? "").trim();
+  if (!line) return { env: {}, error: "" };
+  const at = line.indexOf("="); // split at the FIRST "=": a key may itself contain "="
+  const name = at > 0 ? line.slice(0, at).trim() : "";
+  const value = at > 0 ? line.slice(at + 1).trim() : "";
+  if (!name || !value) return { env: {}, error: "Type the key as NAME=value, for example MESHY_API_KEY=your-key (the server's instructions say which name to use)." };
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return { env: {}, error: "That name can't be used: use letters, numbers and _ only, starting with a letter (for example MESHY_API_KEY)." };
+  if (RESERVED.has(name.toUpperCase())) return { env: {}, error: `${name} is set by Windows and can't be replaced. Use the name from the server's instructions.` };
+  return { env: { [name]: value }, error: "" };
+}
+
+/** Pure: the environment a local server starts with: its saved settings plus its program key. */
+export function envFor(server, keys = {}) {
+  return { ...(server?.env ?? {}), ...parseEnvLine(keys?.[envKeyName(server?.id)]).env };
+}
 
 const live = new Map(); // server id -> { legacy, sessionId, pending: Map, nextId, ready: Promise }
 const toolCache = new Map(); // server id -> tools[]
@@ -55,7 +88,7 @@ async function startStdio(server, conn) {
     }
   };
   const { command, args } = splitCommand(server.command);
-  await invoke("mcp_start", { id: server.id, command, args, env: server.env ?? {}, onLine: channel });
+  await invoke("mcp_start", { id: server.id, command, args, env: envFor(server, state.apiKeys), onLine: channel });
   conn.send = (msg, timeoutMs) =>
     new Promise((resolve, reject) => {
       const timer = setTimeout(() => (conn.pending.delete(msg.id), reject(new Error(`${server.name} didn't answer in time.`))), timeoutMs);

@@ -130,7 +130,10 @@ const cache = new Map(); // path -> { text, modified }
 
 /** The person's saved API keys, so they can be caught if pasted into a note. */
 function knownKeys() {
-  return Object.values(state.apiKeys ?? {}).filter((k) => typeof k === "string");
+  // A tool program's key is saved as "NAME=value": watch for the value on its own too.
+  return Object.entries(state.apiKeys ?? {})
+    .filter(([, k]) => typeof k === "string")
+    .flatMap(([name, k]) => (name.startsWith("mcpenv:") ? [k, k.slice(k.indexOf("=") + 1)] : [k]));
 }
 
 // ---------- Reading ----------
