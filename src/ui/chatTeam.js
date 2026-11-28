@@ -15,6 +15,9 @@
 // cost on it) starts every call; pulling agents and assigning models only
 // change the draft.
 
+import { confirmDialog } from "./focus.js";
+import { priceFor } from "../lib/pricing.js";
+import { findModel } from "../lib/providers/index.js";
 import { h, icon, render, announce, toggle } from "./dom.js";
 import { state, on, activeChat, saveChats, saveSettings, usableModels, setMode, emit } from "../state.js";
 import { modelLabel } from "../lib/providers/index.js";
@@ -849,6 +852,18 @@ export async function sendTeam(text, images = [], files = []) {
   if (!managerModelFor()) {
     showBanner({ message: "No AI model is ready yet. Start Ollama or add a cloud key.", actionLabel: "Set up models", action: "openSetup" });
     return;
+  }
+  // A paid Manager whose price Roundtable doesn't know: say so and ask once, before the
+  // planning call (and the Reviewer's check) spend anything (owner rule: cost first).
+  const planner = findModel(managerModelFor());
+  if (planner && planner.kind === "cloud" && !planner.subscription && !priceFor(planner.id, state.settings.priceOverrides)) {
+    const checks = state.settings.teamReviewCheck ? " The Reviewer's plan check is a second call on it." : "";
+    const ok = await confirmDialog({
+      title: `Plan with ${planner.label}?`,
+      message: `${planner.label} is a paid model and Roundtable doesn't know its price, so the planning cost can't be shown.${checks} To avoid this, give the Manager a model in Agents, or add a price in Settings > Pricing.`,
+      confirmLabel: "Plan anyway",
+    });
+    if (!ok) return;
   }
   const chat = await enterTeam();
   if (!teamAgents(state.personas).length && !pulledFor(chat).length) {

@@ -537,7 +537,10 @@ function refresh() {
     const planner = managerModelFor();
     // The cost of Send, shown first (owner rule), whenever the Team chat is idle.
     const cost = planner ? teamSendCost(textarea.value) : null;
-    routeEl.textContent = planner ? `→ The Manager plans on ${findModel(planner)?.label ?? planner}${cost ? ` (Send: ${cost})` : ""}; ${next}` : "→ No AI model is ready for the Manager yet";
+    const pm = planner ? findModel(planner) : null;
+    const unknown = pm && pm.kind === "cloud" && !pm.subscription && !priceFor(pm.id, state.settings.priceOverrides);
+    const sendNote = cost ? ` (Send: ${cost})` : unknown ? " (paid, price unknown: Send asks first)" : "";
+    routeEl.textContent = planner ? `→ The Manager plans on ${pm?.label ?? planner}${sendNote}; ${next}` : "→ No AI model is ready for the Manager yet";
   } else if (routed) {
     const name = (id) => findModel(id ?? currentChatModelId())?.label ?? "this chat's AI";
     const agent = (id) => (id ? ` as ${state.personas.find((p) => p.id === id)?.name}` : "");
@@ -578,7 +581,7 @@ function refresh() {
     const inTok = estimateTokens([textarea.value, filesBlock(pendingFiles)].join("\n\n"));
     const usd = price ? (inTok * price.input + 500 * price.output) / 1_000_000 : null;
     const mentions = /(^|\s)@\w/.test(textarea.value); // @name sends to other AIs too: one price would mislead
-    sendCostEl.textContent = !model || empty || mentions ? "" : model.kind === "local" || model.subscription ? "Free" : usd == null ? "" : `about ${formatCost(usd)}`;
+    sendCostEl.textContent = !model || empty || mentions ? "" : model.kind === "local" ? "Free" : model.subscription ? "Your plan" : usd == null ? "Price unknown" : `about ${formatCost(usd)}`;
     sendCostEl.title = sendCostEl.textContent ? "Estimate for this message: your text plus a typical answer" : "";
   }
 
