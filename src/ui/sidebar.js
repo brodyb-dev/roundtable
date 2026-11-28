@@ -22,8 +22,8 @@ import { liveItems, trashedItems, isCompare, purgeDate, comparisonToMarkdown, al
 let navEl, appEl, scrimEl, searchInput, listEl, trashSlot;
 let query = "";
 
-const NARROW = 960;
-export const isNarrow = () => window.innerWidth < NARROW;
+const NARROW = 900; // at this width and below, the list column is a drawer over the page
+export const isNarrow = () => window.innerWidth <= NARROW;
 
 // v1.0: the list column next to the rail belongs to the open section. Each section
 // (a view) fills its own list body; the body element is kept, so switching sections
@@ -74,7 +74,17 @@ export function initSidebar(nav, app) {
   on("mode", refreshReviewDot);
   on("brain", refreshReviewDot); // a new suggestion or an approval
   refreshReviewDot();
-  window.addEventListener("resize", applyLayout);
+  // Crossing the narrow width redraws the list: wide shows it in the page, narrow keeps it
+  // as a closed drawer (the ≡ button opens it). Before, it stayed in the page until a redraw.
+  let wasNarrow = isNarrow();
+  window.addEventListener("resize", () => {
+    if (isNarrow() !== wasNarrow) {
+      wasNarrow = isNarrow();
+      state.sidebarOverlayOpen = false;
+      renderSidebar();
+    }
+    applyLayout();
+  });
   renderSidebar();
 }
 
