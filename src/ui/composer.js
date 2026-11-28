@@ -72,7 +72,7 @@ export function setTeamCheck(isTeam, enter, leave, sendCost) {
 }
 
 /** The Solo | Team switch: Solo = one AI answers; Team = the Manager plans and hands work to agents. */
-async function pickTeamMode(team) {
+export async function pickTeamMode(team) {
   if (team === teamCheck()) return;
   // Switching chats while an answer is written would unload that chat's messages (see sidebar.js).
   if (team && state.streaming) return tell("Wait for the answer to finish, or press Stop, then switch to Team.");

@@ -6,7 +6,7 @@ import { hooks, runAction, openExternal, checkOllamaAtStartup } from "./actions.
 import { initBanner } from "./ui/banner.js";
 import { initSidebar } from "./ui/sidebar.js";
 import { initTopbar } from "./ui/topbar.js";
-import { initComposer, openComposerModelPicker, addComposerFiles } from "./ui/composer.js";
+import { initComposer, openComposerModelPicker, addComposerFiles, pickTeamMode } from "./ui/composer.js";
 import { initChatView, sendChat, openDiscussionsFolder, discussFromCompare } from "./ui/chatView.js";
 import { initCompareView, renderCompare, runCompare, compareFromChat } from "./ui/compareView.js";
 import { initUsage, renderUsage } from "./ui/usage.js";
@@ -131,6 +131,7 @@ async function start() {
   hooks.openWizard = openWizard;
   hooks.openDiscussionsFolder = openDiscussionsFolder;
   hooks.discussFromCompare = discussFromCompare; // "Discuss these answers" in Compare
+  hooks.setTeamMode = pickTeamMode; // Agents page: "Open a Team chat"
   hooks.newChat = newChat; // the "Start a new chat" button on "too much to send" errors
   hooks.previewPlan = previewPlan; // Settings > Agents: "Preview plan" (one Manager call)
   hooks.runWorkflow = runWorkflow; // Settings > Agents: "Run Workflow" runs the checked plan as a board in Chat

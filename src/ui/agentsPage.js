@@ -12,7 +12,7 @@
 // text fields have their own Save button.
 
 import { h, icon, toggle, announce } from "./dom.js";
-import { state, saveSettings, savePersonas, usableModels, activeChat } from "../state.js";
+import { state, saveSettings, savePersonas, usableModels, activeChat, setMode } from "../state.js";
 import { modelLabel, findModel } from "../lib/providers/index.js";
 import { agentModelChoices, managerAgent, teamAgents } from "../lib/personas.js";
 import { newId } from "../lib/chats.js";
@@ -21,7 +21,7 @@ import { estimateTokens, priceFor } from "../lib/pricing.js";
 import { costLine } from "../lib/discussion.js";
 import { managerPrompt, estimatePlanningCost, planGoalTokens } from "../lib/orchestrator.js";
 import { planCard, planningRow, managerModelFor } from "./orchestrationView.js";
-import { hooks } from "../actions.js";
+import { hooks, openExternal } from "../actions.js";
 import { openIdentityDialog, agentIconFor } from "./agentIdentity.js";
 
 let redraw = () => {};
@@ -48,48 +48,133 @@ const preview = {
 /** The whole Agents section. `rerender` redraws Settings. */
 export function agentsPage(rerender) {
   redraw = rerender;
+  const newBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "btn btn-primary",
+      onclick: async () => {
+        const p = { id: newId(), name: "New agent", description: "", instructions: "", onTeam: false };
+        state.personas.push(p);
+        openEditors.add(p.id);
+        await savePersonas();
+        document.getElementById(`agent-name-${p.id}`)?.focus();
+      },
+    },
+    icon("plus"),
+    "New agent",
+  );
+  // v1.0 order: your agents first (as a grid), then proven ways to work, then the
+  // plan preview; the team switches are folded away under "Team settings".
   return [
     h(
-      "p",
-      { class: "muted" },
-      "An agent is a job description for an AI: a role and some ground rules. Pick one in the message box, type @ and its name, or switch the message box to ",
-      h("b", {}, "Team"),
-      " to let the Manager hand the work to several agents.",
+      "div",
+      { class: "agents-head" },
+      h("h2", {}, "Your agents"),
+      helpHint(
+        "What are agents?",
+        "An agent is an AI with a job: a name, a model and standing instructions. Pick one in the message box, or type @ and its name. Switch the message box to Team and the Manager splits the task between your Active agents, then checks and combines their work. You see the plan and the cost before anything runs.",
+      ),
+      h("span", { class: "grow" }),
+      newBtn,
     ),
-    howItWorks(),
+    h("div", { class: "agent-grid" }, agentCards()),
+    h("h2", {}, "Ways to work"),
+    waysToWork(),
     h("h2", {}, "Preview a plan"),
     previewBox(),
-    h("h2", {}, "Your agents"),
-    agentCards(),
-    h(
-      "div",
-      {},
+    h("details", { class: "sub-card agents-settings" }, h("summary", { class: "setting-title" }, "Team settings"), howItWorks()),
+  ];
+}
+
+/**
+ * A round "?" that shows a short explanation on hover or keyboard focus (and on click,
+ * for touch). The text is also the button's description for screen readers.
+ */
+export function helpHint(label, text) {
+  const id = `hint-${Math.random().toString(36).slice(2, 8)}`;
+  const tip = h("span", { class: "help-tip", role: "tooltip", id }, text);
+  const btn = h("button", { type: "button", class: "help-dot", "aria-label": label, "aria-describedby": id, "aria-expanded": "false" }, "?");
+  const wrap = h("span", { class: "help-wrap" }, btn, tip);
+  btn.addEventListener("click", () => {
+    const open = !wrap.classList.contains("is-open");
+    wrap.classList.toggle("is-open", open);
+    btn.setAttribute("aria-expanded", String(open));
+  });
+  btn.addEventListener("keydown", (e) => e.key === "Escape" && wrap.classList.contains("is-open") && (e.stopPropagation(), wrap.classList.remove("is-open"), btn.setAttribute("aria-expanded", "false")));
+  btn.addEventListener("blur", () => (wrap.classList.remove("is-open"), btn.setAttribute("aria-expanded", "false")));
+  return wrap;
+}
+
+// Setups that Anthropic's and OpenAI's own agent guides recommend, and where each lives in Roundtable.
+const GUIDES = {
+  anthropic: { name: "Anthropic: Building effective agents", url: "https://www.anthropic.com/engineering/building-effective-agents" },
+  openai: { name: "OpenAI: A practical guide to building agents", url: "https://cdn.openai.com/business-guides-and-resources/a-practical-guide-to-building-agents.pdf" },
+};
+const WAYS_TO_WORK = [
+  {
+    name: "Lead + helpers",
+    what: "A lead splits the job, hands the parts to helpers, then combines their work.",
+    how: "Switch the message box to Team. The Manager is the lead; your Active agents are the helpers.",
+    source: "Anthropic calls this orchestrator-workers; OpenAI calls it the manager pattern.",
+    action: ["Open a Team chat", () => (setMode("chat"), hooks.setTeamMode?.(true))],
+  },
+  {
+    name: "Chain",
+    what: "One step's result feeds the next, like an assembly line.",
+    how: "In Team mode, agents work one at a time and each reads the earlier results.",
+    source: "Anthropic: prompt chaining.",
+  },
+  {
+    name: "Maker + checker",
+    what: "One agent writes, another reviews and asks for a fix, for a set number of rounds.",
+    how: "Make the Reviewer Agent Active. It checks the work and can ask for one fix round.",
+    source: "Anthropic: evaluator-optimizer.",
+  },
+  {
+    name: "Side by side",
+    what: "Several AIs answer the same question, then you compare or combine the answers.",
+    how: "Use Second opinions, then Combine or Discuss.",
+    source: "Anthropic: parallelization (voting).",
+    action: ["Open Second opinions", () => setMode("compare")],
+  },
+  {
+    name: "Research",
+    what: "Find sources, say what is certain and what isn't, and cite links.",
+    how: "Give the Research Agent a model that searches the web (Perplexity Sonar), or any strong model. Save what it finds to the Brain.",
+    source: "Used by deep-research tools from Anthropic, OpenAI and Google.",
+  },
+];
+
+function waysToWork() {
+  return h(
+    "div",
+    { class: "ways-grid" },
+    WAYS_TO_WORK.map((w) =>
       h(
-        "button",
-        {
-          type: "button",
-          class: "btn",
-          onclick: async () => {
-            const p = { id: newId(), name: "New agent", description: "", instructions: "", onTeam: false };
-            state.personas.push(p);
-            openEditors.add(p.id);
-            await savePersonas();
-            document.getElementById(`agent-name-${p.id}`)?.focus();
-          },
-        },
-        icon("plus"),
-        "New agent",
+        "article",
+        { class: "way-card" },
+        h("div", { class: "setting-title" }, w.name),
+        h("p", {}, w.what),
+        h("p", { class: "faint" }, h("b", {}, "In Roundtable: "), w.how),
+        h("p", { class: "faint" }, w.source),
+        w.action ? h("div", {}, h("button", { type: "button", class: "btn", onclick: w.action[1] }, w.action[0])) : null,
       ),
     ),
-  ];
+    h(
+      "p",
+      { class: "faint ways-sources" },
+      "Sources: ",
+      Object.values(GUIDES).map((g, i) => [i ? " · " : "", h("button", { type: "button", class: "btn-text", onclick: () => openExternal(g.url) }, g.name)]),
+    ),
+  );
 }
 
 /** "How the team works" and the plan-check switch. */
 function howItWorks() {
   return h(
     "div",
-    { class: "sub-card" },
-    h("div", { class: "setting-title" }, icon("people"), "How the team works"),
+    { class: "agents-settings-body" },
     h(
       "p",
       { class: "muted", style: "margin:0" },
@@ -343,7 +428,7 @@ function agentCard(agent) {
       "summary",
       {},
       icon("chevron"),
-      h("span", { class: "thinking-show" }, "Edit name, description and instructions"),
+      h("span", { class: "thinking-show" }, "Edit"),
       h("span", { class: "thinking-hide" }, "Hide"),
     ),
     h(
@@ -352,6 +437,7 @@ function agentCard(agent) {
       h("label", { class: "field" }, h("span", {}, "Name"), name),
       h("label", { class: "field" }, h("span", {}, "Description"), description),
       h("label", { class: "field" }, h("span", {}, "Instructions for the AI"), instructions),
+      h("div", {}, h("button", { type: "button", class: "btn", "aria-label": `Edit identity (icon and color) of ${agent.name}`, onclick: () => openIdentityDialog(agent) }, "Icon and color")),
       h("div", { class: "row-actions persona-actions" }, save, del),
     ),
   );
@@ -367,16 +453,11 @@ function agentCard(agent) {
         "div",
         {},
         h("div", { class: "setting-title" }, agentIconFor(agent, "agent-card-icon"), agent.name, isManager ? h("span", { class: "chip agent-chip" }, "Manager") : null),
-        h("p", {}, agent.description || "No description yet. The Manager reads the start of the instructions instead."),
+        h("p", { class: "agent-desc" }, agent.description || "No description yet."),
       ),
       control,
     ),
-    h("label", { class: "field" }, h("span", {}, "Model"), modelSelect),
-    h(
-      "div",
-      {},
-      h("button", { type: "button", class: "btn", "aria-label": `Edit identity (icon and color) of ${agent.name}`, onclick: () => openIdentityDialog(agent) }, "Edit identity (icon and color)"),
-    ),
+    h("label", { class: "agent-model-row" }, h("span", { class: "faint" }, "Model"), modelSelect),
     edit,
   );
 }

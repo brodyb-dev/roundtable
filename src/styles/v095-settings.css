@@ -97,3 +97,47 @@
 }
 .retire-note > span { flex: 1; min-width: 200px; }
 .retire-note svg { color: var(--warn); flex: none; }
+
+/* Agents page (v1.0): header with the ? hint, agents as a grid, ways to work. */
+.agents-head { display: flex; align-items: center; gap: var(--s2); }
+.agents-head h2 { margin: 0; }
+.agent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--s3); align-items: start; }
+.agent-grid .agent-card { margin: 0; }
+.ways-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--s3); }
+.way-card { display: grid; gap: var(--s1); align-content: start; padding: var(--s3) var(--s4); border: 1px solid var(--divider); border-radius: var(--r-md); background: var(--surface); }
+.way-card p { margin: 0; font: var(--t-sm) var(--font); }
+.ways-sources { grid-column: 1 / -1; margin: 0; }
+.agents-settings > summary { cursor: pointer; }
+.agents-settings[open] > summary { margin-bottom: var(--s3); }
+.agents-settings-body { display: grid; gap: var(--s3); }
+.agents-settings-body > p { margin: 0; }
+
+/* The round "?" hint: hover, keyboard focus or click shows the explanation. */
+.help-wrap { position: relative; display: inline-flex; }
+.help-dot {
+  width: 22px; height: 22px; min-height: 0; padding: 0;
+  display: inline-grid; place-items: center;
+  border: 1.5px solid var(--control-border); border-radius: 50%;
+  background: none; color: var(--muted);
+  font: 700 12px/1 var(--font); cursor: help;
+}
+.help-dot:hover { color: var(--text); border-color: var(--text); }
+.help-tip {
+  position: absolute; left: 50%; top: calc(100% + 8px); transform: translateX(-50%);
+  width: min(320px, 80vw); z-index: 30;
+  padding: var(--s3) var(--s4);
+  background: var(--raised); color: var(--text);
+  border: 1px solid var(--divider); border-radius: var(--r-md);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  font: 400 var(--t-sm) var(--font); text-align: left;
+  visibility: hidden; opacity: 0; transition: opacity var(--dur) var(--ease);
+}
+.help-wrap:hover .help-tip,
+.help-dot:focus-visible + .help-tip,
+.help-wrap.is-open .help-tip { visibility: visible; opacity: 1; }
+/* Compact agent cards and a hint that opens to the right (never clipped by the page edge). */
+.agent-grid .agent-card { gap: var(--s2); padding: var(--s3) var(--s4); }
+.agent-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.agent-model-row { display: flex; align-items: center; gap: var(--s2); }
+.agent-model-row .input { flex: 1; min-width: 0; min-height: 34px; font-size: 13px; }
+.help-tip { left: 0; transform: none; }
