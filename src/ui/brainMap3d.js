@@ -67,7 +67,12 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     spinBtn,
     h("button", { type: "button", class: "btn", onclick: resetView }, "Reset view"),
   );
-  const hint = h("p", { class: "brain-3d-hint faint" }, "Drag to turn, scroll to zoom, double-click a note to fly to it. Keys: arrows turn, + and - zoom, [ and ] step through the notes, Enter opens.");
+  const hint = h(
+    "details",
+    { class: "brain-3d-hint faint" },
+    h("summary", {}, "How to move around"),
+    h("p", {}, "Drag to turn, scroll to zoom, double-click a note to fly to it. Keys: arrows turn, + and - zoom, [ and ] step through the notes, Enter opens. Open \"What it saw\" under an answer and click a note to light up what that AI read."),
+  );
   const root = h("div", { class: "brain-3d" }, stage, h("div", { class: "brain-3d-bar" }, caption, controls), hint);
 
   // ---- Colors come from the theme, so light and dark both work.
