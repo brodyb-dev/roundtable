@@ -8,6 +8,7 @@
 // draws it and connects it to the real AIs, files and approval clicks.
 // Matches the approved mockup (docs/REWORK_PLAN.md, "Visual direction").
 
+import { agentModelId } from "../lib/personas.js";
 import { projectFolder } from "../lib/brain/projects.js";
 import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
 import { listBody, refreshAttention } from "./sidebar.js";
@@ -112,12 +113,13 @@ function draw() {
   const c = columns();
   const old = c.center.querySelector(".ws-msgs");
   const atBottom = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 60;
+  const keepTop = old?.scrollTop ?? 0; // where the person was reading
   c.root.classList.toggle("no-right", !p);
   // The project list lives in the app's list column; the page's left column shows the open project's seats.
   renderKeepingFocus(listBody("projects"), projectList());
   c.root.classList.toggle("no-left", !p);
   c.left.hidden = !p;
-  renderKeepingFocus(c.left, p ? seatList(p) : null);
+  renderKeepingFocus(c.left, p ? (modeOf(p) === "simple" ? whoAnswers(p) : seatList(p)) : null);
   c.center.setAttribute("aria-label", p ? `Conversation: ${p.name}` : "Workspace");
   renderKeepingFocus(c.center, p ? conversation(p) : welcome());
   c.right.hidden = !p;
@@ -125,7 +127,8 @@ function draw() {
   if (p && key !== c.key) renderKeepingFocus(c.right, projectPanel(p));
   c.key = key;
   const list = c.center.querySelector(".ws-msgs");
-  if (list && atBottom) list.scrollTop = list.scrollHeight;
+  // At the bottom: follow new messages. Reading further up: stay put (it used to jump to the top).
+  if (list) list.scrollTop = atBottom ? list.scrollHeight : keepTop;
 }
 
 const strip = (num, title, end = null) => h("div", { class: "ws-strip" }, h("span", { class: "ws-num" }, num), h("span", { class: "ws-strip-title" }, title), h("span", { class: "grow" }), end);
@@ -253,6 +256,51 @@ function newProjectDialog() {
 }
 
 // ---------- 02 Your table ----------
+
+/** Simple mode's left column: pick which Agent answers (its instructions) and on which AI. */
+function whoAnswers(p) {
+  const models = usableModels();
+  const agents = state.personas.filter((a) => !a.manager);
+  const agent = agents.find((a) => a.id === p.simpleAgentId) ?? null;
+  const lead = p.seats.find((s) => s.role === "lead");
+  const modelId = p.simpleModelId ?? agentModelId(agent, models) ?? lead?.modelId ?? null;
+  const agentSel = h(
+    "select",
+    { class: "input", id: "ws-simple-agent", disabled: ws.busy ? true : null },
+    h("option", { value: "" }, "No agent (a general helper)"),
+    agents.map((a) => h("option", { value: a.id, selected: a.id === p.simpleAgentId ? true : null }, a.name)),
+  );
+  agentSel.addEventListener("change", async () => {
+    p.simpleAgentId = agentSel.value || null;
+    const picked = agents.find((a) => a.id === p.simpleAgentId);
+    if (picked && !p.simpleModelId) p.simpleModelId = agentModelId(picked, models) ?? null; // the agent's usual AI, if it has one
+    await saveProject(p);
+    draw();
+  });
+  const modelSel = h(
+    "select",
+    { class: "input", id: "ws-simple-model", disabled: ws.busy ? true : null },
+    h("option", { value: "" }, "Choose an AI"),
+    models.map((m) => h("option", { value: m.id, selected: m.id === modelId ? true : null }, m.label)),
+  );
+  modelSel.addEventListener("change", async () => {
+    p.simpleModelId = modelSel.value || null;
+    await saveProject(p);
+    draw();
+  });
+  const price = modelId ? callCost(modelId, "x".repeat(18000), "chat") : null;
+  return h(
+    "div",
+    { class: "ws-block ws-who" },
+    strip("02", "Who answers"),
+    h("div", { class: "ws-pad" },
+      h("label", { class: "field" }, h("span", {}, "Agent"), agentSel),
+      h("p", { class: "faint" }, agent ? (agent.description || "Its instructions are used for every answer.") : "Make one in Agents (for example a travel planner) and pick it here."),
+      h("label", { class: "field" }, h("span", {}, "AI"), modelSel),
+      h("p", { class: "faint" }, price === null ? "" : price === 0 ? "Free (on this PC or your plan)." : `About ${price < 0.01 ? "under 1¢" : `${Math.round(price * 100)}¢`} per answer.`),
+    ),
+  );
+}
 
 function seatList(p) {
   const models = usableModels();
@@ -751,6 +799,11 @@ function drawSoon() {
 /** What the run loop needs from the outside world, for this project. */
 function deps(p) {
   return {
+    // Simple mode's Agent: its name, instructions and usual AI (Agents page).
+    agent: (id) => {
+      const a = id ? state.personas.find((x) => x.id === id) : null;
+      return a ? { name: a.name, instructions: a.instructions ?? "", modelId: agentModelId(a, usableModels()) } : null;
+    },
     ask: async ({ seat, modelId, system, prompt, kind }) => {
       ws.live = { seat: seat.name, role: seat.role, modelId, text: "" };
       drawSoon();
