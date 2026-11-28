@@ -74,6 +74,15 @@ export async function loadProject(folder) {
   return resumeState(meta);
 }
 
+/**
+ * Delete a project. Its folder moves to Round Table Projects\.deleted (kept,
+ * not erased), so it leaves the project list and its tasks leave Home.
+ * @returns {Promise<string>} where the files went
+ */
+export async function deleteProject(folder) {
+  return projectIO().removeProject(folder);
+}
+
 /** Save a project's record. The conversation is trimmed to the newest 400 messages. */
 export async function saveProject(project) {
   const keep = { ...project, messages: (project.messages ?? []).slice(-400) };

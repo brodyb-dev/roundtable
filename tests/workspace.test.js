@@ -4,7 +4,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { fakeAis } from "./fakes/fakeAis.js";
 import { memoryIO, setProjectIO, cleanFilePath, folderFor } from "../src/lib/workspace/fs.js";
-import { createProject, loadProject, filesFor, saveProject, statusOf } from "../src/lib/workspace/projects.js";
+import { createProject, loadProject, filesFor, saveProject, statusOf, listProjects, deleteProject } from "../src/lib/workspace/projects.js";
 import { intake, runPlan, messageSeat, applyActions, resumeState } from "../src/lib/workspace/loop.js";
 import { takeActions, parseCommand, unfence } from "../src/lib/workspace/actions.js";
 import { gateFor } from "../src/lib/workspace/gates.js";
@@ -384,4 +384,14 @@ test("final phase: Run to the end adds a fix round when a project check fails", 
   assert.equal(project.run.fixRounds, 1);
   assert.ok(project.run.plan.tasks.length > before, "fix tasks were added");
   assert.equal(project.run.status, "done");
+});
+
+test("deleting a project takes it off the list", async () => {
+  const a = await createProject({ name: "Trip test", kind: "trip", seats: SEATS });
+  await createProject({ name: "Keep me", kind: "blank", seats: SEATS });
+  await deleteProject(a.folder);
+  const names = (await listProjects()).map((p) => p.name);
+  assert.deepEqual(names, ["Keep me"]);
+  await assert.rejects(() => loadProject(a.folder));
+  await assert.rejects(() => deleteProject(a.folder)); // already gone
 });

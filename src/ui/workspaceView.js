@@ -19,7 +19,7 @@ import { renderMarkdown } from "./markdown.js";
 import { infoDialog, confirmDialog } from "./focus.js";
 import { showMessage } from "./banner.js";
 import { projectIO } from "../lib/workspace/fs.js";
-import { listProjects, createProject, loadProject, saveProject, filesFor, stopCommands } from "../lib/workspace/projects.js";
+import { listProjects, createProject, loadProject, saveProject, filesFor, stopCommands, deleteProject } from "../lib/workspace/projects.js";
 import { intake, runPlan, messageSeat, markYoursDone, simpleAnswer, modeOf, answerFileName } from "../lib/workspace/loop.js";
 import { howItWorks, taskFlow } from "../lib/workspace/plan.js";
 import { estimateRun } from "../lib/workspace/costGuard.js";
@@ -1038,6 +1038,7 @@ function filesTab(p) {
       isTauri() ? h("button", { type: "button", class: "btn", onclick: () => io.openFolder(p.folder) }, icon("folder"), "Open folder") : null,
       h("button", { type: "button", class: "btn", onclick: () => exportZip(p) }, "Export as zip"),
       h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: () => pushDialog(p) }, "Push to GitHub"),
+      h("button", { type: "button", class: "btn btn-danger", disabled: ws.busy ? true : null, onclick: () => removeProject(p) }, "Delete project"),
     ),
     list,
     viewer,
@@ -1087,6 +1088,42 @@ function timelineDialog(p) {
     } }, "Go back"));
   });
   const close = infoDialog({ title: "Checkpoints", content: h("div", {}, h("p", { class: "muted" }, "Taken before every change the table made. Newest first."), h("ul", { class: "ws-plain" }, rows)), actions: [h("button", { type: "button", class: "btn", onclick: () => close() }, "Close")] });
+}
+
+/** Delete the open project (after a confirm). Its files are moved aside, not erased. */
+async function removeProject(p) {
+  if (ws.busy) return showMessage("The table is still working on this project. Press Stop (or wait for it to finish), then delete it.");
+  const ok = await confirmDialog({
+    title: `Delete "${p.name}"?`,
+    message: "It leaves your project list, and its tasks leave Home. The files are moved to the .deleted folder inside Round Table Projects. To get it back, move its folder out of .deleted and remove the number at the end of the name. Its Brain notes stay in the Brain.",
+    confirmLabel: "Delete project",
+    danger: true,
+  });
+  if (!ok) return;
+  await stopCommands(); // a command still running in the folder would block the move
+  let error = null;
+  try {
+    await deleteProject(p.folder);
+  } catch (err) {
+    error = err?.message ?? String(err);
+  }
+  ws.projects = await listProjects().catch(() => ws.projects);
+  const gone = !ws.projects.some((x) => x.folder === p.folder);
+  if (gone) {
+    ws.project = null;
+    ws.files = [];
+    ws.checkpoints = [];
+    ws.openFile = null;
+    ws.draft = "";
+    ws.previewPage = null;
+  }
+  refreshAttention();
+  draw();
+  if (error) return showMessage(error);
+  // The Delete button is gone now, so put keyboard focus on the project list.
+  listBody("projects").querySelector(".ws-proj")?.focus();
+  showMessage(`Deleted "${p.name}". Its files are in Round Table Projects\\.deleted.`);
+  announce(`Deleted ${p.name}`);
 }
 
 async function exportZip(p) {

@@ -12,6 +12,7 @@ const invoke = async (cmd, args) => (await import("@tauri-apps/api/core")).invok
 const tauriIO = {
   listProjects: () => invoke("project_list"),
   createProject: (folder) => invoke("project_create", { folder }),
+  removeProject: (folder) => invoke("project_remove", { folder }),
   listFiles: (folder) => invoke("project_files", { folder }),
   readFile: (folder, path) => invoke("project_read", { folder, path }),
   writeFile: (folder, path, text) => invoke("project_write", { folder, path, text }),
@@ -90,6 +91,13 @@ export function memoryIO(start = {}) {
       for (let n = 2; projects.has(name); n++) name = `${folder}-${n}`;
       projects.set(name, new Map());
       return name;
+    },
+    async removeProject(folder) {
+      project(folder);
+      projects.delete(folder);
+      metas.delete(folder);
+      checkpoints.delete(folder);
+      return `.deleted/${folder}`;
     },
     async listFiles(folder) {
       return [...project(folder).entries()].sort(([a], [b]) => a.localeCompare(b)).map(([p, t]) => [p, t.length, 0]);
