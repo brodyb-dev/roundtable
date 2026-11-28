@@ -27,6 +27,7 @@ const SETTINGS = [
   ["Appearance", "appearance"],
   ["API keys", "keys"],
   ["Subscriptions", "subscriptions"],
+  ["Tools (MCP)", "tools"],
   ["Agents", "personas"],
   ["Pricing", "pricing"],
   ["Privacy", "privacy"],

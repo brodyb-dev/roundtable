@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS = {
   keepAlive: "1m", // how long Ollama keeps a model in memory after answering: 0, "1m" or "5m"
   wizardDone: false,
   lastSeenVersion: null,
+  mcpServers: [], // tool servers (Settings > Tools): { id, name, kind, url|command, token, on, projects }
   brainGroomLocal: false, // opt-in: a local model suggests Brain clean-ups when idle
   brainGroomDay: null, // for "What's new" after an update
   cloudOnly: false, // chose "Skip, use cloud only" in the wizard
