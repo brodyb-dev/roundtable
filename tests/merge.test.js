@@ -1,9 +1,8 @@
-// Tests for the features ported from AI Hub v0.2: theme, notes, saved prompts, history search.
+// Tests for the features ported from AI Hub v0.2: theme and history search.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolveTheme, zoomFor } from "../src/lib/theme.js";
-import { addNote, updateNote, removeById, addPrompt, searchNotes, MAX_PROMPTS } from "../src/lib/notes.js";
 import { chatToText, matchExcerpt } from "../src/lib/chats.js";
 
 test("resolveTheme: explicit choice wins, 'system' follows the computer", () => {
@@ -17,30 +16,6 @@ test("resolveTheme: explicit choice wins, 'system' follows the computer", () => 
 test("zoomFor: known sizes, unknown falls back to normal", () => {
   assert.equal(zoomFor("large"), 1.15);
   assert.equal(zoomFor("nope"), 1);
-});
-
-test("notes: add, edit, blank edit deletes, remove, search", () => {
-  let notes = addNote([], "  Claude is good at emails ");
-  notes = addNote(notes, "   "); // ignored
-  assert.equal(notes.length, 1);
-  assert.equal(notes[0].text, "Claude is good at emails");
-  const id = notes[0].id;
-  notes = updateNote(notes, id, "Claude rewrites emails well");
-  assert.equal(notes[0].text, "Claude rewrites emails well");
-  assert.equal(searchNotes(notes, "EMAILS").length, 1);
-  assert.equal(searchNotes(notes, "math").length, 0);
-  assert.equal(updateNote(notes, id, "").length, 0);
-  assert.equal(removeById(notes, id).length, 0);
-});
-
-test("addPrompt: newest first, no blanks or repeats, capped", () => {
-  let prompts = addPrompt([], "Summarize this");
-  prompts = addPrompt(prompts, "Summarize this");
-  prompts = addPrompt(prompts, "");
-  assert.equal(prompts.length, 1);
-  for (let i = 0; i < MAX_PROMPTS + 5; i++) prompts = addPrompt(prompts, `q${i}`);
-  assert.equal(prompts.length, MAX_PROMPTS);
-  assert.equal(prompts[0].text, `q${MAX_PROMPTS + 4}`);
 });
 
 test("matchExcerpt finds text inside answers, with context", () => {

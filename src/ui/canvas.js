@@ -25,10 +25,6 @@ const canvasUrl = (name) => (navigator.userAgent.includes("Windows") ? `http://r
 
 export { canvasItems } from "../lib/canvasItems.js";
 
-export function isCanvasOpen() {
-  return Boolean(panel);
-}
-
 export function closeCanvas() {
   if (!panel) return;
   untrap?.();

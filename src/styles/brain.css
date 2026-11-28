@@ -104,7 +104,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.brain-num,
 .brain-count {
   display: inline-flex;
   align-items: center;

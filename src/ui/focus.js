@@ -149,29 +149,6 @@ export function confirmDialog({ title, message, confirmLabel = "OK", cancelLabel
 }
 
 /**
- * Arrow keys for a menu inside a popover: Up/Down move between its items
- * (wrapping round at the ends), Home/End jump to the first/last.
- * Tab and Esc are already handled by openPopover.
- * @param {HTMLElement} menu  the element holding the `.menu-item` buttons
- * @returns {HTMLElement} the same menu, so it can be used inline
- */
-export function menuKeys(menu) {
-  menu.addEventListener("keydown", (e) => {
-    const items = [...menu.querySelectorAll(".menu-item")];
-    const at = items.indexOf(document.activeElement);
-    let next = null;
-    if (e.key === "ArrowDown") next = items[(at + 1) % items.length];
-    else if (e.key === "ArrowUp") next = items[(at - 1 + items.length) % items.length];
-    else if (e.key === "Home") next = items[0];
-    else if (e.key === "End") next = items.at(-1);
-    if (!next) return;
-    e.preventDefault(); // don't also scroll the page
-    next.focus();
-  });
-  return menu;
-}
-
-/**
  * A modal that shows any content. Returns a close function.
  * By default it has one "Close" button. Pass `actions` (buttons or other
  * elements) to show those in the bottom row instead, e.g. Cancel + a primary button.

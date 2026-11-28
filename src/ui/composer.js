@@ -867,11 +867,6 @@ export function setComposerText(text) {
   textarea.setSelectionRange(text.length, text.length);
 }
 
-/** Add text at the end of what's already typed. */
-export function appendComposerText(text) {
-  setComposerText(textarea.value.trim() ? `${textarea.value.trimEnd()}\n\n${text}` : text);
-}
-
 export function isComposerFocused() {
   return document.activeElement === textarea;
 }

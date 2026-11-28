@@ -103,10 +103,8 @@
 .agents-head h2 { margin: 0; }
 .agent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--s3); align-items: start; }
 .agent-grid .agent-card { margin: 0; }
-.ways-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--s3); }
 .way-card { display: grid; gap: var(--s1); align-content: start; padding: var(--s3) var(--s4); border: 1px solid var(--divider); border-radius: var(--r-md); background: var(--surface); }
 .way-card p { margin: 0; font: var(--t-sm) var(--font); }
-.ways-sources { grid-column: 1 / -1; margin: 0; }
 .agents-settings > summary { cursor: pointer; }
 .agents-settings[open] > summary { margin-bottom: var(--s3); }
 .agents-settings-body { display: grid; gap: var(--s3); }

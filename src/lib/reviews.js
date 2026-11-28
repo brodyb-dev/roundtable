@@ -33,8 +33,3 @@ export function reviewsByModel(reviews) {
     .map((row) => ({ ...row, score: Math.round(((row.accept + row.rework * 0.5) / row.total) * 100) }))
     .sort((a, b) => b.score - a.score || b.total - a.total);
 }
-
-/** Pure: reviews inside a period, using the same filter as the usage log. */
-export function reviewsSince(reviews, since) {
-  return since ? reviews.filter((r) => r.at >= since) : reviews;
-}
