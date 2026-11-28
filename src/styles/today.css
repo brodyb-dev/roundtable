@@ -491,5 +491,6 @@
   font: 12px var(--font);
 }
 .td-tok-lab {
+  fill: var(--text);
   font: 500 12px var(--font);
 }

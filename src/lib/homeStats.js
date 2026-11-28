@@ -64,7 +64,8 @@ export function progressWord(row) {
     return { word: "Not started", detail: row.notes ? `${row.notes} saved ${row.notes === 1 ? "note" : "notes"}` : "no plan yet" };
   }
   const passed = row.boxes.filter((b) => b.state === "passed").length;
-  const word = row.done ? "Done" : ["New", "Idle"].includes(row.status) ? "In progress" : row.status;
+  // "Finished": the run ended (the Lead summed up) though not every task passed.
+  const word = row.done ? "Done" : row.status === "Done" ? "Finished" : ["New", "Idle"].includes(row.status) ? "In progress" : row.status;
   return { word, detail: `${passed} of ${row.boxes.length} passed` };
 }
 
