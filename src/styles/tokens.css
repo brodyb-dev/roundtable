@@ -8,6 +8,7 @@
   --hover: #29292c;
   --divider: #2e2e31; /* decorative hairlines only */
   --control-border: #77777d; /* inputs, toggles, chips (3:1 on --surface) */
+  --field: #66666c; /* borders of the message box and its menus: 3.17:1 on --surface */
   --text: #ececee;
   --muted: #a8a8ae; /* secondary text */
   --faint: #8f8f95; /* timestamps and meta; never below 12px */
@@ -64,6 +65,12 @@
   --sidebar-w: 264px;
   --topbar-h: 52px;
   --reading-max: 720px;
+  --content-w: 672px; /* the chat's text column: messages and the message box share this edge */
+
+  /* Glow: ONLY on what's active (the message box while typing, ...). A box-shadow, so it
+     always follows the element's rounded corners. Wide and soft, so there's no hard edge. */
+  --glow-color: rgba(122, 167, 255, 0.3);
+  --glow: 0 0 0 1px var(--accent), 0 0 24px -6px var(--glow-color);
 }
 
 /* Light theme (Settings > Appearance). Every text color here passes WCAG AA
@@ -75,6 +82,7 @@
   --hover: #e3e6ec;
   --divider: #d9dde4;
   --control-border: #6b7385;
+  --field: #7d8494; /* 3.75:1 on white */
   --text: #161a22;
   --muted: #474f5f;
   --faint: #596172;
@@ -91,6 +99,7 @@
   --series-4: #eda100;
   --series-5: #e87ba4;
   --series-other: #9aa0aa;
+  --glow-color: rgba(36, 86, 196, 0.2);
 }
 
 /* People who turn on "reduce motion" in Windows get no animation at all. */

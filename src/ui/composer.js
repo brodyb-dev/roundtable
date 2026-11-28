@@ -546,6 +546,7 @@ function refresh() {
     const agent = (id) => (id ? ` as ${state.personas.find((p) => p.id === id)?.name}` : "");
     routeEl.textContent = `→ ${routed.jobs.map((j) => name(j.modelId) + agent(j.agentId)).join(", then ")}`;
   }
+  routeEl.title = routeEl.textContent; // the line trims with "...": the full sentence on hover
   const modelId = currentChatModelId();
   const model = findModel(modelId);
   render(modelBtn, h("span", {}, model ? model.label : "Choose a model"), icon("chevron"));

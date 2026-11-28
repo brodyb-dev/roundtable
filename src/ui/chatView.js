@@ -59,7 +59,7 @@ import { fileCardRow } from "./fileCards.js";
 import { notesFor, appendToNote, proposeChange, brainOn, queueSuggestions } from "../lib/brain/store.js";
 import { takeSuggestions, withoutSuggestions } from "../lib/brain/suggest.js";
 import { systemWithBrain, promptPicture } from "../lib/brain/context.js";
-import { sawPanel, saveToBrainDialog } from "./brainSaw.js";
+import { sawLine, saveToBrainDialog } from "./brainSaw.js";
 import { hooks } from "../actions.js";
 import { storePictures } from "../lib/pictureStore.js";
 import { initChatTeam, isTeamChat, renderTeamChat, leaveTeamLayout } from "./chatTeam.js";
@@ -167,7 +167,8 @@ function userBubble(text, chat, msg) {
   return h(
     "div",
     { class: "msg-user" },
-    h("span", { class: "who" }, "You"),
+    // No visible "You" (the right side already says it); screen readers still hear who wrote it.
+    h("span", { class: "visually-hidden" }, "You said:"),
     text.trim() ? h("div", { class: "bubble" }, withMentions(text)) : null, // a message can be only pictures or files
     fileCardRow(msg?.files), // text files you attached: click to read
     pictureRow(msg?.images), // pictures you attached (always shown: they're already on this PC)
@@ -303,7 +304,7 @@ function answerBlock(chat, msg, isLast) {
     body,
     pictureRow(msg.madeImages), // pictures made with "Make a picture"
     canvasButtons(msg),
-    sawPanel(msg.saw, { who: whoAnswered(msg) }),
+    sawLine(msg.saw, { who: whoAnswered(msg) }),
   );
   el.append(answerFoot(chat, msg));
   return el;

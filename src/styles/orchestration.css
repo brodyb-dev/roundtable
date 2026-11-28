@@ -235,7 +235,9 @@
 
 /* ---------- Message box: "Show the plan first" in Team mode ---------- */
 .plan-check {
-  min-height: 28px;
+  flex: none; /* at the end of the Solo/Team row, never squeezed */
+  min-height: 32px;
+  white-space: nowrap;
   color: var(--muted);
   font: var(--t-xs) var(--font);
 }

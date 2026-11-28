@@ -209,8 +209,9 @@ test("chips open the Brain page: the answer saves the note paths and the chip co
   const { readFileSync } = await import("node:fs");
   const chat = readFileSync("src/ui/chatView.js", "utf8");
   assert.ok(chat.includes("saw,"), "answers save what they saw");
-  assert.ok(chat.includes("sawPanel(msg.saw"), "answers show it");
+  assert.ok(chat.includes("sawLine(msg.saw"), "answers show it (one line that opens the full card)");
   const saw = readFileSync("src/ui/brainSaw.js", "utf8");
+  assert.ok(saw.includes("const card = sawPanel(saw, opts)"), "the one line opens the same full card");
   assert.ok(saw.includes("brainLinks.show?.({ path: n.path"), "a chip opens its note on the Brain page");
 });
 
