@@ -51,6 +51,7 @@ export function nextStep(p) {
   if (open.seat === "you") return `Your step: ${open.title}${open.due ? ` (${dueText(open.due)})` : ""}`;
   if (run.status === "ready") return "Look over the plan and press Run.";
   if (run.status === "questions") return "Answer the Lead's questions.";
+  if (run.status === "paused" && run.pausedFor === "needs-you") return `The table needs you on task ${open.n}: open the project to see what's missing.`;
   if (["paused", "stopped", "stuck"].includes(run.status)) return `The table is ${run.status === "stuck" ? "stuck on" : "paused at"} task ${open.n}: open the project to continue.`;
   return `The table is on task ${open.n}: ${open.title}`;
 }

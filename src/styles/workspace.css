@@ -797,7 +797,8 @@
   flex-wrap: wrap;
   gap: var(--s2);
 }
-.ws-task.t-yours .ws-task-state {
+.ws-task.t-yours .ws-task-state,
+.ws-task.t-needs-you .ws-task-state {
   color: var(--accent);
 }
 

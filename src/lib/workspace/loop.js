@@ -534,19 +534,27 @@ async function failed(project, deps, err) {
 // Phrases a seat uses when it can't go on without the person: it asks to see something,
 // or says it can't do this kind of task. A regular expression (/.../i) matches text
 // patterns; "i" makes it ignore upper/lower case, and \b marks the edge of a word.
+// Requests: the seat asks the person for something it needs.
 const ASKS = [
   /\b(please|could you|can you|would you)\s+(please\s+)?(share|send|provide|upload|paste|attach|show)\b/i,
-  /\bi\s+(would\s+)?need\s+(to\s+see|access|you\s+to|the|a|more)\b/i,
-  /\bi\s+(can't|cannot|can not|am\s+unable\s+to|am\s+not\s+able\s+to|don't\s+have\s+access)\b/i,
+  /\bi\s+(would\s+)?need\s+(to\s+see|access|you\s+to)\b/i,
   /\bwithout\s+(seeing|access\s+to|the\s+file)\b/i,
 ];
+// A "can't" only counts when the answer OPENS with it (after an optional "Sorry,"), is short,
+// and doesn't go on to deliver work. "I can't check live prices" inside a real answer is a hedge.
+// ^ means "at the very start of the text"; \s+ is one or more spaces.
+const CANT = /^(sorry[,.!]?\s*|unfortunately[,]?\s*)?(i\s+(can't|cannot|can\s+not|don't\s+have\s+access)|i'm\s+(unable|not\s+able)|i\s+am\s+(unable|not\s+able))\b/i;
+const DELIVERS = /\b(here\s+(is|are)|here's|below|but\s+here)\b|\|/i; // "here is a table...", a markdown table
 /** Answers longer than this are real work, even if they ask something at the end. */
 const ASK_MAX = 1200;
+/** A "can't" answer longer than this is more than a refusal. */
+const CANT_MAX = 400;
 
 /** Pure: true when a seat's answer is mainly a request (to see a file, for access) or a "can't". */
 export function asksForSomething(text) {
-  const t = String(text ?? "").trim();
-  return t.length > 0 && t.length <= ASK_MAX && ASKS.some((re) => re.test(t));
+  const t = String(text ?? "").trim().replace(/[‘’]/g, "'"); // curly apostrophes (I can’t) count as straight ones
+  if (!t || t.length > ASK_MAX) return false;
+  return ASKS.some((re) => re.test(t)) || (t.length <= CANT_MAX && CANT.test(t) && !DELIVERS.test(t));
 }
 
 /** Pure: the plain-words message when a seat can't go on without the person. */
@@ -602,7 +610,11 @@ ${task.feedback ? `\nThe Reviewer sent it back. Fix these:\n${task.feedback}\n` 
 ${files}`;
 }
 
-/** The seat does its part of the task. Returns { status: "done", text } or { status } when the run had to stop. */
+/**
+ * The seat does its part of the task.
+ * Returns { status: "done", text, changed, answer } or { status } when the run had to stop.
+ *   text: what's shown (answer + file lines); changed: did any file change; answer: the AI's own words
+ */
 async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const about = `${task.title} ${task.checks.join(" ")} ${task.feedback ?? ""}`;
   const { text: files, shown } = await fileContext(deps.files, seat.role === "builder" ? BUILDER_BUDGET : FILE_BUDGET, about);

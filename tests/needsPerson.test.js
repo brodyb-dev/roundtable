@@ -5,7 +5,8 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { fakeAis } from "./fakes/fakeAis.js";
 import { memoryIO, setProjectIO } from "../src/lib/workspace/fs.js";
-import { createProject, filesFor, saveProject } from "../src/lib/workspace/projects.js";
+import { createProject, filesFor, saveProject, statusOf } from "../src/lib/workspace/projects.js";
+import { nextStep } from "../src/lib/today.js";
 import { intake, runPlan, asksForSomething, filesChanged, needsPersonMessage } from "../src/lib/workspace/loop.js";
 
 const SEATS = [
@@ -51,6 +52,10 @@ test("a Builder that only asks to see a note stops after one round and says what
   assert.match(last.text, /waiting on you/);
   assert.match(last.text, /Please share the note/, "it says what the seat asked for");
   assert.match(last.text, /What to do next/);
+  // The project list (and the rail's attention dot, which counts "Needs you") and Home say so.
+  assert.equal(statusOf(project), "Needs you");
+  assert.match(nextStep(project), /needs you on task 1/);
+  assert.equal(statusOf({ run: { status: "paused", pausedFor: "limit" } }), "Paused", "other pauses stay Paused");
   // The person adds what was missing and presses Continue: a fresh set of rounds, and it passes.
   const again = fakeAis();
   await runPlan(project, depsFor(project, again));
@@ -123,6 +128,15 @@ test("asksForSomething: requests and can'ts, not ordinary answers", () => {
   assert.equal(asksForSomething(""), false);
   assert.equal(asksForSomething(null), false);
   assert.equal(asksForSomething(`${"Useful work. ".repeat(200)}Please share more.`), false, "a long answer is real work");
+});
+
+test("asksForSomething: curly apostrophes and I'm-unable count; hedges inside real answers don't", () => {
+  assert.equal(asksForSomething("I can’t see the file."), true);
+  assert.equal(asksForSomething("I'm unable to see the file."), true);
+  assert.equal(asksForSomething("I'm not able to edit files."), true);
+  assert.equal(asksForSomething("Prices: Denver $150-300 (from my training data; I can't check live prices). Southwest is cheapest on Tuesdays."), false);
+  assert.equal(asksForSomething("I cannot verify today's prices, but here is a summary table of typical fares: ..."), false);
+  assert.equal(asksForSomething("Done. I need the reviewer to look at index.html again."), false);
 });
 
 test("filesChanged: new, removed and resized files count; the ignored note doesn't", () => {

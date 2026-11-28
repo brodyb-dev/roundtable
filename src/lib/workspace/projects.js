@@ -32,7 +32,7 @@ export async function listProjects() {
 export function statusOf(meta) {
   const s = meta?.run?.status;
   if (!s || s === "idle") return meta?.messages?.length ? "Idle" : "New";
-  return { planning: "Working", running: "Working", ready: "Needs you", questions: "Needs you", stuck: "Needs you", waiting: "Your turn", paused: "Paused", stopped: "Paused", done: "Done" }[s] ?? "Idle";
+  return { planning: "Working", running: "Working", ready: "Needs you", questions: "Needs you", stuck: "Needs you", waiting: "Your turn", paused: meta.run.pausedFor === "needs-you" ? "Needs you" : "Paused", stopped: "Paused", done: "Done" }[s] ?? "Idle";
 }
 
 function parseMeta(text) {
