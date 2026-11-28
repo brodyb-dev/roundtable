@@ -10,7 +10,8 @@
 //
 // Matches the approved mockup (docs/REWORK_PLAN.md, "Visual direction").
 
-import { h, icon, render, announce, toggle } from "./dom.js";
+import { h, icon, render, renderKeepingFocus, announce, toggle } from "./dom.js";
+import { listBody } from "./sidebar.js";
 import { state, on, saveSettings, emit, setMode } from "../state.js";
 import { listVersions, readVersion, restoreVersion } from "../lib/brain/store.js";
 import { listNotes, readNote, openNote, writeNote, loadQueue, approveChange, rejectChange, editChange, openInNotepad, forgetReads, readAllNotes, loadSkills } from "../lib/brain/store.js";
@@ -81,11 +82,12 @@ export async function renderBrain({ reload = true } = {}) {
   stopMap3d(); // the old canvas is about to go; a new one starts if the map is shown
   // v1.0: calm by default. Notes on the left, the map or note in the middle; the review
   // queue and changelog only open (as a third column) from the "to review" button.
-  const cols = h("div", { class: `brain-cols${ui.showQueue ? "" : " brain-cols-two"}` }, fileColumn(), mainColumn(), ui.showQueue ? queueColumn() : null);
+  // The notes list lives in the app's list column (next to the rail), not on the page.
+  renderKeepingFocus(listBody("notes"), fileColumn());
+  const cols = h("div", { class: `brain-cols${ui.showQueue ? "" : " brain-cols-one"}` }, mainColumn(), ui.showQueue ? queueColumn() : null);
   render(viewEl, h("div", { class: "brain" }, brainHeader(), cols));
-  // Drag the column edges to make the notes list or the review queue wider (kept in Settings).
-  applyWidths(cols, ["--br-left", "--br-right"]);
-  cols.append(columnDivider({ container: cols, cssVar: "--br-left", edge: "right", min: 180, max: 520, maxShare: 0.3, start: 260, label: "the notes list" }));
+  // Drag the column edge to make the review queue wider (kept in Settings).
+  applyWidths(cols, ["--br-right"]);
   if (ui.showQueue) cols.append(h("div", { class: "brain-right-divider" }, columnDivider({ container: cols, cssVar: "--br-right", edge: "left", min: 260, max: 760, maxShare: 0.35, start: 340, label: "the review queue" })));
   if (ui.view === "note") drawNoteText();
 }
@@ -224,9 +226,8 @@ function fileColumn() {
     render(list, fileRows());
   });
   return h(
-    "aside",
-    { class: "brain-col", "aria-label": "Notes" },
-    strip("01", "Notes"),
+    "div",
+    { class: "brain-notes-list" },
     h("div", { class: "brain-search" }, search),
     ui.error ? h("p", { class: "brain-empty", role: "alert" }, ui.error) : list,
     leftOutNote(),

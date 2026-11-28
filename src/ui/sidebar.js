@@ -7,6 +7,7 @@ import { saveTextFile, hooks } from "../actions.js";
 import { state, on, emit, saveChats, saveSettings, setMode, openChatById, deleteChats, trashItems, restoreItems, loadCompareData } from "../state.js";
 import { get } from "../lib/storage.js";
 import { loadQueue } from "../lib/brain/store.js";
+import { listProjects } from "../lib/workspace/projects.js";
 import { groupChats, searchChats, chatToMarkdown, fileNameFor } from "../lib/chats.js";
 import { modelLabel } from "../lib/providers/index.js";
 import { openPopover, confirmDialog, closePopover, trapFocus } from "./focus.js";
@@ -17,11 +18,30 @@ import { showBanner, showMessage } from "./banner.js";
 import { infoDialog } from "./focus.js";
 import { liveItems, trashedItems, isCompare, purgeDate, comparisonToMarkdown, allToMarkdown, TRASH_DAYS } from "../lib/items.js";
 
-let navEl, appEl, scrimEl, searchInput, listEl;
+let navEl, appEl, scrimEl, searchInput, listEl, trashSlot;
 let query = "";
 
 const NARROW = 960;
 export const isNarrow = () => window.innerWidth < NARROW;
+
+// v1.0: the list column next to the rail belongs to the open section. Each section
+// (a view) fills its own list body; the body element is kept, so switching sections
+// just moves it in and out without redrawing. Home and Usage have no list.
+const listBodies = {};
+/** The list body for a section ("chats", "projects", "notes", "agents", "settings"). Views draw into it. */
+export function listBody(section) {
+  return (listBodies[section] ??= h("div", { class: "sb-body", "data-section": section }));
+}
+const SECTION_TITLES = { chats: "Chats", projects: "Projects", notes: "Notes", agents: "Agents", settings: "Settings" };
+/** Which list the current page uses, or null. */
+export function currentSection() {
+  const m = state.mode;
+  if (m === "chat" || m === "compare" || m === "history") return "chats";
+  if (m === "workspace") return "projects";
+  if (m === "brain") return "notes";
+  if (m === "settings") return state.settingsSection === "personas" ? "agents" : "settings";
+  return null;
+}
 
 /** Is the sidebar showing in full right now? */
 function isOpen() {
@@ -40,6 +60,13 @@ export function initSidebar(nav, app) {
     renderList();
   });
   listEl = h("div", { class: "sb-list" });
+  trashSlot = h("div");
+  listBody("chats").append(
+    searchInput,
+    listEl,
+    trashSlot,
+    h("button", { type: "button", class: "sb-link sb-viewall", onclick: () => setMode("history") }, icon("clock"), h("span", { class: "sb-label" }, "View all chats")),
+  );
 
   for (const event of ["chats", "activeChat", "mode", "settings", "settingsSection"]) on(event, renderSidebar);
   on("mode", refreshReviewDot);
@@ -50,8 +77,7 @@ export function initSidebar(nav, app) {
 
 /** Show/hide the sidebar. `force` = true/false to set, undefined to flip. */
 export function toggleSidebar(force) {
-  // Pages with their own left column have no chat list to show or hide.
-  if (!isNarrow() && !PANEL_MODES.has(state.mode)) return;
+  if (!currentSection()) return; // Home and Usage have no list to show or hide
   const next = force ?? !isOpen();
   if (isNarrow()) {
     state.sidebarOverlayOpen = next;
@@ -84,10 +110,7 @@ export function isOverlayOpen() {
 }
 
 // v1.0 layout, like Slack and Teams: a slim icon rail (places, with a short label
-// under each icon) and, next to it, a panel with the chat list. The panel shows
-// where chats matter (Home, Chat, Second opinions); pages with their own left
-// column (Brain, Workspace, Settings...) use that column instead, so nothing is doubled.
-const PANEL_MODES = new Set(["today", "chat", "compare"]);
+// under each icon) and, next to it, the open section's list column.
 let reviewCount = 0; // Brain suggestions waiting for review (the dot on the Brain icon)
 
 /** Re-count the Brain review queue now and then (cheap: one small saved list). */
@@ -103,89 +126,88 @@ async function refreshReviewDot() {
   }
 }
 
+/** A dot on a rail button, with the count in its name for screen readers. */
+function withDot(btn, n, what) {
+  if (!n) return btn;
+  btn.append(h("span", { class: "rail-dot", "aria-hidden": "true" }));
+  const name = btn.querySelector(".rail-label").textContent;
+  btn.title = `${name} · ${n} ${what}`;
+  btn.setAttribute("aria-label", `${name}, ${n} ${what}`);
+  return btn;
+}
+
 export function renderSidebar() {
   applyLayout();
+  const section = currentSection();
   const open = isOpen();
-  const panelShown = open && PANEL_MODES.has(state.mode);
-  appEl.classList.toggle("sb-no-panel", !panelShown);
+  const listShown = Boolean(section) && (isNarrow() ? isOverlayOpen() : open);
+  appEl.classList.toggle("sb-no-panel", !listShown);
   const agentsOpen = state.mode === "settings" && state.settingsSection === "personas";
-  const railBtn = (mode, iconName, label, extra = {}) =>
-    h(
+  const sectionOf = { chat: "chats", workspace: "projects", brain: "notes" };
+  const railBtn = (mode, iconName, label, extra = {}) => {
+    const mine = extra.section ?? sectionOf[mode];
+    const current = extra.current ?? state.mode === mode;
+    delete extra.section;
+    delete extra.current;
+    return h(
       "button",
       {
         type: "button",
         class: "rail-btn",
-        "aria-current": state.mode === mode ? "page" : null,
+        "aria-current": current ? "page" : null,
+        "aria-expanded": current && mine ? String(listShown) : null,
         title: label,
-        onclick: () => setMode(mode),
+        // Pressing the open section's button again shows or hides its list (like Ctrl+B).
+        onclick: () => (current && mine ? toggleSidebar() : extra.go ? extra.go() : setMode(mode)),
         ...extra,
       },
       icon(iconName),
       h("span", { class: "rail-label" }, label),
     );
-
-  // Chats: opens the last chat; pressed again while in a chat, it shows/hides the chat list.
-  const chatsBtn = railBtn("chat", "chat", "Chats", {
-    "aria-current": state.mode === "chat" || state.mode === "compare" ? "page" : null,
-    "aria-keyshortcuts": "Control+B",
-    "aria-expanded": state.mode === "chat" ? String(panelShown || isOverlayOpen()) : null,
-    onclick: () => (state.mode === "chat" ? toggleSidebar() : (setMode("chat"), toggleSidebar(true))),
-  });
-  const brainBtn = railBtn("brain", "brain", "Brain");
-  if (reviewCount) {
-    brainBtn.append(h("span", { class: "rail-dot", "aria-hidden": "true" }));
-    brainBtn.title = `Brain · ${reviewCount} to review`;
-    brainBtn.setAttribute("aria-label", `Brain, ${reviewCount} ${reviewCount === 1 ? "suggestion" : "suggestions"} to review`);
-  }
-
+  };
   const rail = h(
     "div",
     { class: "sb-rail", role: "group", "aria-label": "Places" },
     railBtn("today", "home", "Home"),
-    chatsBtn,
-    railBtn("workspace", "table", "Workspace"),
-    brainBtn,
-    railBtn("history", "clock", "History"),
+    withDot(railBtn("chat", "chat", "Chats", { current: ["chat", "compare", "history"].includes(state.mode), "aria-keyshortcuts": "Control+B" }), attention.approvalsChat, "waiting for you"),
+    withDot(railBtn("workspace", "table", "Projects"), attention.approvalsProjects, "waiting for you"),
+    withDot(railBtn("brain", "brain", "Brain"), reviewCount, reviewCount === 1 ? "suggestion to review" : "suggestions to review"),
+    railBtn("settings", "people", "Agents", { section: "agents", current: agentsOpen, go: () => setMode("settings", { settingsSection: "personas" }) }),
     h("span", { class: "rail-spacer" }),
-    h(
-      "button",
-      { type: "button", class: "rail-btn rail-add", title: "Add an AI", onclick: (e) => openAddAi(e.currentTarget) },
-      h("span", { class: "add-ai-icon" }, icon("plus")),
-      h("span", { class: "rail-label" }, "Add AI"),
-    ),
-    railBtn("settings", "people", "Agents", {
-      "aria-current": agentsOpen ? "page" : null,
-      onclick: () => setMode("settings", { settingsSection: "personas" }),
-    }),
     railBtn("usage", "chart", "Usage"),
-    railBtn("settings", "gear", "Settings", { "aria-keyshortcuts": "Control+,", "aria-current": state.mode === "settings" && !agentsOpen ? "page" : null }),
+    railBtn("settings", "gear", "Settings", { section: "settings", current: state.mode === "settings" && !agentsOpen, "aria-keyshortcuts": "Control+," }),
   );
 
+  const headActions = {
+    chats: [
+      h("button", { type: "button", class: "icon-btn", "aria-label": "Add an AI", title: "Add an AI", onclick: (e) => openAddAi(e.currentTarget) }, icon("plus")),
+      h("button", { type: "button", class: "icon-btn", "aria-label": "New chat", title: "New chat (Ctrl+N)", "aria-keyshortcuts": "Control+N", onclick: newChat }, icon("pencil")),
+    ],
+  };
   const panel = h(
     "div",
-    { class: "sb-panel", hidden: !panelShown && !isOverlayOpen() },
+    { class: "sb-panel", hidden: !listShown, "aria-label": section ? SECTION_TITLES[section] : null, role: section ? "region" : null },
     h(
       "div",
       { class: "sb-head" },
-      h("span", { class: "sb-brand" }, "Chats"),
-      h(
-        "button",
-        { type: "button", class: "icon-btn", "aria-label": "New chat", title: "New chat (Ctrl+N)", "aria-keyshortcuts": "Control+N", onclick: newChat },
-        icon("pencil"),
-      ),
-      h(
-        "button",
-        { type: "button", class: "icon-btn", "aria-label": "Hide chat list", title: "Hide chat list (Ctrl+B)", onclick: () => toggleSidebar(false) },
-        icon("menu"),
-      ),
+      h("span", { class: "sb-brand" }, section ? SECTION_TITLES[section] : ""),
+      headActions[section] ?? null,
+      h("button", { type: "button", class: "icon-btn", "aria-label": "Hide this list", title: "Hide this list (Ctrl+B)", onclick: () => toggleSidebar(false) }, icon("menu")),
     ),
-    searchInput,
-    listEl,
-    trashLink(true),
+    section ? listBody(section) : null,
   );
 
   renderKeepingFocus(navEl, rail, panel);
   renderList();
+}
+
+// ---- "Waiting for you" dots: other parts of the app report their counts here.
+const attention = { approvalsChat: 0, approvalsProjects: 0 };
+/** e.g. setAttention("approvalsProjects", 1) when a project run waits for an approval. */
+export function setAttention(key, n) {
+  if (attention[key] === n) return;
+  attention[key] = n;
+  renderSidebar();
 }
 
 /** Chats and saved comparisons that aren't in the Trash. */
@@ -194,6 +216,7 @@ function listItems() {
 }
 
 function renderList() {
+  render(trashSlot, trashLink(true));
   const items = listItems();
   const found = searchChats(items, query);
   if (!items.length) {
@@ -230,6 +253,7 @@ function chatRow(chat) {
       compare ? h("span", { class: "chip compare-tag" }, "Second opinions") : null,
       chat.team ? h("span", { class: "chip compare-tag" }, "Team") : null,
       chat.title,
+      chat.projectName ? h("span", { class: "chip project-tag", title: `Linked to the project ${chat.projectName}` }, chat.projectName) : null,
     ),
     menuBtn,
   );
@@ -280,8 +304,40 @@ function openRowMenu(chat, row, anchor) {
       "div",
       { role: "menu", style: "min-width:200px" },
       item("Rename", () => startRename(chat, row)),
+      isCompare(chat) ? null : item(chat.projectFolder ? "Change linked project" : "Link to a project", () => linkProject(chat, anchor)),
       item("Export as Markdown", () => exportItem(chat)),
       item("Move to trash", () => moveToTrash(chat)),
+    ),
+  });
+}
+
+/**
+ * Link a chat to a project: the project's brief goes with every question in that chat,
+ * and its Brain notes are looked at first. The chat list shows a small tag.
+ */
+async function linkProject(chat, anchor) {
+  let projects = [];
+  try {
+    projects = await listProjects();
+  } catch {
+    /* no projects folder */
+  }
+  const pick = async (p) => {
+    closePopover();
+    if (p) Object.assign(chat, { projectFolder: p.folder, projectName: p.name });
+    else (delete chat.projectFolder, delete chat.projectName);
+    await saveChats();
+    announce(p ? `Linked to ${p.name}` : "Unlinked from the project");
+  };
+  const item = (label, fn) => h("button", { type: "button", class: "menu-item", role: "menuitem", onclick: fn }, label);
+  openPopover({
+    anchor,
+    label: "Link to a project",
+    content: h(
+      "div",
+      { role: "menu", style: "min-width:220px" },
+      projects.length ? projects.map((p) => item(p.name, () => pick(p))) : h("p", { class: "muted", style: "margin:8px" }, "No projects yet. Make one in Projects."),
+      chat.projectFolder ? item("Unlink", () => pick(null)) : null,
     ),
   });
 }
