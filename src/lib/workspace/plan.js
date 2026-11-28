@@ -41,6 +41,7 @@ ${answers ? `\nThe person answered your questions:\n${answers}\n` : ""}
 Seats (who can do a task, and who can check one):
 ${seatList}
 
+Nobody at the table can browse the web, see live prices or book anything: write checks the AI seats can meet from what they know (estimates are fine when labeled), and give live prices, bookings and confirmations to the person ("you"). A seat that can't change files still has its result saved as a note, so a Researcher's task can be checked.
 You decide who works with whom: for each task pick who does it ("seat"), who checks it ("checker", a different seat; "none" only for the person's own tasks), and which earlier tasks it builds on ("uses", task numbers). Give the person ("you") the steps only they can do, with a due date when timing matters (today is ${today(now)}).${coach ? " The person wants to build their own skills: give them the parts worth learning (a first draft, a decision, a first attempt) and let the AI seats coach and check rather than do it all." : ""}
 
 If something essential is missing that you can't reasonably assume, ask at most ${MAX_QUESTIONS} short questions. Otherwise plan.
@@ -120,6 +121,7 @@ export function progressText(tasks = []) {
 /** What the Reviewer is asked about one task. */
 export function reviewPrompt({ goal, task, files, workerText }) {
   return `You review one task of a project. Be strict but fair: a check passes only if the files really meet it.
+Today is ${today()}. Nobody on the team can browse the web or book anything: clearly labeled estimates count as meeting price, cost or source checks; fail only what is missing, wrong or not done. A result Roundtable saved under notes/ counts as saved in the project.
 
 Goal of the project: ${goal}
 Task ${task.n}: ${task.title}

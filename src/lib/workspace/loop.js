@@ -26,6 +26,7 @@
 //   queueSuggestions?(suggestions, info)                        (Brain suggestions -> review queue)
 //   save(project), emit?(event), stopped?() -> boolean, labelOf?(modelId), now?() -> Date
 
+import { today } from "./plan.js";
 import { intakePrompt, parseIntake, reviewPrompt, parseReview, stuckMessage } from "./plan.js";
 import { takeActions, ACTIONS_HOW } from "./actions.js";
 import { gateFor } from "./gates.js";
@@ -336,14 +337,21 @@ async function failed(project, deps, err) {
 }
 
 /** The worker's prompt for a task (with the Reviewer's notes on a later round). */
-function workPrompt(project, task, files) {
+/** Where a seat that can't change files has its result saved (so the Reviewer and later tasks can read it). */
+export function notesPath(task) {
+  const slug = String(task.title ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "result";
+  return `notes/task-${task.n}-${slug}.md`;
+}
+
+function workPrompt(project, task, files, { savesFor = false } = {}) {
   const results = project.run.results ?? [];
   const wanted = new Set([...(task.uses ?? []), ...results.slice(-3).map((r) => r.n)]);
   const earlier = results.filter((r) => wanted.has(r.n)).map((r) => `Task ${r.n} (${r.seat}): ${r.text}`).join("\n\n");
-  return `Project: ${project.name}
+  return `Today is ${today()}.
+Project: ${project.name}
 Goal: ${project.goal}
 
-Your task (${task.n} of ${project.run.plan.tasks.length}): ${task.title}
+Your task (${task.n} of ${project.run.plan.tasks.length}): ${task.title}${savesFor ? `\nYou don't change files: write your whole result as your answer. Roundtable saves it to ${notesPath(task)} for you, and that counts as saved in the project.` : ""}
 It's done when every check passes:
 ${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
 ${task.feedback ? `\nThe Reviewer sent it back. Fix these:\n${task.feedback}\n` : ""}${earlier ? `\nWhat the team did before:\n${earlier}\n` : ""}
@@ -354,7 +362,7 @@ ${files}`;
 async function workOn(project, deps, seat, task) {
   const about = `${task.title} ${task.checks.join(" ")} ${task.feedback ?? ""}`;
   const { text: files, shown } = await fileContext(deps.files, seat.role === "builder" ? BUILDER_BUDGET : FILE_BUDGET, about);
-  const prompt = workPrompt(project, task, files);
+  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder" });
   const kind = seat.role === "builder" ? "build" : "research";
   const system = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };
@@ -381,6 +389,16 @@ async function workOn(project, deps, seat, task) {
     }
   } catch (err) {
     return { status: await failed(project, deps, err) };
+  }
+  // A seat that can't change files (Researcher...): its result is saved as a note in the project,
+  // so the work is kept and the Reviewer can check it (before, such tasks could never pass).
+  if (seat.role !== "builder" && text?.trim()) {
+    try {
+      await deps.files.write(notesPath(task), `# Task ${task.n}: ${task.title}\n\n_By the ${seat.name}, ${today()}._\n\n${text.trim()}\n`);
+      lines.push(`Saved to ${notesPath(task)}.`);
+    } catch (err) {
+      lines.push(`Couldn't save the result to ${notesPath(task)} (${err?.message ?? err}).`);
+    }
   }
   const said = [text, ...lines].filter(Boolean).join("\n\n");
   say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "work", task: task.n, text: said || "(no answer)", cost });
