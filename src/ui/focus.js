@@ -4,7 +4,7 @@
 // cycles through its buttons) and to go back to the button that opened it
 // when it closes. That's called a "focus trap".
 
-import { h } from "./dom.js";
+import { h, icon } from "./dom.js";
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -179,14 +179,22 @@ export function menuKeys(menu) {
  */
 export function infoDialog({ title, content, actions }) {
   const returnTo = document.activeElement;
+  // v1.0: every pop-out is the same side panel: a title row with a close button,
+  // a body that scrolls, and the buttons pinned at the bottom (main button on the right).
+  // Small yes/no questions (confirmDialog) stay as a small box in the middle.
   const dialog = h(
     "dialog",
-    { "aria-labelledby": "info-title" },
+    { class: "sheet", "aria-labelledby": "info-title" },
     h(
       "div",
       { class: "dialog-body" },
-      h("h2", { id: "info-title" }, title),
-      content,
+      h(
+        "div",
+        { class: "sheet-head" },
+        h("h2", { id: "info-title" }, title),
+        h("button", { type: "button", class: "icon-btn", "aria-label": "Close", onclick: () => close() }, icon("close")),
+      ),
+      h("div", { class: "sheet-scroll" }, content),
       h("div", { class: "dialog-actions" }, actions ?? h("button", { type: "button", class: "btn", onclick: () => close() }, "Close")),
     ),
   );

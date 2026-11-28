@@ -152,7 +152,7 @@ export function openConnectPanel(provider, returnTo, onDone) {
 
   const dialog = h(
     "dialog",
-    { "aria-labelledby": "connect-title" },
+    { class: "sheet", "aria-labelledby": "connect-title" },
     h(
       "div",
       { class: "dialog-body connect-panel" },

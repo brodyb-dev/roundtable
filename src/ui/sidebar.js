@@ -41,6 +41,8 @@ export function initSidebar(nav, app) {
   listEl = h("div", { class: "sb-list" });
 
   for (const event of ["chats", "activeChat", "mode", "settings", "settingsSection"]) on(event, renderSidebar);
+  on("mode", refreshReviewDot);
+  refreshReviewDot();
   window.addEventListener("resize", applyLayout);
   renderSidebar();
 }
@@ -79,81 +81,108 @@ export function isOverlayOpen() {
   return isNarrow() && state.sidebarOverlayOpen;
 }
 
+// v1.0 layout, like Slack and Teams: a slim icon rail (places, with a short label
+// under each icon) and, next to it, a panel with the chat list. The panel shows
+// where chats matter (Home, Chat, Second opinions); pages with their own left
+// column (Brain, Workspace, Settings...) use that column instead, so nothing is doubled.
+const PANEL_MODES = new Set(["today", "chat", "compare"]);
+let reviewCount = 0; // Brain suggestions waiting for review (the dot on the Brain icon)
+
+/** Re-count the Brain review queue now and then (cheap: one small saved list). */
+async function refreshReviewDot() {
+  try {
+    const { loadQueue } = await import("../lib/brain/store.js");
+    const n = (await loadQueue()).length;
+    if (n !== reviewCount) {
+      reviewCount = n;
+      renderSidebar();
+    }
+  } catch {
+    /* no Brain yet: no dot */
+  }
+}
+
 export function renderSidebar() {
   applyLayout();
   const open = isOpen();
+  const panelShown = open && PANEL_MODES.has(state.mode);
+  appEl.classList.toggle("sb-no-panel", !panelShown);
   const agentsOpen = state.mode === "settings" && state.settingsSection === "personas";
-  const linkFor = (mode, iconName, label, extra = {}) =>
+  const railBtn = (mode, iconName, label, extra = {}) =>
     h(
       "button",
       {
         type: "button",
-        class: "sb-link",
+        class: "rail-btn",
         "aria-current": state.mode === mode ? "page" : null,
-        "aria-label": open ? null : label,
-        title: open ? null : label,
+        title: label,
         onclick: () => setMode(mode),
         ...extra,
       },
       icon(iconName),
-      h("span", { class: "sb-label" }, label),
+      h("span", { class: "rail-label" }, label),
     );
 
-  renderKeepingFocus(
-    navEl,
+  // Chats: opens the last chat; pressed again while in a chat, it shows/hides the chat list.
+  const chatsBtn = railBtn("chat", "chat", "Chats", {
+    "aria-current": state.mode === "chat" || state.mode === "compare" ? "page" : null,
+    "aria-keyshortcuts": "Control+B",
+    onclick: () => (state.mode === "chat" ? toggleSidebar() : (setMode("chat"), toggleSidebar(true))),
+  });
+  const brainBtn = railBtn("brain", "brain", "Brain");
+  if (reviewCount) {
+    brainBtn.append(h("span", { class: "rail-dot", "aria-hidden": "true" }));
+    brainBtn.title = `Brain · ${reviewCount} to review`;
+    brainBtn.setAttribute("aria-label", `Brain, ${reviewCount} ${reviewCount === 1 ? "suggestion" : "suggestions"} to review`);
+  }
+
+  const rail = h(
+    "div",
+    { class: "sb-rail", role: "group", "aria-label": "Places" },
+    railBtn("today", "home", "Home"),
+    chatsBtn,
+    railBtn("workspace", "table", "Workspace"),
+    brainBtn,
+    railBtn("history", "clock", "History"),
+    h("span", { class: "rail-spacer" }),
+    h(
+      "button",
+      { type: "button", class: "rail-btn rail-add", title: "Add an AI", onclick: (e) => openAddAi(e.currentTarget) },
+      h("span", { class: "add-ai-icon" }, icon("plus")),
+      h("span", { class: "rail-label" }, "Add AI"),
+    ),
+    railBtn("settings", "people", "Agents", {
+      "aria-current": agentsOpen ? "page" : null,
+      onclick: () => setMode("settings", { settingsSection: "personas" }),
+    }),
+    railBtn("usage", "chart", "Usage"),
+    railBtn("settings", "gear", "Settings", { "aria-keyshortcuts": "Control+,", "aria-current": state.mode === "settings" && !agentsOpen ? "page" : null }),
+  );
+
+  const panel = h(
+    "div",
+    { class: "sb-panel", hidden: !panelShown && !isOverlayOpen() },
     h(
       "div",
       { class: "sb-head" },
+      h("span", { class: "sb-brand" }, "Chats"),
       h(
         "button",
-        {
-          type: "button",
-          class: "icon-btn",
-          "aria-label": open ? "Hide sidebar" : "Show sidebar",
-          "aria-expanded": String(open),
-          "aria-keyshortcuts": "Control+B",
-          onclick: () => toggleSidebar(),
-        },
+        { type: "button", class: "icon-btn", "aria-label": "New chat", title: "New chat (Ctrl+N)", "aria-keyshortcuts": "Control+N", onclick: newChat },
+        icon("pencil"),
+      ),
+      h(
+        "button",
+        { type: "button", class: "icon-btn", "aria-label": "Hide chat list", title: "Hide chat list (Ctrl+B)", "aria-expanded": "true", onclick: () => toggleSidebar(false) },
         icon("menu"),
       ),
-      h("span", { class: "sb-brand" }, "Roundtable"),
     ),
-    h(
-      "button",
-      { type: "button", class: "btn sb-new", "aria-label": "New chat", "aria-keyshortcuts": "Control+N", onclick: newChat },
-      icon("plus"),
-      h("span", { class: "sb-label" }, "New chat"),
-    ),
-    // The places you work in, together at the top (what people use most, not how the app is built).
-    h("div", { class: "sb-places", role: "group", "aria-label": "Places" }, linkFor("today", "home", "Home"), linkFor("workspace", "table", "Workspace"), linkFor("brain", "brain", "Brain"), linkFor("history", "clock", "History")),
-    open ? h("div", { class: "sb-section", "aria-hidden": "true" }, "Chats") : null,
-    open ? searchInput : h("button", { type: "button", class: "sb-link", "aria-label": "Search chats", title: "Search chats", onclick: () => focusSearch() }, icon("search")),
+    searchInput,
     listEl,
-    trashLink(open),
-    h(
-      "button",
-      {
-        type: "button",
-        class: "sb-link sb-add-ai",
-        "aria-label": open ? null : "Add an AI",
-        title: open ? null : "Add an AI",
-        onclick: (e) => openAddAi(e.currentTarget),
-      },
-      h("span", { class: "add-ai-icon" }, icon("plus")),
-      h("span", { class: "sb-label" }, "Add an AI"),
-    ),
-    h(
-      "div",
-      { class: "sb-foot" },
-      // Agents: a plain link to Settings > Agents, where every agent is listed.
-      linkFor("settings", "people", "Agents", {
-        "aria-current": agentsOpen ? "page" : null,
-        onclick: () => setMode("settings", { settingsSection: "personas" }),
-      }),
-      linkFor("usage", "chart", "Usage"),
-      linkFor("settings", "gear", "Settings", { "aria-keyshortcuts": "Control+,", "aria-current": state.mode === "settings" && !agentsOpen ? "page" : null }),
-    ),
+    trashLink(true),
   );
+
+  renderKeepingFocus(navEl, rail, panel);
   renderList();
 }
 
@@ -241,6 +270,7 @@ export function newChat() {
 }
 
 export function focusSearch() {
+  if (!PANEL_MODES.has(state.mode)) setMode("chat");
   toggleSidebar(true);
   renderSidebar();
   searchInput.focus();
