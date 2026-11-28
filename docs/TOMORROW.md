@@ -119,3 +119,20 @@ could use, and whether more options would help users or just clutter.
 - Push the 8 commits (ask first).
 - Mac build: build on the MacBook or set up a GitHub Actions macOS build (owner to choose).
 - Owner's Windows hands-on test list (in the 1.0 message and `docs/TESTING-CHECKLIST.md` 4i/4j).
+
+## 10. Frontend Design plugin (for Claude's design work on Roundtable)
+- Anthropic's official Claude Code plugin for distinctive interfaces: https://claude.com/marketplace/plugins/frontend-design
+- Install (owner OK needed, it changes Claude Code's setup): `/plugin install frontend-design@claude-plugins-official`
+- Use it for items 3, 6 and 8 (icons, chat cleanup, gradients/glow, logo mockups).
+- Optional in the app: a built-in "Designer" agent preset with design instructions written in
+  our own words (don't copy the plugin's text), for Builders in website projects.
+
+## 11. Meshy (3D models) for agents, through Tools (MCP)
+- Official: https://claude.com/marketplace/plugins/meshy · MCP server: https://github.com/meshy-dev/meshy-mcp-server (npm `@meshy-ai/meshy-mcp-server`, 24 tools: text/image to 3D, retexture, rig, animate).
+- Needs a Meshy API key (paid credits) passed as an environment setting.
+- To build: Settings > Tools gets an optional "Key for the program" field (NAME=value), saved
+  with the locked API keys and passed as the program's environment (`mcp_start` already takes env).
+- Test with a Game project: the Builder asks Meshy for a simple model; approve the tool use; the file lands in the project.
+- Showing 3D models in the canvas needs a viewer library (three.js): ask the owner before adding it.
+  Until then, link the saved .glb/.obj file.
+- Check Meshy's MCP version: Roundtable falls back to the older handshake automatically.
