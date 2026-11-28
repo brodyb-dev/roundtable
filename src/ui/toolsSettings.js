@@ -6,7 +6,7 @@ import { h, icon, render, toggle, announce } from "./dom.js";
 import { state, saveSettings, saveApiKeys } from "../state.js";
 import { infoDialog, confirmDialog } from "./focus.js";
 import { newId } from "../lib/chats.js";
-import { listTools, disconnect, serverHandle, envKeyName, parseEnvLine } from "../lib/mcp/servers.js";
+import { listTools, disconnect, serverHandle, envKeyName, parseEnvLine, envLabel } from "../lib/mcp/servers.js";
 import { listProjects } from "../lib/workspace/projects.js";
 import { openExternal } from "../actions.js";
 
@@ -98,7 +98,12 @@ async function editServer(existing, rerender, returnTo) {
     h("label", { class: "field" }, h("span", {}, "Program and arguments"), command),
     h("p", { class: "faint" }, "Roundtable starts this program when a chat first needs it and stops it when Roundtable closes."),
     h("label", { class: "field" }, h("span", {}, "Key for the program (optional)"), envKey),
-    h("p", { class: "faint", id: "mcp-env-hint" }, "Only if the server's instructions ask for one. It's locked with your API keys and given to this program only."),
+    h(
+      "p",
+      { class: "faint", id: "mcp-env-hint" },
+      envLabel(envKey.value) ? `Saved: ${envLabel(envKey.value)}. ` : "",
+      "Only if the server's instructions ask for one. It's locked with your API keys and given to this program only. If the program fails, its own error text (shown under Test) could repeat the key, so don't share a screenshot of it.",
+    ),
   );
   const showKind = () => ((remoteBox.hidden = kind.value !== "http"), (localBox.hidden = kind.value !== "stdio"));
   kind.addEventListener("change", showKind);

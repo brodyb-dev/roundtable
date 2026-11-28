@@ -24,7 +24,7 @@ const tokenOf = (server) => state.apiKeys?.[`mcp:${server.id}`] ?? "";
 export const envKeyName = (id) => `mcpenv:${id}`;
 
 /** Names the program needs from Windows itself; replacing them would stop it from starting. */
-const RESERVED = new Set(["PATH", "PATHEXT", "SYSTEMROOT", "COMSPEC", "TEMP", "TMP"]);
+const RESERVED = new Set(["PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]);
 
 /**
  * Pure: read "NAME=value". Blank means no key.
@@ -35,11 +35,19 @@ export function parseEnvLine(text) {
   if (!line) return { env: {}, error: "" };
   const at = line.indexOf("="); // split at the FIRST "=": a key may itself contain "="
   const name = at > 0 ? line.slice(0, at).trim() : "";
-  const value = at > 0 ? line.slice(at + 1).trim() : "";
+  // NAME="abc" or NAME='abc': one pair of surrounding quotes is taken off, like in a .env file.
+  // (["']) catches the opening quote; \1 means "the same quote again" at the end.
+  const value = at > 0 ? line.slice(at + 1).trim().replace(/^(["'])(.*)\1$/, "$2") : "";
   if (!name || !value) return { env: {}, error: "Type the key as NAME=value, for example MESHY_API_KEY=your-key (the server's instructions say which name to use)." };
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return { env: {}, error: "That name can't be used: use letters, numbers and _ only, starting with a letter (for example MESHY_API_KEY)." };
   if (RESERVED.has(name.toUpperCase())) return { env: {}, error: `${name} is set by Windows and can't be replaced. Use the name from the server's instructions.` };
   return { env: { [name]: value }, error: "" };
+}
+
+/** Pure: "NAME=••••" for a saved key, so the person sees which name is saved but not the value. */
+export function envLabel(text) {
+  const name = Object.keys(parseEnvLine(text).env)[0];
+  return name ? `${name}=••••` : "";
 }
 
 /** Pure: the environment a local server starts with: its saved settings plus its program key. */
