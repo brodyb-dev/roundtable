@@ -6,12 +6,12 @@ import { filterPeriod, summarize, perModel, perDay } from "../src/lib/costs.js";
 
 // ---------- projectProgress ----------
 
-const teamProject = (states) => ({
+const teamProject = (states, status = "running") => ({
   folder: "C:/p/site",
   name: "Token test",
   kind: "website",
   messages: [],
-  run: { status: "running", plan: { tasks: states.map((state, i) => ({ n: i + 1, title: `Task ${i + 1}`, state })) } },
+  run: { status, plan: { tasks: states.map((state, i) => ({ n: i + 1, title: `Task ${i + 1}`, state })) } },
 });
 
 test("projectProgress: a box per task with its state", () => {
@@ -23,8 +23,9 @@ test("projectProgress: a box per task with its state", () => {
   assert.equal(row.done, false);
 });
 
-test("projectProgress: done only when every task passed", () => {
-  assert.equal(projectProgress([teamProject(["passed", "passed"])])[0].done, true);
+test("projectProgress: done only when every task passed and the run finished", () => {
+  assert.equal(projectProgress([teamProject(["passed", "passed"], "done")])[0].done, true);
+  assert.equal(projectProgress([teamProject(["passed", "passed"])])[0].done, false, "the Lead hasn't summed up yet");
   assert.equal(projectProgress([teamProject(["passed", "review"])])[0].done, false);
 });
 

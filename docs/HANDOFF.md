@@ -148,7 +148,7 @@ The owner wants subscription sign-in (the round 4 item 7 approach), @mentions th
 The owner asked to combine the old Python AI Hub v0.2 with Roundtable, keeping it fairly simple, and said they would test and review it themselves during the week (no agents or reviewer pass this session).
 
 - **Ported:** History page (full-text search across all chats, Open, Save .md / Save .txt), Notes page, Saved prompts (bookmark button in the composer), Settings > Appearance (Light / Dark / Match my computer, text size Small to Extra large via CSS zoom).
-- **Files:** `src/lib/theme.js`, `src/lib/notes.js`, `src/ui/historyView.js`, `src/ui/notesView.js`; `chatToText` and `matchExcerpt` in `src/lib/chats.js`; light tokens in `tokens.css`; storage keys `notes` and `prompts`.
+- **Files:** `src/lib/theme.js`, `src/lib/notes.js`, `src/ui/historyView.js`, `src/ui/notesView.js`; `chatToText` and `matchExcerpt` in `src/lib/chats.js`; light tokens in `tokens.css`; storage keys `notes` and `prompts`. (Later removed: the Notes page and `src/lib/notes.js`, in the 2026-11-29 clean-up; saved prompts now live in the Brain as skills.)
 - **Tests:** `tests/merge.test.js` (7 tests, including a WCAG AA contrast check of the light tokens). `npm test`: 83 passing. Build and debug exe rebuilt.
 - **Smoke-checked in the debug app (read-only):** History, Notes and Appearance render, light tokens apply, the Saved prompts button exists, no JS errors.
 - **Not done from round 4 (still queued):** more providers, CLI subscription sign-in, group chats, reviews, projects, attachments beyond text, spending limits, CSV export, extra Usage charts.
