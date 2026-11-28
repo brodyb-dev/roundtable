@@ -21,6 +21,8 @@ import { newId, createChat, titleFromPrompt } from "../lib/chats.js";
 import { categorize } from "../lib/categories.js";
 import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
 import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, needsConfirm, planGoalTokens, recordCall, legacyCalls } from "../lib/orchestrator.js";
+// Used by the spending-limit checks in a run (see runLimitReached in lib/orchestrator.js).
+const LIMIT_SKIP_NOTE = "A fix was asked for, but the run reached its spending limit, so no fix round ran.";
 import { checkPrompt, parseVerdict, revisionPrompt, checkTargetIndex, MAX_LOOPS, agentTitle, resetForReplan, runLimitReached, DEFAULT_RUN_LIMIT } from "../lib/orchestrator.js";
 import { reviewerLast, loopCheckPrompt, loopTargetIndex } from "../lib/orchestrator.js";
 import { agentName, managerModelFor, planEstimate, planCostText, toMessageSteps, planProblem } from "./orchestrationView.js";
@@ -401,6 +403,7 @@ export async function runPlan(chat, msg) {
   const manager = managerAgent(state.personas);
   const controller = new AbortController();
   let block = null;
+  const overLimit = () => Boolean(runLimitReached(msg.stats?.costUsd ?? 0, state.settings.teamRunLimit ?? DEFAULT_RUN_LIMIT));
   // Everything after "streaming" turns on sits inside try/finally, so it always turns off again.
   liveId = msg.id;
   setStreaming(true, () => controller.abort());
@@ -468,7 +471,9 @@ export async function runPlan(chat, msg) {
           // The feedback loop: on REVISE, the checked step runs once more (at most MAX_LOOPS per run).
           const v = parseVerdict(result.text);
           Object.assign(step, { verdict: v.verdict, reviewNotes: v.notes || undefined, verdictNote: v.unreadable ? "No VERDICT line, so this counts as agree." : undefined });
-          if (v.verdict === "revise" && (msg.loopsUsed ?? 0) < MAX_LOOPS) {
+          if (v.verdict === "revise" && (msg.loopsUsed ?? 0) < MAX_LOOPS && overLimit()) {
+            step.verdictNote = LIMIT_SKIP_NOTE; // asked for a revision, but the run reached its spending limit
+          } else if (v.verdict === "revise" && (msg.loopsUsed ?? 0) < MAX_LOOPS) {
             msg.loopsUsed = (msg.loopsUsed ?? 0) + 1;
             const carryOn = await reviseStep(j, v.notes, step);
             if (!carryOn) return; // stopped during the re-run (the "finally" part below still runs)
@@ -542,7 +547,9 @@ export async function runPlan(chat, msg) {
     if (v.unreadable) note = "No VERDICT line, so this counts as PASS.";
     else if (wantsFix && j < 0) note = v.targetName ? `The Reviewer asked to fix "${v.targetName}", who isn't on this team, so this counts as PASS.` : "The Reviewer asked for a fix without naming an agent, so this counts as PASS.";
     // No fix round once the run has reached its spending limit (the Manager still writes the answer if allowed).
-    const fixing = wantsFix && j >= 0 && (msg.loopsUsed ?? 0) < MAX_LOOPS && !runLimitReached(msg.stats?.costUsd ?? 0, state.settings.teamRunLimit ?? DEFAULT_RUN_LIMIT);
+    const blockedByLimit = wantsFix && j >= 0 && (msg.loopsUsed ?? 0) < MAX_LOOPS && overLimit();
+    if (blockedByLimit) note = LIMIT_SKIP_NOTE; // never shown as a plain pass
+    const fixing = wantsFix && j >= 0 && (msg.loopsUsed ?? 0) < MAX_LOOPS && !blockedByLimit;
     Object.assign(reviewer, { verdict: fixing ? "fix" : "pass", reviewNotes: v.notes || undefined, verdictNote: note });
     if (!fixing) {
       msg.loop = { status: "passed" };
@@ -561,7 +568,12 @@ export async function runPlan(chat, msg) {
       msg.loop = { status: "fixed-not-passed", fixedStepId: target.id };
       return true; // the first version is kept; the Manager writes the answer from it
     }
-    // 2. The Reviewer's one re-check of the fixed work.
+    // 2. The Reviewer's one re-check of the fixed work (skipped if the fix used up the spending limit).
+    if (overLimit()) {
+      Object.assign(reviewer, { verdictNote: "The fix was made, but the run reached its spending limit, so the Reviewer didn't check it again." });
+      msg.loop = { status: "fixed-not-passed", fixedStepId: target.id };
+      return true;
+    }
     reviewer.firstCheck = { output: reviewer.output, notes: reviewer.reviewNotes, targetName: v.targetName, stats: reviewer.stats };
     reviewer.status = "running";
     block = draw(chat, msg, true);
