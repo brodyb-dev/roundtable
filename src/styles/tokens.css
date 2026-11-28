@@ -42,9 +42,10 @@
   --s5: 24px;
   --s6: 32px;
   --s7: 48px;
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 14px;
+  /* one radius scale: small controls, cards, big panels (owner pick D1, smoothed) */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
   --r-pill: 999px;
 
   --font: -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -71,6 +72,16 @@
      always follows the element's rounded corners. Wide and soft, so there's no hard edge. */
   --glow-color: rgba(122, 167, 255, 0.3);
   --glow: 0 0 0 1px var(--accent), 0 0 24px -6px var(--glow-color);
+  /* The same glow with the ring drawn inside, for things in lists or the rail (nothing clips it). */
+  --glow-in: inset 0 0 0 1px var(--accent), 0 0 24px -6px var(--glow-color);
+
+  /* "Quiet graphite" (D1): a faint light from the top of the page and a soft top-to-bottom
+     card shade. Wide ellipses that fade over about 80% with in-between stops, so there's no
+     visible band or edge. The lightest point is #18191d (text on it: 14.9:1). */
+  --page-bg:
+    radial-gradient(140% 90% at 50% -25%, #18191d 0%, rgba(24, 25, 29, 0.75) 22%, rgba(20, 20, 23, 0.4) 45%, rgba(16, 16, 18, 0.15) 65%, rgba(13, 13, 14, 0) 82%),
+    var(--bg);
+  --card-bg: linear-gradient(180deg, #19191b 0%, #181819 35%, #161617 70%, #151516 100%);
 }
 
 /* Light theme (Settings > Appearance). Every text color here passes WCAG AA
@@ -100,6 +111,8 @@
   --series-5: #e87ba4;
   --series-other: #9aa0aa;
   --glow-color: rgba(36, 86, 196, 0.2);
+  --page-bg: linear-gradient(180deg, #ffffff 0%, #fbfbfc 18%, #f8f9fa 36%, #f6f7f9 55%);
+  --card-bg: var(--surface);
 }
 
 /* People who turn on "reduce motion" in Windows get no animation at all. */

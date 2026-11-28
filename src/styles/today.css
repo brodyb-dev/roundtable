@@ -159,7 +159,7 @@
 .td-block {
   border: 1px solid var(--divider);
   border-radius: var(--r-md);
-  background: var(--surface);
+  background: var(--card-bg); /* a soft top-to-bottom shade (tokens.css) */
   padding: var(--s3) var(--s4, 16px);
   display: grid;
   gap: var(--s2);
@@ -286,7 +286,10 @@
 .td-block-body { flex: 1; min-height: 0; overflow: auto; display: grid; gap: var(--s3); align-content: start; }
 .td-grid > .td-block:hover,
 .td-grid > .td-block:focus-within { border-color: var(--control-border); }
-.td-grid > .td-block.is-resizing { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 8px 24px rgba(0, 0, 0, 0.25); user-select: none; }
+.td-grid > .td-block.is-resizing { border-color: var(--accent); box-shadow: var(--glow); user-select: none; }
+/* The card you're working in by keyboard (or whose ⋯ menu is open) glows; nothing else does. */
+.td-grid > .td-block:has(:focus-visible),
+.td-grid > .td-block:has([aria-expanded="true"]) { border-color: var(--accent); box-shadow: var(--glow); }
 @media (max-width: 900px) {
   .td-grid > .td-block { grid-column: 1 / -1; }
 }

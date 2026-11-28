@@ -135,10 +135,15 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: box-shadow var(--dur) var(--ease), background var(--dur) var(--ease);
 }
-.ws-proj:hover,
-.ws-proj.is-on {
+.ws-proj:hover {
   background: var(--raised);
+}
+/* The open project: tint plus the inside glow ring. */
+.ws-proj.is-on {
+  background: var(--accent-tint);
+  box-shadow: var(--glow-in);
 }
 .ws-proj-name {
   flex: 1;
