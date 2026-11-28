@@ -342,6 +342,17 @@ function canvasButtons(msg) {
   );
 }
 
+/** "Retry costs about 0.6¢ (a new answer)": shown on the Retry button before it's pressed. */
+function retryCostTitle(msg) {
+  const id = msg.modelId;
+  const model = findModel(id);
+  if (!model) return "Ask again for a new answer";
+  if (model.kind === "local") return "Ask again for a new answer (free, on this PC)";
+  if (model.subscription) return "Ask again for a new answer (uses your plan)";
+  const usd = msg.stats?.costUsd;
+  return usd ? `Ask again for a new answer: about ${formatCost(usd)}, like this one` : "Ask again for a new answer (paid; price unknown)";
+}
+
 /** "Continuing costs about 0.8¢": one more call that re-reads the conversation (shown before a tool runs). */
 function continueCost(modelId, system, convo) {
   const model = findModel(modelId);
@@ -452,7 +463,7 @@ export function answerFoot(chat, msg) {
     "div",
     { class: "answer-actions" },
     msg.content ? h("button", { type: "button", class: "btn", onclick: () => copyText(msg.content) }, "Copy") : null,
-    team ? null : h("button", { type: "button", class: "btn", onclick: () => regenerate(chat, msg, "off") }, "Retry"),
+    team ? null : h("button", { type: "button", class: "btn", title: retryCostTitle(msg), onclick: () => regenerate(chat, msg, "off") }, "Retry"),
     review.button,
     team && msg.content ? h("button", { type: "button", class: "btn", onclick: () => saveAnswerToBrain(chat, msg) }, "Save to Brain") : null,
     team ? null : moreBtn,
