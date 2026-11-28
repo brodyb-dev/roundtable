@@ -34,6 +34,7 @@ import { openFocus } from "./focusSession.js";
 import { showInBrain } from "./lazyViews.js";
 import { projectProgress, progressWord } from "../lib/homeStats.js";
 import { loadUsage } from "../lib/costs.js";
+import { noAiNote } from "./noAiNote.js";
 
 let viewEl;
 const tv = { projects: [], rows: [], tasks: [], notes: [], waitingOk: 0, inbox: 0, pick: null, review: null, busy: false, month: null, day: null };
@@ -199,7 +200,7 @@ function calendar() {
 const COLS = 12;
 const MIN_SPAN = 3;
 const MIN_HEIGHT = 110;
-const DEFAULT_SPAN = { "Your tasks": 8, Calendar: 4, "Next step per project": 8, "What should I do now?": 4, "Gentle reminders": 8, "Morning note": 4, "Weekly review": 8, "Projects progress": 6, "Tokens per day": 6 };
+const DEFAULT_SPAN = { "Your tasks": 8, Calendar: 4, "Next step per project": 8, "What should I do now?": 4, "Gentle reminders": 8, "Morning note": 4, "Weekly review": 12, "Projects progress": 6, "Tokens per day": 6 };
 const DEFAULT_ORDER = ["Your tasks", "Calendar", "Next step per project", "What should I do now?", "Gentle reminders", "Morning note", "Weekly review", "Projects progress", "Tokens per day"];
 const OLD_SIZES = { s: 4, m: 6, l: 8, full: 12 }; // the earlier size menu, carried over once
 
@@ -467,21 +468,20 @@ const SQUARE_WORD = { empty: "not started", active: "in progress", passed: "pass
 function progressBlock() {
   const rows = projectProgress(tv.projects);
   if (!rows.length) return block("Projects progress", h("p", { class: "muted" }, "Start a project and each task gets a square here."));
-  // Each square can be focused, and shows its task on hover and focus (title + the CSS tip).
-  const square = (cls, tip) => h("span", { class: `td-sq ${cls}`, tabindex: "0", role: "img", "aria-label": tip, title: tip, "data-tip": tip });
+  // Each square shows its task on hover and focus (title + the CSS tip). One Tab stop per row
+  // (a "roving tabindex": only one square has tabindex 0); the arrow keys move along the row.
+  const square = (cls, tip, i) => h("span", { class: `td-sq ${cls}`, tabindex: i === 0 ? "0" : "-1", role: "img", "aria-label": tip, title: tip, "data-tip": tip });
   const legend = h(
     "p",
     { class: "td-sq-legend" },
     [["sq-empty", "Not started"], ["sq-active", "In progress"], ["sq-passed", "Passed"], ["sq-failed", "Failed"], ["sq-done", "Project done"], ["sq-note", "Saved note (Simple mode)"]].map(([cls, label]) => h("span", {}, h("span", { class: `td-sq ${cls}`, "aria-hidden": "true" }), label)),
   );
-  return block(
-    "Projects progress",
-    h(
-      "ul",
-      { class: "td-prog" },
+  const list = h(
+    "ul",
+    { class: "td-prog", onkeydown: moveAlongSquares },
       rows.map((r) => {
         const { word, detail } = progressWord(r);
-        const squares = r.kind === "tasks" ? r.boxes.map((b) => square(r.done ? "sq-done" : `sq-${b.state}`, `${b.n}. ${b.title}: ${SQUARE_WORD[b.state]}`)) : Array.from({ length: Math.min(r.notes, 30) }, (_, i) => square("sq-note", `Saved note ${i + 1}`));
+        const squares = r.kind === "tasks" ? r.boxes.map((b, i) => square(r.done ? "sq-done" : `sq-${b.state}`, `${b.n}. ${b.title}: ${SQUARE_WORD[b.state]}`, i)) : Array.from({ length: Math.min(r.notes, 30) }, (_, i) => square("sq-note", `Saved note ${i + 1}`, i));
         return h(
           "li",
           { class: `td-prog-row${r.done ? " is-done" : ""}` },
@@ -490,9 +490,22 @@ function progressBlock() {
           h("span", { class: "td-prog-word" }, h("b", {}, word), ` · ${detail}`),
         );
       }),
-    ),
-    legend,
   );
+  return block("Projects progress", list, legend);
+}
+
+/** Left/Right (and Home/End) move between the squares of one row; the moved-to square gets the Tab stop. */
+function moveAlongSquares(e) {
+  const at = e.target.closest?.(".td-sq");
+  if (!at) return;
+  const row = [...at.parentElement.children];
+  const i = row.indexOf(at);
+  const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: row.length - 1 }[e.key];
+  if (next === undefined || !row[next]) return;
+  e.preventDefault();
+  at.tabIndex = -1;
+  row[next].tabIndex = 0;
+  row[next].focus();
 }
 
 // ---------- Tokens per day: a line chart, loaded the first time it's shown ----------
@@ -557,7 +570,7 @@ function morning() {
   };
   const body = h("div", { class: "md td-review" });
   if (tv.morning) body.innerHTML = renderMarkdown(tv.morning.text);
-  return block("Morning note", tv.morning ? body : h("p", { class: "muted" }, `A short plan for today from your tasks${modelId ? `, written by ${modelLabel(modelId)}` : ""}.`), h("div", { class: "td-row" }, h("button", { type: "button", class: "btn", disabled: modelId && !tv.morningBusy ? null : true, onclick: go }, tv.morning ? "Write a new one" : "Write my morning note")));
+  return block("Morning note", tv.morning ? body : h("p", { class: "muted" }, `A short plan for today from your tasks${modelId ? `, written by ${modelLabel(modelId)}` : ""}.`), h("div", { class: "td-row" }, h("button", { type: "button", class: "btn", disabled: modelId && !tv.morningBusy ? null : true, onclick: go }, tv.morning ? "Write a new one" : "Write my morning note")), noAiNote("td-reason"));
 }
 
 // ---------- Weekly review ----------
@@ -586,7 +599,9 @@ function weekly() {
       draw();
     }
   };
-  const picker = h("select", { class: "input td-mini", "aria-label": "AI for the weekly review" }, models.map((m) => h("option", { value: m.id, selected: m.id === modelId ? true : null }, m.label)));
+  // An empty menu says why it's empty instead of looking broken.
+  const options = models.length ? models.map((m) => h("option", { value: m.id, selected: m.id === modelId ? true : null }, m.label)) : h("option", { value: "", disabled: true, selected: true }, "No AI set up yet");
+  const picker = h("select", { class: "input td-mini", "aria-label": "AI for the weekly review" }, options);
   picker.addEventListener("change", () => saveSettings({ weeklyModel: picker.value }).then(draw));
   const body = h("div", { class: "md td-review" });
   if (tv.review) body.innerHTML = renderMarkdown(tv.review.text);
@@ -594,6 +609,7 @@ function weekly() {
     "Weekly review",
     h("p", { class: "muted" }, "Once a week: what moved, what's stuck, and the three most important steps for next week."),
     h("div", { class: "td-row" }, picker, h("button", { type: "button", class: "btn", disabled: tv.busy || !modelId ? true : null, onclick: go }, "Run my weekly review")),
+    noAiNote("td-reason"),
     tv.review ? body : null,
     tv.review?.queued?.length ? h("p", { class: "faint" }, `Suggested for your Brain (waiting for your OK): ${tv.review.queued.join(", ")}`) : null,
   );
