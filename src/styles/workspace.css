@@ -860,3 +860,8 @@
 .ws.no-left.no-right { grid-template-columns: minmax(0, 1fr); }
 .ws.no-left > .ws-left, .ws.no-left > .col-divider.is-right { display: none; }
 .ws-list-head { display: flex; justify-content: flex-end; padding: 0 var(--s2); }
+
+/* Simple | Team switch in the project header, and the Save to project row. */
+.ws-mode { margin-left: var(--s2); }
+.ws-mode button { min-height: 26px; padding: 0 10px; font-size: 12px; }
+.ws-save-row { display: flex; gap: var(--s2); margin-top: var(--s2); }
