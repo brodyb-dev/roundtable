@@ -27,6 +27,7 @@ import { onStorageFull } from "./lib/storage.js";
 import { h } from "./ui/dom.js";
 import { getRamGb } from "./lib/ram.js";
 import { retiringModels, savedModelIds } from "./lib/retired.js";
+import { initAppLog, logEvent } from "./lib/applog.js";
 import { maybeShowWhatsNew } from "./ui/whatsNew.js";
 import pkg from "../package.json";
 
@@ -131,6 +132,7 @@ async function moveOldDataIntoBrain() {
 }
 
 async function start() {
+  initAppLog(pkg.version); // the error log for debugging (Settings > About)
   await loadState();
   await moveOldDataIntoBrain();
   applyAppearance(state.settings);

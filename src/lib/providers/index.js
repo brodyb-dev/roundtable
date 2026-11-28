@@ -12,6 +12,7 @@
 // Names on screen: every screen gets a model's name from `findModel(id).label`
 // or `modelLabel(id)` here, so a better label in this folder shows up everywhere.
 
+import { logEvent } from "../applog.js";
 import { IMAGE_MODELS } from "../images.js";
 import * as ollama from "./ollama.js";
 import * as claude from "./claude.js";
@@ -317,6 +318,7 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
       result = await provider.chatStream({ apiKey, model: modelId, messages: toSend, system, onToken: collect, onThinking, signal });
     }
   } catch (err) {
+    if (err?.code !== "ABORTED") logEvent("error", `ai:${modelId}`, `${err?.code ?? ""} ${err?.message ?? err}${err?.cause?.message ? ` (cause: ${err.cause.message})` : ""}`);
     if (model.kind === "cloud" && !model.subscription && partial) {
       // Paid APIs charge for words written before Stop, or before a dropped connection
       // or server error part-way through. Record an estimate so Usage stays honest.

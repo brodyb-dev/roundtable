@@ -99,7 +99,7 @@ function panelKey(p) {
   const run = p.run;
   const tasks = run?.plan?.tasks?.map((t) => [t.state, t.round, t.lastReview?.map((c) => c.pass)]);
   const byTab = {
-    plan: [ws.busy, p.limit, p.cap, p.spentTotal, p.checks, run?.status, run?.spent, run?.limit, tasks],
+    plan: [ws.busy, p.limit, p.cap, p.spentTotal, p.checks, run?.status, run?.spent, run?.limit, tasks, p.seats.map((s) => [seatKey(s), s.modelId, s.agentId]), run?.plan?.tasks?.map((t) => [t.seat, t.checker, t.compareWith])],
     files: [ws.busy, ws.files, ws.checkpoints.map((c) => c[0]), ws.openFile?.path, ws.openFile?.text, p.undone],
     preview: [ws.files, ws.previewPage, ws.previewBump],
     run: [run?.status, run?.taskIndex, run?.cap, tasks],

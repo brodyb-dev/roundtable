@@ -18,6 +18,7 @@ import { friendlyError } from "../lib/errors.js";
 import { confirmDialog } from "./focus.js";
 import { openExternal, startOllamaAndWait, hooks } from "../actions.js";
 import { THEMES, TEXT_SIZES } from "../lib/theme.js";
+import { recentLog, openLogFolder } from "../lib/applog.js";
 import { retiringModels, swapModelInSettings, savedModelIds, swapModelInSeats } from "../lib/retired.js";
 import { listProjects, loadProject, saveProject } from "../lib/workspace/projects.js";
 import { workspaceFolder } from "./lazyViews.js";
@@ -685,5 +686,21 @@ function about() {
     h("p", {}, `Roundtable ${pkg.version} · Ask once. See what every AI thinks.`),
     h("p", { class: "muted" }, "No tracking. Chats, keys and settings are saved only on this computer."),
     h("div", {}, h("button", { type: "button", class: "btn", onclick: () => hooks.openWizard("welcome") }, "Run setup again")),
+    h("h2", {}, "Error log"),
+    h("p", { class: "muted" }, "Errors are written to a log on this PC, for fixing problems. Keys and tokens are blanked out; nothing is sent anywhere."),
+    h(
+      "div",
+      { class: "row-actions" },
+      h("button", { type: "button", class: "btn", onclick: () => openLogFolder().catch((e) => announce(`Couldn't open the folder (${e?.message ?? e}).`)) }, icon("folder"), "Open the log folder"),
+      h("button", { type: "button", class: "btn", onclick: async () => {
+        const text = await recentLog(200);
+        try {
+          await navigator.clipboard.writeText(text || "(The log is empty.)");
+          announce("The last 200 log lines are copied");
+        } catch {
+          announce("Couldn't copy. Open the log folder instead.");
+        }
+      } }, "Copy recent errors"),
+    ),
   ];
 }

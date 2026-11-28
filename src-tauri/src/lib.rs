@@ -14,6 +14,7 @@ mod ollama_dir;
 mod secrets;
 mod mcp;
 mod jobs;
+mod applog;
 
 use std::process::{Command, Stdio};
 use sysinfo::System;
@@ -520,7 +521,10 @@ pub fn run() {
             mcp::mcp_send,
             mcp::mcp_stop,
             mcp::mcp_allow_url,
-            project_fs::canvas_write
+            project_fs::canvas_write,
+            applog::log_append,
+            applog::log_tail,
+            applog::log_open_folder
         ])
         .build(tauri::generate_context!())
         .expect("error while running Roundtable")
