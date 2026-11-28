@@ -38,12 +38,14 @@ export function estimateRun({ tasks, seats, promptChars = 4000, cap = 3, overrid
     if (c === null) unknown = true;
     return (c ?? 0) * times;
   };
-  const seatOf = (role) => seats.find((s) => s.role === role)?.modelId;
+  const seatOf = (key) => (seats.find((s) => (s.key ?? s.role) === key) ?? seats.find((s) => s.role === key))?.modelId;
   for (const t of tasks) {
     const worker = seatOf(t.seat);
-    const kind = t.seat === "builder" ? "build" : "research";
-    low += add(worker, kind, 1) + add(seatOf("reviewer"), "review", 1);
-    high += add(worker, kind, cap) + add(seatOf("reviewer"), "review", cap);
+    const role = (seats.find((s) => (s.key ?? s.role) === t.seat) ?? {}).role ?? t.seat;
+    const kind = role === "builder" ? "build" : "research";
+    const checker = t.checker && t.checker !== "none" ? seatOf(t.checker) : null;
+    low += add(worker, kind, 1) + add(checker, "review", 1);
+    high += add(worker, kind, cap) + add(checker, "review", cap);
   }
   const summary = add(seatOf("lead"), "summary", 1);
   return { low: low + summary, high: high + summary, unknown };

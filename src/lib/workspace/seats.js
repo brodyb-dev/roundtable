@@ -95,6 +95,28 @@ export function suggestSeating(models) {
 
 const pick = (r) => ({ role: r.role, name: r.name, color: r.color });
 
+/**
+ * A seat's key: what a task's "seat"/"checker" points at. The first seat of each job
+ * keeps its job name as key ("builder"), so older projects work unchanged; seats added
+ * later get "researcher-2" and so on.
+ */
+export const seatKey = (seat) => seat?.key ?? seat?.role;
+
+/** Pure: the seat a task points at (by key, or by job for older plans). */
+export function seatByKey(seats, key) {
+  return (seats ?? []).find((s) => seatKey(s) === key) ?? (seats ?? []).find((s) => s.role === key) ?? null;
+}
+
+/** Pure: a new seat for a job, with a key and name that aren't taken ("Researcher 2"). */
+export function newSeat(seats, role) {
+  const base = SEAT_ROLES.find((r) => r.role === role) ?? SEAT_ROLES[3];
+  let n = 1;
+  const taken = (k) => (seats ?? []).some((s) => seatKey(s) === k);
+  let key = role;
+  while (taken(key)) key = `${role}-${++n}`;
+  return { role, key, name: n === 1 ? base.name : `${base.name} ${n}`, color: base.color, modelId: null, agentId: null };
+}
+
 /** The seat an "@name" at the start of a message talks to, and the rest of the message. */
 export function mentionedSeat(text, seats) {
   const m = String(text ?? "").match(/^\s*@([a-z][\w-]*)\b\s*([\s\S]*)$/i);

@@ -39,3 +39,9 @@ test("simple mode: life projects start simple, the conversation is carried (newe
   assert.doesNotMatch(t, /ignored/);
   assert.equal(answerFileName("## 3 trip options for 2027\nmore", 2), "notes/2-3-trip-options-for-2027.md");
 });
+
+test("a team seat can work as one of the person's Agents", async () => {
+  const { withAgent } = await import("../src/lib/workspace/loop.js");
+  assert.equal(withAgent("You are the Researcher.", null), "You are the Researcher.");
+  assert.match(withAgent("You are the Researcher.", { name: "Travel Planner", instructions: "Plan trips for couples." }), /You are the Researcher\.\n\nYou work as the person's agent "Travel Planner"\. Its instructions: Plan trips for couples\./);
+});

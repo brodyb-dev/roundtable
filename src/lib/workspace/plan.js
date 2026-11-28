@@ -31,7 +31,7 @@ export function today(now = new Date()) {
  */
 export function intakePrompt({ goal, projectName, kind, checks = [], files = [], seats = [], answers = "", coach = false, now = new Date() }) {
   const all = [...seats.filter((s) => s.role !== "you"), { role: "you", name: "You" }];
-  const seatList = all.map((s) => `- ${s.role}: ${s.name} (${SEAT_HOW[s.role] ?? "a custom role"})`).join("\n");
+  const seatList = all.map((s) => `- ${s.key ?? s.role}: ${s.title ?? s.name} (${SEAT_HOW[s.role] ?? "a custom role"})`).join("\n");
   return `You lead a small AI team helping the person finish a project.
 
 Project: ${projectName} (${kind})
@@ -48,7 +48,7 @@ If something essential is missing that you can't reasonably assume, ask at most 
 Answer with JSON only, in one of these two shapes:
 {"questions": ["..."]}
 {"summary": "one or two sentences on the approach", "tasks": [{"title": "short task", "seat": "researcher", "checker": "reviewer", "uses": [], "due": "", "checks": ["a pass/fail check", "..."]}], "notes_used": ["map.md"]}
-Rules: use as FEW tasks as the goal needs (a small goal, like one file, is ONE task; never add extra files, READMEs or polish the person didn't ask for, because every task costs the person money); 1 to ${MAX_TASKS} tasks in order; each task has 1 to ${MAX_CHECKS} checks that can be marked pass or fail; "seat" and "checker" are roles listed above; "due" is YYYY-MM-DD or empty; "notes_used" lists the Brain notes (by file name) that shaped the plan, if any were given to you.`;
+Rules: use as FEW tasks as the goal needs (a small goal, like one file, is ONE task; never add extra files, READMEs or polish the person didn't ask for, because every task costs the person money); 1 to ${MAX_TASKS} tasks in order; each task has 1 to ${MAX_CHECKS} checks that can be marked pass or fail; "seat" and "checker" are the seat names before the colon above; "due" is YYYY-MM-DD or empty; "notes_used" lists the Brain notes (by file name) that shaped the plan, if any were given to you.`;
 }
 
 /**
