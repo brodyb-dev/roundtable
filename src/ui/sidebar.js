@@ -65,7 +65,8 @@ export function initSidebar(nav, app) {
     searchInput,
     listEl,
     trashSlot,
-    h("button", { type: "button", class: "sb-link sb-viewall", onclick: () => setMode("history") }, icon("clock"), h("span", { class: "sb-label" }, "View all chats")),
+    h("button", { type: "button", class: "sb-link sb-viewall", onclick: (e) => openAddAi(e.currentTarget) }, h("span", { class: "add-ai-icon" }, icon("plus")), h("span", { class: "sb-label" }, "Add an AI")),
+    h("button", { type: "button", class: "sb-link", onclick: () => setMode("history") }, icon("clock"), h("span", { class: "sb-label" }, "View all chats")),
   );
 
   for (const event of ["chats", "activeChat", "mode", "settings", "settingsSection"]) on(event, renderSidebar);
@@ -197,10 +198,7 @@ export function renderSidebar() {
   );
 
   const headActions = {
-    chats: [
-      h("button", { type: "button", class: "icon-btn", "aria-label": "Add an AI", title: "Add an AI", onclick: (e) => openAddAi(e.currentTarget) }, icon("plus")),
-      h("button", { type: "button", class: "icon-btn", "aria-label": "New chat", title: "New chat (Ctrl+N)", "aria-keyshortcuts": "Control+N", onclick: newChat }, icon("pencil")),
-    ],
+    chats: [h("button", { type: "button", class: "icon-btn", "aria-label": "New chat", title: "New chat (Ctrl+N)", "aria-keyshortcuts": "Control+N", onclick: newChat }, icon("plus"))],
   };
   const panel = h(
     "div",
