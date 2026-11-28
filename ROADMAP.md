@@ -220,7 +220,7 @@ The owner's "Roundtable 1.0 Master Build Specification", with Claude's five sugg
 
 ## v1.0 – Share it
 The owner's device tests come **last**, after everything above is built and reviewed.
-- [ ] Windows installer (.exe), no Python/Node needed (built in v0.9; rebuild it for v0.99)
+- [x] Windows installer (.exe), no Python/Node needed (1.0.0 built and clean-installed 2026-11-28)
 - [ ] macOS build: Tauri builds Mac apps only on a Mac, so either build on the MacBook (`npm run tauri build`) or add a GitHub Actions macOS build. Check the Windows-only code paths first (`#[cfg(windows)]` in lib.rs, file paths, the Start Ollama button, Ctrl vs Cmd shortcuts).
 - [ ] README screenshots/GIF, three-step install (three-step install written in v0.9)
 - [ ] **Final step: owner hands-on test on two machines** (owner request 2026-11-08). Don't call 1.0 done until Brody has checked both:
