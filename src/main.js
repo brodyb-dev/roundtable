@@ -9,7 +9,6 @@ import { initTopbar } from "./ui/topbar.js";
 import { initComposer, openComposerModelPicker, addComposerFiles, pickTeamMode } from "./ui/composer.js";
 import { initChatView, sendChat, openDiscussionsFolder, discussFromCompare } from "./ui/chatView.js";
 import { initCompareView, renderCompare, runCompare, compareFromChat } from "./ui/compareView.js";
-import { initUsage, renderUsage } from "./ui/usage.js";
 import { initHistory, renderHistory } from "./ui/historyView.js";
 import { initBrain, renderBrain } from "./ui/brainView.js";
 import { initWorkspace, renderWorkspace } from "./ui/workspaceView.js";
@@ -39,9 +38,19 @@ const VIEWS = {
   compare: { el: $("view-compare"), show: renderCompare },
   history: { el: $("view-history"), show: renderHistory },
   brain: { el: $("view-brain"), show: () => renderBrain() },
-  usage: { el: $("view-usage"), show: renderUsage },
+  usage: { el: $("view-usage"), show: () => showUsage() }, // loaded the first time it opens (charts and tables)
   settings: { el: $("view-settings"), show: renderSettings },
 };
+
+/** Usage is loaded only when it's first opened, so it costs nothing at startup. */
+let usageModule = null;
+async function showUsage() {
+  if (!usageModule) {
+    usageModule = await import("./ui/usage.js");
+    usageModule.initUsage($("view-usage"));
+  }
+  if (state.mode === "usage") usageModule.renderUsage();
+}
 
 /** Show only the current mode's view. */
 function showView() {
@@ -155,7 +164,6 @@ async function start() {
     state.mode = "today";
     emit("mode"); // so the sidebar marks Today as the current page
   }
-  initUsage($("view-usage"));
   initSettings($("view-settings"));
   initComposer($("composer"), onSend);
   initShortcuts();
