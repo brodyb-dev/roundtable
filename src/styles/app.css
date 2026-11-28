@@ -691,6 +691,7 @@ textarea.input {
 }
 .starters .btn {
   height: 48px;
+  border-radius: var(--r-md);
   justify-content: flex-start;
   border-color: var(--divider);
   white-space: normal;
@@ -1619,6 +1620,13 @@ body.is-resizing {
 .wizard h2,
 .wizard > p:first-of-type {
   text-align: center;
+}
+/* The Welcome step and Settings > About start with the wordmark: their text lines up with it. */
+.wizard:has(> .rt-wordmark) h2,
+.wizard:has(> .rt-wordmark) > p:first-of-type,
+.settings-body > div:has(> .rt-wordmark) > h1,
+.settings-body > div:has(> .rt-wordmark) > p.muted:first-of-type {
+  text-align: left;
 }
 
 /* ---------- Connect cards ---------- */

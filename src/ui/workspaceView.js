@@ -12,6 +12,7 @@ import { agentModelId } from "../lib/personas.js";
 import { projectFolder } from "../lib/brain/projects.js";
 import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
 import { listBody, refreshAttention } from "./sidebar.js";
+import { noAiNote } from "./noAiNote.js";
 import { state, usableModels, setMode } from "../state.js";
 import { send, findModel, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
@@ -397,7 +398,7 @@ function welcome() {
     h("p", { class: "muted" }, "Pick a project on the left, or start a new one. A Lead plans the work, a Builder makes the files, a Reviewer checks each task against its done checks, and you approve anything that deletes, installs or leaves this PC."),
     oneGoal(),
     h("button", { type: "button", class: "btn", onclick: newProjectDialog }, icon("plus"), "New project from a template"),
-    !usableModels().length ? h("p", { class: "ws-warn" }, "No AI is set up yet. ", h("button", { type: "button", class: "btn-text", onclick: () => setMode("settings", { settingsSection: "models" }) }, "Add an AI"), " first.") : null,
+    noAiNote(),
   );
 }
 

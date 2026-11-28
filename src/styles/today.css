@@ -398,6 +398,11 @@
   white-space: nowrap;
   pointer-events: none;
 }
+/* The first row has no room above it inside the card, so its tip opens downward. */
+.td-prog-row:first-child .td-sq:focus-visible::after {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
 .td-prog-word {
   color: var(--muted);
   font: var(--t-sm) var(--font);
@@ -493,4 +498,18 @@
 .td-tok-lab {
   fill: var(--text);
   font: 500 12px var(--font);
+}
+
+/* A main button in a card (e.g. "Go to the Workspace") keeps its own width, even in a wide card. */
+.td-block-body > .btn {
+  justify-self: start;
+  width: auto;
+  min-height: 36px;
+  padding: 0 var(--s5);
+}
+/* Why a button is turned off (e.g. no AI set up yet). */
+.td-reason {
+  margin: 0;
+  color: var(--muted);
+  font: var(--t-sm) var(--font);
 }
