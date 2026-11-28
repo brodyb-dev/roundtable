@@ -136,3 +136,20 @@ could use, and whether more options would help users or just clutter.
 - Showing 3D models in the canvas needs a viewer library (three.js): ask the owner before adding it.
   Until then, link the saved .glb/.obj file.
 - Check Meshy's MCP version: Roundtable falls back to the older handshake automatically.
+
+## 12. More plugins and tool servers worth trying (check each before installing; ask the owner)
+**For building Roundtable (Claude Code plugins/MCP):**
+- **Playwright MCP** (browser automation): let Claude click through the real app UI in tests instead of hand-written CDP scripts. Fits the screenshot/test passes.
+- **Context7** (up-to-date library docs): fewer outdated API guesses for Tauri, Vite and the providers' SDKs.
+- **Anthropic's code-review / security-guidance / pr-review plugins** (official marketplace): a second automated pass before pushes, alongside the reviewer agent.
+
+**Inside Roundtable, for users (Settings > Tools, MCP):**
+- **A web-search MCP server**: lets the Researcher look up live prices and sources (fixes KNOWN_ISSUES #7: "nobody can browse"). Pick one with a free tier; costs shown before use.
+- **Meshy** (item 11): 3D models for Game projects.
+- **Filesystem / GitHub servers** (the official MCP servers list): let agents read docs folders and push to repos with approval.
+
+**For the owner's GIS career and portfolio (portfolio and public data only; never employer data):**
+- **QGIS MCP** (plugin + MCP server; lets Claude drive QGIS: layers, processing, map rendering): https://github.com/jjsantos01/qgis_mcp and the QGIS plugin repo version (needs QGIS 3.28+). Check the license first.
+- **MCP for ArcGIS Location Services** (Esri-hosted, beta, API key: geocoding, routing, elevation, map images): https://developers.arcgis.com/ai/mcp-arcgis-location-services/
+- **ArcGIS developer docs MCP** (Esri-hosted, searches public developer docs): handy while learning ArcPy/JS SDK.
+- Idea: a Roundtable "Map/GIS" project template that seats a GIS Analyst agent with the QGIS MCP tools, for portfolio pieces (public datasets only).
