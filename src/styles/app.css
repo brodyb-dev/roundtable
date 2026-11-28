@@ -315,12 +315,13 @@ textarea.input {
 .rail-label { font: 500 11px/14px var(--font); white-space: nowrap; }
 .rail-dot {
   position: absolute;
-  top: 6px;
-  right: 14px;
+  top: 4px;
+  right: 10px; /* clear of the 20px icon, so the dot never touches it */
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg); /* a 2px ring in the rail's color separates it from the icon */
 }
 .sb-panel {
   width: var(--sidebar-w);

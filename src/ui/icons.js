@@ -29,7 +29,8 @@ export const ICONS = {
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
   clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/>'),
-  chat: svg('<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>'),
+  // A speech bubble centered on the 24 grid (the old one sat up and to the right).
+  chat: svg('<path d="M12 4c4.97 0 9 3.36 9 7.5S16.97 19 12 19c-1.13 0-2.2-.17-3.2-.5L4 20l1.3-3.7C3.85 15 3 13.33 3 11.5 3 7.36 7.03 4 12 4z"/>'),
   columns: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>'),
   chart: svg('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
   note: svg('<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h5"/>'),
@@ -39,7 +40,8 @@ export const ICONS = {
   folder: svg('<path d="M3 6h6l2 2h10v11H3z"/>'),
   image: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/>'),
   // The Brain: dots joined by lines, like its map.
-  brain: svg('<circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="18" r="2"/><path d="m6.5 7.5 3.7 3M17.5 7.5l-3.7 3M7.5 17.5l2.8-3.6M16.5 16.5l-2.8-2.8"/>'),
+  // A brain outline: two lobes and a center fold (our own drawing, no brand shapes).
+  brain: svg('<path d="M12 5.5C12 3.9 10.2 3 8.8 3.8 7.2 3.3 5.6 4.6 5.8 6.3 4.2 6.9 3.6 9 4.6 10.3 3.3 11.6 3.6 14 5.3 14.8 5 16.8 6.6 18.6 8.6 18.3 9.3 20 12 20.2 12 18.5Z"/><path d="M12 5.5C12 3.9 13.8 3 15.2 3.8 16.8 3.3 18.4 4.6 18.2 6.3 19.8 6.9 20.4 9 19.4 10.3 20.7 11.6 20.4 14 18.7 14.8 19 16.8 17.4 18.6 15.4 18.3 14.7 20 12 20.2 12 18.5"/><path d="M8.6 9.2c1.1 0 1.9.8 1.9 1.9M15.4 9.2c-1.1 0-1.9.8-1.9 1.9"/>'),
   flag: svg('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'),
   // Two people: the Agents link and the Team plan card.
   table: svg('<circle cx="12" cy="12" r="6"/><circle cx="12" cy="3.5" r="1.6"/><circle cx="20.5" cy="14" r="1.6"/><circle cx="3.5" cy="14" r="1.6"/><circle cx="12" cy="20.5" r="1.6"/>'),
