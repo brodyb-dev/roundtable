@@ -32,6 +32,8 @@ import { friendlyError } from "../lib/errors.js";
 import { on } from "../state.js";
 import { openFocus } from "./focusSession.js";
 import { showInBrain } from "./lazyViews.js";
+import { projectProgress, progressWord } from "../lib/homeStats.js";
+import { loadUsage } from "../lib/costs.js";
 
 let viewEl;
 const tv = { projects: [], rows: [], tasks: [], notes: [], waitingOk: 0, inbox: 0, pick: null, review: null, busy: false, month: null, day: null };
@@ -96,6 +98,7 @@ async function load() {
 
 export async function renderToday() {
   await load();
+  tokens.state = "idle"; // read the usage log again each time Home opens
   draw();
 }
 
@@ -123,7 +126,7 @@ function draw() {
 
 /** The cards in the saved order, packed tightly (no holes). */
 function cards() {
-  const built = [calendar(), tasksBlock(), whatNow(), morning(), projectsBlock(), reminders(), weekly()].filter(Boolean);
+  const built = [calendar(), tasksBlock(), whatNow(), morning(), projectsBlock(), reminders(), weekly(), progressBlock(), tokensBlock()].filter(Boolean);
   const byTitle = new Map(built.map((el) => [el.dataset.widget, el]));
   const order = orderCards([...byTitle.keys()], state.settings.homeOrder ?? []);
   const grid = h("div", { class: "td-grid" }, order.map((t) => byTitle.get(t)));
@@ -196,8 +199,8 @@ function calendar() {
 const COLS = 12;
 const MIN_SPAN = 3;
 const MIN_HEIGHT = 110;
-const DEFAULT_SPAN = { "Your tasks": 8, Calendar: 4, "Next step per project": 8, "What should I do now?": 4, "Gentle reminders": 8, "Morning note": 4, "Weekly review": 8 };
-const DEFAULT_ORDER = ["Your tasks", "Calendar", "Next step per project", "What should I do now?", "Gentle reminders", "Morning note", "Weekly review"];
+const DEFAULT_SPAN = { "Your tasks": 8, Calendar: 4, "Next step per project": 8, "What should I do now?": 4, "Gentle reminders": 8, "Morning note": 4, "Weekly review": 8, "Projects progress": 6, "Tokens per day": 6 };
+const DEFAULT_ORDER = ["Your tasks", "Calendar", "Next step per project", "What should I do now?", "Gentle reminders", "Morning note", "Weekly review", "Projects progress", "Tokens per day"];
 const OLD_SIZES = { s: 4, m: 6, l: 8, full: 12 }; // the earlier size menu, carried over once
 
 /** Pure: a card's width in columns (saved, else the earlier menu size, else the default). */
@@ -455,6 +458,68 @@ function projectsBlock() {
     "Next step per project",
     h("ul", { class: "td-projects" }, tv.projects.map((p) => h("li", {}, h("button", { type: "button", class: "td-proj", onclick: () => openWorkspaceProject(p.folder) }, h("b", {}, p.name), h("span", { class: "faint" }, nextStep(p)), icon("chevron-right"))))),
   );
+}
+
+// ---------- Projects progress: a square per task, like GitHub's contribution squares ----------
+
+const SQUARE_WORD = { empty: "not started", active: "in progress", passed: "passed", failed: "failed" };
+
+function progressBlock() {
+  const rows = projectProgress(tv.projects);
+  if (!rows.length) return block("Projects progress", h("p", { class: "muted" }, "Start a project and each task gets a square here."));
+  // Each square can be focused, and shows its task on hover and focus (title + the CSS tip).
+  const square = (cls, tip) => h("span", { class: `td-sq ${cls}`, tabindex: "0", role: "img", "aria-label": tip, title: tip, "data-tip": tip });
+  const legend = h(
+    "p",
+    { class: "td-sq-legend" },
+    [["sq-empty", "Not started"], ["sq-active", "In progress"], ["sq-passed", "Passed"], ["sq-failed", "Failed"], ["sq-done", "Project done"], ["sq-note", "Saved note (Simple mode)"]].map(([cls, label]) => h("span", {}, h("span", { class: `td-sq ${cls}`, "aria-hidden": "true" }), label)),
+  );
+  return block(
+    "Projects progress",
+    h(
+      "ul",
+      { class: "td-prog" },
+      rows.map((r) => {
+        const { word, detail } = progressWord(r);
+        const squares = r.kind === "tasks" ? r.boxes.map((b) => square(r.done ? "sq-done" : `sq-${b.state}`, `${b.n}. ${b.title}: ${SQUARE_WORD[b.state]}`)) : Array.from({ length: Math.min(r.notes, 30) }, (_, i) => square("sq-note", `Saved note ${i + 1}`));
+        return h(
+          "li",
+          { class: `td-prog-row${r.done ? " is-done" : ""}` },
+          h("button", { type: "button", class: "btn-text td-prog-name", title: `Open ${r.name}`, onclick: () => openWorkspaceProject(r.folder) }, r.name),
+          h("span", { class: "td-sq-row" }, squares),
+          h("span", { class: "td-prog-word" }, h("b", {}, word), ` · ${detail}`),
+        );
+      }),
+    ),
+    legend,
+  );
+}
+
+// ---------- Tokens per day: a line chart, loaded the first time it's shown ----------
+
+const tokens = { state: "idle", events: [], mod: null }; // state: idle | loading | ready | error
+
+function loadTokens() {
+  tokens.state = "loading";
+  // import() fetches the chart code only now (like the Usage page), next to the usage log.
+  Promise.all([import("./homeCharts.js"), loadUsage()])
+    .then(([mod, events]) => Object.assign(tokens, { state: "ready", mod, events }))
+    .catch(() => (tokens.state = "error"))
+    .finally(() => state.mode === "today" && draw());
+}
+
+function tokensBlock() {
+  if (tokens.state === "idle") loadTokens();
+  if (tokens.state === "loading") return block("Tokens per day", h("div", { class: "skeleton", "aria-label": "Loading the usage", role: "status" }, h("span"), h("span"), h("span")));
+  if (tokens.state === "error") {
+    return block(
+      "Tokens per day",
+      h("p", { class: "muted" }, "Couldn't read the usage file. Open Usage to check it, or try again."),
+      h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: () => setMode("usage") }, "Open Usage"), h("button", { type: "button", class: "btn", onclick: () => (loadTokens(), draw()) }, "Try again")),
+    );
+  }
+  const choice = state.settings.homeTokens ?? {};
+  return block("Tokens per day", ...tokens.mod.tokensView({ events: tokens.events, choice, labelOf: modelLabel, onChange: (patch) => saveSettings({ homeTokens: { ...choice, ...patch } }).then(draw) }));
 }
 
 function reminders() {

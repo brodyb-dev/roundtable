@@ -1,7 +1,7 @@
 // Home card data: project progress boxes and tokens per day (checked against the Usage page's totals).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { projectProgress, boxState, tokensPerDay, lastDays } from "../src/lib/homeStats.js";
+import { projectProgress, boxState, tokensPerDay, lastDays, progressWord, niceTicks, groupSeries } from "../src/lib/homeStats.js";
 import { filterPeriod, summarize, perModel, perDay } from "../src/lib/costs.js";
 
 // ---------- projectProgress ----------
@@ -123,4 +123,34 @@ test("tokensPerDay: no events, no model picked, or bad days still give a safe an
 
 test("lastDays crosses month ends in local time", () => {
   assert.deepEqual(lastDays(3, new Date(2026, 11, 1, 8)), ["2026-11-29", "2026-11-30", "2026-12-01"]);
+});
+
+// ---------- words and chart helpers ----------
+
+test("progressWord: a word and a count on every row (never color alone)", () => {
+  const word = (p) => progressWord(projectProgress([p])[0]);
+  assert.deepEqual(word(teamProject(["passed", "passed"], "done")), { word: "Done", detail: "2 of 2 passed" });
+  assert.deepEqual(word({ ...teamProject(["passed", "yours", "todo"]), run: { status: "waiting", plan: { tasks: [{ n: 1, state: "passed" }, { n: 2, state: "yours" }, { n: 3, state: "todo" }] } } }), { word: "Your turn", detail: "1 of 3 passed" });
+  assert.deepEqual(word({ ...teamProject(["passed", "needs-you"]), run: { status: "paused", pausedFor: "needs-you", plan: { tasks: [{ n: 1, state: "passed" }, { n: 2, state: "needs-you" }] } } }), { word: "Needs you", detail: "1 of 2 passed" });
+  assert.equal(word(teamProject(["working"])).word, "Working");
+  assert.deepEqual(word({ name: "Recipes", kind: "trip", messages: [{ savedAs: "notes/1.md" }] }), { word: "Simple mode", detail: "1 saved note" });
+  assert.deepEqual(word({ name: "Site", kind: "website", messages: [] }), { word: "Not started", detail: "no plan yet" });
+});
+
+test("niceTicks: a tidy top value at or above the highest point", () => {
+  assert.deepEqual(niceTicks(0), [0, 1]);
+  assert.deepEqual(niceTicks(4050), [0, 2500, 5000]);
+  assert.deepEqual(niceTicks(180), [0, 100, 200]);
+  assert.deepEqual(niceTicks(1000), [0, 500, 1000]);
+  assert.deepEqual(niceTicks(7), [0, 5, 10]);
+});
+
+test("groupSeries: at most 5 lines, the rest added up as Other", () => {
+  const s = (id, v) => ({ modelId: id, values: [v, 0], total: v });
+  const six = [s("a", 6), s("b", 5), s("c", 4), s("d", 3), s("e", 2), s("f", 1)];
+  const out = groupSeries(six);
+  assert.deepEqual(out.map((x) => x.modelId), ["a", "b", "c", "d", "other"]);
+  assert.deepEqual(out[4].values, [3, 0]);
+  assert.equal(out[4].total, 3);
+  assert.equal(groupSeries(six.slice(0, 5)).length, 5, "five or fewer stay as they are");
 });

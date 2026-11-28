@@ -17,6 +17,7 @@
   --accent: #7aa7ff; /* text on an accent fill uses --bg */
   --accent-hover: #9bbeff;
   --accent-tint: rgba(122, 167, 255, 0.14);
+  --accent-soft: #394968; /* a solid, soft accent fill ("in progress" squares on Home) */
 
   /* status: always paired with an icon and words, never color alone */
   --danger: #ff8a80;
@@ -100,6 +101,7 @@
   --accent: #2456c4;
   --accent-hover: #1a449f;
   --accent-tint: rgba(36, 86, 196, 0.12);
+  --accent-soft: #bdcced;
   --danger: #b3261e;
   --danger-tint: rgba(179, 38, 30, 0.1);
   --warn: #8a5a00; /* 5.9:1 on white, 5.2:1 on --raised */

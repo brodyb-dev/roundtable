@@ -6,6 +6,7 @@
 
 import { dayKey } from "./costs.js";
 import { modeOf } from "./workspace/loop.js";
+import { statusOf } from "./workspace/projects.js";
 
 // ---------- Projects progress ----------
 
@@ -28,7 +29,8 @@ export function boxState(task) {
  * Pure: one row per project for the "Projects progress" card.
  * @param {object[]} projects  project records (project.json), as Home loads them into tv.projects
  * @returns {{ folder: string, name: string, mode: "team"|"simple", kind: "tasks"|"notes",
- *   boxes: { n: number, title: string, state: string }[], done: boolean, notes: number }[]}
+ *   boxes: { n: number, title: string, state: string }[], done: boolean, notes: number, status: string }[]}
+ *   status: the project list's word ("Needs you", "Your turn", "Done"...), from statusOf.
  *   kind "tasks": a box per task in the plan; done = every task passed and the run is done.
  *   kind "notes": no plan yet (Simple mode); notes = how many answers were saved to the project.
  */
@@ -47,11 +49,45 @@ export function projectProgress(projects) {
       // Done: every task passed AND the run finished (the Lead may still add a fix round or sum up).
       done: boxes.length > 0 && boxes.every((b) => b.state === "passed") && p?.run?.status === "done",
       notes,
+      status: statusOf(p),
     };
   });
 }
 
+/**
+ * Pure: the words next to a row, so a row never relies on color alone.
+ * @returns {{ word: string, detail: string }}  e.g. { word: "Your turn", detail: "1 of 3 passed" }
+ */
+export function progressWord(row) {
+  if (row.kind === "notes") {
+    if (row.mode === "simple") return { word: "Simple mode", detail: `${row.notes} saved ${row.notes === 1 ? "note" : "notes"}` };
+    return { word: "Not started", detail: row.notes ? `${row.notes} saved ${row.notes === 1 ? "note" : "notes"}` : "no plan yet" };
+  }
+  const passed = row.boxes.filter((b) => b.state === "passed").length;
+  const word = row.done ? "Done" : ["New", "Idle"].includes(row.status) ? "In progress" : row.status;
+  return { word, detail: `${passed} of ${row.boxes.length} passed` };
+}
+
 // ---------- Tokens per day ----------
+
+/** Pure: round a chart's top value up to a tidy number (1, 2, 2.5, 5 x 10^n) and give 0, half, top. */
+export function niceTicks(max) {
+  if (!(max > 0)) return [0, 1];
+  const step = 10 ** Math.floor(Math.log10(max));
+  const top = [1, 2, 2.5, 5, 10].map((m) => m * step).find((v) => v >= max);
+  return [0, top / 2, top];
+}
+
+/**
+ * Pure: at most `max` lines; the rest are added up as "Other" (like the Usage pie chart).
+ * @param {{ modelId: string, values: number[], total: number }[]} series  most tokens first
+ */
+export function groupSeries(series, max = 5) {
+  if (series.length <= max) return series;
+  const rest = series.slice(max - 1);
+  const values = rest[0].values.map((_, i) => rest.reduce((s, x) => s + x.values[i], 0));
+  return [...series.slice(0, max - 1), { modelId: "other", values, total: values.reduce((a, b) => a + b, 0) }];
+}
 
 /** Who really answered an event (a backup model may step in), the same way the Usage page counts. */
 const modelOf = (e) => e.servedBy ?? e.modelId ?? "unknown";
