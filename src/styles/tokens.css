@@ -18,6 +18,9 @@
   --accent-hover: #9bbeff;
   --accent-tint: rgba(122, 167, 255, 0.14);
   --accent-soft: #394968; /* a solid, soft accent fill ("in progress" squares on Home) */
+  /* the logo's ring: blue to violet (only in the logo, never for text) */
+  --logo-a: #7aa7ff;
+  --logo-b: #b48cff;
 
   /* status: always paired with an icon and words, never color alone */
   --danger: #ff8a80;
@@ -102,6 +105,8 @@
   --accent-hover: #1a449f;
   --accent-tint: rgba(36, 86, 196, 0.12);
   --accent-soft: #bdcced;
+  --logo-a: #2456c4;
+  --logo-b: #6d43d6;
   --danger: #b3261e;
   --danger-tint: rgba(179, 38, 30, 0.1);
   --warn: #8a5a00; /* 5.9:1 on white, 5.2:1 on --raised */

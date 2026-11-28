@@ -3,6 +3,7 @@
 // the main area with a dim "scrim" behind it.
 
 import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
+import { logoMark } from "./logo.js";
 import { saveTextFile, hooks } from "../actions.js";
 import { state, on, emit, saveChats, saveSettings, setMode, openChatById, deleteChats, trashItems, restoreItems, loadCompareData } from "../state.js";
 import { get } from "../lib/storage.js";
@@ -187,6 +188,7 @@ export function renderSidebar() {
   const rail = h(
     "div",
     { class: "sb-rail", role: "group", "aria-label": "Places" },
+    h("span", { class: "rail-logo" }, logoMark()), // the logo's ring at the top of the rail
     railBtn("today", "home", "Home"),
     withDot(railBtn("chat", "chat", "Chats", { current: ["chat", "compare", "history"].includes(state.mode), "aria-keyshortcuts": "Control+B" }), attention.approvalsChat, "waiting for you"),
     withDot(railBtn("workspace", "table", "Projects"), attention.approvalsProjects, "waiting for you"),
