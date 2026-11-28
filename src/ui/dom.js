@@ -34,6 +34,18 @@ export function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+/**
+ * Like h(), for SVG drawings (charts, the logo). SVG elements live in their own
+ * "namespace", so they need createElementNS instead of createElement.
+ * Attributes that are null or undefined are left out.
+ */
+export function svgEl(tag, attrs = {}, ...children) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) if (v !== null && v !== undefined) el.setAttribute(k, String(v));
+  append(el, children);
+  return el;
+}
+
 /** Add children (nested arrays allowed) as nodes or text. */
 function append(el, children) {
   for (const child of children.flat(Infinity)) {

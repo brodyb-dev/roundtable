@@ -39,9 +39,8 @@ export const ICONS = {
   arrowUp: svg('<path d="M12 19V5M5 12l7-7 7 7"/>'),
   folder: svg('<path d="M3 6h6l2 2h10v11H3z"/>'),
   image: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/>'),
-  // The Brain: dots joined by lines, like its map.
   // A brain outline: two lobes and a center fold (our own drawing, no brand shapes).
-  brain: svg('<path d="M12 5.5C12 3.9 10.2 3 8.8 3.8 7.2 3.3 5.6 4.6 5.8 6.3 4.2 6.9 3.6 9 4.6 10.3 3.3 11.6 3.6 14 5.3 14.8 5 16.8 6.6 18.6 8.6 18.3 9.3 20 12 20.2 12 18.5Z"/><path d="M12 5.5C12 3.9 13.8 3 15.2 3.8 16.8 3.3 18.4 4.6 18.2 6.3 19.8 6.9 20.4 9 19.4 10.3 20.7 11.6 20.4 14 18.7 14.8 19 16.8 17.4 18.6 15.4 18.3 14.7 20 12 20.2 12 18.5"/><path d="M8.6 9.2c1.1 0 1.9.8 1.9 1.9M15.4 9.2c-1.1 0-1.9.8-1.9 1.9"/>'),
+  brain: svg('<path d="M12 5.72A3 3 0 0 0 6.26 7.4 3 3 0 0 0 4.38 12.78 3 3 0 0 0 6.74 17.89 2.8 2.8 0 0 0 12 18.66M12 5.72A3 3 0 0 1 17.74 7.4 3 3 0 0 1 19.62 12.78 3 3 0 0 1 17.26 17.89 2.8 2.8 0 0 1 12 18.66V5.72"/><path d="M7.4 8.8c0 1.4.9 2.2 2 2.2M5 13.2c1.6 0 2.6 1 2.6 2.4M16.6 8.8c0 1.4-.9 2.2-2 2.2M19 13.2c-1.6 0-2.6 1-2.6 2.4"/>'),
   flag: svg('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'),
   // Two people: the Agents link and the Team plan card.
   table: svg('<circle cx="12" cy="12" r="6"/><circle cx="12" cy="3.5" r="1.6"/><circle cx="20.5" cy="14" r="1.6"/><circle cx="3.5" cy="14" r="1.6"/><circle cx="12" cy="20.5" r="1.6"/>'),

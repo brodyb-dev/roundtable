@@ -7,9 +7,14 @@
       <stop offset="0" stop-color="#7aa7ff"/>
       <stop offset="1" stop-color="#b48cff"/>
     </linearGradient>
+    <!-- A small gap in the ring around the seat dot (white = shown, black = cut out). -->
+    <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect x="0" y="0" width="1024" height="1024" fill="white"/>
+      <circle cx="656.2" cy="367.8" r="75" fill="black"/>
+    </mask>
   </defs>
   <rect x="0" y="0" width="1024" height="1024" rx="232" fill="#161617"/>
   <rect x="8" y="8" width="1008" height="1008" rx="224" fill="none" stroke="#2e2e31" stroke-width="16"/>
-  <circle cx="512" cy="512" r="204" fill="none" stroke="url(#ring)" stroke-width="84"/>
+  <circle cx="512" cy="512" r="204" fill="none" stroke="url(#ring)" stroke-width="84" mask="url(#gap)"/>
   <circle cx="656.2" cy="367.8" r="54" fill="#ececee"/>
 </svg>
