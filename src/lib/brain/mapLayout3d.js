@@ -122,3 +122,26 @@ export function easeCamera(cam, goal, k) {
 export const ZOOM = { min: 180, max: 1400, home: 620 };
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const round = (n) => Math.round(n * 10) / 10;
+
+/**
+ * Pure: slide the camera sideways/up-down by a drag of (dx, dy) screen pixels, so the
+ * map moves with the pointer (panning). Works at any angle: the move happens in the
+ * plane of the screen. Returns the new target { tx, ty, tz }.
+ */
+export function panCamera(cam, dx, dy, width, height) {
+  const f = (Math.min(width, height) * 1.1) / cam.dist; // pixels per world unit at the target
+  const cy = Math.cos(cam.yaw);
+  const sy = Math.sin(cam.yaw);
+  const cp = Math.cos(cam.pitch);
+  const sp = Math.sin(cam.pitch);
+  // The screen's "right" and "down" directions, turned back into map space.
+  const right = [cy, 0, -sy];
+  const down = [-sp * sy, cp, -sp * cy];
+  const ux = dx / f;
+  const uy = dy / f;
+  return {
+    tx: cam.tx - right[0] * ux - down[0] * uy,
+    ty: cam.ty - right[1] * ux - down[1] * uy,
+    tz: cam.tz - right[2] * ux - down[2] * uy,
+  };
+}

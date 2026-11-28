@@ -866,3 +866,13 @@
 .brain-3d-controls .btn { min-height: 30px; padding: 0 var(--s3); font-size: 13px; }
 .brain-3d-hint summary { cursor: pointer; width: fit-content; }
 .brain-3d-hint p { margin: var(--s1) 0 0; }
+/* ADD / UPDATE / DELETE labels on review cards (always with the word, never color alone). */
+.mem-op { font: 600 11px/16px var(--mono); letter-spacing: 0.06em; }
+.mem-add { color: var(--ok); border-color: var(--ok); }
+.mem-update { color: var(--warn); border-color: var(--warn); }
+.mem-delete { color: var(--danger); border-color: var(--danger); }
+/* ADD / UPDATE / DELETE labels on review cards (always with the word, never color alone). */
+.mem-op { font: 600 11px/16px var(--mono); letter-spacing: 0.06em; }
+.mem-add { color: var(--ok); border-color: var(--ok); }
+.mem-update { color: var(--warn); border-color: var(--warn); }
+.mem-delete { color: var(--danger); border-color: var(--danger); }

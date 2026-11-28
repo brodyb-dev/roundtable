@@ -11,8 +11,8 @@
 //
 // The camera lives outside the canvas, so the view stays put when the page redraws.
 
-import { h } from "./dom.js";
-import { projectPoint, centerOf, clamp, easeCamera, ZOOM } from "../lib/brain/mapLayout3d.js";
+import { h, icon } from "./dom.js";
+import { projectPoint, centerOf, clamp, easeCamera, ZOOM, panCamera } from "../lib/brain/mapLayout3d.js";
 
 const HOME = { yaw: 0.6, pitch: -0.25, dist: ZOOM.home, tx: 0, ty: 0, tz: 0 };
 const view = { cam: { ...HOME }, goal: null, spin: false, litKey: "" };
@@ -65,13 +65,13 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     h("button", { type: "button", class: "btn btn-primary", onclick: () => onOpen(selected) }, "Open note"),
     h("span", { class: "grow" }),
     spinBtn,
-    h("button", { type: "button", class: "btn", onclick: resetView }, "Reset view"),
+    h("button", { type: "button", class: "btn brain-home", title: "Back to the starting view (Home key)", "aria-keyshortcuts": "Home", onclick: resetView }, icon("home"), "Home"),
   );
   const hint = h(
     "details",
     { class: "brain-3d-hint faint" },
     h("summary", {}, "How to move around"),
-    h("p", {}, "Drag to turn, scroll to zoom, double-click a note to fly to it. Keys: arrows turn, + and - zoom, [ and ] step through the notes, Enter opens. Open \"What it saw\" under an answer and click a note to light up what that AI read."),
+    h("p", {}, "Drag to turn, right-drag or Shift+drag to pan, scroll to zoom, double-click a note to fly to it, Home to go back. Keys: arrows turn, Shift+arrows pan, + and - zoom, [ and ] step through the notes, Enter opens. Open \"What it saw\" under an answer and click a note to light up what that AI read."),
   );
   const root = h("div", { class: "brain-3d" }, stage, h("div", { class: "brain-3d-bar" }, caption, controls), hint);
 
@@ -138,8 +138,9 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
       const b = screen.get(e.to);
       if (!a || !b) continue;
       const on = lit.has(e.from) && lit.has(e.to);
-      ctx.globalAlpha = on ? 0.95 : 0.7 * fog((a.depth + b.depth) / 2);
-      ctx.strokeStyle = on ? colors.accent : colors.edge;
+      const near = e.from === selected || e.to === selected; // the open note's own links (one hop)
+      ctx.globalAlpha = on ? 0.95 : near ? 0.9 : 0.28 * fog((a.depth + b.depth) / 2);
+      ctx.strokeStyle = on || near ? colors.accent : colors.edge;
       ctx.lineWidth = on ? 2 : 1;
       ctx.setLineDash(e.kind === "link" && !on ? [4, 4] : []);
       ctx.beginPath();
@@ -228,7 +229,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     wake();
   }
   function resetView() {
-    view.goal = { ...HOME, yaw: view.cam.yaw };
+    view.goal = { ...HOME, yaw: view.cam.yaw }; // also undoes any panning (tx, ty, tz back to 0)
     wake();
   }
   function toggleSpin() {
@@ -240,10 +241,12 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
   // ---- Moving around: drag to turn, wheel or pinch to zoom, click to select, double-click to fly.
   const pointers = new Map();
   stage.addEventListener("pointerdown", (e) => {
-    if (e.pointerType === "mouse" && e.button !== 0) return; // left button only
+    // Left drag turns; right or middle drag, or Shift + left drag, pans (slides the map).
+    if (e.pointerType === "mouse" && e.button > 2) return;
     stage.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, e);
-    if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, moved: 0, pinch: null };
+    const pan = e.button === 1 || e.button === 2 || e.shiftKey;
+    if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, moved: 0, pinch: null, pan };
     else if (drag) (drag.moved += 10), (drag.pinch = null); // a second finger: a pinch, never a tap
     view.goal = null;
   });
@@ -272,8 +275,11 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     drag.x = e.clientX;
     drag.y = e.clientY;
     drag.moved += Math.abs(dx) + Math.abs(dy);
-    view.cam.yaw += dx * 0.006;
-    view.cam.pitch = clamp(view.cam.pitch + dy * 0.006, -1.4, 1.4);
+    if (drag.pan) Object.assign(view.cam, panCamera(view.cam, dx, dy, W, H));
+    else {
+      view.cam.yaw += dx * 0.006;
+      view.cam.pitch = clamp(view.cam.pitch + dy * 0.006, -1.4, 1.4);
+    }
     wake();
   });
   /** A finger or the mouse is done. If one finger is left after a pinch, carry on turning from where it is. */
@@ -309,6 +315,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     },
     { passive: false },
   );
+  stage.addEventListener("contextmenu", (e) => e.preventDefault()); // right-drag pans
   stage.addEventListener("dblclick", (e) => {
     const path = pick(e);
     if (path) select(path, { fly: true });
@@ -320,7 +327,10 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
       const i = nodes.findIndex((n) => n.path === selected);
       select(nodes[(i + by + nodes.length) % nodes.length].path, { fly: true });
     };
-    const keys = {
+    const pan = (dx, dy) => Object.assign(cam, panCamera(cam, dx, dy, W, H));
+    const keys = e.shiftKey
+      ? { ArrowLeft: () => pan(40, 0), ArrowRight: () => pan(-40, 0), ArrowUp: () => pan(0, 40), ArrowDown: () => pan(0, -40) } // Shift+arrows pan
+      : {
       ArrowLeft: () => (cam.yaw -= 0.15),
       ArrowRight: () => (cam.yaw += 0.15),
       ArrowUp: () => (cam.pitch = clamp(cam.pitch - 0.15, -1.4, 1.4)),

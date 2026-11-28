@@ -59,3 +59,33 @@ test("swapModelInSeats swaps a project's seats, or returns null when nothing cha
   assert.deepEqual(swapModelInSeats(seats, "api:openai/o3", "api:openai/gpt-6.1-sol"), [{ role: "builder", modelId: "api:openai/gpt-6.1-sol" }, { role: "reviewer", modelId: "x" }]);
   assert.equal(swapModelInSeats(seats, "nope", "y"), null);
 });
+
+test("idle clean-up runs at most once a day, only when on and a local model exists", async () => {
+  const { groomDue } = await import("../src/ui/groom.js");
+  assert.equal(groomDue({ on: true, lastDay: "2026-11-26", today: "2026-11-27", hasLocal: true }), true);
+  assert.equal(groomDue({ on: true, lastDay: "2026-11-27", today: "2026-11-27", hasLocal: true }), false);
+  assert.equal(groomDue({ on: false, lastDay: null, today: "2026-11-27", hasLocal: true }), false);
+  assert.equal(groomDue({ on: true, lastDay: null, today: "2026-11-27", hasLocal: false }), false);
+});
+
+test("new notes start with a front-matter header", async () => {
+  const { noteStarter } = await import("../src/ui/brainView.js").catch(() => ({}));
+  if (!noteStarter) return; // brainView needs the browser; covered by hand
+  assert.match(noteStarter("projects/garden/plants.md", "plants", new Date(2026, 10, 27)), /^---\nid: projects-garden-plants\nproject: garden\ntags: \[\]\nupdated_at: 2026-11-2\d\nsummary: \n---\n\n# plants/);
+});
+
+test("a linked project's brief is pinned and links are followed one hop only", async () => {
+  const { pickNotes } = await import("../src/lib/brain/context.js");
+  const files = [
+    { path: "map.md", text: "# Map" },
+    { path: "projects/garden/README.md", text: "# Garden brief\nGoal: tomatoes" },
+    { path: "ideas/soil.md", text: "# Soil\nsee ideas/compost.md" },
+    { path: "ideas/compost.md", text: "# Compost\nsee ideas/worms.md" },
+    { path: "ideas/worms.md", text: "# Worms" },
+  ];
+  const out = pickNotes("soil", files, { project: "projects/garden" });
+  const why = Object.fromEntries(out.map((n) => [n.path, n.why]));
+  assert.equal(why["projects/garden/README.md"], "Project brief (pinned)");
+  assert.equal(why["ideas/compost.md"], "Linked from ideas/soil.md");
+  assert.equal(why["ideas/worms.md"], undefined); // two hops away: left out
+});

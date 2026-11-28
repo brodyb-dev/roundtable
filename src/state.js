@@ -29,7 +29,9 @@ export const DEFAULT_SETTINGS = {
   experiments: { cache: false, symbols: false, tokenMeter: false, insights: false },
   keepAlive: "1m", // how long Ollama keeps a model in memory after answering: 0, "1m" or "5m"
   wizardDone: false,
-  lastSeenVersion: null, // for "What's new" after an update
+  lastSeenVersion: null,
+  brainGroomLocal: false, // opt-in: a local model suggests Brain clean-ups when idle
+  brainGroomDay: null, // for "What's new" after an update
   cloudOnly: false, // chose "Skip, use cloud only" in the wizard
   sidebarCollapsed: false,
   compareModelIds: [],

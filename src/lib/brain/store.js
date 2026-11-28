@@ -456,7 +456,7 @@ export function brainOn() {
  * The notes to send with a question.
  * @returns {{ notes: {path, text, why, cut}[], blocked: string[] }}  blocked = notes left out because they look like they hold a key
  */
-export async function notesFor(question) {
+export async function notesFor(question, { project = null } = {}) {
   if (!brainOn()) return { notes: [], blocked: [] };
   try {
     const { files, blocked } = await readAll();
@@ -465,7 +465,7 @@ export async function notesFor(question) {
       // "Find notes by meaning" (Brain page): free, on this PC; falls back to words if Ollama isn't there.
       prefer = await meaningMatchesQuick(question, files).then((m) => m.slice(0, MAX_MEANING).map((x) => x.path)).catch(() => []);
     }
-    return { notes: pickNotes(question, files, { prefer }), blocked };
+    return { notes: pickNotes(question, files, { prefer, project }), blocked };
   } catch (err) {
     console.warn("Roundtable: couldn't read the Brain for this question.", err);
     return { notes: [], blocked: [] };

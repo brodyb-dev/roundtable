@@ -7,11 +7,14 @@
 // down; the person sees exactly what was included under each answer.
 
 import { topFolder } from "./paths.js";
+import { findLinks } from "./mapLayout.js";
 import { SUGGEST_HOW } from "./suggest.js";
 
 export const BUDGET_CHARS = 6000; // about 1,500 tokens of notes per question
 export const PER_NOTE_CHARS = 2000;
 export const MAX_MATCHES = 3;
+export const MAX_LINKED = 3; // notes one link away from a match (never further, to keep answers on topic)
+export const MAX_PROJECT = 3; // other notes in the linked project
 
 const ALWAYS = ["map.md", "corrections.md"];
 const NEVER = new Set(["changelog.md"]);
@@ -41,7 +44,7 @@ function isStarterOnly(text) {
  * @param {{path, text}[]} files  brain notes (text already read)
  * @returns {{path, text, why, cut}[]}  in the order they're sent; `cut` = shortened to fit
  */
-export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [] } = {}) {
+export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [], project = null } = {}) {
   const q = wordsOf(question);
   const usable = files.filter((f) => !NEVER.has(f.path) && topFolder(f.path) !== "skills" && f.text?.trim() && !isStarterOnly(f.text));
   const chosen = [];
@@ -49,6 +52,11 @@ export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [] 
   for (const p of ALWAYS) {
     const f = usable.find((x) => x.path === p);
     if (f) add(f, p === "map.md" ? "Always read first" : "Always read");
+  }
+  // Tier 1, working context: a chat linked to a project always gets that project's brief.
+  if (project) {
+    const brief = usable.find((x) => x.path === `${project}/README.md`);
+    if (brief) add(brief, "Project brief (pinned)");
   }
   for (const f of usable) if (topFolder(f.path) === "me") add(f, "About you");
   // Notes closest in meaning (meaning.js, when "Find notes by meaning" is on), before word matches.
@@ -71,6 +79,18 @@ export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [] 
     .sort((a, b) => b.score - a.score || a.f.path.localeCompare(b.f.path))
     .slice(0, MAX_MATCHES);
   for (const { f, hits } of scored) add(f, `Matches "${hits.slice(0, 3).join('", "')}"`);
+  // Tier 2, linked notes: only one hop from what matched, never further.
+  const matched = new Set([...prefer, ...scored.map((x) => x.f.path)]);
+  let linked = 0;
+  for (const [from, to] of findLinks(usable)) {
+    if (linked >= MAX_LINKED) break;
+    const f = matched.has(from) && usable.find((x) => x.path === to);
+    if (f && !chosen.some((c) => c.path === to)) (add(f, `Linked from ${from}`), linked++);
+  }
+  // Other notes in the linked project, newest first by name order (decisions, progress...).
+  if (project) {
+    for (const f of usable.filter((x) => x.path.startsWith(`${project}/`)).slice(0, MAX_PROJECT)) add(f, "In this project");
+  }
   // Fit the budget: shorten long notes, drop what doesn't fit (map.md always stays).
   let left = budget;
   const out = [];
