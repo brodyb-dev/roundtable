@@ -317,8 +317,9 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
       result = await provider.chatStream({ apiKey, model: modelId, messages: toSend, system, onToken: collect, onThinking, signal });
     }
   } catch (err) {
-    if (err.code === "ABORTED" && model.kind === "cloud" && !model.subscription && partial) {
-      // Paid APIs charge for words written before Stop. Record an estimate.
+    if (model.kind === "cloud" && !model.subscription && partial) {
+      // Paid APIs charge for words written before Stop, or before a dropped connection
+      // or server error part-way through. Record an estimate so Usage stays honest.
       const est = estimateStoppedCost(modelId, messages, system, partial, overrides);
       await recordUsage({ modelId, servedBy: modelId, inTok: est.inTok, outTok: est.outTok, costUsd: est.costUsd, estimated: true, kind, qid, category });
       err.estimatedCostUsd = est.costUsd;
