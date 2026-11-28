@@ -29,6 +29,7 @@
 import { seatByKey, seatKey } from "./seats.js";
 import { today } from "./plan.js";
 import { intakePrompt, parseIntake, reviewPrompt, parseReview, stuckMessage } from "./plan.js";
+import { readJson, shorten } from "../orchestrator.js";
 import { takeActions, ACTIONS_HOW } from "./actions.js";
 import { gateFor } from "./gates.js";
 import { callCost, overLimit, estimateRun, DEFAULT_LIMIT } from "./costGuard.js";
@@ -350,6 +351,11 @@ async function doTask(project, deps, task) {
   if (seat.role === "builder" && !deps.canEdit(seat.modelId)) {
     return blocked(project, deps, `The AI in the Builder seat (${deps.labelOf?.(seat.modelId) ?? seat.modelId}) can't change files (its badge says "Chat only"). Pick a bigger or cloud AI for the Builder, then press Continue.`);
   }
+  if (task.compareWith && reviewer?.modelId) {
+    const outcome = await compareBuilders(project, deps, task, seat, reviewer);
+    if (outcome !== "continue") return outcome;
+    return doTask(project, deps, task); // the winner carries on (only if the checks didn't all pass)
+  }
   while (task.round < run.cap) {
     if (deps.stopped?.()) {
       await stopRun(project, deps);
@@ -398,6 +404,104 @@ async function doTask(project, deps, task) {
   return "stuck";
 }
 
+/** Where a Builder's attempt goes in a comparison. */
+export const attemptFolder = (seat) => `attempts/${seatKey(seat)}/`;
+
+/** What the checker is asked in a comparison. */
+export function comparePrompt({ goal, task, files, a, b }) {
+  return `Two Builders did the same task, each in its own folder. Check both against the done checks and pick the better one.
+Today is ${today()}. Nobody can browse the web; judge what is in the files.
+
+Goal of the project: ${goal}
+Task ${task.n}: ${task.title}
+Done checks:
+${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
+
+Attempt A: ${a.name}, files in ${a.dir}
+Attempt B: ${b.name}, files in ${b.dir}
+
+${files}
+
+Answer with JSON only:
+{"winner": "A" or "B", "why": "one or two sentences comparing them", "checks": [{"pass": true, "why": "for the WINNER, one per check"}], "summary": "one sentence"}`;
+}
+
+/** Pure: read the comparison answer. Unreadable = attempt A wins with every check failing, so nothing slips through. */
+export function parseCompare(text, task) {
+  const data = readJson(text);
+  const winner = String(data?.winner ?? "").trim().toUpperCase() === "B" ? "B" : "A";
+  const review = parseReview(JSON.stringify({ checks: data?.checks ?? [], summary: data?.summary ?? "" }), task);
+  return { winner, why: shorten(String(data?.why ?? ""), 400), ...review };
+}
+
+/**
+ * Two Builders, one task: each works in its own folder, the checker picks the better
+ * attempt, and the winner's files are copied to the project (the attempts folders stay,
+ * so the person can look at both). Returns "passed", "continue" (the winner fixes the
+ * failing checks in the normal rounds), or a stop status.
+ */
+async function compareBuilders(project, deps, task, seatA, reviewer) {
+  const seatB = seatByKey(project.seats, task.compareWith);
+  if (!seatB?.modelId || seatB === seatA) {
+    task.compareWith = undefined;
+    return "continue";
+  }
+  const pair = [seatA, seatB];
+  const results = [];
+  for (const seat of pair) {
+    if (deps.stopped?.()) return (await stopRun(project, deps), "stopped");
+    task.state = "working";
+    deps.emit?.({ type: "task", task });
+    const work = await workOn(project, deps, seat, task, { attemptDir: attemptFolder(seat) });
+    if (work.status !== "done") return work.status;
+    results.push(work.text);
+  }
+  task.state = "review";
+  deps.emit?.({ type: "task", task });
+  const dirs = pair.map(attemptFolder);
+  const files = (await fileContext(deps.files, BUILDER_BUDGET, `${dirs.join(" ")} ${(await deps.files.list()).map(([p]) => p).filter((p) => dirs.some((d) => p.startsWith(d))).join(" ")}`)).text;
+  const prompt = comparePrompt({ goal: project.goal, task, files, a: { name: seatA.name, dir: dirs[0] }, b: { name: seatB.name, dir: dirs[1] } });
+  if (!(await canSpend(project, deps, reviewer.modelId, ROLE_HOW.reviewer + prompt, "review"))) return "paused";
+  let res;
+  try {
+    res = await askSeat(project, deps, reviewer, { system: ROLE_HOW.reviewer, prompt, kind: "review" });
+  } catch (err) {
+    return failed(project, deps, err);
+  }
+  const verdict = parseCompare(res.text, task);
+  const winner = verdict.winner === "B" ? seatB : seatA;
+  const winDir = attemptFolder(winner);
+  // Copy the winner's files to the project (checkpointed like any change).
+  const theirs = (await deps.files.list()).map(([p]) => p).filter((p) => p.startsWith(winDir));
+  const copies = [];
+  for (const path of theirs) copies.push({ type: "write", path: path.slice(winDir.length), text: await deps.files.read(path) });
+  const lines = copies.length ? await applyActions(project, deps, copies, `${winner.name} won task ${task.n}`, winner.name) : [];
+  task.round++;
+  task.lastReview = verdict.checks;
+  task.seat = seatKey(winner); // the winner owns the task from here
+  task.compareWith = undefined;
+  say(project, deps, {
+    from: "reviewer",
+    seat: reviewer.name,
+    modelId: reviewer.modelId,
+    kind: "review",
+    task: task.n,
+    round: task.round,
+    checks: verdict.checks,
+    text: `Comparison for task ${task.n}: ${winner.name} wins. ${verdict.why} Its files were copied to the project; both attempts stay in attempts/.${lines.length ? `\n${lines.join("\n")}` : ""}`.trim(),
+    cost: res.cost,
+  });
+  if (verdict.pass) {
+    task.state = "passed";
+    deps.emit?.({ type: "task", task });
+    await saveNow(project, deps);
+    return "passed";
+  }
+  task.feedback = verdict.checks.filter((c) => !c.pass).map((c) => `- ${c.check}${c.why ? `: ${c.why}` : ""}`).join("\n");
+  await saveNow(project, deps);
+  return "continue";
+}
+
 async function blocked(project, deps, text) {
   project.run.status = "paused";
   project.run.pausedFor = "seat";
@@ -441,10 +545,10 @@ ${files}`;
 }
 
 /** The seat does its part of the task. Returns { status: "done", text } or { status } when the run had to stop. */
-async function workOn(project, deps, seat, task) {
+async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const about = `${task.title} ${task.checks.join(" ")} ${task.feedback ?? ""}`;
   const { text: files, shown } = await fileContext(deps.files, seat.role === "builder" ? BUILDER_BUDGET : FILE_BUDGET, about);
-  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder" });
+  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder" }) + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
   const kind = seat.role === "builder" ? "build" : "research";
   const system = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };
@@ -465,6 +569,8 @@ async function workOn(project, deps, seat, task) {
       if (seat.role === "builder") {
         const taken = takeActions(text);
         text = taken.text;
+        // A comparison keeps each Builder's work in its own folder.
+        if (attemptDir) for (const a of taken.actions) if (a.path && !a.path.startsWith(attemptDir)) a.path = attemptDir + String(a.path).replace(/^[\\/]+/, "");
         lines = await applyActions(project, deps, taken.actions, `${seat.name}: task ${task.n}`, seat.name, { shown });
         lines.push(...taken.problems);
       }

@@ -693,6 +693,31 @@ function composer(p) {
 
 const seatName = (p, key) => (key === "you" ? "You" : key === "none" ? "nobody" : (() => { const s = seatByKey(p.seats, key); return s ? seatTitle(s) : key; })());
 
+/**
+ * "Compare with Builder 2": both Builders do this task in their own folders, the checker
+ * picks the better one, and the winner's files go into the project. Only for Builder tasks
+ * when another Builder seat has an AI.
+ */
+function compareControl(p, t) {
+  const doer = seatByKey(p.seats, t.seat);
+  if (doer?.role !== "builder" || !t.checker || t.checker === "none") return null;
+  const rivals = p.seats.filter((s) => s.role === "builder" && s.modelId && s !== doer);
+  if (!rivals.length) return null;
+  const sel = h(
+    "select",
+    { class: "input ws-mini-select", "aria-label": `Compare task ${t.n} with another Builder` },
+    h("option", { value: "" }, "no comparison"),
+    rivals.map((s) => h("option", { value: seatKey(s), selected: seatKey(s) === t.compareWith ? true : null }, `compare with ${seatTitle(s)}`)),
+  );
+  sel.addEventListener("change", async () => {
+    t.compareWith = sel.value || undefined;
+    p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap });
+    await saveProject(p);
+    draw();
+  });
+  return h("label", {}, " · ", sel);
+}
+
 /** One task in the plan card: who does it and who checks it can be changed before Run. */
 function planTaskEditor(p, t) {
   const doers = [...p.seats.filter((s) => s.role !== "lead" && s.modelId).map(seatKey), "you"];
@@ -718,6 +743,7 @@ function planTaskEditor(p, t) {
         else if (t.checker === v || !t.checker || t.checker === "none") t.checker = seatKey(p.seats.find((s) => s.role === "reviewer" && s.modelId && seatKey(s) !== v) ?? p.seats.find((s) => s.role !== "lead" && s.modelId && seatKey(s) !== v)) ?? "none";
       })),
       h("label", {}, " checked by ", pick("Checked by", t.checker ?? "none", [...checkers, ...(t.seat === "you" ? ["none"] : [])], (v) => (t.checker = v))),
+      compareControl(p, t),
       t.uses?.length ? h("span", { class: "faint" }, ` · builds on ${t.uses.join(" and ")}`) : null,
       t.due ? h("span", { class: "faint" }, ` · ${dueText(t.due)}`) : null,
       h("button", { type: "button", class: "btn-text", onclick: () => breakDown(p, t) }, "Break it down"),

@@ -44,8 +44,9 @@ export function estimateRun({ tasks, seats, promptChars = 4000, cap = 3, overrid
     const role = (seats.find((s) => (s.key ?? s.role) === t.seat) ?? {}).role ?? t.seat;
     const kind = role === "builder" ? "build" : "research";
     const checker = t.checker && t.checker !== "none" ? seatOf(t.checker) : null;
-    low += add(worker, kind, 1) + add(checker, "review", 1);
-    high += add(worker, kind, cap) + add(checker, "review", cap);
+    const rival = t.compareWith ? seatOf(t.compareWith) : null; // a comparison: the second Builder works once too
+    low += add(worker, kind, 1) + add(rival, "build", 1) + add(checker, "review", 1);
+    high += add(worker, kind, cap) + add(rival, "build", 1) + add(checker, "review", cap);
   }
   const summary = add(seatOf("lead"), "summary", 1);
   return { low: low + summary, high: high + summary, unknown };
