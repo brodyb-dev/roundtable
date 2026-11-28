@@ -159,7 +159,7 @@ test("every built-in cloud model is named by its real model, with a plain-Englis
     assert.equal(modelLabel(m.id), m.label);
   }
   assert.equal(modelLabel("claude-opus-5-5"), "Claude Opus 5.5");
-  assert.match(findModel("claude-opus-5-5").description, /Smartest, slower, costs more/);
+  assert.match(findModel("claude-opus-5-5").description, /Very smart, costs more/);
   // "DeepSeek" alone doesn't say which model; the label and note now do.
   assert.equal(modelLabel("deepseek-chat"), "DeepSeek V4.1 Flash");
   assert.match(findModel("deepseek-chat").description, /deepseek-flash/);

@@ -19,9 +19,11 @@ import { AppError, isContextTooLong, isImageTooLarge, contextTooLongError, pictu
 import { toClaudeMessages, hasImages } from "./vision.js";
 
 export const CLAUDE_MODELS = [
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5", description: "Smartest, slower, costs more · about 2¢ per answer", isDefault: true },
-  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", description: "Smart and quicker · about 1¢ per answer" },
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5", description: "Very smart, costs more · about 1¢ per answer", isDefault: true },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", description: "Smart and quicker · about 0.6¢ per answer" },
   { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", description: "Fastest and cheapest · a fraction of a cent" },
+  // Last on purpose: "first usable model" must never be the most expensive one.
+  { id: "claude-fable-5-2", label: "Claude Fable 5.2", description: "Anthropic's most capable model · slowest, costs the most · about 2¢ per answer" },
 ];
 
 const REFUSAL_TEXT =

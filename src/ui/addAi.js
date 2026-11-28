@@ -149,7 +149,7 @@ function drawList() {
   // The big services are shown first with their own cards, so leave them out of the lists below.
   const bigTools = new Set(BIG_SERVICES.flatMap((s) => s.ways.map((w) => w.tool)).filter(Boolean));
   const bigKeys = new Set(BIG_SERVICES.flatMap((s) => s.ways.map((w) => w.keyProvider)).filter(Boolean));
-  const subscriptionRows = CLI_MODELS.filter((m) => !bigTools.has(m.tool)).map((m) => choice({ name: m.service, tag: m.plan, ...planParts(m) }));
+  const subscriptionRows = CLI_MODELS.filter((m) => !bigTools.has(m.tool) && m.offered !== false).map((m) => choice({ name: m.service, tag: m.plan, ...planParts(m) }));
 
   const ollamaCount = state.models.filter((m) => m.provider === "ollama").length;
   const ollamaRow = choice({
@@ -367,11 +367,11 @@ function modelStep(p, models, body, done) {
     done();
   };
 
-  render(
-    body,
-    h("h3", { class: "addai-group" }, p.needsKey ? "3. Pick your models" : "Pick your models"),
-    recommended.length ? h("p", { class: "muted", style: "margin:0" }, "Recommended for chatting:") : null,
-    recommendedBox,
+  // The full list. When there are picks, it waits behind "Show all N models",
+  // so most people only ever see the 3-4 picks.
+  const fullList = h(
+    "div",
+    { class: "addai-full", hidden: recommended.length > 0 && [...chosen].every((id) => recommendedIds.has(id)) },
     search,
     h(
       "div",
@@ -382,11 +382,28 @@ function modelStep(p, models, body, done) {
     ),
     listBox,
     h("div", { class: "row-actions" }, typed, btn("Add", addTyped)),
+  );
+  const chatCount = models.filter((m) => isChatModel(m.id)).length;
+  const showAllBtn = fullList.hidden
+    ? btn(`Show all ${chatCount} models`, () => {
+        fullList.hidden = false;
+        showAllBtn.remove();
+        search.focus();
+      })
+    : null;
+
+  render(
+    body,
+    h("h3", { class: "addai-group" }, p.needsKey ? "3. Pick your models" : "Pick your models"),
+    recommended.length ? h("p", { class: "muted", style: "margin:0" }, "Recommended for chatting:") : null,
+    recommendedBox,
+    showAllBtn ? h("div", {}, showAllBtn) : null,
+    fullList,
     h("div", { class: "row-actions model-save" }, countEl, h("span", { class: "topbar-spacer" }), p.needsKey ? btn(`Remove ${p.name}`, remove) : null, btn("Save my choices", save, true)),
     p.models ? h("p", { class: "faint" }, `${p.name} doesn't list its models, so these are the usual ones. Check ${p.name}'s docs for newer names.`) : null,
   );
   drawModels();
-  setTimeout(() => search.focus(), 0);
+  setTimeout(() => (recommended.length ? body.querySelector("input[type=checkbox]") : search)?.focus(), 0);
 }
 
 

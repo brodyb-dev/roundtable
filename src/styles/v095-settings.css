@@ -61,3 +61,39 @@
   min-width: 7.5em;
   justify-content: center;
 }
+
+/* Settings > API keys: company tiles (v1.0). A company's models only show after you open it. */
+.company-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+.company-tile {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.company-tile:hover { background: var(--hover); }
+.company-tile b { font-size: 15px; }
+
+/* Yellow notes for saved models a company is retiring. */
+.retire-notes { display: grid; gap: 8px; }
+.retire-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--warn);
+  border-radius: var(--r-md);
+  font: var(--t-sm) var(--font);
+}
+.retire-note > span { flex: 1; min-width: 200px; }
+.retire-note svg { color: var(--warn); flex: none; }

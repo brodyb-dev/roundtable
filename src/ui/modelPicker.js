@@ -19,7 +19,7 @@ function priceChip(model) {
     return h("span", { class: "chip" }, meter ? `Your plan · ${meter.split(",")[0]}` : "Your plan · no extra cost");
   }
   // Rough cost per typical answer, in plain words.
-  const chipText = { "claude-opus-5-5": "Costs a few cents", "claude-sonnet-5-5": "About 1¢ per answer" }[model.id] ?? "Costs a fraction of a cent";
+  const chipText = { "claude-fable-5-2": "About 2¢ per answer", "claude-opus-5-5": "About 1¢ per answer", "claude-sonnet-5-5": "Under 1¢ per answer" }[model.id] ?? "Costs a fraction of a cent";
   return h("span", { class: "chip" }, chipText);
 }
 

@@ -18,6 +18,7 @@ import { friendlyError } from "../lib/errors.js";
 import { confirmDialog } from "./focus.js";
 import { openExternal, startOllamaAndWait, hooks } from "../actions.js";
 import { THEMES, TEXT_SIZES } from "../lib/theme.js";
+import { retiringModels, swapModelInSettings } from "../lib/retired.js";
 // Vite can import a JSON file directly. Reading the version from package.json
 // keeps the About page in step with the real version (no hand-typed number).
 import pkg from "../../package.json";
@@ -279,6 +280,7 @@ function models() {
   defaultSelect.addEventListener("change", () => saveSettings({ defaultModelId: defaultSelect.value || null }));
 
   return [
+    retiringNotes(),
     ollamaLine,
     folderRow,
     memorySettings(),
@@ -330,40 +332,79 @@ function memorySettings() {
   );
 }
 
+// ---------- Models being retired ----------
+// A yellow note for each saved model a company is shutting down, with a one-click switch.
+function retiringNotes() {
+  const st = state.settings;
+  const ids = [
+    ...(st.addedModels ?? []).map((a) => `api:${a.provider}/${a.model}`),
+    st.defaultModelId,
+    st.judgeModelId,
+    ...(st.compareModelIds ?? []),
+    ...state.personas.map((p) => p.modelId),
+  ].filter(Boolean);
+  const list = retiringModels(ids);
+  if (!list.length) return null;
+  return h(
+    "div",
+    { class: "retire-notes", role: "region", "aria-label": "Models being retired" },
+    list.map((r) => {
+      const to = r.replacement.replace(/^api:[a-z0-9]+\//, "");
+      const b = h("button", { type: "button", class: "btn" }, `Switch to ${to}`);
+      b.addEventListener("click", async () => {
+        await saveSettings(swapModelInSettings(state.settings, r.id, r.replacement));
+        if (state.personas.some((p) => p.modelId === r.id)) {
+          state.personas = state.personas.map((p) => (p.modelId === r.id ? { ...p, modelId: r.replacement } : p));
+          await savePersonas();
+        }
+        await refreshModels();
+        announce(`Switched to ${to}`);
+        renderSettings();
+      });
+      return h("div", { class: "retire-note" }, icon("alert"), h("span", {}, r.text), b);
+    }),
+  );
+}
+
 // ---------- API keys ----------
 // One "Connect" card per cloud service (see connect.js).
 function keys() {
-  // Every other service, picked from one dropdown so the page stays short.
+  // Company tiles first; a company's models only show after you open it.
+  const tile = (name, note, open) => {
+    const b = h("button", { type: "button", class: "company-tile" }, h("b", {}, name), h("span", { class: "faint" }, note));
+    b.addEventListener("click", () => open(b));
+    return b;
+  };
+  const added = state.settings.addedModels ?? [];
+  const countFor = (id) => added.filter((a) => a.provider === id).length;
+  const noteFor = (id, needsKey = true) => {
+    const n = countFor(id);
+    const on = needsKey ? Boolean(state.apiKeys[id]?.trim()) : n > 0;
+    return on ? (n ? `${n} ${n === 1 ? "model" : "models"} added` : "Connected") : needsKey ? "Not connected" : "Not set up";
+  };
+  const keyTile = (key) => tile(SERVICES[key].name, state.apiKeys[key]?.trim() ? "Connected" : "Not connected", (b) => openConnectPanel(key, b, renderSettings));
+  const serviceTile = (id) => {
+    const p = providerById(id);
+    return tile(p.name, noteFor(p.id, p.needsKey), (b) => openServiceSetup(p, b));
+  };
+  const BIG = ["openai", "gemini", "grok"];
   const groups = [
     ["free", "Free or free tier"],
     ["paid", "Pay per question"],
     ["more", "More services"],
     ["local", "On this PC"],
   ];
-  const picker = h(
-    "select",
-    { class: "input", "aria-label": "Service to connect", style: "max-width:320px" },
-    h("option", { value: "" }, "Choose a service..."),
-    groups.map(([id, label]) =>
-      h(
-        "optgroup",
-        { label },
-        // Claude and DeepSeek have their own guided Connect panel; they sit in the list like any other.
-        id === "paid" ? Object.entries(SERVICES).map(([key, s]) => h("option", { value: `key:${key}` }, s.name)) : null,
-        PROVIDERS.filter((p) => p.group === id).map((p) => h("option", { value: p.id }, p.name)),
-      ),
-    ),
+  const more = h(
+    "details",
+    { class: "addai-more" },
+    h("summary", {}, `More services (${PROVIDERS.filter((p) => !BIG.includes(p.id)).length})`),
+    groups.map(([id, label]) => {
+      const list = PROVIDERS.filter((p) => p.group === id && !BIG.includes(p.id));
+      return list.length ? [h("h3", { class: "addai-group" }, label), h("div", { class: "company-tiles" }, list.map((p) => serviceTile(p.id)))] : null;
+    }),
   );
-  const connectBtn = h("button", { type: "button", class: "btn btn-primary" }, "Connect");
-  connectBtn.addEventListener("click", () => {
-    if (picker.value.startsWith("key:")) return openConnectPanel(picker.value.slice(4), connectBtn, renderSettings);
-    const p = providerById(picker.value);
-    if (p) openServiceSetup(p, connectBtn);
-    else picker.focus();
-  });
 
   // Services already connected (or local apps with models added), as cards.
-  const added = state.settings.addedModels ?? [];
   const connected = PROVIDERS.filter((p) => (p.needsKey ? state.apiKeys[p.id]?.trim() : added.some((a) => a.provider === p.id)));
   const cards = connected.map((p) => {
     const count = added.filter((a) => a.provider === p.id).length;
@@ -388,9 +429,11 @@ function keys() {
   const total = PROVIDERS.length + Object.keys(SERVICES).length;
   return [
     h("p", { class: "muted" }, "Connect the services you want to use. Keys are saved only on this PC and are only sent to that company."),
-    h("h2", {}, "Connect a service"),
-    h("p", { class: "muted" }, `${total} to choose from, including ChatGPT, Claude, Gemini, Grok, Perplexity, DeepSeek, Groq, OpenRouter and Mistral.`),
-    h("div", { class: "row-actions" }, picker, connectBtn),
+    retiringNotes(),
+    h("h2", {}, "Pick a company"),
+    h("p", { class: "muted" }, `Open one to connect it and choose its models. ${total} to choose from.`),
+    h("div", { class: "company-tiles" }, keyTile("claude"), serviceTile("openai"), serviceTile("gemini"), serviceTile("grok"), keyTile("deepseek")),
+    more,
     keyCards.length || cards.length ? h("h2", {}, "Connected") : h("p", { class: "faint" }, "Nothing connected yet."),
     keyCards,
     cards,
