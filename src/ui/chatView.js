@@ -1,6 +1,7 @@
 // chatView.js – the Chat screen: messages, streaming answers, prompt starters.
 
 import { projectFolder } from "../lib/brain/projects.js";
+import { chatTools, runWithTools } from "./chatTools.js";
 import { h, icon, render, kindChip, announce } from "./dom.js";
 import {
   state,
@@ -1009,18 +1010,25 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
   const saw = promptPicture({ instructions, notes, blocked, suggest, history: messages.slice(0, -1), question: questionText, files: question.files ?? [], pictures: question.images?.length ?? 0 });
   let ok = false;
   try {
-    const result = await send({
-      modelId,
-      messages,
-      system: systemWithBrain(instructions, notes, { suggest }),
-      onToken: (t) => stream.push(t),
-      onThinking,
-      signal: controller.signal,
-      cacheMode: experimentCache ? mode : "off",
-      kind: "chat",
-      qid,
-      category,
-    });
+    // Tools from Settings > Tools (MCP). Discussion turns don't get tools.
+    const tooling = messagesOverride ? { tools: [], servers: [] } : await chatTools(chat);
+    const system = [systemWithBrain(instructions, notes, { suggest }), tooling.prompt].filter(Boolean).join("\n\n");
+    const sendOnce = (msgs) =>
+      send({
+        modelId,
+        messages: msgs,
+        system,
+        onToken: (t) => stream.push(t),
+        onThinking,
+        signal: controller.signal,
+        cacheMode: experimentCache && !tooling.tools.length ? mode : "off", // never reuse a saved answer that used tools
+        kind: "chat",
+        qid,
+        category,
+      });
+    const result = tooling.tools.length
+      ? await runWithTools({ chat, messages, tools: tooling.tools, servers: tooling.servers, sendOnce, modelName: modelLabel(modelId), onNote: (t) => announce(t) })
+      : await sendOnce(messages);
     // Brain suggestions at the end of the answer are taken out and sent to the review queue.
     // A saved (cached) answer already queued its suggestions the first time.
     const taken = suggest ? takeSuggestions(result.text) : { text: result.text, suggestions: [] };
@@ -1040,6 +1048,7 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
       servedBy: result.servedBy,
       reportedModel: result.reportedModel, // the model a subscription app said it used
       imagesDropped: result.imagesDropped || undefined, // it couldn't see the pictures
+      toolImages: result.toolImages?.length ? result.toolImages : undefined, // pictures a tool made (shown in the canvas)
       // A refusal note isn't a real answer, so it's never sent back to the model.
       refused: result.refused || undefined,
       stats: { ms: result.ms, inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: result.costUsd, cached: result.cached, estimated: result.estimated, subscription: result.subscription || undefined },

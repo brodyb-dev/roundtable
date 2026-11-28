@@ -9,6 +9,7 @@ import { openModelsFolderDialog } from "./modelsFolder.js";
 import { set } from "../lib/storage.js";
 import { CLOUD_MODELS, unloadAll, CLI_MODELS, OTHER_PLANS, openSignIn, planUsage, PROVIDERS, providerById, modelLabel } from "../lib/providers/index.js";
 import { agentsPage } from "./agentsPage.js";
+import { toolsPage } from "./toolsSettings.js";
 import { openServiceSetup } from "./addAi.js";
 import { SERVICES } from "../lib/keys.js";
 import { connectCard, openConnectPanel } from "./connect.js";
@@ -30,6 +31,7 @@ const SECTIONS = [
   { id: "appearance", label: "Appearance" },
   { id: "keys", label: "API keys" },
   { id: "subscriptions", label: "Subscriptions" },
+  { id: "tools", label: "Tools (MCP)" },
   { id: "personas", label: "Agents" },
   { id: "pricing", label: "Pricing" },
   { id: "privacy", label: "Privacy" },
@@ -68,7 +70,7 @@ export function renderSettings() {
   );
   // The section list lives in the app's list column (next to the rail). Agents has its own list.
   if (state.settingsSection !== "personas") renderKeepingFocus(listBody("settings"), nav);
-  const builders = { models, appearance, keys, subscriptions, personas, pricing, privacy, experiments, about };
+  const builders = { models, appearance, keys, subscriptions, tools: () => toolsPage(renderSettings), personas, pricing, privacy, experiments, about };
   const section = SECTIONS.find((s) => s.id === state.settingsSection) ?? SECTIONS[0];
   // Redrawing replaces the elements; renderKeepingFocus puts focus back on
   // the matching control so keyboard users don't lose their place.

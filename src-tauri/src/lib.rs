@@ -12,6 +12,7 @@ mod project_fs;
 mod cli;
 mod ollama_dir;
 mod secrets;
+mod mcp;
 
 use std::process::{Command, Stdio};
 use sysinfo::System;
@@ -456,8 +457,18 @@ pub fn run() {
             project_fs::project_run_stop,
             project_fs::checkpoint_save,
             project_fs::checkpoint_list,
-            project_fs::checkpoint_restore
+            project_fs::checkpoint_restore,
+            mcp::mcp_start,
+            mcp::mcp_send,
+            mcp::mcp_stop,
+            mcp::mcp_allow_url
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Roundtable");
+        .build(tauri::generate_context!())
+        .expect("error while running Roundtable")
+        .run(|_app, event| {
+            // Local tool servers stop with the app.
+            if let tauri::RunEvent::Exit = event {
+                mcp::stop_all();
+            }
+        });
 }

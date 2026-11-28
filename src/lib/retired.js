@@ -12,6 +12,9 @@
 // the plain id for built-in ones (Claude).
 
 export const RETIRED = {
+  // OpenAI picture models, 2026-12-01 (used by "Make a picture")
+  "image:openai/gpt-image-1-mini": { date: "2026-12-01", replacement: "image:openai/gpt-image-2.6-flare" },
+  "image:openai/gpt-image-1.5": { date: "2026-12-01", replacement: "image:openai/gpt-image-2.6-flare" },
   // OpenAI, 2026-12-11
   "api:openai/gpt-5": { date: "2026-12-11", replacement: "api:openai/gpt-6.1-sol" },
   "api:openai/gpt-5-2025-08-07": { date: "2026-12-11", replacement: "api:openai/gpt-6.1-sol" },
@@ -59,8 +62,8 @@ export function retiredInfo(id, today = new Date()) {
   if (!r) return null;
   const days = daysUntil(r.date, today);
   const passed = days <= 0;
-  const name = id.replace(/^api:[a-z0-9]+\//, "");
-  const next = r.replacement.replace(/^api:[a-z0-9]+\//, "");
+  const name = id.replace(/^(api|image):[a-z0-9]+\//, "");
+  const next = r.replacement.replace(/^(api|image):[a-z0-9]+\//, "");
   const when = new Date(`${r.date}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
   const text = r.rerouted
     ? passed

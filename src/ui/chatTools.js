@@ -1,0 +1,121 @@
+// chatTools.js – tool use in chats (MCP servers from Settings > Tools).
+//
+// How it works: the AI's instructions list the tools. When the AI writes a
+// <rt-tool name="server.tool">{...}</rt-tool> block, Roundtable stops, shows you what
+// it wants to do, and only runs it after you press Allow. The result goes back to the
+// AI, which then carries on. At most 5 tool uses per answer.
+
+import { h } from "./dom.js";
+import { state, saveChats } from "../state.js";
+import { infoDialog } from "./focus.js";
+import { serversFor, toolsFor, callTool } from "../lib/mcp/servers.js";
+import { toolsPrompt, takeToolCall, resultText, resultImages } from "../lib/mcp/protocol.js";
+
+export const MAX_TOOL_ROUNDS = 5;
+
+/** The tools a chat may use (none when no server is on). */
+export async function chatTools(chat) {
+  const servers = serversFor(state.settings.mcpServers, chat?.projectName ?? null);
+  if (!servers.length) return { tools: [], servers: [], problems: [] };
+  const { tools, problems } = await toolsFor(servers);
+  return { tools, servers, problems, prompt: toolsPrompt(tools) };
+}
+
+/** Ask the person: run this tool? Resolves "once", "always" or "deny". */
+function askToRun(chat, call, tool, modelName) {
+  return new Promise((resolve) => {
+    let answer = "deny";
+    const pre = h("pre", { class: "tool-args" }, JSON.stringify(call.args ?? {}, null, 2));
+    const once = h("button", { type: "button", class: "btn btn-primary" }, "Allow once");
+    const always = h("button", { type: "button", class: "btn" }, "Always allow in this chat");
+    const deny = h("button", { type: "button", class: "btn" }, "Don't allow");
+    const close = infoDialog({
+      title: "Use a tool?",
+      content: [
+        h("p", {}, h("b", {}, modelName), " wants to use ", h("b", {}, call.name), "."),
+        tool?.description ? h("p", { class: "faint" }, tool.description.slice(0, 400)) : null,
+        h("p", { class: "faint" }, "With these details:"),
+        pre,
+      ],
+      actions: [deny, always, once],
+    });
+    once.addEventListener("click", () => ((answer = "once"), close()));
+    always.addEventListener("click", () => ((answer = "always"), close()));
+    deny.addEventListener("click", () => close());
+    // The panel closes on Esc too; resolve when it's gone.
+    const dialog = once.closest("dialog");
+    dialog.addEventListener("close", () => {
+      if (answer === "always") {
+        chat.allowedTools = [...new Set([...(chat.allowedTools ?? []), call.name])];
+        saveChats();
+      }
+      resolve(answer);
+    });
+  });
+}
+
+/** A server's question in the middle of a tool use: one simple form, or decline. */
+function askForInput(serverName, requests) {
+  return new Promise((resolve) => {
+    const answers = {};
+    const fields = Object.entries(requests).map(([key, req]) => {
+      const msg = req?.params?.message ?? "The tool needs more information.";
+      const input = h("input", { class: "input", "aria-label": msg });
+      answers[key] = input;
+      return h("label", { class: "field" }, h("span", {}, msg), input);
+    });
+    let ok = false;
+    const send = h("button", { type: "button", class: "btn btn-primary" }, "Send");
+    const no = h("button", { type: "button", class: "btn" }, "Decline");
+    const close = infoDialog({ title: `${serverName} needs more information`, content: fields, actions: [no, send] });
+    send.addEventListener("click", () => ((ok = true), close()));
+    no.addEventListener("click", () => close());
+    send.closest("dialog").addEventListener("close", () => {
+      const out = {};
+      for (const [key, input] of Object.entries(answers)) out[key] = ok ? { action: "accept", content: { value: input.value } } : { action: "decline" };
+      resolve(out);
+    });
+  });
+}
+
+/**
+ * Run one answer, letting the AI use tools along the way.
+ * `sendOnce(messages)` makes one call and returns the provider result.
+ * Returns the combined result: text with notes about the tools used, summed cost and tokens.
+ */
+export async function runWithTools({ chat, messages, tools, servers, sendOnce, modelName, onNote }) {
+  let convo = messages;
+  let shown = "";
+  let total = null;
+  const images = [];
+  for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+    const result = await sendOnce(convo);
+    total = total ? { ...result, costUsd: (total.costUsd ?? 0) + (result.costUsd ?? 0), inputTokens: (total.inputTokens ?? 0) + (result.inputTokens ?? 0), outputTokens: (total.outputTokens ?? 0) + (result.outputTokens ?? 0), ms: (total.ms ?? 0) + (result.ms ?? 0), estimated: total.estimated || result.estimated } : result;
+    const call = tools.length && round < MAX_TOOL_ROUNDS ? takeToolCall(result.text) : null;
+    if (!call) {
+      return { ...total, text: `${shown}${result.text}`, toolImages: images };
+    }
+    const tool = tools.find((t) => `${t.server}.${t.name}` === call.name);
+    const server = servers.find((s) => s.id === tool?.serverId);
+    let outcome;
+    if (call.error || !tool || !server) {
+      outcome = call.error ?? `There is no tool called ${call.name}. Use one from the list.`;
+    } else {
+      const allowed = chat.allowedTools?.includes(call.name) ? "always" : await askToRun(chat, call, tool, modelName);
+      if (allowed === "deny") outcome = "The person didn't allow this tool use. Carry on without it, or ask them.";
+      else {
+        onNote?.(`Using ${call.name}...`);
+        try {
+          const r = await callTool(server, tool.name, call.args, { askPerson: (reqs) => askForInput(server.name, reqs) });
+          outcome = resultText(r).slice(0, 12000);
+          images.push(...resultImages(r));
+        } catch (err) {
+          outcome = `The tool failed: ${err.message}`;
+        }
+      }
+    }
+    shown += `${call.before ? `${call.before}\n\n` : ""}> Used tool **${call.name}**${outcome.startsWith("The person didn't") ? " (not allowed)" : ""}\n\n`;
+    convo = [...convo, { role: "assistant", content: result.text.slice(0, result.text.indexOf("</rt-tool>") + 10) }, { role: "user", content: `Result of ${call.name}:\n${outcome}` }];
+  }
+  return { ...total, text: shown, toolImages: images };
+}

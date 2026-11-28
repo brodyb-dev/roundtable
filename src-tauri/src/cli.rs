@@ -121,7 +121,7 @@ pub(crate) fn find_program(name: &str) -> Option<PathBuf> {
 }
 
 /// A PATH that also has the extra folders, because npm apps need `node` from them.
-fn full_path_var() -> std::ffi::OsString {
+pub(crate) fn full_path_var() -> std::ffi::OsString {
     std::env::join_paths(search_dirs()).unwrap_or_default()
 }
 
