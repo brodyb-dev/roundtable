@@ -6,6 +6,11 @@ import { h, icon, render } from "./dom.js";
 import { state, setMode } from "../state.js";
 import { rankItems } from "../lib/goTo.js";
 import { liveItems } from "../lib/items.js";
+import { openChat } from "./sidebar.js";
+import { openWorkspaceProject } from "./workspaceView.js";
+import { showInBrain } from "./brainView.js";
+import { listProjects } from "../lib/workspace/projects.js";
+import { listNotes } from "../lib/brain/store.js";
 
 const PLACES = [
   ["Home", "today", "home"],
@@ -38,22 +43,20 @@ async function gather() {
       kind: "Chat",
       label: c.title || "Untitled chat",
       icon: "chat",
-      run: async () => (await import("./sidebar.js")).openChat(c.id),
+      run: () => openChat(c.id),
     })),
   ];
   // Projects and notes: best effort (the browser preview has neither).
   try {
-    const { listProjects } = await import("../lib/workspace/projects.js");
     for (const p of await listProjects()) {
-      items.push({ kind: "Project", label: p.name, icon: "table", run: async () => (await import("./workspaceView.js")).openWorkspaceProject(p.folder) });
+      items.push({ kind: "Project", label: p.name, icon: "table", run: () => openWorkspaceProject(p.folder) });
     }
   } catch {
     /* no projects folder */
   }
   try {
-    const { listNotes } = await import("../lib/brain/store.js");
     for (const n of await listNotes()) {
-      items.push({ kind: "Note", label: n.path.split("/").pop(), detail: n.path, icon: "note", run: async () => (await import("./brainView.js")).showInBrain({ path: n.path, view: "note" }) });
+      items.push({ kind: "Note", label: n.path.split("/").pop(), detail: n.path, icon: "note", run: () => showInBrain({ path: n.path, view: "note" }) });
     }
   } catch {
     /* no Brain yet */

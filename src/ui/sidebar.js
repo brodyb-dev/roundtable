@@ -6,6 +6,7 @@ import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
 import { saveTextFile, hooks } from "../actions.js";
 import { state, on, emit, saveChats, saveSettings, setMode, openChatById, deleteChats, trashItems, restoreItems, loadCompareData } from "../state.js";
 import { get } from "../lib/storage.js";
+import { loadQueue } from "../lib/brain/store.js";
 import { groupChats, searchChats, chatToMarkdown, fileNameFor } from "../lib/chats.js";
 import { modelLabel } from "../lib/providers/index.js";
 import { openPopover, confirmDialog, closePopover, trapFocus } from "./focus.js";
@@ -63,7 +64,6 @@ let untrapOverlay = null; // set while the narrow-window overlay is open
 function applyLayout() {
   const open = isOpen();
   const overlay = isNarrow() && open;
-  appEl.classList.toggle("sb-collapsed", !open);
   appEl.classList.toggle("sb-overlay", overlay);
   scrimEl.hidden = !overlay;
   // While the sidebar covers the page, keep Tab inside it (like a dialog).
@@ -91,7 +91,6 @@ let reviewCount = 0; // Brain suggestions waiting for review (the dot on the Bra
 /** Re-count the Brain review queue now and then (cheap: one small saved list). */
 async function refreshReviewDot() {
   try {
-    const { loadQueue } = await import("../lib/brain/store.js");
     const n = (await loadQueue()).length;
     if (n !== reviewCount) {
       reviewCount = n;
