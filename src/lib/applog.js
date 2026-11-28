@@ -1,0 +1,82 @@
+// applog.js – the error log for debugging (Settings > About > Error log).
+//
+// Catches errors the app didn't expect (window errors, failed promises, console errors)
+// and errors shown to the person, and writes them, one line each, to
+// <Roundtable's data folder>\logs\roundtable.log (desktop app). Anything that looks like a
+// key or token is blanked out first, so the log is safe to share for debugging.
+// Lines are sent in small batches, so logging never slows the app down.
+
+import { isTauri } from "./http.js";
+
+const queue = [];
+let timer = 0;
+let recent = []; // the last 50 lines, also kept in memory (the browser preview has no file)
+
+/** Pure: blank out anything that looks like an API key, token or password. */
+export function redact(text) {
+  return String(text ?? "")
+    .replace(/\b(sk|pk|rk|xai|gsk|key|tok|ghp|gho|github_pat|AIza)[-_A-Za-z0-9]{12,}/g, "[key hidden]")
+    .replace(/\b(Bearer|Authorization:?)\s+[-._~+/A-Za-z0-9=]{8,}/gi, "$1 [hidden]")
+    .replace(/("?(api[_-]?key|token|password|secret)"?\s*[:=]\s*)"?[^"\s,}]{6,}"?/gi, "$1[hidden]")
+    .replace(/\b[A-Za-z0-9_-]{40,}\b/g, "[long code hidden]");
+}
+
+/** Pure: one log line: "2026-11-28 08:15:02 ERROR where: message". */
+export function logLine(level, where, message, now = new Date()) {
+  const t = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace("T", " ");
+  return `${t} ${level.toUpperCase()} ${where}: ${redact(message).replace(/\s+/g, " ").slice(0, 2000)}`;
+}
+
+async function flush() {
+  timer = 0;
+  if (!queue.length) return;
+  const lines = queue.splice(0, queue.length);
+  if (!isTauri()) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("log_append", { lines });
+  } catch {
+    /* the log must never break the app */
+  }
+}
+
+/** Add one entry. level: "error" | "warn" | "info". */
+export function logEvent(level, where, message) {
+  const line = logLine(level, where, message);
+  recent = [...recent.slice(-49), line];
+  queue.push(line);
+  if (!timer) timer = setTimeout(flush, 1000);
+}
+
+/** What went wrong, from anything thrown. */
+const describe = (err) => (err?.stack ? String(err.stack).split("\n").slice(0, 4).join(" | ") : err?.message ?? String(err));
+
+/** The last lines (file in the desktop app, memory otherwise). */
+export async function recentLog(max = 200) {
+  if (!isTauri()) return recent.join("\n");
+  try {
+    await flush();
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke("log_tail", { maxLines: max });
+  } catch {
+    return recent.join("\n");
+  }
+}
+
+export async function openLogFolder() {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke("log_open_folder");
+}
+
+/** Start catching (once, at startup). */
+export function initAppLog(version = "") {
+  window.addEventListener("error", (e) => logEvent("error", "window", `${e.message} at ${e.filename?.split("/").pop() ?? "?"}:${e.lineno ?? "?"} ${describe(e.error)}`));
+  window.addEventListener("unhandledrejection", (e) => logEvent("error", "promise", describe(e.reason)));
+  const original = console.error.bind(console);
+  console.error = (...args) => {
+    logEvent("error", "console", args.map((a) => (a instanceof Error ? describe(a) : typeof a === "object" ? JSON.stringify(a)?.slice(0, 500) : String(a))).join(" "));
+    original(...args);
+  };
+  window.addEventListener("beforeunload", () => void flush());
+  logEvent("info", "app", `Roundtable ${version} started`);
+}

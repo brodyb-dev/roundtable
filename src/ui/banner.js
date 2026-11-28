@@ -1,6 +1,7 @@
 // banner.js – the error banner under the top bar.
 // One message at a time: what happened + one button that fixes it + [x].
 
+import { logEvent } from "../lib/applog.js";
 import { h, icon, render } from "./dom.js";
 import { friendlyError } from "../lib/errors.js";
 
@@ -21,6 +22,7 @@ export function initBanner(container, actionRunner) {
 export function showBanner(errOrInfo) {
   const info = errOrInfo?.message && "actionLabel" in errOrInfo ? errOrInfo : friendlyError(errOrInfo);
   if (info.code === "ABORTED") return; // pressing Stop isn't an error
+  if (!info.ok) logEvent(info.warn ? "warn" : "error", "shown", `${info.code ? `[${info.code}] ` : ""}${info.message}${errOrInfo?.cause?.message ? ` (cause: ${errOrInfo.cause.message})` : ""}`);
   // Good news (like "Discussion saved") uses the calm style with a check mark.
   el.classList.toggle("banner-ok", Boolean(info.ok));
   el.classList.toggle("banner-warn", Boolean(info.warn) && !info.ok); // a heads-up, not an error
