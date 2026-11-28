@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canvasItems } from "../src/ui/canvas.js";
+import { canvasItems } from "../src/lib/canvasItems.js";
 import { findImageData, imageCost, imageModelsFor, IMAGE_MODELS, imageCostText } from "../src/lib/images.js";
 
 test("pages, drawings, long code and pictures open in the canvas", () => {

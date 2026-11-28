@@ -7,8 +7,7 @@ import { state, setMode } from "../state.js";
 import { rankItems } from "../lib/goTo.js";
 import { liveItems } from "../lib/items.js";
 import { openChat } from "./sidebar.js";
-import { openWorkspaceProject } from "./workspaceView.js";
-import { showInBrain } from "./brainView.js";
+import { openWorkspaceProject, showInBrain } from "./lazyViews.js";
 import { listProjects } from "../lib/workspace/projects.js";
 import { listNotes } from "../lib/brain/store.js";
 

@@ -33,7 +33,7 @@ import { DEFAULT_CAP } from "../lib/workspace/loop.js";
 import { TEMPLATES } from "../lib/workspace/templates.js";
 import { pushGate } from "../lib/workspace/gates.js";
 import { notesFor, queueSuggestions, writeNote } from "../lib/brain/store.js";
-import { showInBrain } from "./brainView.js";
+import { showInBrain } from "./lazyViews.js";
 import { isTauri } from "../lib/http.js";
 
 let viewEl;

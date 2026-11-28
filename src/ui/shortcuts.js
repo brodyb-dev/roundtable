@@ -8,7 +8,6 @@ import { openComposerModelPicker, isComposerFocused, snapIntoComposer } from "./
 import { openDisagree } from "./compareView.js";
 import { isDisagreeOpen, closeDisagreePanel } from "./disagreePanel.js";
 import { openQuickCapture } from "./todayView.js";
-import { openGoTo } from "./goTo.js";
 
 export const SHORTCUTS = [
   ["Ctrl+N", "New chat"],
@@ -83,7 +82,7 @@ export function initShortcuts() {
         n: newChat,
         b: () => toggleSidebar(),
         1: () => setMode("chat"),
-        k: () => openGoTo(),
+        k: () => import("./goTo.js").then((m) => m.openGoTo()), // loaded on first use
         m: () => openComposerModelPicker(),
         ",": () => setMode("settings"),
         d: () => openDisagree(),

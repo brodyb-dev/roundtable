@@ -9,7 +9,6 @@ import { openModelsFolderDialog } from "./modelsFolder.js";
 import { set } from "../lib/storage.js";
 import { CLOUD_MODELS, unloadAll, CLI_MODELS, OTHER_PLANS, openSignIn, planUsage, PROVIDERS, providerById, modelLabel } from "../lib/providers/index.js";
 import { agentsPage } from "./agentsPage.js";
-import { toolsPage } from "./toolsSettings.js";
 import { openServiceSetup } from "./addAi.js";
 import { SERVICES } from "../lib/keys.js";
 import { connectCard, openConnectPanel } from "./connect.js";
@@ -21,7 +20,7 @@ import { openExternal, startOllamaAndWait, hooks } from "../actions.js";
 import { THEMES, TEXT_SIZES } from "../lib/theme.js";
 import { retiringModels, swapModelInSettings, savedModelIds, swapModelInSeats } from "../lib/retired.js";
 import { listProjects, loadProject, saveProject } from "../lib/workspace/projects.js";
-import { workspaceFolder } from "./workspaceView.js";
+import { workspaceFolder } from "./lazyViews.js";
 // Vite can import a JSON file directly. Reading the version from package.json
 // keeps the About page in step with the real version (no hand-typed number).
 import pkg from "../../package.json";
@@ -70,7 +69,12 @@ export function renderSettings() {
   );
   // The section list lives in the app's list column (next to the rail). Agents has its own list.
   if (state.settingsSection !== "personas") renderKeepingFocus(listBody("settings"), nav);
-  const builders = { models, appearance, keys, subscriptions, tools: () => toolsPage(renderSettings), personas, pricing, privacy, experiments, about };
+  const builders = { models, appearance, keys, subscriptions, tools: () => {
+      // Settings > Tools loads its code the first time it opens.
+      const box = h("div", {}, h("p", { class: "muted" }, "Loading..."));
+      import("./toolsSettings.js").then((m) => render(box, m.toolsPage(renderSettings)));
+      return box;
+    }, personas, pricing, privacy, experiments, about };
   const section = SECTIONS.find((s) => s.id === state.settingsSection) ?? SECTIONS[0];
   // Redrawing replaces the elements; renderKeepingFocus puts focus back on
   // the matching control so keyboard users don't lose their place.

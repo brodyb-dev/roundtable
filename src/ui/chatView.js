@@ -1,9 +1,10 @@
 // chatView.js – the Chat screen: messages, streaming answers, prompt starters.
 
 import { projectFolder } from "../lib/brain/projects.js";
-import { chatTools, runWithTools } from "./chatTools.js";
-import { canvasItems, openCanvas } from "./canvas.js";
-import { openMakePicture } from "./makePicture.js";
+import { canvasItems } from "../lib/canvasItems.js";
+// Loaded the first time they're used, so they cost nothing at startup:
+const openCanvas = async (...a) => (await import("./canvas.js")).openCanvas(...a);
+const openMakePicture = async (...a) => (await import("./makePicture.js")).openMakePicture(...a);
 import { pictureData } from "../lib/pictureStore.js";
 import { h, icon, render, kindChip, announce } from "./dom.js";
 import {
@@ -1072,7 +1073,9 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
   let ok = false;
   try {
     // Tools from Settings > Tools (MCP). Discussion turns don't get tools.
-    const tooling = messagesOverride ? { tools: [], servers: [] } : await chatTools(chat);
+    // Tools (MCP) code is only loaded when a tool server is switched on.
+    const toolMod = !messagesOverride && (state.settings.mcpServers ?? []).some((s) => s.on) ? await import("./chatTools.js") : null;
+    const tooling = toolMod ? await toolMod.chatTools(chat) : { tools: [], servers: [] };
     const system = [systemWithBrain(instructions, notes, { suggest }), tooling.prompt].filter(Boolean).join("\n\n");
     const sendOnce = (msgs) =>
       send({
@@ -1088,7 +1091,7 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
         category,
       });
     const result = tooling.tools.length
-      ? await runWithTools({ chat, messages, tools: tooling.tools, servers: tooling.servers, sendOnce, modelName: modelLabel(modelId), onNote: (t) => announce(t) })
+      ? await toolMod.runWithTools({ chat, messages, tools: tooling.tools, servers: tooling.servers, sendOnce, modelName: modelLabel(modelId), onNote: (t) => announce(t) })
       : await sendOnce(messages);
     // Brain suggestions at the end of the answer are taken out and sent to the review queue.
     // A saved (cached) answer already queued its suggestions the first time.

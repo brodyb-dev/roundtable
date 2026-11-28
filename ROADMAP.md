@@ -203,6 +203,16 @@ Mockup and fix list approved: https://claude.ai/artifact/VcDwBUevSLzZzRBi5QbPwo
 - [x] GPT-6.2 Astra/Sol and Claude Fable 5.2 prices, Grok picks, What's new panel after an update.
 - [ ] Owner hand checks: TESTING-CHECKLIST section 4i (Snap screen needs the real desktop app).
 
+## v0.99.13 – Master build spec (owner request 2026-11-27, built 2026-11-27)
+The owner's "Roundtable 1.0 Master Build Specification", with Claude's five suggestions accepted (local-only idle clean-up, 3D Brain kept, 190 MB core target, pictures through OpenAI/Gemini keys, History via "View all" and Add AI in the Chats header).
+- [x] Phase 1: rail Home, Chats, Projects, Brain, Agents | Usage, Settings; list column per section; project tags on chats; waiting dots; drawer Cancel left.
+- [x] Phase 2: 3D Brain panning + Home; pinned project brief; one-hop linked notes; ADD/UPDATE/DELETE labels; note front matter; opt-in local idle clean-up.
+- [x] Phase 3: Settings > Tools (MCP 2026-07-28 with legacy fallback; stdio via Rust, remote addresses allowed one by one); approval for every tool use; picture-model retirements.
+- [x] Phase 4: canvas (live preview in rtpreview _canvas), Make a picture, paste crop, cost next to Send, project-scoped brief/notes/tools.
+- [x] Phase 5: per-run spending limit, helper directive; one fix round (not configurable: loop B is built for one round).
+- [ ] Not done: Workspace file writes still run without a per-write approval (each is checkpointed and undoable, as before).
+- [ ] Owner hand checks: TESTING-CHECKLIST 4j.
+
 ## Fix before 1.0 (logged 2026-11-14, not built yet)
 - [x] **Gemini "your Google account" no longer works.** (2026-11-27: no longer offered in Add an AI or Settings; existing setups keep working. Antigravity CLI not looked into.) Google stopped Google-account sign-in for Gemini CLI on 2026-06-18 for individual accounts (including Google AI Pro/Ultra). Sign-in now fails with "This client is no longer supported for Gemini Code Assist for individuals… migrate to Antigravity" ([Google's release notes](https://docs.cloud.google.com/gemini/docs/codeassist/release-notes), [gemini-cli issue #28229](https://github.com/google-gemini/gemini-cli/issues/28229)). To do:
   - Remove or relabel the `sub:gemini` option (`src/lib/providers/cli.js`, the Gemini wording in `src/lib/recommended.js`, the `gemini` tool in `src-tauri/src/cli.rs`, README and Settings > Subscriptions). Point people to the free AI Studio key instead.

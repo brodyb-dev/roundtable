@@ -27,11 +27,11 @@ import { infoDialog } from "./focus.js";
 import { yourTasks, nextStep, pickForNow, nudges, inboxItems, captureLine, toIcs, weeklyPrompt, dueText } from "../lib/today.js";
 import { appendToNote, readNote, listNotes, loadQueue, queueSuggestions } from "../lib/brain/store.js";
 import { takeSuggestions, SUGGEST_HOW } from "../lib/brain/suggest.js";
-import { openWorkspaceProject, workspaceFolder } from "./workspaceView.js";
+import { openWorkspaceProject, workspaceFolder } from "./lazyViews.js";
 import { friendlyError } from "../lib/errors.js";
 import { on } from "../state.js";
 import { openFocus } from "./focusSession.js";
-import { showInBrain } from "./brainView.js";
+import { showInBrain } from "./lazyViews.js";
 
 let viewEl;
 const tv = { projects: [], rows: [], tasks: [], notes: [], waitingOk: 0, inbox: 0, pick: null, review: null, busy: false, month: null, day: null };
