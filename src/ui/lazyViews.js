@@ -1,0 +1,29 @@
+// lazyViews.js – the Brain and Workspace pages load the first time they're needed,
+// so starting Roundtable (on Home or a chat) doesn't spend memory on them.
+// Other parts of the app call these small stand-ins instead of importing the pages.
+
+import { brainLinks } from "./brainSaw.js";
+
+let brainLoad = null;
+let wsLoad = null;
+let wsMod = null;
+
+/** Load the Brain page (once). */
+export function loadBrain() {
+  brainLoad ??= import("./brainView.js").then((m) => (m.initBrain(document.getElementById("view-brain")), m));
+  return brainLoad;
+}
+
+/** Load the Workspace page (once). */
+export function loadWorkspace() {
+  wsLoad ??= import("./workspaceView.js").then((m) => ((wsMod = m), m.initWorkspace(document.getElementById("view-workspace")), m));
+  return wsLoad;
+}
+
+export const showInBrain = async (opts) => (await loadBrain()).showInBrain(opts);
+export const openWorkspaceProject = async (...args) => (await loadWorkspace()).openWorkspaceProject(...args);
+/** The project open in the Workspace, or null (also null while the Workspace hasn't been opened). */
+export const workspaceFolder = () => wsMod?.workspaceFolder() ?? null;
+
+// "What it saw" chips under answers jump to the Brain.
+brainLinks.show = showInBrain;

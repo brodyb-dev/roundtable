@@ -145,6 +145,18 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Agents:** hover or Tab to the ? next to "Your agents": the explanation shows. "Open a Team chat" switches the message box to Team.
 - [ ] **What's new:** after installing over 0.99.11, a side panel lists what changed, once.
 
+## 4j. New in v0.99.13: list column, tools, pictures, canvas
+
+- [ ] **List column:** Chats, Projects, Brain, Agents and Settings each show their own list next to the left bar; pressing the same rail button again hides it. Home and Usage have no list.
+- [ ] **Project tag:** a chat's ⋯ menu > Link to a project. The tag shows in the list; ask a question and open "What it saw": the project's README is listed as "Project brief (pinned)".
+- [ ] **3D Brain:** right-drag or Shift+drag pans; Shift+arrows pan; Home (button or key) goes back. The open note's links are bright.
+- [ ] **Tools:** Settings > Tools > Add a tool server. Try a local one (e.g. `npx -y @modelcontextprotocol/server-filesystem C:\Users\you\Documents`) and press Test: it lists tools. In a chat, ask "list the files in my Documents": a side panel asks to allow the tool; Allow once; the answer uses the result.
+- [ ] **Make a picture:** the picture button in the message box. With a Gemini key: the price shows, Make adds the picture to the chat and opens it in the canvas; Save puts it in Downloads.
+- [ ] **Canvas:** ask for "a one-page HTML calculator": "Open web page in canvas" shows a working preview; the Code tab shows the code; Esc closes.
+- [ ] **Paste crop:** paste a screenshot (Ctrl+V): the crop window opens; Attach whole picture works in one click.
+- [ ] **Spending limit:** set Agents > Team settings > limit to 0.01 and run a paid Team task: it pauses with a plain message; Continue the run carries on.
+- [ ] **Idle clean-up (optional):** Brain > Options > Free clean-up suggestions on, Ollama running with a model, leave the app alone 2 minutes: suggestions appear in "to review", labeled ADD/UPDATE/DELETE.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.

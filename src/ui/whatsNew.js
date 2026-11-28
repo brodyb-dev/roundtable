@@ -7,6 +7,14 @@ import { infoDialog } from "./focus.js";
 
 /** What changed, newest version first. Keep each line short and plain. */
 export const CHANGES = {
+  "0.99.13": [
+    "Each place has its own list next to the left bar: chats, projects, Brain notes, agents, settings.",
+    "Tools: connect MCP tool servers in Settings > Tools (files, GitHub, a browser, databases...). Your AIs ask before each use.",
+    "Make a picture: the picture button in the message box (Gemini or OpenAI, price shown first).",
+    "The canvas: web pages, long code, documents and pictures open beside the chat, with a live preview.",
+    "The 3D Brain pans (right-drag or Shift+drag) and has a Home button. Chats linked to a project get its brief.",
+    "Team runs pause at a spending limit you set (Agents > Team settings).",
+  ],
   "0.99.12": [
     "A new layout, like Slack and Teams: places in a slim bar on the left, and your chats next to it.",
     "Ctrl+K: go to any chat, project, Brain note or setting by typing a few letters.",

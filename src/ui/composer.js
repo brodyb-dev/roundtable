@@ -18,8 +18,11 @@ import { TEAM_ID } from "../lib/orchestrator.js";
 import { managerModelFor } from "./orchestrationView.js";
 import { showMessage, showBanner } from "./banner.js";
 import { prepareImage } from "./pictures.js";
-import { snapScreen, canSnapScreen, cropPicture } from "./screenSnap.js";
-import { openMakePicture } from "./makePicture.js";
+// Snap screen, crop and Make a picture load on first use.
+const canSnapScreen = () => Boolean(navigator.mediaDevices?.getDisplayMedia);
+const snapScreen = async () => (await import("./screenSnap.js")).snapScreen();
+const cropPicture = async (f) => (await import("./screenSnap.js")).cropPicture(f);
+const openMakePicture = async (t) => (await import("./makePicture.js")).openMakePicture(t);
 import { pendingFileCard } from "./fileCards.js";
 import { openModelPicker } from "./modelPicker.js";
 import { openPopover, closePopover } from "./focus.js";

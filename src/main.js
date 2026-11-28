@@ -10,8 +10,7 @@ import { initComposer, openComposerModelPicker, addComposerFiles, pickTeamMode }
 import { initChatView, sendChat, openDiscussionsFolder, discussFromCompare, addPictureToChat } from "./ui/chatView.js";
 import { initCompareView, renderCompare, runCompare, compareFromChat } from "./ui/compareView.js";
 import { initHistory, renderHistory } from "./ui/historyView.js";
-import { initBrain, renderBrain } from "./ui/brainView.js";
-import { initWorkspace, renderWorkspace } from "./ui/workspaceView.js";
+import { loadBrain, loadWorkspace } from "./ui/lazyViews.js";
 import { initToday, renderToday } from "./ui/todayView.js";
 import { migrateOldData } from "./lib/brain/store.js";
 import { applyAppearance } from "./lib/theme.js";
@@ -29,18 +28,17 @@ import { h } from "./ui/dom.js";
 import { getRamGb } from "./lib/ram.js";
 import { retiringModels, savedModelIds } from "./lib/retired.js";
 import { maybeShowWhatsNew } from "./ui/whatsNew.js";
-import { initGroom } from "./ui/groom.js";
 import pkg from "../package.json";
 
 const $ = (id) => document.getElementById(id);
 
 const VIEWS = {
   chat: { el: $("view-chat"), show: () => {} },
-  workspace: { el: $("view-workspace"), show: () => renderWorkspace() },
+  workspace: { el: $("view-workspace"), show: () => loadWorkspace().then((m) => state.mode === "workspace" && m.renderWorkspace()) }, // loaded on first open
   today: { el: $("view-today"), show: () => renderToday() },
   compare: { el: $("view-compare"), show: renderCompare },
   history: { el: $("view-history"), show: renderHistory },
-  brain: { el: $("view-brain"), show: () => renderBrain() },
+  brain: { el: $("view-brain"), show: () => loadBrain().then((m) => state.mode === "brain" && m.renderBrain()) }, // loaded on first open
   usage: { el: $("view-usage"), show: () => showUsage() }, // loaded the first time it opens (charts and tables)
   settings: { el: $("view-settings"), show: renderSettings },
 };
@@ -165,8 +163,6 @@ async function start() {
   initChatView($("view-chat"), $("main"), { onCompareThis });
   initCompareView($("view-compare"));
   initHistory($("view-history"));
-  initBrain($("view-brain"));
-  initWorkspace($("view-workspace"));
   initToday($("view-today"));
   // The Today page opens first (Today page: "Open this page when Roundtable starts").
   if (state.settings.todayFirst !== false && state.settings.wizardDone) {
@@ -197,7 +193,8 @@ async function start() {
   else {
     checkOllamaAtStartup();
     warnAboutRetiringModels();
-    initGroom(); // does nothing unless "Free clean-up suggestions" is on
+    // Free clean-up suggestions: only loaded when the person turned it on (takes effect after a restart).
+    if (state.settings.brainGroomLocal) import("./ui/groom.js").then((m) => m.initGroom());
   }
 }
 
