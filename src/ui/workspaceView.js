@@ -511,13 +511,10 @@ function composer(p) {
       return step(() => intake(p, deps(p), { answers: text }));
     }
     // A new request: it becomes the goal for the next plan.
-    if (p.run?.status === "waiting") {
-      ws.draft = text;
-      draw();
-      return showMessage('The table is waiting on your task. Press "Mark done" (you can add a note there), or start your message with @Builder or another seat\'s name to talk to one seat.');
-    }
-    if (p.run?.plan && ["ready", "paused", "stopped", "stuck"].includes(p.run.status)) {
-      return confirmDialog({ title: "Start a new plan?", message: "This replaces the current plan with a new one for this request. Files the table already made are kept. To talk to one seat without replanning, start the message with @Builder (or another seat's name).", confirmLabel: "New plan" }).then((ok) => {
+    if (p.run?.plan && ["ready", "paused", "stopped", "stuck", "waiting"].includes(p.run.status)) {
+      // Also while the table waits on your task: a change of mind (new details, other options) must be possible.
+      const waitingNote = p.run.status === "waiting" ? 'The table is waiting on your task. To finish that task instead, press "Mark done". ' : "";
+      return confirmDialog({ title: "Start a new plan?", message: `${waitingNote}This replaces the current plan with a new one for this request; the Lead sees your earlier goal and the notes made so far. Files the table already made are kept. To talk to one seat without replanning, start the message with @Builder (or another seat's name).`, confirmLabel: "New plan" }).then((ok) => {
         if (!ok) return (ws.draft = text), draw();
         p.messages.push({ id: `y${Date.now()}`, from: "you", kind: "goal", text, at: new Date().toISOString() });
         p.goal = `${p.goal}\n\nNext request: ${text}`;
