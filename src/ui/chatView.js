@@ -2,6 +2,9 @@
 
 import { projectFolder } from "../lib/brain/projects.js";
 import { chatTools, runWithTools } from "./chatTools.js";
+import { canvasItems, openCanvas } from "./canvas.js";
+import { openMakePicture } from "./makePicture.js";
+import { pictureData } from "../lib/pictureStore.js";
 import { h, icon, render, kindChip, announce } from "./dom.js";
 import {
   state,
@@ -294,10 +297,68 @@ function answerBlock(chat, msg, isLast) {
     answerHead(msg.servedBy ?? msg.modelId, msg.agentId, msg),
     msg.thinking ? thinkingPanel(msg.thinking) : null,
     body,
+    pictureRow(msg.madeImages), // pictures made with "Make a picture"
+    canvasButtons(msg),
     sawPanel(msg.saw, { who: whoAnswered(msg) }),
   );
   el.append(answerFoot(chat, msg));
   return el;
+}
+
+/** "Open in canvas" buttons for pages, long code, documents and pictures in an answer. */
+function canvasButtons(msg) {
+  const toolPics = (msg.toolImages ?? []).map((i) => ({ src: `data:${i.mimeType};base64,${i.data}`, data: i.data }));
+  const items = canvasItems(msg.content, toolPics);
+  const made = msg.madeImages ?? [];
+  if (!items.length && !made.length) return null;
+  const open = (item, prompt) => openCanvas(item, prompt ? { prompt, onMore: (p) => openMakePicture(p) } : {});
+  return h(
+    "div",
+    { class: "canvas-btns" },
+    items.map((it) => h("button", { type: "button", class: "btn btn-ghost", onclick: () => open(it) }, icon("columns"), `Open ${it.title.toLowerCase()} in canvas`)),
+    made.map((img) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn btn-ghost",
+          onclick: async () => {
+            try {
+              const data = await pictureData(img);
+              open({ kind: "image", title: "Picture", content: { src: `data:${img.mediaType};base64,${data}`, data } }, msg.prompt);
+            } catch (err) {
+              showMessage(err.message);
+            }
+          },
+        },
+        icon("columns"),
+        "Open picture in canvas",
+      ),
+    ),
+  );
+}
+
+/** "Make a picture" adds the request and the picture to the open chat (or a new one). */
+export async function addPictureToChat({ prompt, picture, modelId, costUsd }) {
+  let chat = activeChat();
+  if (!chat) {
+    chat = createChat({ modelId: currentChatModelId() ?? modelId, personaId: currentPersonaId() });
+    for (const c of state.chats) delete c.messages;
+    state.chats.push(chat);
+    state.activeChatId = chat.id;
+    chat.title = titleFromPrompt(`Picture: ${prompt}`);
+  }
+  const stored = await storePictures([picture]);
+  if (stored.error) showMessage(stored.error);
+  const at = new Date().toISOString();
+  // The request is kept as a note (kind "picture"), so it's never sent to a chat AI as a question.
+  chat.messages.push({ id: newId(), role: "user", content: `Make a picture: ${prompt}`, kind: "picture", at });
+  chat.messages.push({ id: newId(), role: "assistant", content: "Here's your picture.", kind: "picture", prompt, modelId, madeImages: stored.images, stats: { costUsd: costUsd ?? 0, estimated: costUsd == null }, at });
+  chat.updatedAt = at;
+  await saveChats();
+  setMode("chat");
+  emit("activeChat");
+  emit("costs");
 }
 
 /** Today's date where the person is ("2026-11-25"), not in UTC. */

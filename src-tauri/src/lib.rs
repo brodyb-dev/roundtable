@@ -117,7 +117,7 @@ fn open_external(url: String) -> Result<(), String> {
 }
 
 /// The file endings an export may have. Anything else becomes ".md".
-const SAFE_EXTENSIONS: [&str; 4] = ["md", "txt", "csv", "ics"]; // ics: a calendar file (plain text) from the Today page
+const SAFE_EXTENSIONS: [&str; 5] = ["md", "txt", "csv", "ics", "html"]; // html: a canvas page saved from a chat // ics: a calendar file (plain text) from the Today page
 
 /// Splits a file name into (stem, ending). The ending is kept only if it is
 /// on the short list above; otherwise the whole name is the stem and the
@@ -168,6 +168,56 @@ fn save_to_downloads(file_name: String, contents: String) -> Result<String, Stri
         n += 1;
     }
     std::fs::write(folder.join(&name), contents).map_err(|e| format!("Couldn't save the file ({e})."))?;
+    Ok(name)
+}
+
+/// Pure: standard base64 to bytes (no extra crate). Spaces and line breaks are skipped.
+fn base64_bytes(text: &str) -> Result<Vec<u8>, String> {
+    let val = |c: u8| -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'+' | b'-' => Some(62),
+            b'/' | b'_' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
+        acc = (acc << 6) | val(c).ok_or("That picture's data is damaged.")?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Ok(out)
+}
+
+/// Save a picture (base64 PNG or JPEG) to Downloads, never overwriting. Returns the file name used.
+#[tauri::command]
+fn save_image_to_downloads(file_name: String, base64: String) -> Result<String, String> {
+    let bytes = base64_bytes(&base64)?;
+    if bytes.len() > 30_000_000 {
+        return Err("That picture is too big to save.".to_string());
+    }
+    let ext = if bytes.starts_with(&[0xFF, 0xD8]) { "jpg" } else { "png" };
+    let stem: String = file_name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).take(60).collect();
+    let stem = stem.trim_matches('-');
+    let stem = if stem.is_empty() { "roundtable-picture" } else { stem };
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).ok_or("Couldn't find your Downloads folder.")?;
+    let folder = std::path::PathBuf::from(home).join("Downloads");
+    std::fs::create_dir_all(&folder).map_err(|e| format!("Couldn't open your Downloads folder ({e})."))?;
+    let mut name = format!("{stem}.{ext}");
+    let mut n = 2;
+    while folder.join(&name).exists() {
+        name = format!("{stem} ({n}).{ext}");
+        n += 1;
+    }
+    std::fs::write(folder.join(&name), bytes).map_err(|e| format!("Couldn't save the picture ({e})."))?;
     Ok(name)
 }
 
@@ -395,6 +445,12 @@ mod tests {
     }
 
     #[test]
+    fn base64_decodes() {
+        assert_eq!(base64_bytes("aGVsbG8=").unwrap(), b"hello");
+        assert!(base64_bytes("@@").is_err());
+    }
+
+    #[test]
     fn file_names_stay_simple() {
         assert_eq!(safe_file_name("chat.md"), "chat.md");
         assert_eq!(safe_file_name("..\\..\\evil.md"), "evil.md");
@@ -419,6 +475,7 @@ pub fn run() {
             start_ollama,
             open_external,
             save_to_downloads,
+            save_image_to_downloads,
             save_discussion,
             open_discussions_folder,
             save_picture,
@@ -461,7 +518,8 @@ pub fn run() {
             mcp::mcp_start,
             mcp::mcp_send,
             mcp::mcp_stop,
-            mcp::mcp_allow_url
+            mcp::mcp_allow_url,
+            project_fs::canvas_write
         ])
         .build(tauri::generate_context!())
         .expect("error while running Roundtable")

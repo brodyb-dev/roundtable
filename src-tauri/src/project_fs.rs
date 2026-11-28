@@ -642,9 +642,18 @@ fn percent_decode(text: &str) -> String {
 
 /// Called by the custom protocol (lib.rs) for each Preview request.
 pub fn preview_response(app: &tauri::AppHandle, request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
-    let (status, kind, body) = match projects_root(app) {
-        Ok(root) => serve_preview(&root, request.uri().path()),
-        Err(_) => (404, "text/plain; charset=utf-8", b"Not found.".to_vec()),
+    // The chat's canvas: rtpreview://localhost/_canvas/<name>.html, from the app's data folder.
+    let path = request.uri().path().to_string();
+    let (status, kind, body) = if let Some(name) = path.strip_prefix("/_canvas/") {
+        match canvas_dir(app) {
+            Ok(dir) => serve_canvas(&dir, name),
+            Err(_) => (404, "text/plain; charset=utf-8", b"Not found.".to_vec()),
+        }
+    } else {
+        match projects_root(app) {
+            Ok(root) => serve_preview(&root, &path),
+            Err(_) => (404, "text/plain; charset=utf-8", b"Not found.".to_vec()),
+        }
     };
     tauri::http::Response::builder()
         .status(status)
@@ -654,6 +663,51 @@ pub fn preview_response(app: &tauri::AppHandle, request: &tauri::http::Request<V
         .header("Cache-Control", "no-store")
         .body(body)
         .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+}
+
+// ---------- The chat's canvas (a page an AI wrote, shown beside the chat) ----------
+
+fn canvas_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_data_dir().map_err(|_| "Couldn't find Roundtable's data folder.".to_string())?.join("canvas"))
+}
+
+/// Pure: a canvas page name is letters, digits and dashes plus ".html", nothing else.
+pub fn canvas_name_ok(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".html") else { return false };
+    !stem.is_empty() && stem.len() <= 64 && stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn serve_canvas(dir: &Path, name: &str) -> (u16, &'static str, Vec<u8>) {
+    if !canvas_name_ok(name) {
+        return (404, "text/plain; charset=utf-8", b"Not found.".to_vec());
+    }
+    match std::fs::read(dir.join(name)) {
+        Ok(bytes) => (200, "text/html; charset=utf-8", bytes),
+        Err(_) => (404, "text/plain; charset=utf-8", b"Not found.".to_vec()),
+    }
+}
+
+/// Save a page for the canvas. Keeps the newest 30 pages; at most 2 MB each.
+#[tauri::command]
+pub fn canvas_write(app: tauri::AppHandle, name: String, html: String) -> Result<(), String> {
+    if !canvas_name_ok(&name) {
+        return Err("That page name isn't allowed.".to_string());
+    }
+    if html.len() > 2_000_000 {
+        return Err("That page is too big to show (over 2 MB).".to_string());
+    }
+    let dir = canvas_dir(&app)?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make the canvas folder ({e})."))?;
+    std::fs::write(dir.join(&name), html).map_err(|e| format!("Couldn't save the page ({e})."))?;
+    // Tidy: keep the 30 newest.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut files: Vec<_> = entries.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, path) in files.into_iter().skip(30) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    Ok(())
 }
 
 // ---------- Running a command (always after Approve) ----------
@@ -978,6 +1032,14 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canvas_names() {
+        assert!(canvas_name_ok("a1-b2.html"));
+        assert!(!canvas_name_ok("../x.html"));
+        assert!(!canvas_name_ok("x.js"));
+        assert!(!canvas_name_ok(".html"));
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rt-proj-test-{name}-{}", now_ms()));

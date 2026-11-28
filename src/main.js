@@ -7,7 +7,7 @@ import { initBanner } from "./ui/banner.js";
 import { initSidebar } from "./ui/sidebar.js";
 import { initTopbar } from "./ui/topbar.js";
 import { initComposer, openComposerModelPicker, addComposerFiles, pickTeamMode } from "./ui/composer.js";
-import { initChatView, sendChat, openDiscussionsFolder, discussFromCompare } from "./ui/chatView.js";
+import { initChatView, sendChat, openDiscussionsFolder, discussFromCompare, addPictureToChat } from "./ui/chatView.js";
 import { initCompareView, renderCompare, runCompare, compareFromChat } from "./ui/compareView.js";
 import { initHistory, renderHistory } from "./ui/historyView.js";
 import { initBrain, renderBrain } from "./ui/brainView.js";
@@ -147,6 +147,9 @@ async function start() {
   hooks.openDiscussionsFolder = openDiscussionsFolder;
   hooks.discussFromCompare = discussFromCompare; // "Discuss these answers" in Compare
   hooks.setTeamMode = pickTeamMode; // Agents page: "Open a Team chat"
+  hooks.addPictureToChat = addPictureToChat; // "Make a picture"
+  hooks.saveSettingsQuiet = (patch) => saveSettings(patch);
+  hooks.openSettings = (section) => setMode("settings", { settingsSection: section });
   hooks.newChat = newChat; // the "Start a new chat" button on "too much to send" errors
   hooks.previewPlan = previewPlan; // Settings > Agents: "Preview plan" (one Manager call)
   hooks.runWorkflow = runWorkflow; // Settings > Agents: "Run Workflow" runs the checked plan as a board in Chat

@@ -18,7 +18,8 @@ import { TEAM_ID } from "../lib/orchestrator.js";
 import { managerModelFor } from "./orchestrationView.js";
 import { showMessage, showBanner } from "./banner.js";
 import { prepareImage } from "./pictures.js";
-import { snapScreen, canSnapScreen } from "./screenSnap.js";
+import { snapScreen, canSnapScreen, cropPicture } from "./screenSnap.js";
+import { openMakePicture } from "./makePicture.js";
 import { pendingFileCard } from "./fileCards.js";
 import { openModelPicker } from "./modelPicker.js";
 import { openPopover, closePopover } from "./focus.js";
@@ -39,7 +40,7 @@ const SYMBOL_HELP = [
 
 let hintLine; // the "Press Enter to send" line
 let textarea, sendBtn, modelBtn, personaSelect, helpBtn, promptsBtn, attachBtn, fileInput, toRow, toLabel, routeEl, hint, form, wrap;
-let snapBtn;
+let snapBtn, picBtn, sendCostEl;
 let attachRow; // the thumbnails and file cards waiting to be sent
 let planCheck, planCheckLabel; // Team mode: "Show the plan first" (the same setting as in Settings > Agents)
 let pending = []; // pictures waiting to be sent: [{ name, mediaType, data }]
@@ -157,6 +158,14 @@ export function initComposer(container, onSend) {
     },
     icon("pc"),
   );
+  // Make a picture: OpenAI or Gemini picture models, price shown first.
+  picBtn = h(
+    "button",
+    { type: "button", class: "icon-btn box-btn", "aria-label": "Make a picture", title: "Make a picture (OpenAI or Gemini, price shown first)", "aria-haspopup": "dialog", onclick: () => openMakePicture(textarea.value.trim()) },
+    icon("image"),
+  );
+  // What this message will cost, next to Send ("about 0.5¢", "Free").
+  sendCostEl = h("span", { class: "send-cost faint", "aria-live": "off" });
   promptsBtn.classList.add("box-btn");
   helpBtn.classList.add("box-btn");
 
@@ -172,7 +181,7 @@ export function initComposer(container, onSend) {
   modeSwitch = h("div", { class: "segmented team-switch", role: "group", "aria-label": "Solo or Team" }, soloBtn, teamBtn);
   toRow = h("div", { class: "composer-to" }, modeSwitch, toLabel, modelBtn, personaSelect, routeEl, planCheckLabel);
   attachRow = h("ul", { class: "attach-row", "aria-label": "Files and pictures to send", hidden: true });
-  form = h("form", { class: "composer", "aria-label": "Message box" }, attachBtn, snapBtn, promptsBtn, helpBtn, textarea, sendBtn, fileInput);
+  form = h("form", { class: "composer", "aria-label": "Message box" }, attachBtn, snapBtn, picBtn, promptsBtn, helpBtn, textarea, sendCostEl, sendBtn, fileInput);
   hintLine = h(
     "p",
     { class: "composer-hint-line" },
@@ -341,6 +350,11 @@ function onPaste(e) {
   // clipboard; then the text is what people mean, so let the normal paste happen.
   if (!files.length || data.types.includes("text/plain")) return;
   e.preventDefault(); // stop the browser from pasting it some other way
+  // One pasted picture gets the same quick crop step as Snap screen (Attach whole picture is one click).
+  if (files.length === 1 && files[0].type.startsWith("image/")) {
+    cropPicture(files[0]).then((f) => f && addComposerFiles([f])).catch(() => addComposerFiles(files));
+    return;
+  }
   addComposerFiles(files);
 }
 
@@ -553,6 +567,15 @@ function refresh() {
     render(sendBtn, icon("arrowUp"));
     sendBtn.setAttribute("aria-label", "Send");
     sendBtn.setAttribute("aria-disabled", String(empty));
+  }
+
+  // Estimated cost of this message (your text + a typical 500-token answer; earlier messages add a little).
+  if (sendCostEl) {
+    const price = model && !empty ? priceFor(model.id, state.settings.priceOverrides) : null;
+    const inTok = estimateTokens([textarea.value, filesBlock(pendingFiles)].join("\n\n"));
+    const usd = price ? (inTok * price.input + 500 * price.output) / 1_000_000 : null;
+    sendCostEl.textContent = !model || empty ? "" : model.kind === "local" || model.subscription ? "Free" : usd == null ? "" : `about ${formatCost(usd)}`;
+    sendCostEl.title = sendCostEl.textContent ? "Estimate for this message: your text plus a typical answer" : "";
   }
 
   // Token meter: warn about long messages (rough estimate: 4 characters per token).
