@@ -40,9 +40,12 @@ async function startStdio(server, conn) {
       return; // not a message (some servers print other text)
     }
     if (msg.roundtable === "closed") {
-      for (const [, p] of conn.pending) p.reject(new Error(`${server.name} stopped. Turn it off and on in Settings > Tools.`));
+      const why = msg.stderr ? ` It said: "${String(msg.stderr).slice(-300)}"` : "";
+      const err = new Error(`${server.name} stopped.${why} Check the program in Settings > Tools, then press Test.`);
+      for (const [, p] of conn.pending) p.reject(err);
       conn.pending.clear();
-      live.delete(server.id);
+      conn.closed = err;
+      if (live.get(server.id) === conn) live.delete(server.id); // never drop a newer connection
       return;
     }
     const p = msg.id != null && conn.pending.get(msg.id);
@@ -69,8 +72,18 @@ async function startHttp(server, conn) {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("mcp_allow_url", { url: server.url }); // let the app reach this one address
   }
-  conn.send = async (msg) => {
-    const res = await httpFetch(server.url, { method: "POST", headers: httpHeaders(msg, { legacy: conn.legacy, sessionId: conn.sessionId, token: tokenOf(server) }), body: JSON.stringify(msg) });
+  conn.send = async (msg, timeoutMs = 60000) => {
+    // A server that stops answering must never hang a chat: give up after the time limit.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    let res;
+    try {
+      res = await httpFetch(server.url, { method: "POST", headers: httpHeaders(msg, { legacy: conn.legacy, sessionId: conn.sessionId, token: tokenOf(server) }), body: JSON.stringify(msg), signal: ctrl.signal });
+    } catch (err) {
+      throw new Error(ctrl.signal.aborted ? `${server.name} didn't answer in time. Check the address in Settings > Tools.` : `Couldn't reach ${server.name} (${err?.message ?? err}). Check the address and your internet connection.`);
+    } finally {
+      clearTimeout(timer);
+    }
     const sid = res.headers.get("mcp-session-id");
     if (sid) conn.sessionId = sid;
     if (res.status === 202 || msg.id == null) return null;
@@ -116,7 +129,8 @@ async function connect(server) {
   try {
     await conn.ready;
   } catch (err) {
-    live.delete(server.id);
+    if (live.get(server.id) === conn) live.delete(server.id);
+    await stopProgram(server);
     throw err;
   }
   return conn;
@@ -129,7 +143,7 @@ export async function listTools(server, { fresh = false } = {}) {
   const tools = [];
   let cursor;
   for (let page = 0; page < 10; page++) {
-    const r = await rpc(conn, "tools/list", cursor ? { cursor } : {});
+    const r = await rpc(conn, "tools/list", cursor ? { cursor } : {}, 20000);
     tools.push(...(r?.tools ?? []));
     cursor = r?.nextCursor;
     if (!cursor) break;
@@ -156,14 +170,18 @@ export async function callTool(server, name, args, { askPerson } = {}) {
   throw new Error(`${server.name} kept asking for more information. Try again.`);
 }
 
-/** Forget a server's connection and tools (after editing or turning it off). */
-export async function disconnect(server) {
-  live.delete(server.id);
-  toolCache.delete(server.id);
+async function stopProgram(server) {
   if (server.kind === "stdio" && isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
     await invoke("mcp_stop", { id: server.id }).catch(() => {});
   }
+}
+
+/** Forget a server's connection and tools (after editing or turning it off). */
+export async function disconnect(server) {
+  live.delete(server.id);
+  toolCache.delete(server.id);
+  await stopProgram(server);
 }
 
 /** Every tool from the servers that apply (servers that fail are skipped and reported). */

@@ -174,7 +174,14 @@ function openBrainOptions(anchor) {
       row(
         "Free clean-up suggestions",
         "Once a day, when Roundtable has been idle for 2 minutes, a model on this PC suggests merges and clean-ups. They wait for your OK. Never uses a paid AI.",
-        toggle({ label: "Free clean-up suggestions", checked: Boolean(state.settings.brainGroomLocal), onChange: (on) => saveSettings({ brainGroomLocal: on }) }),
+        toggle({
+          label: "Free clean-up suggestions",
+          checked: Boolean(state.settings.brainGroomLocal),
+          onChange: async (on) => {
+            await saveSettings({ brainGroomLocal: on });
+            if (on) (await import("./groom.js")).initGroom(); // starts listening now, no restart needed
+          },
+        }),
       ),
       isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad("") }, icon("folder"), "Open the Brain folder") : null,
     ],

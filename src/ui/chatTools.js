@@ -22,7 +22,7 @@ export async function chatTools(chat) {
 }
 
 /** Ask the person: run this tool? Resolves "once", "always" or "deny". */
-function askToRun(chat, call, tool, modelName) {
+function askToRun(chat, call, tool, modelName, key, priceNote) {
   return new Promise((resolve) => {
     let answer = "deny";
     const pre = h("pre", { class: "tool-args" }, JSON.stringify(call.args ?? {}, null, 2));
@@ -34,6 +34,7 @@ function askToRun(chat, call, tool, modelName) {
       content: [
         h("p", {}, h("b", {}, modelName), " wants to use ", h("b", {}, call.name), "."),
         tool?.description ? h("p", { class: "faint" }, tool.description.slice(0, 400)) : null,
+        priceNote ? h("p", { class: "faint" }, priceNote) : null,
         h("p", { class: "faint" }, "With these details:"),
         pre,
       ],
@@ -46,7 +47,7 @@ function askToRun(chat, call, tool, modelName) {
     const dialog = once.closest("dialog");
     dialog.addEventListener("close", () => {
       if (answer === "always") {
-        chat.allowedTools = [...new Set([...(chat.allowedTools ?? []), call.name])];
+        chat.allowedTools = [...new Set([...(chat.allowedTools ?? []), key])]; // by server id, so a new server with the same name isn't pre-approved
         saveChats();
       }
       resolve(answer);
@@ -83,7 +84,10 @@ function askForInput(serverName, requests) {
  * `sendOnce(messages)` makes one call and returns the provider result.
  * Returns the combined result: text with notes about the tools used, summed cost and tokens.
  */
-export async function runWithTools({ chat, messages, tools, servers, sendOnce, modelName, onNote }) {
+export async function runWithTools({ chat, messages, tools, servers, sendOnce, modelName, onNote, signal, priceOf }) {
+  const stopped = () => {
+    if (signal?.aborted) throw Object.assign(new Error("Stopped."), { code: "ABORTED" });
+  };
   let convo = messages;
   let shown = "";
   let total = null;
@@ -101,15 +105,24 @@ export async function runWithTools({ chat, messages, tools, servers, sendOnce, m
     if (call.error || !tool || !server) {
       outcome = call.error ?? `There is no tool called ${call.name}. Use one from the list.`;
     } else {
-      const allowed = chat.allowedTools?.includes(call.name) ? "always" : await askToRun(chat, call, tool, modelName);
+      const key = `${server.id}:${tool.name}`;
+      // Each tool use means one more AI call (it re-reads the conversation and the result): say what that costs.
+      const priceNote = priceOf ? priceOf(convo) : "";
+      const allowed = chat.allowedTools?.includes(key) ? "always" : await askToRun(chat, call, tool, modelName, key, priceNote);
+      stopped();
       if (allowed === "deny") outcome = "The person didn't allow this tool use. Carry on without it, or ask them.";
       else {
         onNote?.(`Using ${call.name}...`);
         try {
-          const r = await callTool(server, tool.name, call.args, { askPerson: (reqs) => askForInput(server.name, reqs) });
+          // Stop works while a tool runs: the answer ends; the tool's own result is ignored.
+          const r = await Promise.race([
+            callTool(server, tool.name, call.args, { askPerson: (reqs) => askForInput(server.name, reqs) }),
+            new Promise((_, reject) => signal?.addEventListener("abort", () => reject(Object.assign(new Error("Stopped."), { code: "ABORTED" })), { once: true })),
+          ]);
           outcome = resultText(r).slice(0, 12000);
           images.push(...resultImages(r));
         } catch (err) {
+          if (err.code === "ABORTED") throw err;
           outcome = `The tool failed: ${err.message}`;
         }
       }

@@ -2,6 +2,7 @@
 
 import { projectFolder } from "../lib/brain/projects.js";
 import { canvasItems } from "../lib/canvasItems.js";
+import { IMAGE_MODELS } from "../lib/images.js";
 // Loaded the first time they're used, so they cost nothing at startup:
 const openCanvas = async (...a) => (await import("./canvas.js")).openCanvas(...a);
 const openMakePicture = async (...a) => (await import("./makePicture.js")).openMakePicture(...a);
@@ -339,6 +340,16 @@ function canvasButtons(msg) {
   );
 }
 
+/** "Continuing costs about 0.8¢": one more call that re-reads the conversation (shown before a tool runs). */
+function continueCost(modelId, system, convo) {
+  const model = findModel(modelId);
+  if (model?.kind === "local" || model?.subscription) return "Continuing after the tool is free (on this PC or your plan).";
+  const price = priceFor(modelId, state.settings.priceOverrides);
+  if (!price) return "Continuing after the tool costs one more AI call (price unknown).";
+  const inTok = estimateTokens(system) + convo.reduce((n, m) => n + estimateTokens(typeof m.content === "string" ? m.content : ""), 0) + 1500;
+  return `Continuing after the tool is one more AI call: about ${formatCost((inTok * price.input + 500 * price.output) / 1e6)}.`;
+}
+
 /** "Make a picture" adds the request and the picture to the open chat (or a new one). */
 export async function addPictureToChat({ prompt, picture, modelId, costUsd }) {
   let chat = activeChat();
@@ -354,7 +365,7 @@ export async function addPictureToChat({ prompt, picture, modelId, costUsd }) {
   const at = new Date().toISOString();
   // The request is kept as a note (kind "picture"), so it's never sent to a chat AI as a question.
   chat.messages.push({ id: newId(), role: "user", content: `Make a picture: ${prompt}`, kind: "picture", at });
-  chat.messages.push({ id: newId(), role: "assistant", content: "Here's your picture.", kind: "picture", prompt, modelId, madeImages: stored.images, stats: { costUsd: costUsd ?? 0, estimated: costUsd == null }, at });
+  chat.messages.push({ id: newId(), role: "assistant", content: "Here's your picture.", kind: "picture", prompt, modelId, madeImages: stored.images, stats: { costUsd: costUsd ?? IMAGE_MODELS.find((m) => m.id === modelId)?.rangeUsd?.[1] ?? 0, estimated: costUsd == null }, at });
   chat.updatedAt = at;
   await saveChats();
   setMode("chat");
@@ -1091,7 +1102,7 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
         category,
       });
     const result = tooling.tools.length
-      ? await toolMod.runWithTools({ chat, messages, tools: tooling.tools, servers: tooling.servers, sendOnce, modelName: modelLabel(modelId), onNote: (t) => announce(t) })
+      ? await toolMod.runWithTools({ chat, messages, tools: tooling.tools, servers: tooling.servers, sendOnce, modelName: modelLabel(modelId), onNote: (t) => announce(t), signal: controller.signal, priceOf: (convo) => continueCost(modelId, system, convo) })
       : await sendOnce(messages);
     // Brain suggestions at the end of the answer are taken out and sent to the review queue.
     // A saved (cached) answer already queued its suggestions the first time.

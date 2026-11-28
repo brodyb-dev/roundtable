@@ -46,7 +46,9 @@ export function openMakePicture(startText = "") {
     actions: [cancel, make],
   });
   setTimeout(() => prompt.focus(), 0);
-  cancel.addEventListener("click", () => (ctrl?.abort(), close()));
+  cancel.addEventListener("click", () => close());
+  // Closing the panel any way (Cancel, X, Esc) stops a picture that's being made, so it's never charged by surprise.
+  make.closest("dialog").addEventListener("close", () => ctrl?.abort());
   make.addEventListener("click", async () => {
     const text = prompt.value.trim();
     if (!text) return prompt.focus();
@@ -56,8 +58,10 @@ export function openMakePicture(startText = "") {
     ctrl = new AbortController();
     try {
       const img = await makeImage({ modelId: m.id, prompt: text, apiKey: state.apiKeys[m.provider], shape: shape.value, signal: ctrl.signal });
-      await recordUsage({ modelId: m.id, servedBy: m.id, costUsd: img.costUsd ?? 0, estimated: img.costUsd == null, kind: "image", category: "picture" });
+      // OpenAI may not report the size: then the upper estimate shown before Make is recorded (marked "est.").
+      await recordUsage({ modelId: m.id, servedBy: m.id, costUsd: img.costUsd ?? m.rangeUsd?.[1] ?? 0, estimated: img.costUsd == null, kind: "image", category: "picture" });
       hooks.saveSettingsQuiet?.({ lastImageModel: m.id });
+      ctrl = null; // done: closing the panel now mustn't abort anything
       close();
       const picture = { name: `${text.slice(0, 40)}.png`, mediaType: img.mimeType, data: img.data };
       await hooks.addPictureToChat?.({ prompt: text, picture, modelId: m.id, costUsd: img.costUsd });

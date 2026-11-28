@@ -87,9 +87,9 @@ export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [],
     const f = matched.has(from) && usable.find((x) => x.path === to);
     if (f && !chosen.some((c) => c.path === to)) (add(f, `Linked from ${from}`), linked++);
   }
-  // Other notes in the linked project, newest first by name order (decisions, progress...).
+  // Other notes in the linked project (decisions, progress...), after the brief.
   if (project) {
-    for (const f of usable.filter((x) => x.path.startsWith(`${project}/`)).slice(0, MAX_PROJECT)) add(f, "In this project");
+    for (const f of usable.filter((x) => x.path.startsWith(`${project}/`) && x.path !== `${project}/README.md`).slice(0, MAX_PROJECT)) add(f, "In this project");
   }
   // Fit the budget: shorten long notes, drop what doesn't fit (map.md always stays).
   let left = budget;

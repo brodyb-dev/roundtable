@@ -6,7 +6,7 @@ import { h, icon, render, toggle, announce } from "./dom.js";
 import { state, saveSettings, saveApiKeys } from "../state.js";
 import { infoDialog, confirmDialog } from "./focus.js";
 import { newId } from "../lib/chats.js";
-import { listTools, disconnect } from "../lib/mcp/servers.js";
+import { listTools, disconnect, serverHandle } from "../lib/mcp/servers.js";
 import { listProjects } from "../lib/workspace/projects.js";
 import { openExternal } from "../actions.js";
 
@@ -139,7 +139,7 @@ async function editServer(existing, rerender, returnTo) {
     delete next.token;
     const problem = !next.name ? "Give it a name." : next.kind === "http" && !/^https?:\/\//.test(next.url) ? "The address starts with https://" : next.kind === "stdio" && !next.command ? "Type the program to start." : "";
     if (problem) return Object.assign(error, { hidden: false, textContent: problem });
-    if (servers().some((x) => x.id !== s.id && x.name.toLowerCase() === next.name.toLowerCase())) return Object.assign(error, { hidden: false, textContent: "Another server has that name. Pick a different one." });
+    if (servers().some((x) => x.id !== s.id && serverHandle(x) === serverHandle(next))) return Object.assign(error, { hidden: false, textContent: "Another server has that name. Pick a different one." });
     await disconnect(s);
     // The token goes with the API keys (locked on Windows), not in the settings file.
     if (token.value.trim()) state.apiKeys[`mcp:${s.id}`] = token.value.trim();

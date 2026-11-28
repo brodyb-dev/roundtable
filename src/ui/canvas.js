@@ -72,7 +72,7 @@ export async function openCanvas(item, opts = {}) {
     if (item.kind === "page" && tab === "preview") {
       const html = item.lang === "svg" ? `<!doctype html><meta charset="utf-8"><body style="margin:0;display:grid;place-items:center;min-height:100vh">${item.content}</body>` : item.content;
       if (!isTauri()) return render(body, h("p", { class: "muted canvas-pad" }, "The live preview works in the desktop app. Use the Code tab here."));
-      const name = `c-${newId().replace(/[^a-z0-9]/gi, "").slice(0, 20)}.html`;
+      const name = (item.canvasName ??= `c-${newId().replace(/[^a-z0-9]/gi, "").slice(0, 20)}.html`); // written once per page
       try {
         const { invoke } = await import("@tauri-apps/api/core");
         await invoke("canvas_write", { name, html });
