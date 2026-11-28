@@ -72,6 +72,9 @@ export async function loadKeysWith(io) {
 /** Pure (given its helpers): save the keys locked. */
 export async function saveKeysWith(keys, io) {
   await io.set(LOCKED_KEY, await lockChecked(keys, io));
+  // The locked copy is now the newest. An old plain backup must go, or the next start
+  // would see "plain differs from locked" and bring the old keys back.
+  await io.remove(PLAIN_KEY);
 }
 
 async function tauriIo() {

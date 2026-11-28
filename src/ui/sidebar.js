@@ -79,6 +79,13 @@ export function initSidebar(nav, app) {
 /** Show/hide the sidebar. `force` = true/false to set, undefined to flip. */
 export function toggleSidebar(force) {
   if (!currentSection()) return; // Home and Usage have no list to show or hide
+  // The canvas hides the list on medium windows; asking for the list closes the canvas.
+  if (document.body.classList.contains("canvas-open") && window.innerWidth < 1500) {
+    document.body.classList.remove("canvas-open"); // at once, so the list shows (the panel closes next)
+    import("./canvas.js").then((m) => m.closeCanvas());
+    if (force === false) return;
+    force = true;
+  }
   const next = force ?? !isOpen();
   if (isNarrow()) {
     state.sidebarOverlayOpen = next;
@@ -115,7 +122,7 @@ export function isOverlayOpen() {
 let reviewCount = 0; // Brain suggestions waiting for review (the dot on the Brain icon)
 
 /** Re-count the Brain review queue now and then (cheap: one small saved list). */
-async function refreshReviewDot() {
+async function refreshReviewDot(force = false) {
   try {
     const n = (await loadQueue()).length;
     if (n !== reviewCount) {
@@ -126,6 +133,8 @@ async function refreshReviewDot() {
     /* no Brain yet: no dot */
   }
   // Projects whose run is waiting on you (an approval, a question, your own task).
+  if (Date.now() - lastProjectCheck < 20000 && !force) return;
+  lastProjectCheck = Date.now();
   try {
     setAttention("approvalsProjects", (await listProjects()).filter((p) => p.status === "Needs you" || p.status === "Your turn").length);
   } catch {
@@ -133,7 +142,7 @@ async function refreshReviewDot() {
   }
 }
 /** Other parts of the app call this after something may need the person (e.g. a run paused). */
-export const refreshAttention = () => refreshReviewDot();
+export const refreshAttention = () => refreshReviewDot(true);
 
 /** A dot on a rail button, with the count in its name for screen readers. */
 function withDot(btn, n, what) {
@@ -212,6 +221,7 @@ export function renderSidebar() {
 
 // ---- "Waiting for you" dots: other parts of the app report their counts here.
 const attention = { approvalsChat: 0, approvalsProjects: 0 };
+let lastProjectCheck = 0; // the projects folder is read at most every 20 s (cheap on slow PCs)
 /** e.g. setAttention("approvalsProjects", 1) when a project run waits for an approval. */
 export function setAttention(key, n) {
   if (attention[key] === n) return;

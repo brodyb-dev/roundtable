@@ -34,11 +34,11 @@ const $ = (id) => document.getElementById(id);
 
 const VIEWS = {
   chat: { el: $("view-chat"), show: () => {} },
-  workspace: { el: $("view-workspace"), show: () => loadWorkspace().then((m) => state.mode === "workspace" && m.renderWorkspace()) }, // loaded on first open
+  workspace: { el: $("view-workspace"), show: () => loadWorkspace().then((m) => state.mode === "workspace" && m.renderWorkspace()).catch(() => {}) }, // loaded on first open
   today: { el: $("view-today"), show: () => renderToday() },
   compare: { el: $("view-compare"), show: renderCompare },
   history: { el: $("view-history"), show: renderHistory },
-  brain: { el: $("view-brain"), show: () => loadBrain().then((m) => state.mode === "brain" && m.renderBrain()) }, // loaded on first open
+  brain: { el: $("view-brain"), show: () => loadBrain().then((m) => state.mode === "brain" && m.renderBrain()).catch(() => {}) }, // loaded on first open
   usage: { el: $("view-usage"), show: () => showUsage() }, // loaded the first time it opens (charts and tables)
   settings: { el: $("view-settings"), show: renderSettings },
 };

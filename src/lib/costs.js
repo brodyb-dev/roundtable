@@ -58,7 +58,15 @@ export async function loadUsage() {
  * Record one answer. Missing fields get safe defaults.
  * Keeps only the newest MAX_EVENTS so the file never grows without limit.
  */
-export async function recordUsage(event) {
+let usageQueue = Promise.resolve(); // saves run one at a time, so two answers at once can't drop each other
+
+export function recordUsage(event) {
+  const run = usageQueue.then(() => recordNow(event));
+  usageQueue = run.catch(() => {});
+  return run;
+}
+
+async function recordNow(event) {
   const events = await loadUsage();
   events.push({
     at: new Date().toISOString(),

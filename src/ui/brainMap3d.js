@@ -243,7 +243,11 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
   stage.addEventListener("pointerdown", (e) => {
     // Left drag turns; right or middle drag, or Shift + left drag, pans (slides the map).
     if (e.pointerType === "mouse" && e.button > 2) return;
-    stage.setPointerCapture(e.pointerId);
+    try {
+      stage.setPointerCapture(e.pointerId);
+    } catch {
+      /* some pointers (pens, test tools) can't be captured; dragging still works inside the map */
+    }
     pointers.set(e.pointerId, e);
     const pan = e.button === 1 || e.button === 2 || e.shiftKey;
     if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, moved: 0, pinch: null, pan };

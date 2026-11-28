@@ -13,9 +13,13 @@ import { isTauri } from "../lib/http.js";
 import { newId } from "../lib/chats.js";
 import { saveTextFile } from "../actions.js";
 import { showMessage } from "./banner.js";
+import { on } from "../state.js";
+import { trapFocus } from "./focus.js";
 
 let panel = null;
 let returnTo = null;
+let untrap = null;
+let unhook = null; // removes the page-change and Esc listeners
 
 const canvasUrl = (name) => (navigator.userAgent.includes("Windows") ? `http://rtpreview.localhost/_canvas/${name}` : `rtpreview://localhost/_canvas/${name}`);
 
@@ -27,6 +31,10 @@ export function isCanvasOpen() {
 
 export function closeCanvas() {
   if (!panel) return;
+  untrap?.();
+  untrap = null;
+  unhook?.();
+  unhook = null;
   panel.remove();
   panel = null;
   document.body.classList.remove("canvas-open");
@@ -66,6 +74,15 @@ export async function openCanvas(item, opts = {}) {
   panel.addEventListener("keydown", (e) => e.key === "Escape" && (e.stopPropagation(), closeCanvas()));
   document.body.append(panel);
   document.body.classList.add("canvas-open");
+  // Esc closes it from anywhere on the page (when no other panel is open), and it closes
+  // when you switch page or chat, so it never sits over something it doesn't belong to.
+  const onKey = (e) => e.key === "Escape" && !document.querySelector("dialog[open]") && closeCanvas();
+  const offMode = on("mode", closeCanvas);
+  const offChat = on("activeChat", closeCanvas);
+  document.addEventListener("keydown", onKey);
+  unhook = () => (document.removeEventListener("keydown", onKey), offMode?.(), offChat?.());
+  // On a narrow window it covers the whole screen: keep Tab inside it.
+  if (window.innerWidth < 960) untrap = trapFocus(panel);
 
   const copyBtn = () => h("button", { type: "button", class: "btn", onclick: () => navigator.clipboard?.writeText(typeof item.content === "string" ? item.content : "").then(() => announce("Copied")) }, "Copy");
   async function draw() {
@@ -77,7 +94,7 @@ export async function openCanvas(item, opts = {}) {
         const { invoke } = await import("@tauri-apps/api/core");
         await invoke("canvas_write", { name, html });
       } catch (err) {
-        return render(body, h("p", { class: "muted canvas-pad" }, String(err)));
+        return render(body, h("p", { class: "muted canvas-pad" }, `Couldn't show the page (${err?.message ?? err}). Try again, or use the Code tab.`));
       }
       render(body, h("iframe", { class: "canvas-frame", title: `Preview: ${item.title}`, sandbox: "allow-scripts allow-forms allow-modals", src: canvasUrl(name) }));
     } else if (item.kind === "page" || item.kind === "code") {
@@ -106,7 +123,7 @@ export async function openCanvas(item, opts = {}) {
                     const saved = await invoke("save_image_to_downloads", { fileName: (opts.prompt ?? "picture").slice(0, 40), base64: item.content.data });
                     showMessage(`Saved to Downloads as ${saved}.`);
                   } catch (err) {
-                    showMessage(String(err));
+                    showMessage(`Couldn't save the picture (${err?.message ?? err}). Check that the Downloads folder exists, then try again.`);
                   }
                 },
               },
@@ -120,7 +137,7 @@ export async function openCanvas(item, opts = {}) {
     render(
       actions,
       typeof item.content === "string" ? copyBtn() : null,
-      item.kind === "page" ? h("button", { type: "button", class: "btn", onclick: () => saveTextFile(`canvas-page.${item.lang === "svg" ? "html" : "html"}`, item.lang === "svg" ? `<!doctype html><meta charset="utf-8">${item.content}` : item.content).catch((e) => showMessage(String(e))) }, "Save") : null,
+      item.kind === "page" ? h("button", { type: "button", class: "btn", onclick: () => saveTextFile("canvas-page.html", item.lang === "svg" ? `<!doctype html><meta charset="utf-8">${item.content}` : item.content).catch((e) => showMessage(`Couldn't save the page (${e?.message ?? e}). Try again.`)) }, "Save") : null,
     );
   }
   await draw();

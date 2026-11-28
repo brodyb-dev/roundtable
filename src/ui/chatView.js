@@ -292,7 +292,9 @@ function answerHead(modelId, agentId, msg = {}) {
 function answerBlock(chat, msg, isLast) {
   const body = h("div", { class: "md" });
   // renderMarkdown escapes the text first, so this is safe.
-  body.innerHTML = renderMarkdown(msg.content);
+  // An answer that used tools may contain text a tool returned; its web pictures could
+  // send chat text to another site, so they're shown as links instead.
+  body.innerHTML = /^> Used tool \*\*/m.test(msg.content ?? "") ? renderMarkdown(msg.content, { images: false }) : renderMarkdown(msg.content);
   const el = h(
     "article",
     { class: `answer${isLast ? " last" : ""}`, "data-msg-id": msg.id, "aria-label": `Answer from ${modelLabel(msg.servedBy ?? msg.modelId)}` },

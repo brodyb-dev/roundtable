@@ -89,3 +89,29 @@ test("a linked project's brief is pinned and links are followed one hop only", a
   assert.equal(why["ideas/compost.md"], "Linked from ideas/soil.md");
   assert.equal(why["ideas/worms.md"], undefined); // two hops away: left out
 });
+
+test("saving locked keys removes an old plain copy, so old keys never come back", async () => {
+  const { saveKeysWith, loadKeysWith } = await import("../src/lib/secrets.js");
+  const store = new Map([["apiKeys", { openai: "old-key-111111" }]]);
+  const io = {
+    get: async (k, d) => (store.has(k) ? store.get(k) : d),
+    set: async (k, v) => void store.set(k, v),
+    remove: async (k) => void store.delete(k),
+    lock: async (t) => `L:${t}`,
+    unlock: async (t) => t.slice(2),
+  };
+  await loadKeysWith(io); // first start: locks the plain keys, keeps the backup
+  await saveKeysWith({ openai: "new-key-222222" }, io); // the person changes the key
+  const next = await loadKeysWith(io); // next start
+  assert.equal(next.keys.openai, "new-key-222222");
+  assert.equal(store.has("apiKeys"), false);
+});
+
+test("usage saves made at the same time are all kept", async () => {
+  const storage = await import("../src/lib/storage.js");
+  const { recordUsage, loadUsage } = await import("../src/lib/costs.js");
+  const before = (await loadUsage()).length;
+  await Promise.all([1, 2, 3].map((n) => recordUsage({ modelId: `m${n}`, costUsd: 0.01 })));
+  assert.equal((await loadUsage()).length, before + 3);
+  void storage;
+});

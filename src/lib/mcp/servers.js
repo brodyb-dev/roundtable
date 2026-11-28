@@ -61,7 +61,13 @@ async function startStdio(server, conn) {
       const timer = setTimeout(() => (conn.pending.delete(msg.id), reject(new Error(`${server.name} didn't answer in time.`))), timeoutMs);
       conn.pending.set(msg.id, { resolve: (m) => (clearTimeout(timer), resolve(m)), reject: (e) => (clearTimeout(timer), reject(e)) });
       if (msg.id == null) (clearTimeout(timer), conn.pending.delete(msg.id), resolve(null));
-      invoke("mcp_send", { id: server.id, line: JSON.stringify(msg) }).catch((e) => (clearTimeout(timer), reject(new Error(String(e)))));
+      invoke("mcp_send", { id: server.id, line: JSON.stringify(msg) }).catch(async (e) => {
+        clearTimeout(timer);
+        conn.pending.delete(msg.id);
+        // The program may have just quit (a wrong path, a missing package): wait a moment for its own error.
+        await new Promise((r) => setTimeout(r, 400));
+        reject(conn.closed ?? new Error(String(e)));
+      });
     });
 }
 
@@ -80,14 +86,21 @@ async function startHttp(server, conn) {
     try {
       res = await httpFetch(server.url, { method: "POST", headers: httpHeaders(msg, { legacy: conn.legacy, sessionId: conn.sessionId, token: tokenOf(server) }), body: JSON.stringify(msg), signal: ctrl.signal });
     } catch (err) {
-      throw new Error(ctrl.signal.aborted ? `${server.name} didn't answer in time. Check the address in Settings > Tools.` : `Couldn't reach ${server.name} (${err?.message ?? err}). Check the address and your internet connection.`);
-    } finally {
       clearTimeout(timer);
+      throw new Error(ctrl.signal.aborted ? `${server.name} didn't answer in time. Check the address in Settings > Tools.` : `Couldn't reach ${server.name} (${err?.message ?? err}). Check the address and your internet connection.`);
     }
     const sid = res.headers.get("mcp-session-id");
     if (sid) conn.sessionId = sid;
-    if (res.status === 202 || msg.id == null) return null;
-    const body = await res.text();
+    if (res.status === 202 || msg.id == null) return (clearTimeout(timer), null);
+    // The time limit also covers reading the answer (an event stream may stay open).
+    let body;
+    try {
+      body = await res.text();
+    } catch {
+      throw new Error(`${server.name} didn't finish answering in time. Try again, or check the server.`);
+    } finally {
+      clearTimeout(timer);
+    }
     if (res.status === 401 || res.status === 403) throw new Error(`${server.name} said the key or sign-in isn't right (error ${res.status}). Check the token in Settings > Tools.`);
     if (!res.ok && !body) throw Object.assign(new Error(`${server.name} answered with error ${res.status}.`), { status: res.status });
     try {
@@ -129,8 +142,11 @@ async function connect(server) {
   try {
     await conn.ready;
   } catch (err) {
-    if (live.get(server.id) === conn) live.delete(server.id);
-    await stopProgram(server);
+    // Only clean up if this is still the current connection (an edit + Test may have started a newer one).
+    if (live.get(server.id) === conn) {
+      live.delete(server.id);
+      await stopProgram(server);
+    }
     throw err;
   }
   return conn;

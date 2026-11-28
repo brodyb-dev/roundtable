@@ -17,7 +17,11 @@ export const MAX_TOOL_ROUNDS = 5;
 export async function chatTools(chat) {
   const servers = serversFor(state.settings.mcpServers, chat?.projectName ?? null);
   if (!servers.length) return { tools: [], servers: [], problems: [] };
-  const { tools, problems } = await toolsFor(servers);
+  // Never hold up an answer for long: servers that haven't listed their tools in 25 s are skipped this time.
+  const { tools, problems } = await Promise.race([
+    toolsFor(servers),
+    new Promise((resolve) => setTimeout(() => resolve({ tools: [], problems: ["The tool servers took too long to answer, so this answer has no tools."] }), 25000)),
+  ]);
   return { tools, servers, problems, prompt: toolsPrompt(tools) };
 }
 
@@ -34,7 +38,7 @@ function askToRun(chat, call, tool, modelName, key, priceNote) {
       content: [
         h("p", {}, h("b", {}, modelName), " wants to use ", h("b", {}, call.name), "."),
         tool?.description ? h("p", { class: "faint" }, tool.description.slice(0, 400)) : null,
-        priceNote ? h("p", { class: "faint" }, priceNote) : null,
+        priceNote ? h("p", { class: "faint" }, priceNote, " With \"Always allow\", later uses of this tool in this chat run without asking, each costing about the same.") : null,
         h("p", { class: "faint" }, "With these details:"),
         pre,
       ],
@@ -103,7 +107,9 @@ export async function runWithTools({ chat, messages, tools, servers, sendOnce, m
     const server = servers.find((s) => s.id === tool?.serverId);
     let outcome;
     if (call.error || !tool || !server) {
-      outcome = call.error ?? `There is no tool called ${call.name}. Use one from the list.`;
+      // Don't make another (possibly paid) call on our own: stop here and say why.
+      const why = call.error ? "asked for a tool with details Roundtable couldn't read" : `asked for a tool that doesn't exist (${call.name})`;
+      return { ...total, text: `${shown}${call.before ? `${call.before}\n\n` : ""}> The AI ${why}, so it stopped there. Ask again, or check Settings > Tools.`, toolImages: images };
     } else {
       const key = `${server.id}:${tool.name}`;
       // Each tool use means one more AI call (it re-reads the conversation and the result): say what that costs.
@@ -115,10 +121,11 @@ export async function runWithTools({ chat, messages, tools, servers, sendOnce, m
         onNote?.(`Using ${call.name}...`);
         try {
           // Stop works while a tool runs: the answer ends; the tool's own result is ignored.
+          let onAbort;
           const r = await Promise.race([
             callTool(server, tool.name, call.args, { askPerson: (reqs) => askForInput(server.name, reqs) }),
-            new Promise((_, reject) => signal?.addEventListener("abort", () => reject(Object.assign(new Error("Stopped."), { code: "ABORTED" })), { once: true })),
-          ]);
+            new Promise((_, reject) => signal?.addEventListener("abort", (onAbort = () => reject(Object.assign(new Error("Stopped."), { code: "ABORTED" }))), { once: true })),
+          ]).finally(() => onAbort && signal?.removeEventListener("abort", onAbort));
           outcome = resultText(r).slice(0, 12000);
           images.push(...resultImages(r));
         } catch (err) {

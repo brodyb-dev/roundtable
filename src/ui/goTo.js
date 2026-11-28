@@ -14,7 +14,7 @@ import { listNotes } from "../lib/brain/store.js";
 const PLACES = [
   ["Home", "today", "home"],
   ["Chats", "chat", "chat"],
-  ["Workspace", "workspace", "table"],
+  ["Projects", "workspace", "table"],
   ["Brain", "brain", "brain"],
   ["History", "history", "clock"],
   ["Usage", "usage", "chart"],

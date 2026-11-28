@@ -461,7 +461,7 @@ function modelTable(rows) {
             h("td", {}, formatCount(r.answers)),
             h("td", {}, formatCount(r.inTok)),
             h("td", {}, formatCount(r.outTok)),
-            h("td", {}, r.costUsd ? money(r.costUsd, r.estimated) : findModel(r.modelId)?.subscription ? "Your plan" : "Free"),
+            h("td", {}, r.costUsd ? money(r.costUsd, r.estimated) : findModel(r.modelId)?.subscription ? "Your plan" : findModel(r.modelId)?.kind === "local" || r.modelId?.startsWith("ollama:") ? "Free" : "Price unknown"),
             h("td", {}, h("div", { class: "share" }, h("div", { class: "bar", "aria-hidden": "true" }, h("span", { style: `width:${pct}%` })), `${pct}%`)),
           );
         }),
@@ -523,7 +523,7 @@ function recentTable(events) {
               h("td", {}, e.category ?? ""),
               h("td", {}, formatCount(e.inTok ?? 0)),
               h("td", {}, formatCount(e.outTok ?? 0)),
-              h("td", {}, e.costUsd ? money(e.costUsd, e.estimated) : "Free"),
+              h("td", {}, e.costUsd ? money(e.costUsd, e.estimated) : e.priceUnknown ? "Price unknown" : "Free"),
               h("td", { class: "faint" }, [e.cached ? "from the answer cache" : "", e.estimated ? "estimated" : ""].filter(Boolean).join(", ")),
             ),
           ),
