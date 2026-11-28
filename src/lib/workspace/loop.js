@@ -7,7 +7,9 @@
 //   3. Each task: its seat works (the Builder changes files), then the Reviewer
 //      checks it against the done checks. A failed check goes back to the Builder,
 //      up to `cap` rounds (3 by default). Still failing after that: the run stops
-//      and says what's failing, in plain words.
+//      and says what's failing, in plain words. A seat that changed nothing and only
+//      asked for something (or said nothing) stops the task after its first failed
+//      round and waits on the person, so no more rounds are paid for.
 //   4. Finish: the Lead sums up and may suggest Brain notes (they wait for your OK).
 //
 // Safety: a checkpoint before every file change; deletes, commands, installs and
@@ -291,9 +293,10 @@ export async function runPlan(project, deps) {
   const run = project.run;
   if (!run?.plan) return intake(project, deps); // paused while planning: Continue plans again
   if (run.status === "paused" && run.pausedFor === "limit") run.limit += project.limit ?? DEFAULT_LIMIT; // Continue: one more limit's worth
-  if (run.status === "stuck") {
+  if (run.status === "stuck" || run.pausedFor === "needs-you") {
+    // Try again (or Continue after the person added what a seat asked for): a fresh set of rounds
     const t = run.plan.tasks[run.taskIndex];
-    if (t) (t.round = 0), (t.state = "todo"); // Try again: a fresh set of rounds for the stuck task
+    if (t) (t.round = 0), (t.state = "todo");
   }
   run.status = "running";
   run.pausedFor = undefined;
@@ -395,6 +398,9 @@ async function doTask(project, deps, task) {
       return "passed";
     }
     task.feedback = verdict.checks.filter((c) => !c.pass).map((c) => `- ${c.check}${c.why ? `: ${c.why}` : ""}`).join("\n");
+    // The seat changed nothing and only asked for something (or said nothing): another round
+    // would cost money and end the same way, so stop and ask the person (KNOWN_ISSUES #4).
+    if (!work.changed && (!work.answer.trim() || asksForSomething(work.answer))) return needsPerson(project, deps, task, seat, work.answer);
     await saveNow(project, deps);
   }
   task.state = "failed";
@@ -525,6 +531,55 @@ async function failed(project, deps, err) {
   return "failed";
 }
 
+// Phrases a seat uses when it can't go on without the person: it asks to see something,
+// or says it can't do this kind of task. A regular expression (/.../i) matches text
+// patterns; "i" makes it ignore upper/lower case, and \b marks the edge of a word.
+const ASKS = [
+  /\b(please|could you|can you|would you)\s+(please\s+)?(share|send|provide|upload|paste|attach|show)\b/i,
+  /\bi\s+(would\s+)?need\s+(to\s+see|access|you\s+to|the|a|more)\b/i,
+  /\bi\s+(can't|cannot|can not|am\s+unable\s+to|am\s+not\s+able\s+to|don't\s+have\s+access)\b/i,
+  /\bwithout\s+(seeing|access\s+to|the\s+file)\b/i,
+];
+/** Answers longer than this are real work, even if they ask something at the end. */
+const ASK_MAX = 1200;
+
+/** Pure: true when a seat's answer is mainly a request (to see a file, for access) or a "can't". */
+export function asksForSomething(text) {
+  const t = String(text ?? "").trim();
+  return t.length > 0 && t.length <= ASK_MAX && ASKS.some((re) => re.test(t));
+}
+
+/** Pure: the plain-words message when a seat can't go on without the person. */
+export function needsPersonMessage(task, seatName, answer) {
+  const said = String(answer ?? "").trim();
+  const what = said ? `It said: "${shorten(said, 300)}"` : "It gave no usable answer.";
+  return `Task ${task.n} ("${task.title}") is waiting on you: the ${seatName} changed nothing and can't go on alone, so the table stopped instead of paying for another round. ${what}\nWhat to do next: add what it needs to the project (put the file in the project folder, or write it in a note under notes/), or press "Plan again" so the Lead gives the task to a seat that can do it. Then press Continue.`;
+}
+
+/** Stop the task and wait on the person (nothing more is spent until they press Continue). */
+async function needsPerson(project, deps, task, seat, answer) {
+  task.state = "needs-you";
+  project.run.status = "paused";
+  project.run.pausedFor = "needs-you";
+  say(project, deps, { from: "app", kind: "stuck", task: task.n, text: needsPersonMessage(task, seat.name, answer) });
+  deps.emit?.({ type: "task", task });
+  await saveNow(project, deps);
+  return "paused";
+}
+
+/** "path:bytes" for every file in the project, to tell whether a round changed anything. */
+async function fileSnapshot(files) {
+  return new Set((await files.list()).map(([p, bytes]) => `${p}:${bytes}`));
+}
+
+/** Pure: did any file appear, go away or change size between two snapshots? `ignore` = a path not to count. */
+export function filesChanged(before, after, ignore = "") {
+  const counted = (s) => [...s].filter((e) => !ignore || !e.startsWith(`${ignore}:`));
+  const a = counted(before);
+  const b = new Set(counted(after));
+  return a.length !== b.size || a.some((e) => !b.has(e));
+}
+
 /** The worker's prompt for a task (with the Reviewer's notes on a later round). */
 /** Where a seat that can't change files has its result saved (so the Reviewer and later tasks can read it). */
 export function notesPath(task) {
@@ -555,6 +610,8 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const kind = seat.role === "builder" ? "build" : "research";
   const system = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };
+  const before = await fileSnapshot(deps.files);
+  let wrote = 0;
   let text;
   let cost;
   let lines = [];
@@ -574,7 +631,10 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
         text = taken.text;
         // A comparison keeps each Builder's work in its own folder.
         if (attemptDir) for (const a of taken.actions) if (a.path && !a.path.startsWith(attemptDir)) a.path = attemptDir + String(a.path).replace(/^[\\/]+/, "");
-        lines = await applyActions(project, deps, taken.actions, `${seat.name}: task ${task.n}`, seat.name, { shown });
+        // Count the writes and deletes that really happen ({ ...x } copies an object, so only
+        // this call's `files` is swapped), since a rewrite can keep a file's size.
+        const counting = { ...deps.files, write: async (p, t) => (await deps.files.write(p, t), wrote++), remove: async (p) => (await deps.files.remove(p), wrote++) };
+        lines = await applyActions(project, { ...deps, files: counting }, taken.actions, `${seat.name}: task ${task.n}`, seat.name, { shown });
         lines.push(...taken.problems);
       }
     }
@@ -595,7 +655,10 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "work", task: task.n, text: said || "(no answer)", cost });
   project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== task.n), { n: task.n, seat: seat.name, text: (text || lines.join(" ")).slice(0, 1500) }];
   await saveNow(project, deps);
-  return { status: "done", text: said };
+  // changed: did the round change any file? (A note saved for a Researcher doesn't count:
+  // it only holds the answer, which is judged by its words.) answer: the AI's own words.
+  const changed = wrote > 0 || filesChanged(before, await fileSnapshot(deps.files), seat.role === "builder" ? "" : notesPath(task));
+  return { status: "done", text: said, changed, answer: text ?? "" };
 }
 
 /**
