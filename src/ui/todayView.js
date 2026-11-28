@@ -138,11 +138,12 @@ const CARD_GAP = 16;
 let packObserver = null; // made the first time Home draws (only the app's browser has ResizeObserver)
 const packer = () =>
   (packObserver ??= new ResizeObserver((entries) => {
-    for (const e of entries) {
-      const el = e.target;
-      const rows = Math.ceil((el.getBoundingClientRect().height + CARD_GAP) / ROW);
-      if (el.style.gridRowEnd !== `span ${rows}`) el.style.gridRowEnd = `span ${rows}`;
-    }
+    // Measure now, change the layout on the next frame: changing it inside this callback
+    // made the browser warn "ResizeObserver loop completed..." (found in the error log).
+    const sizes = entries.map((e) => [e.target, Math.ceil((e.target.getBoundingClientRect().height + CARD_GAP) / ROW)]);
+    requestAnimationFrame(() => {
+      for (const [el, rows] of sizes) if (el.style.gridRowEnd !== `span ${rows}`) el.style.gridRowEnd = `span ${rows}`;
+    });
   }));
 
 const stat = (n, label) => h("div", { class: "td-stat" }, h("span", { class: "td-stat-n" }, String(n)), h("span", { class: "td-stat-l" }, label));
