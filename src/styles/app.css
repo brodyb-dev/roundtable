@@ -2506,3 +2506,4 @@ dialog.goto { margin: 12vh auto auto; width: min(600px, 92vw); padding: 0; }
 /* The tightened Add an AI / model lists inside side panels: let the panel do the scrolling. */
 dialog.sheet .addai-list,
 dialog.sheet .model-checks { overflow: visible; }
+.whats-new { margin: 0; padding-left: 20px; display: grid; gap: var(--s2); }

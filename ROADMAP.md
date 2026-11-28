@@ -191,8 +191,20 @@ These, plus the second-brain features (You seat, life templates, Break it down, 
 - [ ] **Drop the fixed "round table" order in the Workspace:** the Lead (or the person) chooses the handoffs per task, as above.
 - [ ] **"Run to the end" mode:** the table keeps going task after task until the project's done checks pass, without stopping between tasks. It still stops for approvals (delete, run, install, network) and at the spending limit, so the owner's "never spend without showing the cost" rule holds. Off by default; turn on per run.
 
+## v0.99.12 – Cleanup and finish (owner request 2026-11-27, built 2026-11-27)
+Mockup and fix list approved: https://claude.ai/artifact/VcDwBUevSLzZzRBi5QbPwo
+- [x] Slack/Teams-style shell: icon rail with labels, chat panel only on Home/Chat/Second opinions, Brain review dot, Ctrl+K "Go to anything".
+- [x] Brain: one header row, notes + map, review queue opens from the "to review" button, switches in an Options menu.
+- [x] One side-panel style for pop-outs (infoDialog and Connect); yes/no boxes stay centered.
+- [x] Settings > API keys: company tiles; 3-4 picks per company with "Show all N models"; retired-model notes with a one-click switch (src/lib/retired.js, dates checked 2026-11-27).
+- [x] Snap screen in the message box (getDisplayMedia, no new dependency), Ctrl+Shift+S, crop dialog.
+- [x] Agents page: grid of compact cards, ? hint, Ways to work (Anthropic and OpenAI agent guides), Team settings folded.
+- [x] Speed: Usage loads on first open; dead sidebar CSS removed.
+- [x] GPT-6.2 Astra/Sol and Claude Fable 5.2 prices, Grok picks, What's new panel after an update.
+- [ ] Owner hand checks: TESTING-CHECKLIST section 4i (Snap screen needs the real desktop app).
+
 ## Fix before 1.0 (logged 2026-11-14, not built yet)
-- [ ] **Gemini "your Google account" no longer works.** Google stopped Google-account sign-in for Gemini CLI on 2026-06-18 for individual accounts (including Google AI Pro/Ultra). Sign-in now fails with "This client is no longer supported for Gemini Code Assist for individuals… migrate to Antigravity" ([Google's release notes](https://docs.cloud.google.com/gemini/docs/codeassist/release-notes), [gemini-cli issue #28229](https://github.com/google-gemini/gemini-cli/issues/28229)). To do:
+- [x] **Gemini "your Google account" no longer works.** (2026-11-27: no longer offered in Add an AI or Settings; existing setups keep working. Antigravity CLI not looked into.) Google stopped Google-account sign-in for Gemini CLI on 2026-06-18 for individual accounts (including Google AI Pro/Ultra). Sign-in now fails with "This client is no longer supported for Gemini Code Assist for individuals… migrate to Antigravity" ([Google's release notes](https://docs.cloud.google.com/gemini/docs/codeassist/release-notes), [gemini-cli issue #28229](https://github.com/google-gemini/gemini-cli/issues/28229)). To do:
   - Remove or relabel the `sub:gemini` option (`src/lib/providers/cli.js`, the Gemini wording in `src/lib/recommended.js`, the `gemini` tool in `src-tauri/src/cli.rs`, README and Settings > Subscriptions). Point people to the free AI Studio key instead.
   - Look into **Antigravity CLI** (`agy`) as a replacement: can it answer one question non-interactively with streamed output, and do Google's terms allow using it from another app? Ask the owner before building.
 

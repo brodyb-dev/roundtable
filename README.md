@@ -23,8 +23,8 @@ A single AI model can give an answer that is incomplete or wrong, with no indica
 
 ### Chat and comparison
 - **Chat** with saved history, search, renaming, Markdown export, and a trash with restore (items are removed permanently after 30 days).
+- **Screen snap:** a picture of a chosen screen or window can be attached to a message, with an optional crop. Screen sharing stops as soon as the picture is taken.
 - **Side-by-side comparison** of 2 to 6 answers to one prompt, with response time and a local/cloud label. Users can pick the best answer per category, add another model to a finished comparison, or combine all answers into one.
-- **Blind test:** answers are labeled A, B, C and the models are revealed after voting. A scoreboard tracks results over time.
 - **Disagreement check:** a summary of what the models agree on and where they differ.
 - **Discussion:** selected models take turns responding to the question and to each other's answers over 1 to 5 rounds. The estimated cost is shown before anything is sent.
 
@@ -41,7 +41,7 @@ A single AI model can give an answer that is incomplete or wrong, with no indica
 
 ### Files and pictures
 - Text, code, data, PDF and Word files can be attached; their text is extracted on the computer and sent with the question.
-- Pictures can be attached for models that support images.
+- Pictures can be attached for models that support images, by file, paste, or screen snap.
 
 ### Cost and usage
 - A running cost tracker shows spending per service for the current month.
@@ -49,15 +49,16 @@ A single AI model can give an answer that is incomplete or wrong, with no indica
 
 ### Setup and accessibility
 - A setup wizard checks for Ollama and recommends a local model that fits the computer's memory.
-- More than 20 services can be connected: subscriptions through their official command-line apps (Claude Code, Codex), API keys, free tiers, and local runtimes (Ollama, LM Studio, Jan).
+- More than 20 services can be connected: subscriptions through their official command-line apps (Claude Code, Codex), API keys, free tiers, and local runtimes (Ollama, LM Studio, Jan). Each company shows a short list of recommended models, with the full list available on request.
+- Saved models that a company is retiring are flagged in Settings with the official replacement and a one-step switch.
 - Errors are written in plain language with a suggested next step.
-- Light and dark themes, adjustable text size, and keyboard shortcuts.
+- A layout with a navigation rail and a chat list, a "Go to" search (Ctrl+K) across chats, projects, notes and settings, light and dark themes, adjustable text size, and keyboard shortcuts.
 
 ---
 
 ## Privacy
 
-- API keys are stored only on the user's computer, in Roundtable's application data folder, and are sent only to the provider they belong to. They are stored as plain text, so that folder should not be shared.
+- API keys are stored only on the user's computer, in Roundtable's application data folder, and are sent only to the provider they belong to. On Windows they are encrypted with the user's Windows account (DPAPI).
 - Chat history and attached pictures are stored locally. There is no Roundtable server and no telemetry.
 - Private mode restricts the application to local models, so no data leaves the computer.
 - Displaying pictures from web links loads them from the linking site, which can see the user's IP address. This can be turned off in Settings.

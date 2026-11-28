@@ -132,6 +132,19 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Keyboard / screen reader:** Tab to the switch, Enter or Space toggles it; Narrator reads the mode change (and refusals).
 - [ ] **Rounded lines:** on a board with 4 agents, the long lines around the outside and the return line to the Manager turn with soft curves, not sharp corners. Check at full width and in a narrow window (one column). Arrowheads still point the right way.
 
+## 4i. New in v0.99.12: layout, Snap screen, models
+
+- [ ] **Layout:** the left bar shows Home, Chats, Workspace, Brain, History, then Add AI, Agents, Usage, Settings. The chat list shows only on Home, Chat and Second opinions. Clicking Chats while in a chat hides or shows the list (Ctrl+B too).
+- [ ] **Ctrl+K:** type part of a chat title, a project name, a note name or "privacy": Enter opens it. Esc closes.
+- [ ] **Snap screen:** in a chat, press the screen button (or Ctrl+Shift+S). Windows asks which screen or window. Pick one: a crop window opens. Drag a box and press Attach selection, or Attach whole picture. The picture waits above the message box; nothing is sent until Send. The Windows "sharing" indicator goes away right after.
+- [ ] **Snap screen, cancel:** press Cancel in the Windows picker: nothing happens and no error shows.
+- [ ] **Side panels:** Add an AI, Connect Claude, the Trash and the Brain's dialogs open from the right with a close button; Esc closes and focus goes back.
+- [ ] **Models:** Settings > API keys shows company tiles. Open ChatGPT with a key: 4 picks show; "Show all N models" opens the full list with search.
+- [ ] **Retired models:** add gpt-5-mini (type it under Show all): a yellow note says it stops on Dec 11 with "Switch to gpt-6.1-terra". Press it: the model is swapped everywhere it was used.
+- [ ] **Brain:** one header row; "Changelog" (or "N to review") opens the third column; Options has both switches with their own labels.
+- [ ] **Agents:** hover or Tab to the ? next to "Your agents": the explanation shows. "Open a Team chat" switches the message box to Team.
+- [ ] **What's new:** after installing over 0.99.11, a side panel lists what changed, once.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.
