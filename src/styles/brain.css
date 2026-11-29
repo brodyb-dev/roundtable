@@ -455,8 +455,11 @@
 }
 
 @media (max-width: 1100px) {
-  .brain-cols {
-    grid-template-columns: min(var(--br-left, 260px), 30vw) minmax(0, 1fr);
+  /* One column: the map (or note) on top, the side panel below it.
+     (The notes list lives in the app's list column now, not in here.) */
+  .brain-cols,
+  .brain-cols:not(.brain-cols-one) {
+    grid-template-columns: minmax(0, 1fr);
   }
   .brain-side {
     grid-column: 1 / -1;
