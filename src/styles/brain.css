@@ -3,10 +3,10 @@
    Group colors are always paired with words (legend, file names), never color alone. */
 
 :root {
-  --g-map: #7aa7ff;
+  --g-map: var(--accent); /* the Core: axon blue */
   --g-me: #f5b74f;
-  --g-projects: #4fd1c5;
-  --g-skills: #a78bfa;
+  --g-projects: var(--dendrite);
+  --g-skills: var(--synapse);
   --g-learnings: #f472b6;
   --g-other: #8a92a0;
   --saw-instructions: #a78bfa;
@@ -20,10 +20,10 @@
   --diff-del: rgba(255, 138, 128, 0.12);
 }
 :root[data-theme="light"] {
-  --g-map: #2456c4;
+  --g-map: var(--accent);
   --g-me: #a85f00;
-  --g-projects: #0f766e;
-  --g-skills: #6d28d9;
+  --g-projects: var(--dendrite);
+  --g-skills: var(--synapse);
   --g-learnings: #be185d;
   --g-other: #596172;
   --saw-instructions: #6d28d9;
@@ -511,7 +511,7 @@
 }
 .brain-chip:hover {
   color: var(--text);
-  border-color: var(--accent);
+  border-color: var(--synapse);
 }
 .brain-chip svg {
   width: 14px;
@@ -915,3 +915,7 @@
 .mem-add { color: var(--ok); border-color: var(--ok); }
 .mem-update { color: var(--warn); border-color: var(--warn); }
 .mem-delete { color: var(--danger); border-color: var(--danger); }
+
+/* Memory is violet everywhere: chips that name Brain notes an AI used. */
+.brain-chip { border-color: color-mix(in srgb, var(--synapse) 55%, transparent); }
+.brain-chip-static { background: var(--synapse-tint); }

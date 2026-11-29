@@ -13,8 +13,17 @@
   --muted: #a8a8ae; /* secondary text */
   --faint: #8f8f95; /* timestamps and meta; never below 12px */
 
-  /* the ONE accent */
+  /* The neural palette (owner's OK, 2026-11-28). Greys stay neutral; each accent has one meaning:
+     --accent   axon blue:      buttons, selection, the agent working now, the Brain's Core
+     --synapse  synapse violet: memory (Brain notes, "from your Brain" chips)
+     --spark    spark amber:    activity (a signal, a note being read)
+     --dendrite dendrite teal:  projects and the files they make
+     --ok       cell green:     done and passed */
   --accent: #7aa7ff; /* text on an accent fill uses --bg */
+  --synapse: #b48cff;
+  --synapse-tint: rgba(180, 140, 255, 0.14);
+  --spark: #f2b45a;
+  --dendrite: #5fd4d0;
   --accent-hover: #9bbeff;
   --accent-tint: rgba(122, 167, 255, 0.14);
   --accent-soft: #394968; /* a solid, soft accent fill ("in progress" squares on Home) */
@@ -83,7 +92,7 @@
 
   /* Glow: ONLY on what's active (the message box while typing, ...). A box-shadow, so it
      always follows the element's rounded corners. Wide and soft, so there's no hard edge. */
-  --glow-color: rgba(122, 167, 255, 0.3);
+  --glow-color: rgba(180, 140, 255, 0.32); /* the haze is synapse violet, the ring axon blue (like the logo) */
   --glow: 0 0 0 1px var(--accent), 0 0 24px -6px var(--glow-color);
   /* The same glow with the ring drawn inside, for things in lists or the rail (nothing clips it). */
   --glow-in: inset 0 0 0 1px var(--accent), 0 0 24px -6px var(--glow-color);
@@ -111,6 +120,10 @@
   --muted: #474f5f;
   --faint: #596172;
   --accent: #2456c4;
+  --synapse: #6d43d6; /* 6.3:1 on white */
+  --synapse-tint: rgba(109, 67, 214, 0.1);
+  --spark: #9a5b00; /* 5.6:1 on white */
+  --dendrite: #0f766e; /* 5.5:1 on white */
   --accent-hover: #1a449f;
   --accent-tint: rgba(36, 86, 196, 0.12);
   --accent-soft: #bdcced;
@@ -135,7 +148,7 @@
   --line-4: #9a6a00;
   --line-5: #b8336a;
   --line-other: #6b7280;
-  --glow-color: rgba(36, 86, 196, 0.2);
+  --glow-color: rgba(109, 67, 214, 0.2);
   --page-bg: linear-gradient(180deg, #ffffff 0%, #fbfbfc 18%, #f8f9fa 36%, #f6f7f9 55%);
   --card-bg: var(--surface);
 }
