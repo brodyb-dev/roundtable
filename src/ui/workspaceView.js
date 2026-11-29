@@ -38,6 +38,8 @@ import { notesFor, queueSuggestions, writeNote } from "../lib/brain/store.js";
 import { showInBrain } from "./lazyViews.js";
 import { isTauri } from "../lib/http.js";
 import { planDrop, dropNote } from "../lib/workspace/dropped.js";
+import { countCall, usageRows } from "../lib/workspace/usage.js";
+import { formatCount, shortCount } from "../lib/format.js";
 import { extractDocumentText } from "../lib/documents.js";
 
 let viewEl;
@@ -517,6 +519,33 @@ function conversation(p) {
     h("div", { class: "ws-msgs", role: "log", "aria-live": "polite", "aria-busy": ws.live ? "true" : null }, msgs, actionBar(p)),
     statusStrip(p),
     composer(p),
+    usageStrip(p),
+  );
+}
+
+/** Tokens and cost per AI for this project, with a bar of each AI's share (owner request, v1.0.3). */
+function usageStrip(p) {
+  const rows = usageRows(p);
+  const money = (usd) => (usd ? `$${usd < 0.01 ? usd.toFixed(4) : usd.toFixed(3)}` : "free");
+  if (!rows.length) return p.spentTotal ? h("div", { class: "ws-usage" }, h("span", { class: "ws-mono faint" }, "This project"), h("span", { class: "faint" }, `${money(p.spentTotal)} so far. Tokens per AI are counted from the next answer.`)) : null;
+  const color = (i) => (i < 7 ? `var(--series-${i + 1})` : "var(--series-other)");
+  const total = rows.reduce((s, r) => s + r.tokens, 0);
+  const plan = (id) => Boolean(findModel(id)?.subscription);
+  return h(
+    "div",
+    { class: "ws-usage", role: "group", "aria-label": "What this project used, per AI" },
+    h("span", { class: "ws-mono faint" }, "This project"),
+    rows.map((r, i) =>
+      h(
+        "span",
+        { class: "ws-usage-row", title: `${modelLabel(r.modelId)}: ${r.calls} ${r.calls === 1 ? "call" : "calls"}, ${formatCount(r.inTok)} in / ${formatCount(r.outTok)} out` },
+        h("span", { class: "swatch", style: `background:${color(i)}`, "aria-hidden": "true" }),
+        h("b", {}, modelLabel(r.modelId)),
+        ` ${shortCount(r.tokens)} · ${plan(r.modelId) ? "your plan" : money(r.cost)}`,
+      ),
+    ),
+    h("b", { class: "ws-usage-total" }, `${shortCount(total)} tokens · ${money(p.spentTotal ?? 0)}`),
+    h("div", { class: "ws-usage-bar", "aria-hidden": "true" }, rows.map((r, i) => h("span", { style: `flex:${Math.max(r.share, 0.01)};background:${color(i)}` }))),
   );
 }
 
@@ -876,7 +905,7 @@ function breakDown(p, t) {
     close();
     step(async () => {
       const res = await send({ modelId: lead.modelId, messages: [{ role: "user", content: breakdownPrompt(t, size.value, p.name) }], kind: "agent", signal: ws.controller?.signal });
-      p.spentTotal = (p.spentTotal ?? 0) + (res.costUsd ?? 0);
+      countCall(p, lead.modelId, { costUsd: res.costUsd, inTok: res.inputTokens, outTok: res.outputTokens });
       const steps = parseSteps(res.text);
       if (!steps.length) return showMessage("The AI didn't give any steps. Try again or pick another AI for the Lead.");
       const tasks = p.run.plan.tasks;
@@ -963,7 +992,7 @@ function deps(p) {
       drawSoon();
       try {
         const res = await send({ modelId, system, messages: [{ role: "user", content: prompt }], kind: "agent", signal: ws.controller?.signal, onToken: (t) => ((ws.live.text += t), updateLive()) });
-        return { text: res.text, costUsd: res.costUsd ?? 0 };
+        return { text: res.text, costUsd: res.costUsd ?? 0, inTok: res.inputTokens, outTok: res.outputTokens };
       } finally {
         ws.live = null;
       }
@@ -973,7 +1002,7 @@ function deps(p) {
       drawSoon();
       try {
         const res = await send({ modelId, messages: [{ role: "user", content: prompt }], kind: "agent", agentFolder: p.folder, signal: ws.controller?.signal, onToken: (t) => ((ws.live.text += t), updateLive()) });
-        return { text: res.text, costUsd: res.costUsd ?? 0 };
+        return { text: res.text, costUsd: res.costUsd ?? 0, inTok: res.inputTokens, outTok: res.outputTokens };
       } finally {
         ws.live = null;
       }
