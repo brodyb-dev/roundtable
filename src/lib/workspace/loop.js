@@ -90,13 +90,25 @@ export async function fileContext(files, budget = FILE_BUDGET, about = "") {
   // "Resume.pdf.txt" (the text of a dropped PDF or Word file) counts as named when "Resume.pdf" is.
   const base = (path) => path.replace(/\.(pdf|docx)\.txt$/i, ".$1");
   const mentioned = (path) => (own(path) || about.includes(path) || about.includes(path.split("/").pop()) || about.includes(base(path).split("/").pop()) ? 0 : 1);
+  const partial = new Set(); // named files too big for what's left: their start is shown
   for (const [path, bytes] of [...rows].sort((a, b) => mentioned(a[0]) - mentioned(b[0]) || a[1] - b[1])) {
     const named = mentioned(path) === 0;
-    if (!TEXT_FILE.test(path) || bytes > left || (!named && bytes > othersLeft)) continue;
+    if (!TEXT_FILE.test(path) || (!named && bytes > othersLeft)) continue;
+    // A named file bigger than the room left (e.g. a long README.md) used to be skipped, so the Reviewer
+    // saw none of it and failed every check, round after round. Now its start is shown instead.
+    const cut = bytes > left;
+    if (cut && left < 2000) continue;
     let text;
     try {
       text = await files.read(path);
     } catch {
+      continue;
+    }
+    if (cut || text.length > left) {
+      const part = text.slice(0, left);
+      left = 0;
+      partial.add(path);
+      lines.push(`\n--- ${path} (only the first ${part.length} of ${text.length} characters fit here) ---\n${part}`);
       continue;
     }
     left -= text.length;
@@ -104,7 +116,8 @@ export async function fileContext(files, budget = FILE_BUDGET, about = "") {
     shown.add(path);
     lines.push(`\n--- ${path} ---\n${text}`);
   }
-  const hidden = rows.map(([p]) => p).filter((p) => !shown.has(p));
+  if (partial.size) lines.push(`\nShortened here: ${[...partial].join(", ")}. Judge what you can see; don't replace these whole files, because you've only seen their start.`);
+  const hidden = rows.map(([p]) => p).filter((p) => !shown.has(p) && !partial.has(p));
   if (hidden.length) lines.push(`\nNot shown here (no room left, or not text): ${hidden.join(", ")}. Don't replace these files: you haven't seen their text. If the task needs one, say so and the person can ask for it.`);
   return { text: lines.join("\n"), shown };
 }
