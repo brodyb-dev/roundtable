@@ -6,7 +6,7 @@
 // from far to near so near dots sit on top.
 //
 // Easy on slow PCs: it only redraws while something moves (a drag, a zoom, a
-// fly-to, or "Slow spin" if you turned it on). When it's still, it uses no CPU.
+// fly-to, "Slow spin", or "Alive" below). With Alive off and nothing moving, it uses no CPU.
 //
 // "Alive" (v1.0.3, owner request): the Core (map.md, the lead brain) glows softly and
 // sends signals along the links, like neurons firing; a note lights up when a signal
@@ -18,10 +18,12 @@
 // The camera lives outside the canvas, so the view stays put when the page redraws.
 
 import { h, icon } from "./dom.js";
+import { state, saveSettings } from "../state.js";
 import { projectPoint, centerOf, clamp, easeCamera, ZOOM, panCamera } from "../lib/brain/mapLayout3d.js";
 
 const HOME = { yaw: 0.6, pitch: -0.25, dist: ZOOM.home, tx: 0, ty: 0, tz: 0 };
-const view = { cam: { ...HOME }, goal: null, spin: false, litKey: "", alive: true };
+const view = { cam: { ...HOME }, goal: null, spin: false, litKey: "" };
+const isAlive = () => state.settings.brainAlive !== false; // on unless the person turned it off (kept in Settings)
 const FRAME_MS = 33; // about 30 frames a second while signals run
 let current = null; // the live map, so a new one (or leaving the page) can stop the old one
 
@@ -63,8 +65,9 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
   }
   const core = byPath.has("map.md") ? "map.md" : nodes.find((n) => n.hub)?.path ?? nodes[0]?.path;
   let lastFrame = 0;
+  let lastStep = null; // when the signals last moved (they move by time, not by frames)
   let lastLitFire = 0;
-  const animating = () => view.alive && !reducedMotion() && !document.hidden && nodes.length > 1;
+  const animating = () => isAlive() && !reducedMotion() && !document.hidden && nodes.length > 1;
 
   const canvas = h("canvas", { "aria-hidden": "true" });
   const ctx = canvas.getContext("2d");
@@ -79,7 +82,8 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
   const selRead = h("span", { class: "faint" });
   const caption = h("div", { class: "brain-3d-caption", "aria-live": "polite" }, h("span", { class: "faint" }, "Selected:"), selName, selRead);
   const spinBtn = h("button", { type: "button", class: "btn", "aria-pressed": String(view.spin), onclick: () => toggleSpin() }, "Slow spin");
-  const aliveBtn = h("button", { type: "button", class: "btn", "aria-pressed": String(view.alive), title: "Signals travel from the Core to your notes, like neurons firing", onclick: () => toggleAlive() }, "Alive");
+  const still = reducedMotion();
+  const aliveBtn = h("button", { type: "button", class: "btn", "aria-pressed": String(isAlive() && !still), disabled: still ? true : null, title: still ? "Off because Windows is set to reduce motion" : "Signals travel from the Core to your notes, like neurons firing", onclick: () => toggleAlive() }, "Alive");
   const controls = h(
     "div",
     { class: "brain-3d-controls" },
@@ -137,15 +141,17 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     const cam = view.cam;
     if (view.spin && !view.goal && !drag) cam.yaw += 0.0016;
     if (view.goal && easeCamera(cam, view.goal, reducedMotion() ? 1 : 0.12)) view.goal = null;
-    if (alive) stepSignals(now);
+    if (alive) stepSignals(now, Math.min(100, now - (lastStep ?? now)));
+    lastStep = alive ? now : null;
     draw(now);
     if (view.spin || view.goal || alive) wake();
   }
 
   /** Move the signals on, start new ones, and let the glow of reached notes fade. */
-  function stepSignals(now) {
+  function stepSignals(now, ms = FRAME_MS) {
+    const k = ms / FRAME_MS; // same speed whatever the frame rate (spin and drags draw faster)
     for (const sig of pulses) {
-      sig.t += sig.speed;
+      sig.t += sig.speed * k;
       if (sig.t >= 1 && !sig.arrived) {
         sig.arrived = true;
         glow.set(sig.to, 1);
@@ -155,9 +161,9 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
       }
     }
     pulses = pulses.filter((sig) => sig.t < 1.12);
-    for (const [path, g] of glow) g < 0.03 ? glow.delete(path) : glow.set(path, g * 0.93);
+    for (const [path, g] of glow) g < 0.03 ? glow.delete(path) : glow.set(path, g * 0.93 ** k);
     // A calm signal from the Core now and then; notes an AI just read fire every 1.5 s.
-    if (Math.random() < 0.07 && pulses.length < 14) {
+    if (Math.random() < 0.07 * k && pulses.length < 14) {
       const out = links.get(core) ?? [];
       if (out.length) fire(core, out[Math.floor(Math.random() * out.length)]);
     }
@@ -245,7 +251,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     }
 
     shown.sort((u, v) => v.p.depth - u.p.depth); // far first
-    const breathe = view.alive && !reducedMotion() ? 0.5 + 0.5 * Math.sin(now / 900) : 0.5;
+    const breathe = isAlive() && !reducedMotion() ? 0.5 + 0.5 * Math.sin(now / 900) : 0.5;
     for (const { n, p, r } of shown) {
       const isLit = lit.has(n.path);
       const isSel = n.path === selected;
@@ -340,9 +346,10 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     wake();
   }
   function toggleAlive() {
-    view.alive = !view.alive;
-    aliveBtn.setAttribute("aria-pressed", String(view.alive));
-    if (!view.alive) (pulses = []), glow.clear();
+    const on = !isAlive();
+    saveSettings({ brainAlive: on });
+    aliveBtn.setAttribute("aria-pressed", String(on));
+    if (!on) (pulses = []), glow.clear();
     wake();
   }
   const onVisible = () => !document.hidden && wake(); // signals pause while the window is hidden
