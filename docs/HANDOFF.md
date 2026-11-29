@@ -1,5 +1,7 @@
 # Roundtable – session handoff
 
+> **Out of date (frozen 2026-11-08).** The current handoff is `docs/CLAUDE-HANDOFF.md`; the open work is in `docs/FIX-LIST.md`. This file is kept as history.
+
 Written at the end of the build session (2026-11-08) so a fresh session can continue without the earlier conversation. Nothing has been committed. The whole repo is still untracked in git.
 
 ## Quick facts
