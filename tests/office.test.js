@@ -1,0 +1,195 @@
+// The agent office on the Team board: the floor plan, walking routes, who sits where,
+// shirt colors, what each seat is doing, hand-offs, notes and "while you were away".
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import {
+  DESKS, LEAD, BREAK_SPOTS, DOOR, TRAY_STAND, route, along, pathLength, walkable, roomOf, seatPlaces,
+  aiFamily, AI_COLORS, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary,
+} from "../src/lib/workspace/office.js";
+import { pendingNotes, intake, runPlan } from "../src/lib/workspace/loop.js";
+import { memoryIO, setProjectIO } from "../src/lib/workspace/fs.js";
+import { createProject, filesFor, saveProject } from "../src/lib/workspace/projects.js";
+
+const SEATS = [
+  { role: "lead", name: "Lead", modelId: "claude-opus-5-5" },
+  { role: "builder", name: "Builder", modelId: "claude-sonnet-5-5" },
+  { role: "reviewer", name: "Reviewer", modelId: "api:openai/gpt-6.1-terra" },
+  { role: "researcher", name: "Researcher", modelId: "deepseek-chat" },
+];
+
+test("office: every desk, the Lead's chair, each break spot, the door and the tray can be reached from every other", () => {
+  const spots = [...DESKS.map((d) => ({ x: d.x + 12, y: d.y + 16 })), LEAD.seat, ...BREAK_SPOTS, DOOR, TRAY_STAND];
+  for (const a of spots) for (const b of spots) {
+    const pts = route(a, b);
+    assert.ok(pts.length > 2 || Math.hypot(a.x - b.x, a.y - b.y) < 12, `a route from ${JSON.stringify(a)} to ${JSON.stringify(b)}`);
+    // every bend of the route is a spot someone can stand on (not inside furniture or a wall)
+    for (const p of pts.slice(1, -1)) assert.ok(walkable(p), `route point ${JSON.stringify(p)} is walkable`);
+  }
+});
+
+test("office: walking between rooms goes through the doorways, never through a glass wall", () => {
+  const pts = route(BREAK_SPOTS[0], { x: DESKS[0].x + 12, y: DESKS[0].y + 16 });
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    if ((a.x < 190) !== (b.x < 190)) {
+      const y = a.y + ((190 - a.x) / (b.x - a.x)) * (b.y - a.y);
+      assert.ok(y >= 96 && y <= 126, `crosses the break room wall at y ${y.toFixed(1)}, inside the doorway (98 to 124)`);
+    }
+  }
+  const lead = route(LEAD.seat, BREAK_SPOTS[1]);
+  const out = lead.findIndex((p, i) => i > 0 && lead[i - 1].x < 64 && p.x >= 64);
+  const [a, b] = [lead[out - 1], lead[out]];
+  const y = a.y + ((64 - a.x) / (b.x - a.x)) * (b.y - a.y);
+  assert.ok(y >= 34 && y <= 56, `the Lead leaves its office through its doorway (crosses at y ${y.toFixed(1)})`);
+  assert.equal(roomOf(LEAD.seat), 0);
+  assert.equal(roomOf(BREAK_SPOTS[0]), 2);
+});
+
+test("office: along() moves smoothly from the start to the end of a route", () => {
+  const pts = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }];
+  assert.equal(pathLength(pts), 20);
+  assert.deepEqual(along(pts, 0), { x: 0, y: 0 });
+  assert.deepEqual(along(pts, 0.5), { x: 10, y: 0 });
+  assert.deepEqual(along(pts, 1), { x: 10, y: 10 });
+});
+
+test("office: the Lead gets the glass office, up to 8 others get desks, more are counted as extra", () => {
+  const { places, extra } = seatPlaces(SEATS);
+  assert.ok(places.lead.lead);
+  assert.ok(places.builder.desk && places.reviewer.desk && places.researcher.desk);
+  assert.equal(new Set([places.builder.desk, places.reviewer.desk, places.researcher.desk]).size, 3, "each seat its own desk");
+  assert.equal(extra, 0);
+  const many = [SEATS[0], ...Array.from({ length: 10 }, (_, i) => ({ role: "builder", key: `builder-${i}`, name: `Builder ${i}`, modelId: "x" }))];
+  const big = seatPlaces(many);
+  assert.equal(Object.keys(big.places).length, 9);
+  assert.equal(big.extra, 2);
+});
+
+test("office: a shirt shows which AI a seat uses", () => {
+  assert.equal(aiFamily("claude-opus-5-5"), "claude");
+  assert.equal(aiFamily("sub:claude-code@claude-opus-5-5"), "claude");
+  assert.equal(aiFamily("api:openai/gpt-6.1-terra"), "openai");
+  assert.equal(aiFamily("deepseek-v4-pro"), "deepseek");
+  assert.equal(aiFamily("api:gemini/gemini-3-pro"), "gemini");
+  assert.equal(aiFamily("ollama:qwen3:8b"), "local");
+  assert.equal(aiFamily(""), "other");
+  assert.equal(lookFor(SEATS[1]).color, AI_COLORS.claude);
+  assert.equal(lookFor(SEATS[0]).look, "suit", "the Lead wears a suit");
+  assert.deepEqual(lookFor(SEATS[2]), lookFor({ ...SEATS[2] }), "the same seat always looks the same");
+});
+
+test("office: working seats are at their desk, idle ones in the break room, the Lead always in its office", () => {
+  const project = { seats: SEATS, run: { status: "running", taskIndex: 0, plan: { tasks: [{ n: 1, title: "Page", seat: "builder", state: "working", checks: [] }, { n: 2, title: "Fonts", seat: "researcher", state: "todo", checks: [] }] } } };
+  let a = seatActivity(project);
+  assert.equal(a.builder.status, "working");
+  assert.ok(a.builder.atWork);
+  assert.ok(!a.researcher.atWork, "waiting for its task: in the break room");
+  assert.ok(a.lead.atWork);
+  project.run.plan.tasks[0].state = "review";
+  a = seatActivity(project);
+  assert.equal(a.reviewer.status, "checking");
+  assert.ok(!a.builder.atWork);
+  assert.equal(seatActivity(project, { busy: true, liveSeat: "Researcher" }).researcher.status, "answering");
+});
+
+test("office: hand-offs follow the run: the Lead hands out a task, the seat takes it to the checker, a fix flies back as a plane", () => {
+  const run = { status: "running", plan: { tasks: [{ n: 1, title: "Write the page", seat: "builder", state: "todo" }, { n: 2, title: "Fonts", seat: "researcher", state: "todo" }] } };
+  const s0 = runSnapshot(run);
+  run.plan.tasks[0].state = "working";
+  const s1 = runSnapshot(run);
+  assert.deepEqual(handoffs(s0, s1, "lead"), [{ from: "lead", to: "builder", kind: "paper", label: "Task 1: Write the page" }]);
+  run.plan.tasks[0].state = "review";
+  const s2 = runSnapshot(run);
+  assert.deepEqual(handoffs(s1, s2, "lead"), [{ from: "builder", to: "reviewer", kind: "paper", label: "Task 1: please check" }]);
+  run.plan.tasks[0].state = "working";
+  const s3 = runSnapshot(run);
+  assert.equal(handoffs(s2, s3, "lead")[0].kind, "plane");
+  run.plan.tasks[0].state = "passed";
+  run.plan.tasks[1].state = "working";
+  const s4 = runSnapshot(run);
+  assert.equal(handoffs(s3, s4, "lead").find((h) => h.to === "researcher").from, "builder", "the next task comes from the seat that just finished");
+  run.plan.tasks[1].state = "passed";
+  run.status = "done";
+  assert.deepEqual(handoffs(s4, runSnapshot(run), "lead").at(-1), { from: "reviewer", to: "lead", kind: "paper", label: "All tasks done" });
+  assert.deepEqual(handoffs(null, s4, "lead"), [], "nothing is replayed when the office first opens");
+});
+
+test("office: notes the person dropped show on that seat's desk (the newest one); old @chats don't", () => {
+  const notes = deskNotes([
+    { from: "you", kind: "chat", to: "Builder", text: "@Builder make the title bigger", id: "a", viaOffice: true, at: "t1" },
+    { from: "you", kind: "note", to: "Reviewer", text: "check it on a phone too", id: "b" },
+    { from: "you", kind: "note", to: "Builder", text: "and use the blue logo", id: "c", readAt: "2026-11-29T10:00:00Z" },
+    { from: "you", kind: "chat", to: "Researcher", text: "@Researcher typed in the box", id: "e" },
+    { from: "builder", kind: "work", text: "done", id: "d" },
+  ]);
+  assert.equal(notes.Builder.text, "and use the blue logo");
+  assert.equal(notes.Builder.readAt, "2026-11-29T10:00:00Z");
+  assert.equal(notes.Reviewer.text, "check it on a phone too");
+  assert.equal(notes.Reviewer.readAt, null, "not read yet");
+  assert.equal(notes.Researcher, undefined, "an @seat chat typed in the box is not a desk note");
+  const asked = [{ from: "you", kind: "chat", to: "Builder", text: "@Builder hi", id: "x", viaOffice: true, at: "t2" }];
+  assert.equal(deskNotes(asked).Builder.text, "hi");
+  assert.equal(deskNotes(asked).Builder.readAt, null, "not read until the Builder answers");
+  assert.equal(deskNotes([...asked, { from: "builder", seat: "Builder", kind: "chat", text: "Hello", at: "t3" }]).Builder.readAt, "t3", "read when it answers");
+});
+
+test("office: in a two-Builder comparison both Builders are at work", () => {
+  const seats = [...SEATS, { role: "builder", key: "builder-2", name: "Builder 2", modelId: "deepseek-chat" }];
+  const project = { seats, run: { status: "running", taskIndex: 0, plan: { tasks: [{ n: 1, title: "Page", seat: "builder", compareWith: "builder-2", state: "working", checks: [] }] } } };
+  const a = seatActivity(project);
+  assert.ok(a.builder.atWork && a["builder-2"].atWork);
+});
+
+test("office: 'while you were away' sums up what changed", () => {
+  assert.equal(awaySummary({ passed: 0, notesRead: 0, approvals: 0, spent: 0.01, status: "running" }, { passed: 2, notesRead: 1, approvals: 1, spent: 0.016, status: "done" }), "2 tasks passed · 1 note read · 1 approval waiting · the result is ready · $0.006 spent");
+  assert.equal(awaySummary({ passed: 1, spent: 0 }, { passed: 1, spent: 0 }), "");
+});
+
+// ----- notes reach the seat during a run -----
+beforeEach(() => setProjectIO(memoryIO()));
+
+test("office notes: a note dropped while the team works reaches that seat's next prompt once, then counts as read", async () => {
+  const project = await createProject({ name: "Notes", kind: "website", goal: "A one-page site", seats: structuredClone(SEATS) });
+  project.messages.push({ id: "n1", from: "you", kind: "note", to: "Builder", text: "Use the blue logo", at: "now" });
+  project.messages.push({ id: "n2", from: "you", kind: "note", to: "Reviewer", text: "Check it on a phone too", at: "now" });
+  const prompts = [];
+  const ask = async ({ seat, prompt, kind }) => {
+    prompts.push({ role: seat.role, kind, prompt });
+    if (seat.role === "lead" && kind === "plan") return { text: JSON.stringify({ summary: "x", tasks: [{ title: "Write the page", seat: "builder", checks: ["has a heading"] }, { title: "Style it", seat: "builder", checks: ["has a font"] }] }) };
+    if (seat.role === "reviewer") return { text: JSON.stringify({ checks: [{ pass: true, why: "ok" }], summary: "Good." }) };
+    if (seat.role === "builder") return { text: 'Done.\n<rt-file path="index.html">\n<h1>Hi</h1>\n</rt-file>' };
+    return { text: "Summary." };
+  };
+  const deps = { ask, canEdit: () => true, files: filesFor(project.folder), approve: async () => true, notes: async () => ({ notes: [] }), queueSuggestions: async () => [], save: (p) => saveProject(p) };
+  await intake(project, deps);
+  await runPlan(project, deps);
+  const builderPrompts = prompts.filter((p) => p.role === "builder");
+  assert.match(builderPrompts[0].prompt, /Notes from the person for you[\s\S]*Use the blue logo/);
+  assert.doesNotMatch(builderPrompts[1].prompt, /Use the blue logo/, "read once, not repeated on every call");
+  assert.match(prompts.find((p) => p.role === "reviewer").prompt, /Check it on a phone too/);
+  assert.ok(project.messages.find((m) => m.id === "n1").readAt, "marked as read");
+  assert.equal(pendingNotes(project, SEATS[1]).text, "", "nothing left for the Builder");
+});
+
+test("office notes: a call that fails keeps the note for the next try, and talking to the seat delivers it", async () => {
+  const project = await createProject({ name: "Notes 2", kind: "website", goal: "A one-page site", seats: structuredClone(SEATS) });
+  project.messages.push({ id: "n1", from: "you", kind: "note", to: "Builder", text: "Use the blue logo", at: "now" });
+  let fail = true;
+  const prompts = [];
+  const ask = async ({ seat, prompt, kind }) => {
+    prompts.push({ role: seat.role, prompt });
+    if (seat.role === "lead" && kind === "plan") return { text: JSON.stringify({ summary: "x", tasks: [{ title: "Write the page", seat: "builder", checks: ["has a heading"] }] }) };
+    if (seat.role === "builder" && fail) { fail = false; throw new Error("network down"); }
+    if (seat.role === "reviewer") return { text: JSON.stringify({ checks: [{ pass: true, why: "ok" }], summary: "Good." }) };
+    return { text: "OK." };
+  };
+  const deps = { ask, canEdit: () => true, files: filesFor(project.folder), approve: async () => true, notes: async () => ({ notes: [] }), queueSuggestions: async () => [], save: (p) => saveProject(p) };
+  await intake(project, deps);
+  await runPlan(project, deps);
+  assert.ok(!project.messages.find((m) => m.id === "n1").readAt, "the failed call didn't use up the note");
+  const { messageSeat } = await import("../src/lib/workspace/loop.js");
+  await messageSeat(project, deps, project.seats.find((s) => s.role === "builder"), "How is it going?", { viaOffice: true });
+  assert.match(prompts.at(-1).prompt, /Use the blue logo/, "talking to the seat brings the waiting note along");
+  assert.ok(project.messages.find((m) => m.id === "n1").readAt);
+  assert.ok(project.messages.at(-2).viaOffice, "a note sent from the office is marked as such");
+});

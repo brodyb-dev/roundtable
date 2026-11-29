@@ -13,7 +13,8 @@ import { projectFolder } from "../lib/brain/projects.js";
 import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
 import { listBody, refreshAttention } from "./sidebar.js";
 import { noAiNote } from "./noAiNote.js";
-import { state, usableModels, setMode } from "../state.js";
+import { state, usableModels, setMode, saveSettings } from "../state.js";
+import { officeFor, stopOffice } from "./officeView.js";
 import { send, findModel, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
 import { infoDialog, confirmDialog } from "./focus.js";
@@ -523,7 +524,7 @@ function conversation(p) {
   if (view === "team") {
     // An approval waiting while the board shows: it goes on top, so the run never sits on a hidden question.
     const waiting = p.messages.filter((m) => m.kind === "approval" && m.gate?.state === "waiting" && ws.waiting.has(m.id));
-    body = h("div", { class: "ws-boardview" }, waiting.map((m) => approvalCard(m)), teamBoard(p), actionBar(p), tableTools(p));
+    body = h("div", { class: "ws-boardview" }, waiting.map((m) => approvalCard(m)), teamArea(p), actionBar(p), tableTools(p));
   } else {
     const msgs = p.messages.map((m) => messageView(p, m));
     if (ws.live) msgs.push(h("div", { class: "ws-msg is-live", style: `--seat:${seatColor(p, ws.live.role)}` }, h("div", { class: "ws-msg-who" }, h("b", {}, ws.live.seat), " · ", modelLabel(ws.live.modelId), " · writing..."), h("div", { class: "ws-msg-text md", "aria-busy": "true" }, liveText(ws.live.text))));
@@ -587,6 +588,47 @@ function viewSwitch(view) {
 // Click a box to change its Agent or AI (the same controls the seat cards had).
 
 const ROLE_ICON = { lead: "king", builder: "scribe", researcher: "scout", reviewer: "guardian" };
+
+// ---------- The office above the board (owner-approved mockup, 2026-11-29) ----------
+// The office shows the same team as little people; the boxes stay for setup and changes.
+// "Both" (default), "Office" or "Boxes" is remembered in settings.officeShow.
+
+function teamArea(p) {
+  const show = state.settings.officeShow ?? "both";
+  const pick = (v, label) => h("button", { type: "button", "aria-pressed": String(show === v), onclick: () => saveSettings({ officeShow: v }).then(draw) }, label);
+  const switcher = h("div", { class: "segmented ws-office-show", role: "group", "aria-label": "Show the team as" }, pick("both", "Both"), pick("office", "Office"), pick("boxes", "Boxes"));
+  const approvals = p.messages.filter((m) => m.kind === "approval" && m.gate?.state === "waiting" && ws.waiting.has(m.id)).length;
+  if (show === "boxes") stopOffice(); // nothing keeps drawing or listening while the office is off
+  const office = show === "boxes" ? null : officeFor(p, { busy: ws.busy, liveSeat: ws.live?.seat ?? null, approvals, onNote: (seat, text) => deskNote(p, seat, text) });
+  return h("div", { class: "ws-team-area" }, switcher, office, show === "office" ? null : teamBoard(p));
+}
+
+/**
+ * A note the person dropped for one seat (the office's "Drop note"). When the table is free the seat
+ * answers right away (like @Builder); while the team works, the note waits on the seat's desk and
+ * goes into that seat's next prompt (loop.js pendingNotes). A note to the Lead also joins the goal.
+ */
+function deskNote(p, seat, text) {
+  if (!ws.busy) {
+    step(() => messageSeat(p, deps(p), seat, text, { viaOffice: true }));
+    return true;
+  }
+  // Busy with something other than a team run (an @seat answer, planning...): no seat would read it now.
+  if (p.run?.status !== "running") {
+    showMessage(`The table is busy answering right now. Drop the note for the ${seat.name} again when it's done (your text is kept).`);
+    return false;
+  }
+  const note = { id: `n${Date.now().toString(36)}`, from: "you", kind: "note", to: seat.name, text, at: new Date().toISOString() };
+  // The Lead reads the goal on every step, so a note to the Lead joins the goal and counts as read.
+  if (seat.role === "lead") {
+    p.goal = `${p.goal}\n\nNote from the person: ${text}`;
+    note.readAt = note.at;
+  }
+  p.messages.push(note); // saved with the project at the run's next step (no second save racing the run's)
+  announce(seat.role === "lead" ? "Note added to the goal. The Lead and the team see it from their next step." : `Note left on the ${seat.name}'s desk. They read it the next time they work; if they have nothing left in this run, talk to them with @${seat.name}.`);
+  draw();
+  return true;
+}
 
 function teamBoard(p) {
   const run = p.run;
@@ -884,7 +926,7 @@ function seatTitle(seat) {
 const seatColor = (p, role) => p.seats.find((s) => s.role === role)?.color ?? "#8a92a0";
 
 function messageView(p, m) {
-  if (m.from === "you") return h("div", { class: "ws-msg is-you" }, h("div", { class: "ws-msg-text" }, m.text));
+  if (m.from === "you") return h("div", { class: "ws-msg is-you" }, h("div", { class: "ws-msg-text" }, m.kind === "note" ? `Note for the ${m.to}${m.readAt ? " (read)" : ""}: ${m.text}` : m.text));
   if (m.kind === "approval") return approvalCard(m);
   const seatOf = p.seats.find((s) => s.name === m.seat);
   const who = m.from === "app" ? h("b", {}, "Roundtable") : [h("b", {}, seatOf ? seatTitle(seatOf) : m.seat ?? m.from), m.modelId ? ` · ${modelLabel(m.modelId)}` : "", m.round ? ` · round ${m.round} of ${p.run?.cap ?? 3}` : ""];
