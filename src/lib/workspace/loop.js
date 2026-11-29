@@ -379,8 +379,10 @@ async function doTask(project, deps, task) {
     }
     task.state = "review";
     deps.emit?.({ type: "task", task });
-    const files = (await fileContext(deps.files, FILE_BUDGET, `${task.title} ${task.checks.join(" ")} ${work.text}`)).text;
-    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: work.text });
+    const { text: files, shown } = await fileContext(deps.files, FILE_BUDGET, `${task.title} ${task.checks.join(" ")} ${work.text}`);
+    // A Researcher's whole answer is in its note, which the Reviewer sees below: don't send it twice.
+    const note = shownNote(work.note, shown);
+    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: note ? `Its whole result is saved in ${note} (shown below).` : work.text });
     if (!(await canSpend(project, deps, reviewer.modelId, ROLE_HOW.reviewer + prompt, "review"))) return "paused";
     let res;
     try {
@@ -597,10 +599,21 @@ export function notesPath(task) {
   return `notes/task-${task.n}-${slug}.md`;
 }
 
-function workPrompt(project, task, files, { savesFor = false } = {}) {
+/**
+ * Pure: the note a result was saved to this run, if the AI is shown that note's file.
+ * Then the prompt points to it instead of sending the same text twice (tokens cost money).
+ */
+export function shownNote(note, shown) {
+  return note && shown?.has(note) ? note : null;
+}
+
+function workPrompt(project, task, files, { savesFor = false, shown = null } = {}) {
   const results = project.run.results ?? [];
   const wanted = new Set([...(task.uses ?? []), ...results.slice(-3).map((r) => r.n)]);
-  const earlier = results.filter((r) => wanted.has(r.n)).map((r) => `Task ${r.n} (${r.seat}): ${r.text}`).join("\n\n");
+  const earlier = results
+    .filter((r) => wanted.has(r.n))
+    .map((r) => (shownNote(r.note, shown) ? `Task ${r.n} (${r.seat}): its result is saved in ${r.note} (shown below).` : `Task ${r.n} (${r.seat}): ${r.text}`))
+    .join("\n\n");
   return `Today is ${today()}.
 Project: ${project.name}
 Goal: ${project.goal}
@@ -620,7 +633,7 @@ ${files}`;
 async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const about = `${task.title} ${task.checks.join(" ")} ${task.feedback ?? ""}`;
   const { text: files, shown } = await fileContext(deps.files, seat.role === "builder" ? BUILDER_BUDGET : FILE_BUDGET, about);
-  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder" }) + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
+  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown }) + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
   const kind = seat.role === "builder" ? "build" : "research";
   const system = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };
@@ -656,9 +669,11 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   }
   // A seat that can't change files (Researcher...): its result is saved as a note in the project,
   // so the work is kept and the Reviewer can check it (before, such tasks could never pass).
+  let saved = null; // the note this round's answer went to (later prompts point to it instead of repeating it)
   if (seat.role !== "builder" && text?.trim()) {
     try {
       await deps.files.write(notesPath(task), `# Task ${task.n}: ${task.title}\n\n_By the ${seat.name}, ${today()}._\n\n${text.trim()}\n`);
+      saved = notesPath(task);
       lines.push(`Saved to ${notesPath(task)}.`);
       noteMade(project, notesPath(task), "saved");
     } catch (err) {
@@ -667,12 +682,12 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   }
   const said = [text, ...lines].filter(Boolean).join("\n\n");
   say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "work", task: task.n, text: said || "(no answer)", cost });
-  project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== task.n), { n: task.n, seat: seat.name, text: (text || lines.join(" ")).slice(0, 1500) }];
+  project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== task.n), { n: task.n, seat: seat.name, text: (text || lines.join(" ")).slice(0, 1500), ...(saved ? { note: saved } : {}) }];
   await saveNow(project, deps);
   // changed: did the round change any file? (A note saved for a Researcher doesn't count:
   // it only holds the answer, which is judged by its words.) answer: the AI's own words.
   const changed = wrote > 0 || filesChanged(before, await fileSnapshot(deps.files), seat.role === "builder" ? "" : notesPath(task));
-  return { status: "done", text: said, changed, answer: text ?? "" };
+  return { status: "done", text: said, changed, answer: text ?? "", note: saved };
 }
 
 /**
@@ -764,9 +779,11 @@ async function fixRound(project, deps) {
   const run = project.run;
   const lead = seatFor(project, "lead");
   if (!project.runToEnd || !lead?.modelId || !project.checks?.length || (run.fixRounds ?? 0) >= MAX_FIX_ROUNDS) return false;
-  const files = (await fileContext(deps.files, FILE_BUDGET, project.checks.join(" "))).text;
+  const { text: files, shown } = await fileContext(deps.files, FILE_BUDGET, project.checks.join(" "));
   const pseudo = { n: 0, title: "The whole project", checks: project.checks };
-  const prompt = reviewPrompt({ goal: project.goal, task: pseudo, files, workerText: (run.results ?? []).map((r) => `Task ${r.n} (${r.seat}): ${r.text}`).join("\n") });
+  // Results whose note is shown below are pointed to, not repeated (tokens cost money).
+  const workerText = (run.results ?? []).map((r) => `Task ${r.n} (${r.seat}): ${shownNote(r.note, shown) ? `its result is saved in ${r.note} (shown below).` : r.text}`).join("\n");
+  const prompt = reviewPrompt({ goal: project.goal, task: pseudo, files, workerText });
   if (!(await canSpend(project, deps, lead.modelId, ROLE_HOW.reviewer + prompt, "review"))) return "paused";
   let verdict;
   try {

@@ -24,6 +24,7 @@ Problems found while testing Projects with real AI models (owner's trip project 
 | 10 | DeepSeek V4 Pro wrote 5,000–13,000 output tokens per research call. | A thinking model plus long answers. | Eased: helpers are asked for about 500 words. Prefer a fast model for the Researcher seat. |
 | 11 | A new request was refused while the table waited on the person's task. | The "waiting" state blocked new plans. | Fixed: it offers a new plan. |
 | 12 | Trip planning through the whole team cost about $0.30 and got stuck. | A team is overkill for life tasks. | Fixed: Simple mode (one AI, one call, remembers the conversation), default for life projects. |
+| 13 | Each Researcher answer was sent twice in later prompts (about 1/3 of the input in a 3-task research run). | The answer was saved as a note, which every prompt shows, and it was also repeated as "what the team did before" (the Reviewer and the done check got it twice too). | Fixed 2026-11-29: prompts point to the note instead ("saved in notes/..., shown below"). Guarded by tests/token-audit.test.js. |
 
 ## Where to look when something goes wrong
 - **Error log:** Settings > About > Open the log folder (logs/roundtable.log in Roundtable's data folder). Keys and tokens are blanked out.
