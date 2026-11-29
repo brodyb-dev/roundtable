@@ -14,6 +14,9 @@ import { newId } from "../lib/chats.js";
 import { saveTextFile } from "../actions.js";
 import { showMessage } from "./banner.js";
 import { on } from "../state.js";
+
+/** Added to the end of a previewed page: passes Esc up to Roundtable so the canvas can close. */
+const ESC_RELAY = '<script>addEventListener("keydown",function(e){if(e.key==="Escape")parent.postMessage({roundtableCanvas:"escape"},"*")},true)</script>';
 import { trapFocus } from "./focus.js";
 
 let panel = null;
@@ -75,8 +78,12 @@ export async function openCanvas(item, opts = {}) {
   const onKey = (e) => e.key === "Escape" && !document.querySelector("dialog[open]") && closeCanvas();
   const offMode = on("mode", closeCanvas);
   const offChat = on("activeChat", closeCanvas);
+  let frameEl = null;
+  // Esc pressed inside the live preview (passed up by ESC_RELAY). Only messages from our own frame count.
+  const onFrameMsg = (e) => frameEl && e.source === frameEl.contentWindow && e.data?.roundtableCanvas === "escape" && !document.querySelector("dialog[open]") && closeCanvas();
   document.addEventListener("keydown", onKey);
-  unhook = () => (document.removeEventListener("keydown", onKey), offMode?.(), offChat?.());
+  window.addEventListener("message", onFrameMsg);
+  unhook = () => (document.removeEventListener("keydown", onKey), window.removeEventListener("message", onFrameMsg), offMode?.(), offChat?.());
   // On a narrow window it covers the whole screen: keep Tab inside it.
   if (window.innerWidth < 960) untrap = trapFocus(panel);
 
@@ -88,11 +95,16 @@ export async function openCanvas(item, opts = {}) {
       const name = (item.canvasName ??= `c-${newId().replace(/[^a-z0-9]/gi, "").slice(0, 20)}.html`); // written once per page
       try {
         const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("canvas_write", { name, html });
+        // Keys pressed inside the preview never reach this page (it's a separate, sandboxed page),
+        // so a tiny script in it passes Esc up, and the canvas closes from inside the preview too.
+        await invoke("canvas_write", { name, html: `${html}
+${ESC_RELAY}` });
       } catch (err) {
         return render(body, h("p", { class: "muted canvas-pad" }, `Couldn't show the page (${err?.message ?? err}). Try again, or use the Code tab.`));
       }
-      render(body, h("iframe", { class: "canvas-frame", title: `Preview: ${item.title}`, sandbox: "allow-scripts allow-forms allow-modals", src: canvasUrl(name) }));
+      const frame = h("iframe", { class: "canvas-frame", title: `Preview: ${item.title}`, sandbox: "allow-scripts allow-forms allow-modals", src: canvasUrl(name) });
+      render(body, frame);
+      frameEl = frame;
     } else if (item.kind === "page" || item.kind === "code") {
       render(body, h("pre", { class: "canvas-code" }, h("code", {}, item.content)));
     } else if (item.kind === "doc") {
