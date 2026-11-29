@@ -23,7 +23,8 @@ export function pickedTargets(picked, isProtected = () => false) {
     if (isProtected(p.endsWith("/") ? p.slice(0, -1) : p)) kept.push(p);
     else targets.push(p);
   }
-  targets.sort((a, b) => b.split("/").length - a.split("/").length || a.localeCompare(b));
+  const depth = (p) => p.replace(/\/$/, "").split("/").length; // "b/" and "a.md" are both at the top
+  targets.sort((a, b) => depth(b) - depth(a) || a.localeCompare(b));
   return { targets, kept };
 }
 
