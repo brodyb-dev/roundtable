@@ -1069,3 +1069,16 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-fold > summary { cursor: pointer; color: var(--muted); padding: var(--s2) 0; font-size: 13px; }
 .ws-fold > summary:focus-visible { outline: none; box-shadow: var(--focus); border-radius: var(--r-sm); }
 .ws-fold[open] > summary { margin-bottom: var(--s2); }
+
+/* Neural look: the agent working now "fires" (a slow pulse); memory chips are violet. */
+@keyframes ws-fire {
+  0%, 100% { box-shadow: 0 0 0 1px var(--accent), 0 0 14px -8px var(--glow-color); }
+  50% { box-shadow: 0 0 0 1px var(--accent), 0 0 28px -4px var(--glow-color); }
+}
+.ws-node.is-active { animation: ws-fire 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .ws-node.is-active { animation: none; }
+}
+.ws-brainchip { border-color: color-mix(in srgb, var(--synapse) 55%, transparent); color: var(--text); }
+.ws-node-use { color: var(--faint); }
+.ws-proj-status.s-done { color: var(--ok); }
