@@ -213,6 +213,15 @@ The owner's "Roundtable 1.0 Master Build Specification", with Claude's five sugg
 - [ ] Not done: Workspace file writes still run without a per-write approval (each is checkpointed and undoable, as before).
 - [ ] Owner hand checks: TESTING-CHECKLIST 4j.
 
+## v1.0.3 – Owner fixes (requested and built 2026-11-28)
+- [x] Usage page fits narrow windows; big numbers shortened (717k); pie shows up to 7 AIs
+- [x] Usage: average cost and tokens per question, and per-AI averages
+- [x] Home: Customize (pick the cards), Hide this card, calmer default
+- [x] Projects: drop files in or "Add files" (PDF/Word also get a text copy)
+- [x] Projects: tokens and cost per AI at the bottom of every project
+- [ ] Projects: Team | Output windows (agent board) and a Result card with the combined answers (approved, next)
+- [ ] Brain "neurons firing" map, brain-themed palette, Usage dropdowns and an Answers section (mockup sent, waiting for OK)
+
 ## Fix before 1.0 (logged 2026-11-14, not built yet)
 - [x] **Gemini "your Google account" no longer works.** (2026-11-27: no longer offered in Add an AI or Settings; existing setups keep working. Antigravity CLI not looked into.) Google stopped Google-account sign-in for Gemini CLI on 2026-06-18 for individual accounts (including Google AI Pro/Ultra). Sign-in now fails with "This client is no longer supported for Gemini Code Assist for individuals… migrate to Antigravity" ([Google's release notes](https://docs.cloud.google.com/gemini/docs/codeassist/release-notes), [gemini-cli issue #28229](https://github.com/google-gemini/gemini-cli/issues/28229)). To do:
   - Remove or relabel the `sub:gemini` option (`src/lib/providers/cli.js`, the Gemini wording in `src/lib/recommended.js`, the `gemini` tool in `src-tauri/src/cli.rs`, README and Settings > Subscriptions). Point people to the free AI Studio key instead.
