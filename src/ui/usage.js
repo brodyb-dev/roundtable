@@ -12,7 +12,7 @@ import { h, icon, render, renderKeepingFocus, kindChip, announce } from "./dom.j
 import { on, state } from "../state.js";
 import { loadUsage, resetUsage, filterPeriod, summarize, perModel, perDay, formatUsd } from "../lib/costs.js";
 import { findModel, modelLabel } from "../lib/providers/index.js";
-import { formatCount } from "../lib/format.js";
+import { formatCount, shortCount } from "../lib/format.js";
 import { confirmDialog } from "./focus.js";
 import { get } from "../lib/storage.js";
 import { categoryStats } from "../lib/categories.js";
@@ -112,16 +112,17 @@ function tile(value, label) {
 /** Every headline number in one calm strip (no big boxes). */
 function summaryStrip(s, t, events) {
   const spentLabel = { month: "Spent this month", "30d": "Spent, last 30 days", all: "Spent, all time" }[period];
-  const cell = (value, label) => h("div", { class: "us-cell" }, h("span", { class: "us-value" }, value), h("span", { class: "us-label" }, label));
+  // `full` is the long form shown on hover, when the value is shortened (717k) or cut off (a long AI name).
+  const cell = (value, label, full = value) => h("div", { class: "us-cell" }, h("span", { class: "us-value", title: full }, value), h("span", { class: "us-label" }, label));
   return h(
     "div",
     { class: "us-strip", role: "group", "aria-label": "Summary" },
     cell(money(s.totalUsd, s.estimated), spentLabel),
     cell(formatCount(s.questions), "Questions"),
     cell(formatCount(events.length), "AI calls"),
-    cell(`${formatCount(t.inTok)} / ${formatCount(t.outTok)}`, "Tokens in / out"),
+    cell(`${shortCount(t.inTok)} / ${shortCount(t.outTok)}`, "Tokens in / out", `${formatCount(t.inTok)} / ${formatCount(t.outTok)}`),
     cell(formatCount(t.freeLocal), "Free local answers"),
-    cell(t.questions ? formatCount(Math.round((t.inTok + t.outTok) / t.questions)) : "0", "Tokens per question"),
+    cell(t.questions ? shortCount((t.inTok + t.outTok) / t.questions) : "0", "Tokens per question", t.questions ? formatCount((t.inTok + t.outTok) / t.questions) : "0"),
     t.cacheCount ? cell(formatUsd(t.cacheSavedUsd, { precise: true }), `Saved by the answer cache (${t.cacheCount})`) : null,
     s.mostUsed ? cell(modelLabel(s.mostUsed.modelId), "Used most") : null,
   );
@@ -270,10 +271,10 @@ function shareDonut(rows) {
     start += len;
     const li = h(
       "li",
-      { tabindex: "0", onmouseenter: () => hot(i), onmouseleave: () => hot(-1), onfocus: () => hot(i), onblur: () => hot(-1) },
+      { tabindex: "0", title: `${s.label}: ${metric.format(s.value)}`, onmouseenter: () => hot(i), onmouseleave: () => hot(-1), onfocus: () => hot(i), onblur: () => hot(-1) },
       h("span", { class: "swatch", style: `background:var(${s.color})`, "aria-hidden": "true" }),
-      h("span", {}, s.label),
-      h("span", { class: "faint" }, metric.format(s.value)),
+      h("span", { title: s.label }, s.label),
+      h("span", { class: "faint" }, metric.id === "tokens" ? `${shortCount(s.value)} tokens` : metric.format(s.value)),
       h("span", {}, `${s.pct}%`),
     );
     legendRows.push(li);
@@ -283,7 +284,7 @@ function shareDonut(rows) {
     legendRows.forEach((li, j) => li.classList.toggle("hot", j === i));
     caption.textContent = i >= 0 ? `${slices[i].label}: ${metric.format(slices[i].value)} (${slices[i].pct}%)` : "Point at a slice to see its numbers.";
   }
-  const totalText = metric.id === "cost" ? formatUsd(total, { precise: true }) : formatCount(total);
+  const totalText = metric.id === "cost" ? formatUsd(total, { precise: true }) : shortCount(total); // 717k fits inside the ring
   const chart = svg(
     "svg",
     { class: "donut", viewBox: "0 0 200 200", role: "img", "aria-label": `Share of ${metric.label.toLowerCase()} by AI. Total ${totalText}.` },
@@ -380,7 +381,7 @@ function questionList(questions) {
     { class: "usage-block" },
     h("div", { class: "row-actions", style: "justify-content:space-between" }, h("h3", { class: "usage-subtitle" }, "Each question"), typeSelect),
     shown.length
-      ? h(
+      ? h("div", { class: "us-scroll" }, h(
           "table",
           { class: "price-table usage-table question-table" },
           h("thead", {}, h("tr", {}, ["When", "Question", "Type", "Answered by (your review)"].map((t) => h("th", { scope: "col" }, t)))),
@@ -404,7 +405,7 @@ function questionList(questions) {
               ),
             ),
           ),
-        )
+        ))
       : h("p", { class: "muted" }, "No questions in this period."),
     shown.length > questionLimit
       ? h("div", { class: "page-center" }, h("button", { type: "button", class: "btn", onclick: () => ((questionLimit += 25), renderUsage()) }, `Show more (${shown.length - questionLimit} left)`))
@@ -431,7 +432,7 @@ function modelTable(rows) {
     "section",
     { "aria-labelledby": "usage-models" },
     h("h2", { id: "usage-models", class: "section-title" }, "Cost and tokens by AI"),
-    h(
+    h("div", { class: "us-scroll" }, h(
       "table",
       { class: "price-table usage-table" },
       h(
@@ -466,7 +467,7 @@ function modelTable(rows) {
           );
         }),
       ),
-    ),
+    )),
   );
 }
 
@@ -490,7 +491,7 @@ function kindTable(events) {
     "section",
     { "aria-labelledby": "usage-kinds" },
     h("h2", { id: "usage-kinds", class: "section-title" }, "Where the calls came from"),
-    h("table", { class: "price-table usage-table" }, h("thead", {}, h("tr", {}, ["Use", "Calls", "Tokens in", "Tokens out", "Cost"].map((c) => h("th", { scope: "col" }, c)))), h("tbody", {}, rows.map((r) => h("tr", {}, h("td", {}, KIND_NAMES[r.kind] ?? r.kind), h("td", {}, formatCount(r.calls)), h("td", {}, formatCount(r.inTok)), h("td", {}, formatCount(r.outTok)), h("td", {}, r.cost ? formatUsd(r.cost, { precise: true }) : "Free"))))),
+    h("div", { class: "us-scroll" }, h("table", { class: "price-table usage-table" }, h("thead", {}, h("tr", {}, ["Use", "Calls", "Tokens in", "Tokens out", "Cost"].map((c) => h("th", { scope: "col" }, c)))), h("tbody", {}, rows.map((r) => h("tr", {}, h("td", {}, KIND_NAMES[r.kind] ?? r.kind), h("td", {}, formatCount(r.calls)), h("td", {}, formatCount(r.inTok)), h("td", {}, formatCount(r.outTok)), h("td", {}, r.cost ? formatUsd(r.cost, { precise: true }) : "Free")))))),
   );
 }
 

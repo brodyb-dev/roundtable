@@ -1,12 +1,12 @@
 // donut.js – pure math for the Usage pie chart (tested).
-// Up to 5 AIs get their own slice; the rest are added up as "Other".
+// Up to 7 AIs get their own slice; the rest are added up as "Other".
 // Colors follow the AI, not its rank: `colorOrder` (all AIs sorted by tokens)
 // decides which color each one gets, so switching metrics never repaints them.
 
 import { modelLabel } from "./providers/index.js";
 
-export const MAX_SLICES = 5;
-const COLORS = ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5"];
+export const MAX_SLICES = 7;
+const COLORS = ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6", "--series-7"];
 
 /**
  * @param {object[]} rows  per-model usage rows ({modelId, ...})
