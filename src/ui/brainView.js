@@ -325,6 +325,7 @@ async function deletePicked() {
   ui.deleting = true; // no reload per item (slow on modest PCs); the list can't be clicked meanwhile
   ui.selecting = false;
   if (ui.listEl) ui.listEl.inert = true;
+  if (ui.pickCountEl?.parentElement) ui.pickCountEl.parentElement.inert = true; // no second Delete while this one runs
   try {
     for (const t of targets) {
       const result = await deleteFromBrain(t);

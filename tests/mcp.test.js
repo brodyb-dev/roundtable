@@ -60,7 +60,17 @@ test("servers apply to every chat, or only to their projects", () => {
 test("a Team run pauses at its spending limit", async () => {
   const { runLimitReached, stepPrompt } = await import("../src/lib/orchestrator.js");
   assert.equal(runLimitReached(0.5, 1), null);
-  assert.match(runLimitReached(1.2, 1), /Paused: this run has spent \$1\.20/);
+  assert.match(runLimitReached(1.2, 1), /This run has spent \$1\.20/);
   assert.equal(runLimitReached(50, 0), null); // 0 = no limit
   assert.match(stepPrompt("Goal", { task: "Find facts" }, []), /Never reply to the person directly/);
+});
+
+test("Team Continue after the spending limit allows one more limit's worth; a new plan starts over", async () => {
+  const { nextExtraLimit, resetForReplan } = await import("../src/lib/orchestrator.js");
+  assert.equal(nextExtraLimit({ steps: [{ limitPaused: true }] }, 1), 1, "a paused step: one more limit");
+  assert.equal(nextExtraLimit({ steps: [], finalLimitPaused: true, extraLimit: 1 }, 1), 2, "paused again before the final answer");
+  assert.equal(nextExtraLimit({ steps: [{}], extraLimit: 1 }, 1), 1, "not paused: unchanged");
+  assert.equal(nextExtraLimit({ steps: [{ limitPaused: true }] }, 0), 0, "no limit set: nothing extra");
+  const reset = resetForReplan();
+  assert.ok("extraLimit" in reset && reset.extraLimit === undefined && reset.finalLimitPaused === undefined);
 });

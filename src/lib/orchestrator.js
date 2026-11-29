@@ -239,7 +239,7 @@ export const DEFAULT_RUN_LIMIT = 1;
  */
 export function runLimitReached(spentUsd, limitUsd = DEFAULT_RUN_LIMIT) {
   if (!limitUsd || limitUsd <= 0 || spentUsd < limitUsd) return null;
-  return `Paused: this run has spent $${spentUsd.toFixed(2)}, which reaches its $${limitUsd.toFixed(2)} limit. Press Continue to allow one more limit's worth, or change the limit in Agents > Team settings.`;
+  return `This run has spent $${spentUsd.toFixed(2)}, which reaches its $${limitUsd.toFixed(2)} limit. Press Continue to allow one more limit's worth, or change the limit in Agents > Team settings.`;
 }
 
 /**
@@ -248,7 +248,20 @@ export function runLimitReached(spentUsd, limitUsd = DEFAULT_RUN_LIMIT) {
  * A new plan gets its own feedback loop, so `loopsUsed` starts over.
  */
 export function resetForReplan() {
-  return { status: "planning", steps: [], notes: undefined, planError: undefined, review: undefined, originalSteps: undefined, loopsUsed: undefined, loop: undefined };
+  return { status: "planning", steps: [], notes: undefined, planError: undefined, review: undefined, originalSteps: undefined, loopsUsed: undefined, loop: undefined, extraLimit: undefined, finalLimitPaused: undefined };
+}
+
+/**
+ * Pure: the extra spending a Team run may use after Continue. When the run was paused by its
+ * limit (a step, or the final answer), Continue allows one more limit's worth, like Projects.
+ * A new plan starts from 0 (resetForReplan clears it). 0 = no limit, so nothing extra.
+ * @param {{steps?: {limitPaused?: boolean}[], finalLimitPaused?: boolean, extraLimit?: number}} msg  read BEFORE the steps are rebuilt
+ * @param {number} baseLimit
+ */
+export function nextExtraLimit(msg, baseLimit) {
+  const paused = (msg?.steps ?? []).some((s) => s.limitPaused) || Boolean(msg?.finalLimitPaused);
+  const extra = msg?.extraLimit ?? 0;
+  return baseLimit > 0 && paused ? extra + baseLimit : extra;
 }
 
 /**
