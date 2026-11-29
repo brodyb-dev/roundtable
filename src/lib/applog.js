@@ -68,9 +68,29 @@ export async function openLogFolder() {
   return invoke("log_open_folder");
 }
 
+/**
+ * Pure: the log text for an error shown to the person. An "UNKNOWN" error's friendly message
+ * says nothing about what went wrong, so the real error text is added (keys are blanked by logLine).
+ */
+export function shownErrorText(info, err) {
+  const cause = err?.cause?.message ? ` (cause: ${err.cause.message})` : "";
+  const raw = typeof err === "string" ? err : typeof err?.message === "string" ? err.message : ""; // an Error, or a plain { message } object
+  const real = info.code === "UNKNOWN" && raw && raw !== info.message ? ` (error: ${raw})` : "";
+  return `${info.code ? `[${info.code}] ` : ""}${info.message}${real}${cause}`;
+}
+
+/**
+ * Pure: browser messages that aren't real problems. "ResizeObserver loop..." only means a
+ * layout change was drawn one frame later; logging it as an error just hides the real ones.
+ */
+export const isHarmlessNoise = (message) => /^ResizeObserver loop/.test(String(message ?? ""));
+
 /** Start catching (once, at startup). */
 export function initAppLog(version = "") {
-  window.addEventListener("error", (e) => logEvent("error", "window", `${e.message} at ${e.filename?.split("/").pop() ?? "?"}:${e.lineno ?? "?"} ${describe(e.error)}`));
+  window.addEventListener("error", (e) => {
+    if (isHarmlessNoise(e.message)) return;
+    logEvent("error", "window", `${e.message} at ${e.filename?.split("/").pop() ?? "?"}:${e.lineno ?? "?"} ${describe(e.error)}`);
+  });
   window.addEventListener("unhandledrejection", (e) => logEvent("error", "promise", describe(e.reason)));
   const original = console.error.bind(console);
   console.error = (...args) => {
