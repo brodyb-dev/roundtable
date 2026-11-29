@@ -230,6 +230,17 @@ pub fn write_file(project: &Path, rel: &str, text: &str) -> Result<(), String> {
     if text.len() as u64 > MAX_BYTES {
         return Err(format!("{rel} is too big to save (over 2 MB)."));
     }
+    write_bytes(project, rel, text.as_bytes())
+}
+
+/// Files the person drops into a project (pictures, PDFs, anything) may be bigger than what the AIs write.
+pub const MAX_DROP_BYTES: u64 = 25 * 1024 * 1024;
+
+/// Save raw bytes at a safe path inside the project (used by write_file and by dropped files).
+pub fn write_bytes(project: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() as u64 > MAX_DROP_BYTES {
+        return Err(format!("{rel} is too big to add (over 25 MB)."));
+    }
     let path = safe_file(project, rel)?;
     if path.is_dir() {
         return Err(format!("{rel} is a folder, not a file."));
@@ -237,7 +248,7 @@ pub fn write_file(project: &Path, rel: &str, text: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("Couldn't make the folder for {rel} ({e})."))?;
     }
-    std::fs::write(&path, text).map_err(|e| format!("Couldn't save {rel} ({e})."))
+    std::fs::write(&path, bytes).map_err(|e| format!("Couldn't save {rel} ({e})."))
 }
 
 pub fn delete_file(project: &Path, rel: &str) -> Result<(), String> {
@@ -298,6 +309,13 @@ pub fn project_read(app: tauri::AppHandle, folder: String, path: String) -> Resu
 #[tauri::command]
 pub fn project_write(app: tauri::AppHandle, folder: String, path: String, text: String) -> Result<(), String> {
     write_file(&project_dir(&projects_root(&app)?, &folder)?, &path, &text)
+}
+
+/// A file the person dropped into the project, sent from JavaScript as base64 text.
+#[tauri::command(async)]
+pub fn project_write_bytes(app: tauri::AppHandle, folder: String, path: String, data: String) -> Result<(), String> {
+    let bytes = crate::base64_decode(&data).ok_or_else(|| format!("{path} came through damaged, so it wasn't added. Try dropping it again."))?;
+    write_bytes(&project_dir(&projects_root(&app)?, &folder)?, &path, &bytes)
 }
 
 #[tauri::command]
@@ -1120,6 +1138,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rt-proj-test-{name}-{}", now_ms()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn dropped_files_keep_their_bytes_and_stay_inside() {
+        let dir = temp("bytes");
+        write_bytes(&dir, "photo.png", &[0, 159, 146, 150, 255]).unwrap();
+        assert_eq!(std::fs::read(dir.join("photo.png")).unwrap(), vec![0, 159, 146, 150, 255]);
+        assert!(write_bytes(&dir, "../outside.png", b"x").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

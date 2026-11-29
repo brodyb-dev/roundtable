@@ -507,6 +507,7 @@ pub fn run() {
             project_fs::project_files,
             project_fs::project_read,
             project_fs::project_write,
+            project_fs::project_write_bytes,
             project_fs::project_delete,
             project_fs::project_remove,
             project_fs::project_meta_read,
