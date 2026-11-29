@@ -23,7 +23,7 @@ import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
 import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, needsConfirm, planGoalTokens, recordCall, legacyCalls } from "../lib/orchestrator.js";
 // Used by the spending-limit checks in a run (see runLimitReached in lib/orchestrator.js).
 const LIMIT_SKIP_NOTE = "A fix was asked for, but the run reached its spending limit, so no fix round ran.";
-import { checkPrompt, parseVerdict, revisionPrompt, checkTargetIndex, MAX_LOOPS, agentTitle, resetForReplan, runLimitReached, DEFAULT_RUN_LIMIT } from "../lib/orchestrator.js";
+import { checkPrompt, parseVerdict, revisionPrompt, checkTargetIndex, MAX_LOOPS, agentTitle, resetForReplan, runLimitReached, nextExtraLimit, DEFAULT_RUN_LIMIT } from "../lib/orchestrator.js";
 import { reviewerLast, loopCheckPrompt, loopTargetIndex } from "../lib/orchestrator.js";
 import { agentName, managerModelFor, planEstimate, planCostText, toMessageSteps, planProblem } from "./orchestrationView.js";
 import { reviewerPrompt, parseReview } from "../lib/planReview.js";
@@ -391,15 +391,16 @@ export async function runPlan(chat, msg) {
 
   hideBanner();
   msg.callLog ??= legacyCalls(msg); // a stopped step's estimated cost stays counted when the run continues
+  // Continue after the spending limit paused this run: allow one more limit's worth (like Projects).
+  // Worked out first: rebuilding the steps below clears their limitPaused marks.
+  const baseLimit = state.settings.teamRunLimit ?? DEFAULT_RUN_LIMIT;
+  msg.extraLimit = nextExtraLimit(msg, baseLimit);
+  msg.finalLimitPaused = false;
   // Steps added in the plan card have no id or status yet; finished steps stay as they are.
   msg.steps = msg.steps.map((s) => (s.status === "done" ? s : toMessageSteps([s])[0]));
   // Loop B: the Reviewer's check runs last, even after the plan was edited (safe to repeat).
   msg.steps = reviewerLast(msg.steps, state.settings.teamReviewerId);
   if (msg.steps.some((s) => s.loopReviewer)) msg.loop ??= { status: "none" };
-  // Continue after the spending limit paused this run: allow one more limit's worth (like Projects).
-  const baseLimit = state.settings.teamRunLimit ?? DEFAULT_RUN_LIMIT;
-  if (baseLimit > 0 && (msg.steps.some((s) => s.limitPaused) || msg.finalLimitPaused)) msg.extraLimit = (msg.extraLimit ?? 0) + baseLimit;
-  msg.finalLimitPaused = false;
   const runLimit = () => (baseLimit > 0 ? baseLimit + (msg.extraLimit ?? 0) : 0);
   Object.assign(msg, { status: "running", finalError: undefined });
   if (msg.finalStatus !== "done") Object.assign(msg, { finalStatus: undefined, content: "" }); // a stopped final answer is written again
