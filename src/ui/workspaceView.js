@@ -749,7 +749,7 @@ function liveTail(text) {
 /** A seat's Agent and AI, in a side panel (the same controls the seat cards had). */
 function editSeat(p, seat) {
   const done = h("button", { type: "button", class: "btn btn-primary" }, "Done");
-  const box = h("div", { class: "ws-seat-edit" }, seatCard(p, seat));
+  const box = h("div", { class: "ws-seat-edit" }, seatLocked(p, seat) && p.run?.status === "planning" ? h("p", { class: "faint" }, "The Lead is planning right now. You can change its Agent and AI when the plan is ready.") : null, seatCard(p, seat));
   const close = infoDialog({ title: seatTitle(seat), content: box, actions: [done] });
   ws.editing = { seat, box, close };
   done.addEventListener("click", () => close());
@@ -936,17 +936,19 @@ function seatTools(p, seat) {
   return h("div", { class: "ws-seat-tools" }, remove);
 }
 
-/** + Add an agent: a new seat with a job (Researcher, Builder or Reviewer), then pick its Agent and AI. */
 /**
  * Can seats be added or changed now? Yes when the table is free, and also while the Lead is
- * planning (owner request 2026-11-29): only the Lead is working then, so other seats are safe to change.
+ * planning (owner request 2026-11-29): only the Lead is working then. A seat added now is left out of
+ * the plan being made (give it tasks on the plan card); a seat already sent to the Lead keeps its tasks.
  */
 const seatsOpen = (p) => !ws.busy || p.run?.status === "planning";
 /** Is this seat's Agent and AI locked right now? (While planning: only the Lead's.) */
 const seatLocked = (p, seat) => ws.busy && !(p.run?.status === "planning" && seat.role !== "lead");
 
+/** + Add an agent: a new seat with a job (Researcher, Builder or Reviewer), then pick its Agent and AI. */
 function addSeatButton(p) {
   const role = h("select", { class: "input ws-mini-select", "aria-label": "Job of the new seat" }, [["researcher", "Researcher"], ["builder", "Builder (changes files)"], ["reviewer", "Reviewer (checks work)"]].map(([v, l]) => h("option", { value: v }, l)));
+  if (!seatsOpen(p)) role.disabled = true;
   const add = h("button", { type: "button", class: "btn", disabled: seatsOpen(p) ? null : true, title: seatsOpen(p) ? "Add a seat to the table; pick its Agent and AI next" : "Wait until the team has finished this step" }, icon("plus"), "Add an agent");
   add.addEventListener("click", async () => {
     const seat = newSeat(p.seats, role.value);
@@ -1161,8 +1163,8 @@ function compareControl(p, t) {
 }
 
 /**
- * The plan card's "Who works on this plan": every seat the plan uses (and the Lead, who sums up),
- * with the AI it runs on and a picker to change it. A change re-prices the plan right away.
+ * The plan card's "Who works on this plan": every seat at the table (the ones with no task say so),
+ * with the AI it runs on and a picker to change it, plus "Add an agent". A change re-prices the plan.
  */
 function planModels(p) {
   const tasks = p.run?.plan?.tasks ?? [];
@@ -1194,7 +1196,7 @@ function planModels(p) {
       return h("label", { class: "ws-plan-model", style: `--seat:${s.color ?? "var(--accent)"}` }, h("b", {}, seatTitle(s)), sel, idle ? h("span", { class: "faint" }, "no task yet") : null);
     }),
     addSeatButton(p),
-    h("span", { class: "faint ws-plan-models-hint" }, "A new seat shows up in the \"Done by\" and \"checked by\" lists once it has an AI."),
+    h("span", { class: "faint ws-plan-models-hint" }, "A new seat can be picked in the task lists below once it has an AI (Reviewers only check work)."),
   );
 }
 
@@ -1205,7 +1207,9 @@ function planTaskEditor(p, t) {
   const pick = (label, value, options, onPick) => {
     // Each choice names the seat's AI too, so the plan shows which model does what.
     const withModel = (r) => { const s = seatByKey(p.seats, r); return s?.modelId ? `${seatName(p, r)} (${modelLabel(s.modelId)})` : seatName(p, r); };
-    const sel = h("select", { class: "input ws-mini-select", "aria-label": `${label} for task ${t.n}` }, options.map((r) => h("option", { value: r, selected: r === value ? true : null }, withModel(r))));
+    // The task's current seat is always listed (even with no AI now), so the card never shows a different one.
+    const all = value && !options.includes(value) ? [value, ...options] : options;
+    const sel = h("select", { class: "input ws-mini-select", "aria-label": `${label} for task ${t.n}` }, all.map((r) => h("option", { value: r, selected: r === value ? true : null }, options.includes(r) ? withModel(r) : `${seatName(p, r)} (needs an AI)`)));
     sel.addEventListener("change", async () => {
       onPick(sel.value);
       p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap });

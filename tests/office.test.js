@@ -220,3 +220,12 @@ test("the whiteboard fits a normal goal, drops small words for a longer one, and
   assert.ok(huge.lines.at(-1).endsWith("..."));
   assert.deepEqual(whiteboardLines(""), { lines: [], fits: true });
 });
+
+import { officePhrase, OFFICE_PHRASES } from "../src/lib/workspace/office.js";
+
+test("small talk: a phrase that fits what the seat is doing, from the built-in list", () => {
+  assert.ok(OFFICE_PHRASES.run.includes(officePhrase("run", () => 0)));
+  assert.equal(officePhrase("run", () => 0.9999), OFFICE_PHRASES.run.at(-1));
+  assert.ok(OFFICE_PHRASES.wait.includes(officePhrase("something else", () => 0.5)), "unknown: idle chat");
+  for (const list of Object.values(OFFICE_PHRASES)) assert.ok(list.every((p) => p.length <= 32), "short enough for a bubble");
+});

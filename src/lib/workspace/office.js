@@ -32,8 +32,8 @@ export const DESK_ORDER = [4, 0, 5, 2, 6, 7, 1, 3];
 export const LEAD = { desk: { x: 14, y: 24, w: 32, d: 10 }, seat: { x: 30, y: 15 }, stand: { x: 53, y: 30 } };
 /** Where people wait in the kitchen. face: which way a sitting person faces ("r" on the couch, "b" at the dining table). */
 export const BREAK_SPOTS = [
-  { x: 200, y: 56, pose: "sit", face: "r" }, { x: 216, y: 21, pose: "mug" }, { x: 233, y: 116, pose: "sit", face: "b" },
-  { x: 245, y: 116, pose: "sit", face: "b" }, { x: 200, y: 71, pose: "sit", face: "r" }, { x: 238, y: 46, pose: "mug" }, { x: 226, y: 86, pose: "stand" },
+  { x: 200, y: 49, pose: "sit", face: "r" }, { x: 216, y: 21, pose: "mug" }, { x: 233, y: 116, pose: "sit", face: "b" },
+  { x: 245, y: 116, pose: "sit", face: "b" }, { x: 200, y: 63, pose: "sit", face: "r" }, { x: 238, y: 46, pose: "mug" }, { x: 226, y: 86, pose: "stand" },
 ];
 export const DOOR = { x: 7, y: 67 }; // the front door (left wall), with the mail slot
 export const TRAY = { x: 8, y: 86 }; // the approvals tray by the door
@@ -56,7 +56,7 @@ export const OBSTACLES = [
   { x: 172, y: 130, w: 14, d: 14 }, // the copier, at the end of the wall
   { x: 4, y: 82, w: 8, d: 8 }, // the approvals tray
   { x: 196, y: 0, w: 40, d: 10 }, { x: 240, y: 0, w: 16, d: 12 }, // kitchen counter, fridge
-  { x: 193, y: 46, w: 10, d: 32 }, { x: 212, y: 56, w: 12, d: 14 }, // couch, coffee table
+  { x: 193, y: 40, w: 10, d: 30 }, { x: 212, y: 49, w: 12, d: 14 }, // couch, coffee table (a gap before the arcade)
   { x: 228, y: 98, w: 22, d: 12 }, // dining table
   { x: 192, y: 82, w: 10, d: 12 }, // the arcade cabinet, against the wall
   { x: 192, y: 128, w: 14, d: 14 }, // the blue police box, against the wall
@@ -403,4 +403,20 @@ export function whiteboardLines(text, { width = 24, lines = 6 } = {}) {
   const cut = short.slice(0, lines);
   cut[lines - 1] = `${cut[lines - 1].slice(0, width - 3).trimEnd()}...`;
   return { lines: cut, fits: false };
+}
+
+// ---------- small talk: short random phrases the office people say now and then ----------
+// A fixed list written here, not an AI call, so it costs nothing. Picked by what the seat is doing.
+export const OFFICE_PHRASES = {
+  run: ["Almost there...", "One more line.", "This is coming together.", "Hmm, let me check that.", "Focus mode.", "Who wrote this? Oh. Me.", "Saving my work.", "Just a sec..."],
+  ok: ["Done and dusted.", "That went well.", "Coffee time.", "High five!", "Checked twice.", "Nice work, team."],
+  warn: ["I need a quick answer.", "Could you take a look?", "Waiting on you.", "Your call on this one."],
+  back: ["Let me try that again.", "Back to the drawing board.", "Hmm, that didn't work."],
+  wait: ["Anyone want coffee?", "Who took my stapler?", "Nice weather today.", "Did someone bring snacks?", "Ready when you are.", "Is it Friday yet?", "I love this couch.", "The plant looks happy."],
+};
+
+/** Pure: one short phrase for a seat doing `tone` ("run", "ok", "warn", "back", or "wait"). `rand` gives 0 to 1. */
+export function officePhrase(tone, rand = Math.random) {
+  const list = OFFICE_PHRASES[tone] ?? OFFICE_PHRASES.wait;
+  return list[Math.min(list.length - 1, Math.floor(rand() * list.length))];
 }

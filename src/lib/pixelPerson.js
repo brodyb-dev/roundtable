@@ -69,7 +69,8 @@ export function pixelPersonSvg(p = {}, size = 48) {
   r(7, 9, 2, 1, darker(skin, 0.7));
   if (look === "glasses") { r(5, 6, 3, 1, line); r(8, 6, 3, 1, line); r(5, 7, 1, 1, line); r(10, 7, 1, 1, line); r(7, 7, 2, 1, line); }
   if (look === "headphones") { r(4, 1, 8, 1, "#3b404c"); r(3, 2, 1, 4, "#3b404c"); r(12, 2, 1, 4, "#3b404c"); r(2, 5, 2, 4, "#3b404c"); r(12, 5, 2, 4, "#3b404c"); }
-  return `<svg viewBox="0 0 16 16" width="${size}" height="${size}" shape-rendering="crispEdges">${out.join("")}</svg>`;
+  // Framed on the head and shoulders (not the whole 16 x 16 grid), so the pixels show bigger on cards.
+  return `<svg viewBox="1.5 1 13 13" width="${size}" height="${size}" shape-rendering="crispEdges">${out.join("")}</svg>`;
 }
 
 /** Pure: the pixel person for one of the 8 agent pictures, in the text color (the agent's accent). */
