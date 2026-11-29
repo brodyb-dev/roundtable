@@ -27,7 +27,7 @@ test("accentHex picks the theme's version; iconSvg always gives an SVG", () => {
   assert.equal(accentHex("sky", "dark"), "#38bdf8"); // Gemini's own color
   assert.equal(accentHex("sky", "light"), "#0369a1");
   assert.equal(accentHex("nope", "dark"), accentHex("slate", "dark"));
-  assert.match(iconSvg("king"), /^<svg viewBox="0 0 24 24"/);
+  assert.match(iconSvg("king"), /^<svg viewBox="0 0 16 16" width="20" height="20"/); // a small pixel person
   assert.equal(iconSvg("nope"), iconSvg("scribe"));
 });
 
@@ -121,12 +121,11 @@ test("every sketch has a detailed portrait; portraitSvg sizes it and thickens th
     assert.ok((AGENT_PORTRAITS[i.id].match(/M[\d.]|<circle/g) ?? []).length >= 15, `${i.id} is detailed (15+ strokes)`);
     assert.doesNotMatch(AGENT_PORTRAITS[i.id], /<script|on\w+=|href/i, `${i.id} is plain drawing commands`);
   }
+  // Since 2026-11-29 the pictures are pixel people (lib/pixelPerson.js), sized to fit.
   const at = (size) => portraitSvg("king", size);
   assert.match(at(48), /width="48" height="48"/);
-  assert.match(at(72), /stroke-width="1.25"/);
-  assert.match(at(48), /stroke-width="1.6"/);
-  assert.match(at(36), /stroke-width="1.9"/);
-  assert.match(at(28), /stroke-width="2.2"/);
-  assert.match(at(), /viewBox="0 0 64 64"/);
+  assert.match(at(), /viewBox="0 0 16 16"/);
+  assert.match(at(28), /shape-rendering="crispEdges"/);
+  assert.notEqual(portraitSvg("king", 36), portraitSvg("knight", 36), "each agent picture looks different");
   assert.equal(portraitSvg("nobody", 36), portraitSvg("scribe", 36)); // unknown ids get the scribe
 });

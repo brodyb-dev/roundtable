@@ -10,6 +10,7 @@
 //     aren't working wait there and walk to their desk when work arrives.
 
 import { seatKey } from "./seats.js";
+import { SKIN_TONES, HAIR_COLORS } from "../pixelPerson.js";
 
 export const A = 260;
 export const B = 148;
@@ -177,8 +178,11 @@ export function aiFamily(modelId = "") {
   return "other";
 }
 
-const SKINS = ["#f1c27d", "#e0ac69", "#c68642", "#8d5524", "#f6d3b3", "#a8693e"];
-const HAIRS = ["#2b1d14", "#141414", "#7a3e1d", "#1a1a1a", "#c98e4a", "#5a3a28", "#9a9aa3"];
+// Skin tones and hair come from lib/pixelPerson.js, so the office people and the pictures on
+// the boards match. The usual seats get a fixed mix of light and dark skin (owner request
+// 2026-11-29: not everyone brown); extra seats pick from an alternating light/dark list.
+const ROLE_SKIN = { lead: 1, builder: 5, reviewer: 0, researcher: 3 };
+const MIXED_SKIN = [0, 4, 2, 6, 1, 5, 3];
 const LOOKS = ["", "glasses", "headphones", "", "glasses", "headphones"];
 
 /** Pure: how a seat's person looks. The same seat always looks the same; the Lead wears a suit. */
@@ -187,10 +191,12 @@ export function lookFor(seat) {
   let h = 7;
   for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const color = AI_COLORS[aiFamily(seat?.modelId)];
+  const first = seatKey(seat) === seat?.role; // the first seat of its kind (builder, not builder-2)
+  const skin = first && seat?.role in ROLE_SKIN ? ROLE_SKIN[seat.role] : MIXED_SKIN[h % MIXED_SKIN.length];
   return {
     color,
-    skin: SKINS[h % SKINS.length],
-    hair: HAIRS[(h >>> 3) % HAIRS.length],
+    skin: SKIN_TONES[skin],
+    hair: HAIR_COLORS[(h >>> 3) % HAIR_COLORS.length],
     look: seat?.role === "lead" ? "suit" : LOOKS[(h >>> 6) % LOOKS.length],
     jacket: seat?.role === "lead" ? "#2b2f3d" : null,
   };

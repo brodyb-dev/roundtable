@@ -1,24 +1,29 @@
 // agentLook.js – how an agent looks on the Team board: a small sketch icon
 // and an accent color. Pure (no screen code), so it's tested.
 //
+// Since 2026-11-29 every picture is a pixel person (lib/pixelPerson.js), the same people as
+// the Projects office. The ids (king, knight...) stay so saved agents keep their look.
+//
 // The 8 icons and 6 colors come from the owner's Gemini mockup
 // (gemini-code-1794519636074.ts), ported from React to plain SVG text.
 // Each color has a dark-theme and a light-theme version, so card borders
 // and arrows reach 3:1 contrast on every card background (WCAG 1.4.11).
+
+import { agentPixelSvg } from "./pixelPerson.js";
 
 /**
  * The icons: SVG drawing commands on a 24x24 grid, drawn with the text color.
  * They're fixed strings written by us (not user data), like ui/icons.js.
  */
 export const AGENT_ICONS = [
-  { id: "king", label: "King", body: '<path d="M7 7l2.5 2L12 6l2.5 3L17 7v3H7V7z"/><circle cx="12" cy="13" r="3"/><path d="M9.5 14.5c.8 2 4.2 2 5 0"/><path d="M6 21c0-3 2.7-5 6-5s6 2 6 5"/>' },
-  { id: "knight", label: "Knight", body: '<path d="M6 10a4 4 0 0 1 8 0v4l-4 2-4-2v-4z"/><path d="M7 10h6M10 10v5"/><path d="M4 20c0-2.5 2.5-4 6-4s6 1.5 6 4"/><path d="M19 5v14M17 15h4"/>' },
-  { id: "mage", label: "Mage", body: '<path d="M5 9h10l-5-6-5 6z"/><path d="M7 9v3c0 2 1.5 4 3 4s3-2 3-4V9"/><path d="M4 20c0-2.5 2.5-4 6-4s6 1.5 6 4"/><circle cx="19" cy="7" r="2"/><path d="M19 9v11"/>' },
-  { id: "scout", label: "Ranger/Scout", body: '<path d="M6 11a4 4 0 0 1 8 0v2H6v-2z"/><path d="M4 20c0-2.8 2.5-4.5 6-4.5s6 1.7 6 4.5"/><path d="M13 11l7-3v3l-7 2"/>' },
+  { id: "king", label: "Manager", body: '<path d="M7 7l2.5 2L12 6l2.5 3L17 7v3H7V7z"/><circle cx="12" cy="13" r="3"/><path d="M9.5 14.5c.8 2 4.2 2 5 0"/><path d="M6 21c0-3 2.7-5 6-5s6 2 6 5"/>' },
+  { id: "knight", label: "Builder", body: '<path d="M6 10a4 4 0 0 1 8 0v4l-4 2-4-2v-4z"/><path d="M7 10h6M10 10v5"/><path d="M4 20c0-2.5 2.5-4 6-4s6 1.5 6 4"/><path d="M19 5v14M17 15h4"/>' },
+  { id: "mage", label: "Thinker", body: '<path d="M5 9h10l-5-6-5 6z"/><path d="M7 9v3c0 2 1.5 4 3 4s3-2 3-4V9"/><path d="M4 20c0-2.5 2.5-4 6-4s6 1.5 6 4"/><circle cx="19" cy="7" r="2"/><path d="M19 9v11"/>' },
+  { id: "scout", label: "Researcher", body: '<path d="M6 11a4 4 0 0 1 8 0v2H6v-2z"/><path d="M4 20c0-2.8 2.5-4.5 6-4.5s6 1.7 6 4.5"/><path d="M13 11l7-3v3l-7 2"/>' },
   { id: "advisor", label: "Advisor", body: '<circle cx="10" cy="8" r="3"/><path d="M4 20c0-3 2.5-5 6-5 1.8 0 3.4.6 4.5 1.6"/><rect x="16" y="11" width="4" height="8" rx="1"/><path d="M16 13h4M16 17h4"/>' },
-  { id: "guardian", label: "Shield-Guard", body: '<path d="M12 2L4 5v6c0 5.5 3.5 10.5 8 12 4.5-1.5 8-6.5 8-12V5l-8-3z"/><circle cx="12" cy="10" r="2.5"/><path d="M8 17c0-1.5 1.5-2.5 4-2.5s4 1 4 2.5"/>' },
-  { id: "scribe", label: "Scribe", body: '<circle cx="10" cy="8" r="3"/><path d="M4 20c0-3 2.5-5 6-5s6 2 6 5"/><path d="M16 15l4-8c-2 0-4 2-4 5v3z"/>' },
-  { id: "cartographer", label: "Cartographer", body: '<path d="M6 8h8l-1-3H7L6 8z"/><circle cx="10" cy="11" r="2.8"/><path d="M4 20c0-2.8 2.5-4.5 6-4.5s6 1.7 6 4.5"/><circle cx="19" cy="15" r="2.5"/><path d="M19 13.5v3M17.5 15h3"/>' },
+  { id: "guardian", label: "Reviewer", body: '<path d="M12 2L4 5v6c0 5.5 3.5 10.5 8 12 4.5-1.5 8-6.5 8-12V5l-8-3z"/><circle cx="12" cy="10" r="2.5"/><path d="M8 17c0-1.5 1.5-2.5 4-2.5s4 1 4 2.5"/>' },
+  { id: "scribe", label: "Writer", body: '<circle cx="10" cy="8" r="3"/><path d="M4 20c0-3 2.5-5 6-5s6 2 6 5"/><path d="M16 15l4-8c-2 0-4 2-4 5v3z"/>' },
+  { id: "cartographer", label: "Mapmaker", body: '<path d="M6 8h8l-1-3H7L6 8z"/><circle cx="10" cy="11" r="2.8"/><path d="M4 20c0-2.8 2.5-4.5 6-4.5s6 1.7 6 4.5"/><circle cx="19" cy="15" r="2.5"/><path d="M19 13.5v3M17.5 15h3"/>' },
 ];
 
 /**
@@ -124,16 +129,15 @@ export const AGENT_PORTRAITS = {
 };
 
 /**
- * A portrait's SVG text (64 x 64, strokes in the text color). Unknown ids get the scribe.
- * Smaller portraits need a slightly thicker line to stay visible, so the size
- * picks the stroke: 72 px 1.25, 48 px 1.6, 36 px 1.9, 28 px 2.2 (in grid units).
+ * A portrait's SVG text: the agent as a pixel person (owner request 2026-11-29: no more
+ * knights and kings; the same little people as the Projects office). The shirt is drawn in the
+ * text color, so the agent's accent shows. Unknown ids get the scribe's look.
+ * (AGENT_PORTRAITS above is the older line art, kept for reference.)
  * @param {string} iconId
  * @param {number} [size]  the size it's shown at, in CSS pixels
  */
 export function portraitSvg(iconId, size = 72) {
-  const body = AGENT_PORTRAITS[iconId] ?? AGENT_PORTRAITS.scribe;
-  const stroke = size >= 64 ? 1.25 : size >= 44 ? 1.6 : size >= 32 ? 1.9 : 2.2;
-  return `<svg viewBox="0 0 64 64" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  return agentPixelSvg(AGENT_PORTRAITS[iconId] ? iconId : "scribe", size);
 }
 
 /**
@@ -185,10 +189,9 @@ export function accentHex(colorId, theme = "dark") {
   return theme === "light" ? accent.light : accent.dark;
 }
 
-/** An icon's SVG text (24x24, drawn with the current text color). Unknown ids get the scribe. */
+/** An icon's SVG text: the same pixel person, small (20 px). Unknown ids get the scribe. */
 export function iconSvg(iconId) {
-  const icon = AGENT_ICONS.find((i) => i.id === iconId) ?? AGENT_ICONS.find((i) => i.id === "scribe");
-  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${icon.body}</svg>`;
+  return agentPixelSvg(AGENT_ICONS.some((i) => i.id === iconId) ? iconId : "scribe", 20);
 }
 
 /**

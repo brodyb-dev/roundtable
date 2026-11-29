@@ -41,7 +41,9 @@ import { isTauri } from "../lib/http.js";
 import { planDrop, dropNote } from "../lib/workspace/dropped.js";
 import { countCall, usageRows } from "../lib/workspace/usage.js";
 import { formatCount, shortCount } from "../lib/format.js";
-import { lookOf, portraitSvg } from "../lib/agentLook.js";
+import { portraitSvg } from "../lib/agentLook.js";
+import { pixelPersonSvg } from "../lib/pixelPerson.js";
+import { lookFor } from "../lib/workspace/office.js";
 import { extractDocumentText } from "../lib/documents.js";
 
 let viewEl;
@@ -587,7 +589,6 @@ function viewSwitch(view) {
 // loop between doers and checkers is dashed amber and lights up while a check runs.
 // Click a box to change its Agent or AI (the same controls the seat cards had).
 
-const ROLE_ICON = { lead: "king", builder: "scribe", researcher: "scout", reviewer: "guardian" };
 
 // ---------- The office above the board (owner-approved mockup, 2026-11-29) ----------
 // The office shows the same team as little people; the boxes stay for setup and changes.
@@ -660,8 +661,6 @@ function seatNode(p, seat, working) {
   const run = p.run;
   const tasks = run?.plan?.tasks ?? [];
   const key = seatKey(seat);
-  const agent = seat.agentId ? state.personas.find((x) => x.id === seat.agentId) : null;
-  const look = agent ? lookOf(agent).icon : ROLE_ICON[seat.role] ?? "scribe";
   // Tasks this seat does or checks (your own tasks have no AI checker).
   const mine = tasks.filter((t) => t.seat === key || (t.seat !== "you" && (t.checker ?? "reviewer") === key));
   let pill = ["READY", "p-wait"];
@@ -678,8 +677,10 @@ function seatNode(p, seat, working) {
   else if (mine.length) pill = ["WAITING", "p-wait"];
   const doing = currentTask(run, seat.role, key) ?? (mine[0] ? `Task ${mine[0].n}: ${mine[0].title}` : SEAT_ROLES.find((r) => r.role === seat.role)?.job ?? "");
   const used = p.usage?.[seat.modelId];
+  // The same little person as in the office above (lib/pixelPerson.js), in its AI's color.
+  const person = lookFor(seat);
   const portrait = h("span", { class: "ws-node-ava", "aria-hidden": "true" });
-  portrait.innerHTML = portraitSvg(look, 34);
+  portrait.innerHTML = pixelPersonSvg({ ...person, shirt: person.color }, 34);
   const live = active && ws.live && ws.live.seat === seat.name ? h("span", { class: "ws-node-live" }, liveTail(ws.live.text)) : null;
   const price = findModel(seat.modelId)?.subscription ? "your plan" : used?.cost ? `$${used.cost.toFixed(3)}` : "free";
   return h(
