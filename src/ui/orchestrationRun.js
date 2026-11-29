@@ -396,6 +396,11 @@ export async function runPlan(chat, msg) {
   // Loop B: the Reviewer's check runs last, even after the plan was edited (safe to repeat).
   msg.steps = reviewerLast(msg.steps, state.settings.teamReviewerId);
   if (msg.steps.some((s) => s.loopReviewer)) msg.loop ??= { status: "none" };
+  // Continue after the spending limit paused this run: allow one more limit's worth (like Projects).
+  const baseLimit = state.settings.teamRunLimit ?? DEFAULT_RUN_LIMIT;
+  if (baseLimit > 0 && (msg.steps.some((s) => s.limitPaused) || msg.finalLimitPaused)) msg.extraLimit = (msg.extraLimit ?? 0) + baseLimit;
+  msg.finalLimitPaused = false;
+  const runLimit = () => (baseLimit > 0 ? baseLimit + (msg.extraLimit ?? 0) : 0);
   Object.assign(msg, { status: "running", finalError: undefined });
   if (msg.finalStatus !== "done") Object.assign(msg, { finalStatus: undefined, content: "" }); // a stopped final answer is written again
 
@@ -405,7 +410,7 @@ export async function runPlan(chat, msg) {
   const manager = managerAgent(state.personas);
   const controller = new AbortController();
   let block = null;
-  const overLimit = () => Boolean(runLimitReached(msg.stats?.costUsd ?? 0, state.settings.teamRunLimit ?? DEFAULT_RUN_LIMIT));
+  const overLimit = () => Boolean(runLimitReached(msg.stats?.costUsd ?? 0, runLimit()));
   // Everything after "streaming" turns on sits inside try/finally, so it always turns off again.
   liveId = msg.id;
   setStreaming(true, () => controller.abort());
@@ -418,7 +423,7 @@ export async function runPlan(chat, msg) {
       const step = msg.steps[i];
       if (step.status === "done") continue;
       // The spending limit for one run: pause before the next paid call (Continue the run picks up here).
-      const limitNote = runLimitReached(msg.stats?.costUsd ?? 0, state.settings.teamRunLimit ?? DEFAULT_RUN_LIMIT);
+      const limitNote = runLimitReached(msg.stats?.costUsd ?? 0, runLimit());
       if (limitNote) {
         // limitPaused: shown as "Paused at limit" (not "Failed"); Retry continues from this step.
         Object.assign(step, { status: "failed", error: limitNote, limitPaused: true });
@@ -508,9 +513,9 @@ export async function runPlan(chat, msg) {
 
     // 2. The Manager combines everything into the final answer, shown below the rows.
     // The limit also covers the Manager's final answer.
-    const finalNote = runLimitReached(msg.stats?.costUsd ?? 0, state.settings.teamRunLimit ?? DEFAULT_RUN_LIMIT);
+    const finalNote = runLimitReached(msg.stats?.costUsd ?? 0, runLimit());
     if (finalNote) {
-      Object.assign(msg, { status: "failed", finalStatus: "failed", finalError: finalNote });
+      Object.assign(msg, { status: "failed", finalStatus: "failed", finalError: finalNote, finalLimitPaused: true }); // shown as paused, with Continue
       announce(finalNote);
       return;
     }

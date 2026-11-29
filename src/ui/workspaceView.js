@@ -619,7 +619,7 @@ async function shortenBoardGoal(p) {
 
 ${p.goal}`;
   const cost = callCost(modelId, prompt, "chat");
-  const price = cost === null ? "The price for this AI is unknown." : cost === 0 ? "Free: it runs on this PC." : `About $${cost.toFixed(4)}.`;
+  const price = findModel(modelId)?.subscription ? "It uses your plan's limits." : cost === null ? "The price for this AI is unknown." : cost === 0 ? "Free: it runs on this PC." : `About $${cost.toFixed(4)}.`;
   const ok = await confirmDialog({ title: "Shorten the goal for the whiteboard?", message: `${modelLabel(modelId)} writes a short version of the goal for the office whiteboard. Your real goal doesn't change. ${price}`, confirmLabel: "Shorten it" });
   if (!ok) return;
   try {
@@ -1152,7 +1152,6 @@ function compareControl(p, t) {
   return h("label", {}, " · ", sel);
 }
 
-/** One task in the plan card: who does it and who checks it can be changed before Run. */
 /**
  * The plan card's "Who works on this plan": every seat the plan uses (and the Lead, who sums up),
  * with the AI it runs on and a picker to change it. A change re-prices the plan right away.
@@ -1169,8 +1168,10 @@ function planModels(p) {
     seats.map((s) => {
       const sel = h(
         "select",
-        { class: "input ws-mini-select", "aria-label": `AI for the ${seatTitle(s)}` },
+        { class: "input ws-mini-select", "aria-label": `AI for the ${seatTitle(s)}`, disabled: ws.busy ? true : null },
         s.modelId ? null : h("option", { value: "" }, "Pick an AI"),
+        // The seat's AI stays listed even when it's hidden or off right now, so the picker never shows the wrong one.
+        s.modelId && !models.some((m) => m.id === s.modelId) ? h("option", { value: s.modelId, selected: true }, `${modelLabel(s.modelId)} (not available now)`) : null,
         models.map((m) => h("option", { value: m.id, selected: m.id === s.modelId ? true : null }, m.label)),
       );
       sel.addEventListener("change", async () => {
@@ -1180,11 +1181,12 @@ function planModels(p) {
         draw();
         announce(`${seatTitle(s)} now uses ${modelLabel(s.modelId)}`);
       });
-      return h("label", { class: "ws-plan-model", style: `--seat:${s.color ?? "#7aa7ff"}` }, h("b", {}, seatTitle(s)), sel);
+      return h("label", { class: "ws-plan-model", style: `--seat:${s.color ?? "var(--accent)"}` }, h("b", {}, seatTitle(s)), sel);
     }),
   );
 }
 
+/** One task in the plan card: who does it and who checks it can be changed before Run. */
 function planTaskEditor(p, t) {
   const doers = [...p.seats.filter((s) => s.role !== "lead" && s.role !== "reviewer" && s.modelId).map(seatKey), "you"]; // Reviewers check, they don't do
   const checkers = p.seats.filter((s) => s.role !== "lead" && s.modelId && seatKey(s) !== t.seat).map(seatKey);

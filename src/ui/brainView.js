@@ -51,6 +51,7 @@ const ui = {
   editingId: null, // the queue card being edited
   showQueue: false, // v1.0: the review queue + changelog column opens from the "to review" button
   archiveOpen: false, // the folded Archive section at the bottom of the notes list
+  deleting: false, // a Select-mode batch delete is running
   selecting: false, // Select mode: check boxes on notes and folders, then "Delete selected"
   picked: new Set(), // in Select mode: ticked notes ("a.md") and folders ("trips/")
   listEl: null,
@@ -62,6 +63,7 @@ export function initBrain(container) {
   viewEl = container;
   brainLinks.show = showInBrain;
   on("brain", () => {
+    if (ui.deleting) return; // Select mode's batch delete reloads once at the end
     if (state.mode === "brain") renderBrain({ reload: true });
   });
   on("mode", () => {
@@ -320,9 +322,16 @@ async function deletePicked() {
   });
   if (!ok) return;
   const failed = [];
-  for (const t of targets) {
-    const result = await deleteFromBrain(t);
-    if (!result.ok) failed.push(result.error);
+  ui.deleting = true; // no reload per item (slow on modest PCs); the list can't be clicked meanwhile
+  ui.selecting = false;
+  if (ui.listEl) ui.listEl.inert = true;
+  try {
+    for (const t of targets) {
+      const result = await deleteFromBrain(t);
+      if (!result.ok) failed.push(result.error);
+    }
+  } finally {
+    ui.deleting = false;
   }
   const gone = (p) => targets.some((t) => (t.endsWith("/") ? p.startsWith(t) : p === t));
   if (gone(ui.selected)) {
