@@ -16,8 +16,8 @@ export function formatCount(n) {
 export function shortCount(n) {
   const v = Math.round(n);
   if (Math.abs(v) < 10_000) return v.toLocaleString("en-US");
-  if (Math.abs(v) < 100_000) return `${(v / 1000).toFixed(1)}k`;
-  if (Math.abs(v) < 1_000_000) return `${Math.round(v / 1000)}k`;
+  if (Math.abs(v) < 99_950) return `${(v / 1000).toFixed(1)}k`; // 99,950 would round to "100.0k"
+  if (Math.abs(v) < 999_500) return `${Math.round(v / 1000)}k`; // 999,500 would round to "1000k"
   return `${(v / 1_000_000).toFixed(1)}M`;
 }
 

@@ -2,10 +2,10 @@
 // Decides, for each file, where it goes and how it's saved. The saving itself is
 // in workspaceView.js (it needs the desktop app).
 //
-//   text      (.txt, .md, .csv, code...)  -> saved as text, as it is
-//   document  (.pdf, .docx)               -> the original, plus "<name>.txt" with its text,
-//                                            so every AI on the team can read it
-//   bytes     (pictures, anything else)   -> saved as it is
+//   text      (.txt, .md, .csv, code...)  -> an exact copy
+//   document  (.pdf, .docx)               -> an exact copy, plus "<name>.txt" with its text, which
+//                                            the AIs read (in full when a task names the file)
+//   bytes     (pictures, anything else)   -> an exact copy
 //
 // Files land in the project's top folder. Nothing is replaced without asking.
 
@@ -22,16 +22,19 @@ export const MAX_DROP_FILES = 20; // per drop
  */
 export function planDrop(files, existing = []) {
   const have = new Set(existing.map((p) => p.toLowerCase())); // Windows names ignore case
-  return files.slice(0, MAX_DROP_FILES).map((f) => {
+  const taken = new Set(); // paths already used by an earlier file in this same drop
+  return files.slice(0, MAX_DROP_FILES).map((f, index) => {
     const name = f?.name ?? "";
     const path = cleanFilePath(name.replace(/[:*?"<>|]/g, "-"));
-    if (!path || path.includes("/")) return { name, path: null, how: "bytes", replaces: [], problem: `${name || "That file"} has a name Windows or Roundtable can't use. Rename it, then drop it again.` };
-    if (f.size > MAX_DROP_BYTES) return { name, path, how: "bytes", replaces: [], problem: `${name} is over 25 MB, so it wasn't added. Put big files in the project folder yourself (Files > Open folder).` };
+    if (!path || path.includes("/")) return { index, name, path: null, how: "bytes", replaces: [], problem: `${name || "That file"} has a name Windows or Roundtable can't use. Rename it, then drop it again.` };
+    if (path && taken.has(path.toLowerCase())) return { index, name, path, how: "bytes", replaces: [], problem: `${name}: another dropped file has the same name, so only the first was added.` };
+    if (f.size > MAX_DROP_BYTES) return { index, name, path, how: "bytes", replaces: [], problem: `${name} is over 25 MB, so it wasn't added. Put big files in the project folder yourself (Files > Open folder).` };
     const kind = fileKind(f);
     const how = kind === "text" ? "text" : DOCUMENT_TYPES[extensionOf(name)] ? "document" : "bytes";
     const textPath = how === "document" ? `${path}.txt` : undefined;
     const replaces = [path, textPath].filter((p) => p && have.has(p.toLowerCase()));
-    return { name, path, how, textPath, replaces };
+    taken.add(path.toLowerCase());
+    return { index, name, path, how, textPath, replaces };
   });
 }
 

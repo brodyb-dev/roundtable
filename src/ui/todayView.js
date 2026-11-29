@@ -118,6 +118,7 @@ function draw() {
         h("div", {}, h("p", { class: "td-kick" }, "HOME"), h("h1", {}, hello), h("p", { class: "muted" }, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }))),
         h("div", { class: "td-head-right" }, customizeButton(), h("div", { class: "td-head-stats" }, stat(tv.tasks.length, tv.tasks.length === 1 ? "task for you" : "tasks for you"), stat(tv.tasks.filter((t) => t.days !== null && t.days <= 0).length, "due or late"), stat(tv.projects.length, tv.projects.length === 1 ? "project" : "projects"))),
       ),
+      Array.isArray(state.settings.homeHidden) ? null : h("p", { class: "faint td-calm-note" }, 'Some cards are hidden to keep Home calm. Press "Customize" to choose what Home shows.'),
       hiddenCards().includes(CAPTURE) ? null : capture(),
       cards(),
       settingsRow(),
@@ -245,6 +246,8 @@ function customizeButton() {
     const done = h("button", { type: "button", class: "btn btn-primary" }, "Done");
     const close = infoDialog({ title: "Customize Home", content: h("div", {}, h("p", { class: "muted" }, "Pick what Home shows. Hidden cards keep their size and place for when you show them again."), list), actions: [reset, done] });
     done.addEventListener("click", () => close());
+    // The page redraws behind the panel, so the button that opened it is replaced: focus the new one on close.
+    document.querySelector("dialog.sheet[open]")?.addEventListener("close", () => setTimeout(() => viewEl.querySelector(".td-customize")?.focus(), 0));
   });
   return btn;
 }
@@ -280,13 +283,19 @@ const setHeight = (title, px) => {
   else delete heights[title];
   return saveLayout({ homeHeights: heights });
 };
+/** Pure: the order after moving `title` past its next VISIBLE neighbour (hidden cards are stepped over). */
+export function movedOrder(order, title, by, hidden = []) {
+  const visible = order.filter((t) => !hidden.includes(t));
+  const neighbour = visible[visible.indexOf(title) + by];
+  if (!visible.includes(title) || !neighbour) return null;
+  const rest = order.filter((t) => t !== title);
+  const at = rest.indexOf(neighbour) + (by > 0 ? 1 : 0);
+  return [...rest.slice(0, at), title, ...rest.slice(at)];
+}
+
 function moveCard(title, by) {
-  const order = orderCards(DEFAULT_ORDER, state.settings.homeOrder ?? []);
-  const i = order.indexOf(title);
-  const j = Math.max(0, Math.min(order.length - 1, i + by));
-  if (i < 0 || i === j) return;
-  order.splice(j, 0, order.splice(i, 1)[0]);
-  return saveLayout({ homeOrder: order });
+  const order = movedOrder(orderCards(DEFAULT_ORDER, state.settings.homeOrder ?? []), title, by, hiddenCards());
+  if (order) return saveLayout({ homeOrder: order });
 }
 
 /** A Home card: a title, its ⋯ menu, its content and resize handles. */
@@ -314,7 +323,7 @@ const block = (title, ...children) => {
 function openCardMenu(title, anchor) {
   const span = spanOf(title);
   const item = (label, fn, disabled = false) => h("button", { type: "button", class: "menu-item", role: "menuitem", disabled: disabled || null, onclick: async () => (closePopover(), await fn(), draw(), setTimeout(() => viewEl.querySelector(`[aria-label="Arrange ${title}"]`)?.focus(), 0)) }, label);
-  const order = orderCards(DEFAULT_ORDER, state.settings.homeOrder ?? []);
+  const order = orderCards(DEFAULT_ORDER, state.settings.homeOrder ?? []).filter((t) => !hiddenCards().includes(t)); // only the cards on screen
   const i = order.indexOf(title);
   openPopover({
     anchor,
@@ -327,7 +336,13 @@ function openCardMenu(title, anchor) {
       item("Full width", () => setSpan(title, COLS), span === COLS),
       item("Move up", () => moveCard(title, -1), i <= 0),
       item("Move down", () => moveCard(title, 1), i >= order.length - 1),
-      item("Hide this card", () => saveLayout({ homeHidden: [...hiddenCards().filter((t) => t !== title), title] })),
+      h("button", { type: "button", class: "menu-item", role: "menuitem", onclick: async () => {
+        closePopover();
+        await saveLayout({ homeHidden: [...hiddenCards().filter((t) => t !== title), title] });
+        draw();
+        announce(`${title} hidden. Customize brings it back.`);
+        setTimeout(() => viewEl.querySelector(".td-customize")?.focus(), 0); // the card's own menu button is gone
+      } }, "Hide this card"),
       item("Reset size", () => saveLayout({ homeSpans: { ...(state.settings.homeSpans ?? {}), [title]: DEFAULT_SPAN[title] ?? 6 }, homeHeights: Object.fromEntries(Object.entries(state.settings.homeHeights ?? {}).filter(([k]) => k !== title)) })),
     ),
   });

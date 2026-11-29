@@ -87,7 +87,9 @@ export async function fileContext(files, budget = FILE_BUDGET, about = "") {
   let left = budget;
   let othersLeft = othersBudget;
   const own = (path) => path.startsWith("notes/") || /^(plan|readme)\.md$/i.test(path); // the project's own notes and plan
-  const mentioned = (path) => (own(path) || about.includes(path) || about.includes(path.split("/").pop()) ? 0 : 1);
+  // "Resume.pdf.txt" (the text of a dropped PDF or Word file) counts as named when "Resume.pdf" is.
+  const base = (path) => path.replace(/\.(pdf|docx)\.txt$/i, ".$1");
+  const mentioned = (path) => (own(path) || about.includes(path) || about.includes(path.split("/").pop()) || about.includes(base(path).split("/").pop()) ? 0 : 1);
   for (const [path, bytes] of [...rows].sort((a, b) => mentioned(a[0]) - mentioned(b[0]) || a[1] - b[1])) {
     const named = mentioned(path) === 0;
     if (!TEXT_FILE.test(path) || bytes > left || (!named && bytes > othersLeft)) continue;

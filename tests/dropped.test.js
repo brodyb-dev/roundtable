@@ -19,3 +19,10 @@ test("dropNote lists what was added", () => {
   assert.equal(dropNote([]), "");
   assert.equal(dropNote([{ path: "a.pdf", textPath: "a.pdf.txt" }, { path: "b.png" }]), "You added 2 files to the project: a.pdf (+ a.pdf.txt with its text), b.png.");
 });
+
+test("planDrop: two files with the same name in one drop: only the first is added", () => {
+  const plan = planDrop([{ name: "a.txt", size: 1 }, { name: "A.txt", size: 2 }]);
+  assert.equal(plan[0].problem, undefined);
+  assert.match(plan[1].problem, /same name/);
+  assert.deepEqual(plan.map((p) => p.index), [0, 1]);
+});
