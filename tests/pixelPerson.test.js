@@ -1,0 +1,31 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { pixelPersonSvg, agentPixelSvg, PIXEL_LOOKS, SKIN_TONES } from "../src/lib/pixelPerson.js";
+import { AGENT_ICONS } from "../src/lib/agentLook.js";
+
+test("a pixel person is plain SVG squares at the asked size", () => {
+  const svg = pixelPersonSvg({ skin: "#f1c27d", hair: "#141414", shirt: "#d97757" }, 36);
+  assert.match(svg, /^<svg viewBox="0 0 16 16" width="36" height="36" shape-rendering="crispEdges">/);
+  assert.match(svg, /fill="#f1c27d"/);
+  assert.match(svg, /fill="#d97757"/);
+  assert.doesNotMatch(svg, /<script|on\w+=|href/i);
+});
+
+test("only colors go into the SVG; anything else falls back", () => {
+  const svg = pixelPersonSvg({ skin: '"><script>', hair: "red", shirt: "url(x)" });
+  assert.doesNotMatch(svg, /script|url\(|"red"/);
+});
+
+test("glasses, headphones, a suit, a cap and a beanie each change the picture", () => {
+  const plain = pixelPersonSvg({ look: "" });
+  for (const look of ["glasses", "headphones", "suit", "cap", "beanie"]) assert.notEqual(pixelPersonSvg({ look }), plain, look);
+});
+
+test("every agent picture has a pixel look, with light and dark skin both used", () => {
+  for (const i of AGENT_ICONS) assert.ok(PIXEL_LOOKS[i.id], i.id);
+  const skins = Object.values(PIXEL_LOOKS).map((l) => SKIN_TONES.indexOf(l.skin));
+  assert.ok(skins.every((s) => s >= 0));
+  assert.ok(skins.filter((s) => s <= 2).length >= 3, "at least 3 light skin tones");
+  assert.ok(skins.filter((s) => s >= 4).length >= 3, "at least 3 darker skin tones");
+  assert.equal(agentPixelSvg("nobody"), agentPixelSvg("scribe"));
+});
