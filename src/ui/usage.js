@@ -122,7 +122,12 @@ function summaryStrip(s, t, events) {
     cell(formatCount(events.length), "AI calls"),
     cell(`${shortCount(t.inTok)} / ${shortCount(t.outTok)}`, "Tokens in / out", `${formatCount(t.inTok)} / ${formatCount(t.outTok)}`),
     cell(formatCount(t.freeLocal), "Free local answers"),
-    cell(t.questions ? shortCount((t.inTok + t.outTok) / t.questions) : "0", "Tokens per question", t.questions ? formatCount((t.inTok + t.outTok) / t.questions) : "0"),
+    s.questions ? cell(formatUsd(s.totalUsd / s.questions, { precise: true }), "Avg cost per question") : null,
+    cell(
+      t.questions ? shortCount((t.inTok + t.outTok) / t.questions) : "0",
+      t.questions ? `Avg tokens per question (${shortCount(t.inTok / t.questions)} in · ${shortCount(t.outTok / t.questions)} out)` : "Avg tokens per question",
+      t.questions ? formatCount((t.inTok + t.outTok) / t.questions) : "0",
+    ),
     t.cacheCount ? cell(formatUsd(t.cacheSavedUsd, { precise: true }), `Saved by the answer cache (${t.cacheCount})`) : null,
     s.mostUsed ? cell(modelLabel(s.mostUsed.modelId), "Used most") : null,
   );
@@ -446,6 +451,8 @@ function modelTable(rows) {
           h("th", { scope: "col" }, "Tokens in"),
           h("th", { scope: "col" }, "Tokens out"),
           h("th", { scope: "col", "aria-sort": sortDescending ? "descending" : "ascending" }, sortBtn),
+          h("th", { scope: "col", title: "Cost divided by answers: which AI is cheap for what it gives" }, "Avg cost / answer"),
+          h("th", { scope: "col" }, "Avg tokens / answer"),
           h("th", { scope: "col" }, "Share of spend"),
         ),
       ),
@@ -463,6 +470,8 @@ function modelTable(rows) {
             h("td", {}, formatCount(r.inTok)),
             h("td", {}, formatCount(r.outTok)),
             h("td", {}, r.costUsd ? money(r.costUsd, r.estimated) : findModel(r.modelId)?.subscription ? "Your plan" : findModel(r.modelId)?.kind === "local" || r.modelId?.startsWith("ollama:") ? "Free" : "Price unknown"),
+            h("td", {}, r.costUsd && r.answers ? formatUsd(r.costUsd / r.answers, { precise: true }) : "–"),
+            h("td", { title: r.answers ? `${formatCount(r.inTok / r.answers)} in / ${formatCount(r.outTok / r.answers)} out` : null }, r.answers ? shortCount((r.inTok + r.outTok) / r.answers) : "–"),
             h("td", {}, h("div", { class: "share" }, h("div", { class: "bar", "aria-hidden": "true" }, h("span", { style: `width:${pct}%` })), `${pct}%`)),
           );
         }),
