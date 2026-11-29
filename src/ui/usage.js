@@ -24,6 +24,8 @@ import { openChat } from "./sidebar.js";
 import { usageSummary } from "../lib/usageSummary.js";
 import { usageToCsv, usageCsvFileName } from "../lib/usageExport.js";
 import { saveTextFile } from "../actions.js";
+import { saveSettings } from "../state.js";
+import { answerRows, answersHeadline } from "../lib/answerStats.js";
 import { showMessage } from "./banner.js";
 
 const PERIODS = [
@@ -38,6 +40,10 @@ let sortDescending = true; // per-model table, by cost
 const donutMetric = "tokens"; // the pie chart shows tokens (owner request, 2026-11-26)
 let questionType = ""; // "Your questions" filter ("" = all types)
 let questionLimit = 25; // rows shown before "Show more"
+let answersKind = ""; // "Answers by AI" filter: "" = everywhere, else a usage kind (chat, agent...)
+let answersSort = "answers";
+// Which dropdowns are open (kept in Settings). The two most useful start open.
+const DEFAULT_OPEN = ["answers", "share"];
 
 export function initUsage(container) {
   viewEl = container;
@@ -179,21 +185,95 @@ async function exportCsv() {
   }
 }
 
-/** The detailed sections under the summary: the extra numbers, charts and full tables. */
+/**
+ * The detailed sections under the summary, each a dropdown (v1.0.3, owner request): closed, it
+ * shows a one-line summary, so the page reads in a few seconds; open, the full chart or table.
+ */
 async function moreData(events, reviews) {
-  const totals = summarize(events);
   const rows = perModel(events);
   if (!sortDescending) rows.reverse();
   const days = perDay(events, period);
   const questions = filterPeriod(questionRows(await loadChatsWithMessages()), period);
+  const answers = answerRows(events, reviews, { kind: answersKind, sort: answersSort });
+  const tokens = rows.reduce((t, r) => t + r.inTok + r.outTok, 0);
+  const topTok = [...rows].sort((a, b) => b.inTok + b.outTok - (a.inTok + a.outTok))[0];
+  const spend = rows.reduce((t, r) => t + r.costUsd, 0);
+  const topSpend = [...rows].sort((a, b) => b.costUsd - a.costUsd)[0];
+  const kinds = new Map();
+  for (const e of events) kinds.set(e.kind ?? "chat", (kinds.get(e.kind ?? "chat") ?? 0) + 1);
+  const topKind = [...kinds].sort((a, b) => b[1] - a[1])[0];
+  const types = new Map();
+  for (const q of questions) types.set(q.category, (types.get(q.category) ?? 0) + 1);
+  const topType = [...types].sort((a, b) => b[1] - a[1])[0];
+  const busiest = [...days].sort((a, b) => b.usd - a.usd)[0];
+  const pct = (part, whole) => (whole ? Math.round((part / whole) * 100) : 0);
   return [
-    shareDonut(rows), // tokens by AI
-    modelTable(rows), // cost and tokens per AI
-    questionsSection(events, reviews, questions), // questions and categories
-    kindTable(events), // where the calls came from
-    dailyChart(days),
-    recentTable(events), // the raw records, newest first
+    fold("answers", "Answers by AI", answersHeadline(answerRows(events, reviews), modelLabel), answersSection(answers)),
+    fold("share", "Tokens by AI", topTok ? `${shortCount(tokens)} tokens · ${modelLabel(topTok.modelId)} ${pct(topTok.inTok + topTok.outTok, tokens)}%` : "", shareDonut(rows)),
+    fold("models", "Cost and tokens by AI", topSpend?.costUsd ? `${formatUsd(spend, { precise: true })} · ${modelLabel(topSpend.modelId)} is ${pct(topSpend.costUsd, spend)}% of spend` : "Nothing spent", modelTable(rows)),
+    fold("questions", "Your questions", `${formatCount(questions.length)} ${questions.length === 1 ? "question" : "questions"}${topType ? ` · mostly "${topType[0]}"` : ""}`, questionsSection(events, reviews, questions)),
+    fold("kinds", "Where the calls came from", topKind ? `${KIND_NAMES[topKind[0]] ?? topKind[0]} ${pct(topKind[1], events.length)}%` : "", kindTable(events)),
+    fold("daily", "Spending per day", busiest?.usd ? `busiest: ${new Date(`${busiest.day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })} (${money(busiest.usd, busiest.estimated)})` : "nothing spent yet", dailyChart(days)),
+    fold("recent", "Recent calls", `newest ${Math.min(40, events.length)} of ${formatCount(events.length)}`, recentTable(events)),
   ];
+}
+
+/**
+ * Wrap a section in a dropdown. Its own heading moves into the summary line (same id, so
+ * the section's aria-labelledby still works), next to a one-line summary of what's inside.
+ */
+function fold(id, title, sum, section) {
+  const saved = state.settings.usageOpen ?? {};
+  const open = saved[id] ?? DEFAULT_OPEN.includes(id);
+  const head = section.querySelector(":scope > h2.section-title");
+  head?.remove();
+  const details = h("details", { class: "us-fold", open: open ? true : null }, h("summary", {}, h("h2", { class: "section-title", id: head?.id ?? null }, title), sum ? h("span", { class: "us-sum" }, sum) : null), section);
+  details.addEventListener("toggle", () => saveSettings({ usageOpen: { ...(state.settings.usageOpen ?? {}), [id]: details.open } }));
+  return details;
+}
+
+/** "Answers by AI": speed, length, cost per answer and how often you accepted its answers. */
+function answersSection(rows) {
+  const where = h("select", { class: "input", "aria-label": "Where the answers came from" }, [["", "Everywhere"], ["chat", "Chat"], ["agent", "Projects and Team"], ["compare", "Second opinions"], ["discussion", "Discussions"]].map(([v, l]) => h("option", { value: v, selected: v === answersKind ? true : null }, l)));
+  where.addEventListener("change", () => ((answersKind = where.value), renderUsage()));
+  const sort = h("select", { class: "input", "aria-label": "Sort the AIs" }, [["answers", "Sort: most answers"], ["cost", "Sort: cheapest per answer"], ["speed", "Sort: fastest"], ["approval", "Sort: most accepted"]].map(([v, l]) => h("option", { value: v, selected: v === answersSort ? true : null }, l)));
+  sort.addEventListener("change", () => ((answersSort = sort.value), renderUsage()));
+  const maxCost = Math.max(...rows.map((r) => r.costPer), 0);
+  const plan = (id) => Boolean(findModel(id)?.subscription);
+  return h(
+    "section",
+    { "aria-labelledby": "usage-answers" },
+    h("h2", { id: "usage-answers", class: "section-title" }, "Answers by AI"),
+    h("div", { class: "us-filters" }, where, sort),
+    rows.length
+      ? h(
+          "div",
+          { class: "us-scroll" },
+          h(
+            "table",
+            { class: "price-table usage-table" },
+            h("thead", {}, h("tr", {}, ["AI", "Answers", "Avg speed", "Avg length", "Cost / answer", "Accepted"].map((t) => h("th", { scope: "col" }, t)))),
+            h(
+              "tbody",
+              {},
+              rows.map((r) =>
+                h(
+                  "tr",
+                  {},
+                  h("td", {}, modelLabel(r.modelId)),
+                  h("td", {}, formatCount(r.answers)),
+                  h("td", {}, r.avgMs === null ? "–" : `${(r.avgMs / 1000).toFixed(1)} s`),
+                  h("td", {}, `${shortCount(r.avgOut)} tokens`),
+                  h("td", {}, plan(r.modelId) ? "Your plan" : r.costPer ? h("span", { class: "us-costcell" }, h("span", { class: "bar", "aria-hidden": "true" }, h("span", { style: `width:${maxCost ? Math.round((r.costPer / maxCost) * 100) : 0}%` })), `$${r.costPer < 0.1 ? r.costPer.toFixed(3) : r.costPer.toFixed(2)}`) : findModel(r.modelId)?.kind === "local" || r.modelId?.startsWith("ollama:") ? "Free" : "Price unknown"),
+                  h("td", { title: r.reviewed ? `${r.reviewed} ${r.reviewed === 1 ? "review" : "reviews"} (Accept = 100, Rework = 50, Reject = 0)` : "No reviews yet: use Accept / Rework / Reject under an answer" }, r.approval === null ? "–" : `${r.approval}%`),
+                ),
+              ),
+            ),
+          ),
+        )
+      : h("p", { class: "muted" }, "No answers from there in this period."),
+    h("p", { class: "faint" }, 'Speed is saved from version 1.0.3 on, so older answers show "–". "Accepted" comes from your Accept / Rework / Reject reviews under answers.'),
+  );
 }
 
 /** The rest of the numbers (the summary at the top already has spend and questions). */

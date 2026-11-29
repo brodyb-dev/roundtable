@@ -82,3 +82,53 @@
 .usage-more > section {
   margin-top: var(--s5, 24px);
 }
+
+/* ---------- Usage dropdowns (v1.0.3) ---------- */
+.us-fold {
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  background: var(--card-bg);
+}
+.us-fold > summary {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+  padding: var(--s3) var(--s4);
+  cursor: pointer;
+  border-radius: var(--r-md);
+}
+.us-fold > summary::-webkit-details-marker { display: none; }
+.us-fold > summary::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform var(--dur) var(--ease);
+}
+.us-fold[open] > summary::before { transform: rotate(45deg); }
+.us-fold > summary:hover { background: var(--hover); }
+.us-fold > summary:focus-visible { outline: none; box-shadow: var(--focus); }
+.us-fold > summary .section-title { margin: 0; font-size: 16px; }
+.us-sum {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.us-fold > section { padding: 0 var(--s4) var(--s4); margin: 0 !important; display: grid; gap: var(--s3); }
+.usage-more > .us-fold + .us-fold { margin-top: var(--s2); }
+.us-filters { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.us-filters .input { width: auto; max-width: 240px; }
+.us-costcell { display: inline-flex; align-items: center; gap: var(--s2); }
+.us-costcell .bar { width: 72px; height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; display: inline-block; }
+.us-costcell .bar > span { display: block; height: 100%; background: var(--spark); }
