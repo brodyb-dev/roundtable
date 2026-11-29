@@ -3,7 +3,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import {
-  DESKS, LEAD, BREAK_SPOTS, DOOR, TRAY_STAND, route, along, pathLength, walkable, roomOf, seatPlaces,
+  DESKS, seatOfDesk, standOfDesk, LEAD, BREAK_SPOTS, DOOR, TRAY_STAND, route, along, pathLength, walkable, roomOf, seatPlaces,
   aiFamily, AI_COLORS, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary,
 } from "../src/lib/workspace/office.js";
 import { pendingNotes, intake, runPlan } from "../src/lib/workspace/loop.js";
@@ -18,7 +18,7 @@ const SEATS = [
 ];
 
 test("office: every desk, the Lead's chair, each break spot, the door and the tray can be reached from every other", () => {
-  const spots = [...DESKS.map((d) => ({ x: d.x + 12, y: d.y + 16 })), LEAD.seat, ...BREAK_SPOTS, DOOR, TRAY_STAND];
+  const spots = [...DESKS.map(seatOfDesk), ...DESKS.map(standOfDesk), LEAD.seat, ...BREAK_SPOTS, DOOR, TRAY_STAND];
   for (const a of spots) for (const b of spots) {
     const pts = route(a, b);
     assert.ok(pts.length > 2 || Math.hypot(a.x - b.x, a.y - b.y) < 12, `a route from ${JSON.stringify(a)} to ${JSON.stringify(b)}`);
@@ -28,7 +28,7 @@ test("office: every desk, the Lead's chair, each break spot, the door and the tr
 });
 
 test("office: walking between rooms goes through the doorways, never through a glass wall", () => {
-  const pts = route(BREAK_SPOTS[0], { x: DESKS[0].x + 12, y: DESKS[0].y + 16 });
+  const pts = route(BREAK_SPOTS[0], seatOfDesk(DESKS[0]));
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i];
     if ((a.x < 190) !== (b.x < 190)) {
@@ -192,4 +192,31 @@ test("office notes: a call that fails keeps the note for the next try, and talki
   assert.match(prompts.at(-1).prompt, /Use the blue logo/, "talking to the seat brings the waiting note along");
   assert.ok(project.messages.find((m) => m.id === "n1").readAt);
   assert.ok(project.messages.at(-2).viaOffice, "a note sent from the office is marked as such");
+});
+
+// ---------- 2026-11-29: solid walls and the whiteboard ----------
+import { WALLS, hiddenBehind, whiteboardLines } from "../src/lib/workspace/office.js";
+
+test("a person right behind the kitchen wall is hidden; one in front of it or in the doorway isn't", () => {
+  const wall = WALLS.find((w) => w.id === "kitchen");
+  assert.equal(hiddenBehind(wall, { x: 180, y: 40 }), true, "on the team floor, just behind the wall");
+  assert.equal(hiddenBehind(wall, { x: 210, y: 40 }), false, "in the kitchen, in front of the wall");
+  assert.equal(hiddenBehind(wall, { x: 80, y: 100 }), false, "far away on the team floor");
+  assert.equal(hiddenBehind(wall, null), false);
+});
+
+test("the Lead at their desk isn't hidden by the office's own walls", () => {
+  for (const w of WALLS.filter((x) => x.id.startsWith("lead"))) assert.equal(hiddenBehind(w, LEAD.seat), false, w.id);
+});
+
+test("the whiteboard fits a normal goal, drops small words for a longer one, and cuts a very long one", () => {
+  const short = whiteboardLines("Plan a trip to Rome");
+  assert.equal(short.fits, true);
+  assert.deepEqual(short.lines, ["PLAN A TRIP TO ROME"]);
+  const longer = whiteboardLines("Make a one-page website for a small bakery with the opening hours, a menu with the prices and a map link for the shop and a contact form");
+  assert.ok(longer.lines.length <= 6 && longer.lines.every((l) => l.length <= 24));
+  const huge = whiteboardLines("word ".repeat(200));
+  assert.equal(huge.fits, false);
+  assert.ok(huge.lines.at(-1).endsWith("..."));
+  assert.deepEqual(whiteboardLines(""), { lines: [], fits: true });
 });

@@ -600,8 +600,41 @@ function teamArea(p) {
   const switcher = h("div", { class: "segmented ws-office-show", role: "group", "aria-label": "Show the team as" }, pick("both", "Both"), pick("office", "Office"), pick("boxes", "Boxes"));
   const approvals = p.messages.filter((m) => m.kind === "approval" && m.gate?.state === "waiting" && ws.waiting.has(m.id)).length;
   if (show === "boxes") stopOffice(); // nothing keeps drawing or listening while the office is off
-  const office = show === "boxes" ? null : officeFor(p, { busy: ws.busy, liveSeat: ws.live?.seat ?? null, approvals, onNote: (seat, text) => deskNote(p, seat, text) });
+  const office = show === "boxes" ? null : officeFor(p, { busy: ws.busy, liveSeat: ws.live?.seat ?? null, approvals, onNote: (seat, text) => deskNote(p, seat, text), onShortenGoal: () => shortenBoardGoal(p) });
   return h("div", { class: "ws-team-area" }, switcher, office, show === "office" ? null : teamBoard(p));
+}
+
+/**
+ * "Shorten the goal for the board": when the goal is too long for the office whiteboard, an AI
+ * writes a short version for the board only (the real goal doesn't change). A model on this PC
+ * (free) is used when there is one, else the Lead's; either way the price is shown first.
+ */
+async function shortenBoardGoal(p) {
+  if (ws.busy) return showMessage("The table is busy right now. Try again when it's done.");
+  const models = usableModels();
+  const lead = p.seats.find((s) => s.role === "lead");
+  const modelId = models.find((m) => m.kind === "local")?.id ?? lead?.modelId;
+  if (!modelId) return showMessage("Pick an AI for the Lead seat first (or start Ollama for a free one on this PC).");
+  const prompt = `Shorten this project goal to at most 110 characters for a small whiteboard. Keep the most important words. Reply with only the short goal, no quotes.
+
+${p.goal}`;
+  const cost = callCost(modelId, prompt, "chat");
+  const price = cost === null ? "The price for this AI is unknown." : cost === 0 ? "Free: it runs on this PC." : `About $${cost.toFixed(4)}.`;
+  const ok = await confirmDialog({ title: "Shorten the goal for the whiteboard?", message: `${modelLabel(modelId)} writes a short version of the goal for the office whiteboard. Your real goal doesn't change. ${price}`, confirmLabel: "Shorten it" });
+  if (!ok) return;
+  try {
+    const res = await send({ modelId, messages: [{ role: "user", content: prompt }], kind: "agent" });
+    countCall(p, modelId, { costUsd: res.costUsd, inTok: res.inputTokens, outTok: res.outputTokens });
+    const short = String(res.text ?? "").replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^["'\s]+|["'\s]+$/g, "").slice(0, 160);
+    if (!short) return showMessage("The AI didn't send a short goal back. Try again, or pick another AI for the Lead.");
+    p.boardGoal = short;
+    p.boardGoalFor = p.goal; // a new goal brings the full text back until it's shortened again
+    await saveProject(p);
+    draw();
+    announce("The whiteboard now shows the short goal");
+  } catch (err) {
+    showMessage(`Couldn't shorten the goal: ${err?.message ?? err}. Check that the AI is set up (Settings), then try again.`);
+  }
 }
 
 /**

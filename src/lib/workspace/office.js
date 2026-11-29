@@ -4,10 +4,13 @@
 //
 // The floor plan (world units; one unit is one screen pixel before scaling):
 //   x runs along the right-hand back wall (0 to A), y along the left-hand back wall (0 to B).
-//   - The Lead's glass office: back left (x < 64, y < 56), its doorway on the right side.
-//   - The team floor: 8 desks in two rows of four.
-//   - The break room: behind a glass wall at x = 190 (doorway from y 98 to 124). Seats that
-//     aren't working wait there and walk to their desk when work arrives.
+//   Laid out like a real office (owner request 2026-11-29):
+//   - The Lead's office: back left (x < 64, y < 56), solid walls, its doorway on the right side.
+//   - The team floor: a row of 4 desks under the windows (facing the wall), and a pod of 4 desks
+//     in the middle (2 face the room, 2 face back, with a divider between them), a meeting table
+//     at the front, a water cooler by the kitchen doorway, the copier at the end of that wall.
+//   - The kitchen / break room: behind a solid wall at x = 190 (doorway from y 98 to 124):
+//     counter with cabinets, fridge, a couch and a dining table. Seats that aren't working wait there.
 
 import { seatKey } from "./seats.js";
 import { SKIN_TONES, HAIR_COLORS } from "../pixelPerson.js";
@@ -16,33 +19,48 @@ export const A = 260;
 export const B = 148;
 export const WALL = 34;
 
+/**
+ * The 8 desks. face "b": the person faces the back wall (sits on the +y side of the desk);
+ * face "f": the person faces the room (sits on the -y side, so you see their face).
+ */
 export const DESKS = [
-  { x: 76, y: 2 }, { x: 104, y: 2 }, { x: 132, y: 2 }, { x: 160, y: 2 },
-  { x: 76, y: 58 }, { x: 104, y: 58 }, { x: 132, y: 58 }, { x: 160, y: 58 },
+  { x: 76, y: 2, face: "b" }, { x: 104, y: 2, face: "b" }, { x: 132, y: 2, face: "b" }, { x: 160, y: 2, face: "b" },
+  { x: 104, y: 44, face: "f" }, { x: 128, y: 44, face: "f" }, { x: 104, y: 56, face: "b" }, { x: 128, y: 56, face: "b" },
 ];
-/** The order desks fill up in, so a small team spreads out over both rows. */
-export const DESK_ORDER = [0, 2, 5, 7, 1, 3, 4, 6];
+/** The order desks fill up in: the pod's front desks first, so you see faces, then spread out. */
+export const DESK_ORDER = [4, 0, 5, 2, 6, 7, 1, 3];
 export const LEAD = { desk: { x: 14, y: 24, w: 32, d: 10 }, seat: { x: 30, y: 15 }, stand: { x: 53, y: 30 } };
+/** Where people wait in the kitchen. face: which way a sitting person faces ("r" on the couch, "b" at the dining table). */
 export const BREAK_SPOTS = [
-  { x: 200, y: 56, pose: "sit" }, { x: 216, y: 21, pose: "mug" }, { x: 200, y: 71, pose: "sit" },
-  { x: 232, y: 112, pose: "sit" }, { x: 252, y: 112, pose: "sit" }, { x: 238, y: 46, pose: "mug" }, { x: 226, y: 90, pose: "stand" },
+  { x: 200, y: 56, pose: "sit", face: "r" }, { x: 216, y: 21, pose: "mug" }, { x: 233, y: 116, pose: "sit", face: "b" },
+  { x: 245, y: 116, pose: "sit", face: "b" }, { x: 200, y: 71, pose: "sit", face: "r" }, { x: 238, y: 46, pose: "mug" }, { x: 226, y: 86, pose: "stand" },
 ];
 export const DOOR = { x: 7, y: 67 }; // the front door (left wall), with the mail slot
 export const TRAY = { x: 8, y: 86 }; // the approvals tray by the door
 export const TRAY_STAND = { x: 18, y: 88 };
 
-export const seatOfDesk = (d) => ({ x: d.x + 12, y: d.y + 16 });
-export const standOfDesk = (d) => ({ x: d.x + 25, y: d.y + 13 });
+/** Where the person at a desk sits. */
+export const seatOfDesk = (d) => (d.face === "f" ? { x: d.x + 12, y: d.y - 4 } : { x: d.x + 12, y: d.y + 16 });
+/** Where someone stands to hand over work at a desk (in the aisle next to the chair). */
+export const standOfDesk = (d) => (d.face === "f" ? { x: d.x + 12, y: d.y - 14 } : { x: d.x + 12, y: d.y + (d.y < 20 ? 26 : 24) });
+/** A desk chair's footprint. */
+const chairOf = (d) => (d.face === "f" ? { x: d.x + 9, y: d.y - 7, w: 6, d: 6 } : { x: d.x + 9, y: d.y + 13, w: 6, d: 6 });
 
 /** Furniture footprints, for walking around them. */
 export const OBSTACLES = [
   ...DESKS.map((d) => ({ x: d.x, y: d.y, w: 24, d: 12 })),
-  ...DESKS.map((d) => ({ x: d.x + 9, y: d.y + 13, w: 6, d: 6 })), // the chairs (people walk around whoever sits there)
+  ...DESKS.map(chairOf), // the chairs (people walk around whoever sits there)
   { ...LEAD.desk }, { x: 1, y: 4, w: 6, d: 24 }, { x: 48, y: 1, w: 12, d: 8 },
-  { x: 196, y: 0, w: 40, d: 10 }, { x: 240, y: 0, w: 16, d: 12 }, { x: 193, y: 46, w: 10, d: 32 }, { x: 212, y: 56, w: 12, d: 14 },
-  { x: 236, y: 98, w: 12, d: 12 }, { x: 242, y: 126, w: 14, d: 14 }, { x: 210, y: 128, w: 8, d: 8 },
-  { x: 152, y: 128, w: 10, d: 12 }, { x: 168, y: 124, w: 16, d: 12 }, { x: 56, y: 132, w: 8, d: 8 }, { x: 250, y: 30, w: 8, d: 8 },
-  { x: 4, y: 82, w: 8, d: 8 },
+  { x: 104, y: 100, w: 44, d: 22 }, // the meeting table and its chairs
+  { x: 180, y: 88, w: 8, d: 8 }, // the water cooler, by the kitchen doorway
+  { x: 172, y: 130, w: 14, d: 14 }, // the copier, at the end of the wall
+  { x: 4, y: 82, w: 8, d: 8 }, // the approvals tray
+  { x: 196, y: 0, w: 40, d: 10 }, { x: 240, y: 0, w: 16, d: 12 }, // kitchen counter, fridge
+  { x: 193, y: 46, w: 10, d: 32 }, { x: 212, y: 56, w: 12, d: 14 }, // couch, coffee table
+  { x: 228, y: 98, w: 22, d: 12 }, // dining table
+  { x: 192, y: 82, w: 10, d: 12 }, // the arcade cabinet, against the wall
+  { x: 192, y: 128, w: 14, d: 14 }, // the blue police box, against the wall
+  { x: 250, y: 30, w: 8, d: 8 }, // kitchen plant
 ];
 
 // ---------- walking: a coarse grid and a breadth-first search ----------
@@ -313,4 +331,76 @@ export function awaySummary(before, after) {
   if (after.status === "done" && before.status !== "done") bits.push("the result is ready");
   if (usd >= 0.0005) bits.push(`$${usd.toFixed(3)} spent`);
   return bits.join(" · ");
+}
+
+// ---------- solid walls that turn see-through when someone walks behind them ----------
+
+/**
+ * The inside walls (solid partitions, owner request 2026-11-29). axis "x": a wall along y at
+ * x = at; axis "y": a wall along x at y = at. gaps are the doorways; h is how tall it's drawn.
+ */
+export const WALLS = [
+  { id: "lead-side", axis: "x", at: 64, from: 0, to: 56, gaps: [[36, 54]], h: 22 },
+  { id: "lead-front", axis: "y", at: 56, from: 0, to: 64, gaps: [], h: 22 },
+  { id: "kitchen", axis: "x", at: 190, from: 0, to: B, gaps: [[98, 124]], h: 22 },
+];
+
+/**
+ * Pure: is a person standing at p hidden behind this wall, as seen on screen? (The viewer looks
+ * from the front, so "behind" means a smaller x for an x-wall and a smaller y for a y-wall.)
+ * Uses the same drawing rule as the office: screen x = x - y, screen y = (x + y) / 2 - height.
+ * @param {{axis: "x"|"y", at: number, from: number, to: number, gaps?: number[][], h: number}} wall
+ * @param {{x: number, y: number}} p
+ * @param {number} [tall]  how tall a person is drawn
+ */
+export function hiddenBehind(wall, p, tall = 18) {
+  if (!p) return false;
+  const behind = wall.axis === "x" ? p.x < wall.at : p.y < wall.at;
+  if (!behind) return false;
+  const sx = p.x - p.y;
+  const personBottom = (p.x + p.y) / 2, personTop = personBottom - tall;
+  for (const dx of [-3, 0, 3]) {
+    const along = wall.axis === "x" ? wall.at - (sx + dx) : sx + dx + wall.at; // the wall point at this screen x
+    if (along < wall.from || along > wall.to) continue;
+    if ((wall.gaps ?? []).some(([g0, g1]) => along > g0 && along < g1)) continue; // a doorway: nothing in the way
+    const wallBottom = (wall.at + along) / 2, wallTop = wallBottom - wall.h;
+    if (personTop < wallBottom && personBottom > wallTop) return true;
+  }
+  return false;
+}
+
+// ---------- the whiteboard: as much of the goal as fits ----------
+
+const FILLER = /\b(a|an|the|that|which|with|for|of|to|and|very|really|please|just|some)\b\s*/gi;
+
+/** Wrap words into lines of at most `width` characters (a very long word is cut). */
+function wrap(text, width) {
+  const lines = [];
+  let cur = "";
+  for (let word of text.split(/\s+/).filter(Boolean)) {
+    while (word.length > width) { if (cur) { lines.push(cur); cur = ""; } lines.push(word.slice(0, width)); word = word.slice(width); }
+    if (!cur) cur = word;
+    else if (cur.length + 1 + word.length <= width) cur += ` ${word}`;
+    else { lines.push(cur); cur = word; }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+/**
+ * Pure: the goal as whiteboard lines. If it doesn't fit, small words are dropped first
+ * (free, no AI); if it still doesn't fit, the last line ends with "...". `fits` says whether the
+ * whole goal (or its short version) is on the board, so the page can offer to shorten it.
+ * @returns {{ lines: string[], fits: boolean }}
+ */
+export function whiteboardLines(text, { width = 24, lines = 6 } = {}) {
+  const clean = String(text ?? "").replace(/\s+/g, " ").trim().toUpperCase();
+  if (!clean) return { lines: [], fits: true };
+  const full = wrap(clean, width);
+  if (full.length <= lines) return { lines: full, fits: true };
+  const short = wrap(clean.replace(FILLER, "").replace(/\s+([,.;:])/g, "$1"), width);
+  if (short.length <= lines) return { lines: short, fits: true };
+  const cut = short.slice(0, lines);
+  cut[lines - 1] = `${cut[lines - 1].slice(0, width - 3).trimEnd()}...`;
+  return { lines: cut, fits: false };
 }
