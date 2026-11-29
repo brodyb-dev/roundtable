@@ -7,6 +7,12 @@
 //
 // Easy on slow PCs: it only redraws while something moves (a drag, a zoom, a
 // fly-to, or "Slow spin" if you turned it on). When it's still, it uses no CPU.
+//
+// "Alive" (v1.0.3, owner request): the Core (map.md, the lead brain) glows softly and
+// sends signals along the links, like neurons firing; a note lights up when a signal
+// reaches it, and sometimes passes it on. Notes an AI just read fire again and again.
+// The signals run at about 30 frames a second, only while the map is on screen and the
+// window isn't hidden. "Alive" turns them off; Windows "reduce motion" keeps the map still.
 // It stops for good when the page redraws or you leave the Brain page.
 //
 // The camera lives outside the canvas, so the view stays put when the page redraws.
@@ -15,7 +21,8 @@ import { h, icon } from "./dom.js";
 import { projectPoint, centerOf, clamp, easeCamera, ZOOM, panCamera } from "../lib/brain/mapLayout3d.js";
 
 const HOME = { yaw: 0.6, pitch: -0.25, dist: ZOOM.home, tx: 0, ty: 0, tz: 0 };
-const view = { cam: { ...HOME }, goal: null, spin: false, litKey: "" };
+const view = { cam: { ...HOME }, goal: null, spin: false, litKey: "", alive: true };
+const FRAME_MS = 33; // about 30 frames a second while signals run
 let current = null; // the live map, so a new one (or leaving the page) can stop the old one
 
 let motionQuery = null; // asked once, then reused every frame
@@ -44,6 +51,20 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
   let scale = 1; // the app's text size (CSS zoom), so labels grow with it
   let colors = {};
   const screen = new Map(); // path -> { sx, sy, r, depth } from the last frame, for clicks
+  // ---- Signals: each one travels along a link from `from` to `to` (t goes 0 -> 1).
+  let pulses = [];
+  const glow = new Map(); // path -> 0..1, how brightly a note shines after a signal reached it
+  const links = new Map(); // path -> the paths it's linked to (both ways)
+  for (const e of edges) {
+    if (!links.has(e.from)) links.set(e.from, []);
+    if (!links.has(e.to)) links.set(e.to, []);
+    links.get(e.from).push(e.to);
+    links.get(e.to).push(e.from);
+  }
+  const core = byPath.has("map.md") ? "map.md" : nodes.find((n) => n.hub)?.path ?? nodes[0]?.path;
+  let lastFrame = 0;
+  let lastLitFire = 0;
+  const animating = () => view.alive && !reducedMotion() && !document.hidden && nodes.length > 1;
 
   const canvas = h("canvas", { "aria-hidden": "true" });
   const ctx = canvas.getContext("2d");
@@ -58,12 +79,14 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
   const selRead = h("span", { class: "faint" });
   const caption = h("div", { class: "brain-3d-caption", "aria-live": "polite" }, h("span", { class: "faint" }, "Selected:"), selName, selRead);
   const spinBtn = h("button", { type: "button", class: "btn", "aria-pressed": String(view.spin), onclick: () => toggleSpin() }, "Slow spin");
+  const aliveBtn = h("button", { type: "button", class: "btn", "aria-pressed": String(view.alive), title: "Signals travel from the Core to your notes, like neurons firing", onclick: () => toggleAlive() }, "Alive");
   const controls = h(
     "div",
     { class: "brain-3d-controls" },
     h("button", { type: "button", class: "btn", onclick: () => flyTo(selected) }, "Fly to it"),
     h("button", { type: "button", class: "btn btn-primary", onclick: () => onOpen(selected) }, "Open note"),
     h("span", { class: "grow" }),
+    aliveBtn,
     spinBtn,
     h("button", { type: "button", class: "btn brain-home", title: "Back to the starting view (Home key)", "aria-keyshortcuts": "Home", onclick: resetView }, icon("home"), "Home"),
   );
@@ -79,7 +102,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
   function readColors() {
     const css = getComputedStyle(document.documentElement);
     const get = (k) => css.getPropertyValue(k).trim();
-    colors = { edge: get("--control-border") || "#555", accent: get("--accent"), text: get("--text"), bg: get("--bg"), mono: get("--mono") || "monospace" };
+    colors = { edge: get("--control-border") || "#555", accent: get("--accent"), text: get("--text"), bg: get("--bg"), mono: get("--mono") || "monospace", spark: get("--spark") || "#f2b45a", synapse: get("--synapse") || "#b48cff" };
     for (const g of ["map", "me", "projects", "skills", "learnings", "other"]) colors[g] = get(`--g-${g}`);
   }
   readColors();
@@ -104,17 +127,54 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     if (!raf) raf = requestAnimationFrame(frame);
   }
 
-  function frame() {
+  function frame(now = performance.now()) {
     raf = 0;
     if (!canvas.isConnected) return destroy();
+    const alive = animating();
+    // While only the signals move, draw about 30 times a second instead of 60 (half the work).
+    if (alive && !view.spin && !view.goal && !drag && now - lastFrame < FRAME_MS) return wake();
+    lastFrame = now;
     const cam = view.cam;
     if (view.spin && !view.goal && !drag) cam.yaw += 0.0016;
     if (view.goal && easeCamera(cam, view.goal, reducedMotion() ? 1 : 0.12)) view.goal = null;
-    draw();
-    if (view.spin || view.goal) wake();
+    if (alive) stepSignals(now);
+    draw(now);
+    if (view.spin || view.goal || alive) wake();
   }
 
-  function draw() {
+  /** Move the signals on, start new ones, and let the glow of reached notes fade. */
+  function stepSignals(now) {
+    for (const sig of pulses) {
+      sig.t += sig.speed;
+      if (sig.t >= 1 && !sig.arrived) {
+        sig.arrived = true;
+        glow.set(sig.to, 1);
+        // Like a neuron: sometimes the note passes the signal on to one of its own links.
+        const next = (links.get(sig.to) ?? []).filter((x) => x !== sig.from);
+        if (next.length && sig.hops < 2 && Math.random() < 0.35) fire(sig.to, next[Math.floor(Math.random() * next.length)], sig.hops + 1);
+      }
+    }
+    pulses = pulses.filter((sig) => sig.t < 1.12);
+    for (const [path, g] of glow) g < 0.03 ? glow.delete(path) : glow.set(path, g * 0.93);
+    // A calm signal from the Core now and then; notes an AI just read fire every 1.5 s.
+    if (Math.random() < 0.04 && pulses.length < 12) {
+      const out = links.get(core) ?? [];
+      if (out.length) fire(core, out[Math.floor(Math.random() * out.length)]);
+    }
+    if (lit.size && now - lastLitFire > 1500) {
+      lastLitFire = now;
+      for (const path of [...lit].slice(0, 6)) {
+        const from = (links.get(path) ?? []).includes(core) ? core : links.get(path)?.[0];
+        if (from) fire(from, path);
+      }
+    }
+  }
+
+  function fire(from, to, hops = 0) {
+    pulses.push({ from, to, t: 0, speed: 0.025 + Math.random() * 0.02, hops });
+  }
+
+  function draw(now = performance.now()) {
     ctx.clearRect(0, 0, W, H);
     if (!W || !H) return;
     const cam = view.cam;
@@ -150,10 +210,38 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     }
     ctx.setLineDash([]);
 
+    // Signals: a bright head with a short fading tail, moving along the link.
+    for (const sig of pulses) {
+      const a = screen.get(sig.from);
+      const b = screen.get(sig.to);
+      if (!a || !b) continue;
+      for (let k = 0; k < 5; k++) {
+        const t = Math.min(1, Math.max(0, sig.t - k * 0.04));
+        ctx.globalAlpha = k ? 0.55 - k * 0.1 : 1;
+        ctx.fillStyle = colors.spark;
+        ctx.beginPath();
+        ctx.arc(a.sx + (b.sx - a.sx) * t, a.sy + (b.sy - a.sy) * t, Math.max(1, (k ? 2.2 - k * 0.35 : 3) * scale), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     shown.sort((u, v) => v.p.depth - u.p.depth); // far first
+    const breathe = view.alive && !reducedMotion() ? 0.5 + 0.5 * Math.sin(now / 900) : 0.5;
     for (const { n, p, r } of shown) {
       const isLit = lit.has(n.path);
       const isSel = n.path === selected;
+      // The Core breathes; a note a signal just reached shines amber, then fades.
+      const shineBy = n.path === core ? 0.35 + breathe * 0.4 : glow.get(n.path) ?? 0;
+      if (shineBy > 0.03) {
+        const halo = ctx.createRadialGradient(p.sx, p.sy, 0, p.sx, p.sy, r * (n.path === core ? 4.5 : 3.4));
+        halo.addColorStop(0, n.path === core ? colors.accent : colors.spark);
+        halo.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.globalAlpha = Math.min(0.7, shineBy * 0.7);
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, r * (n.path === core ? 4.5 : 3.4), 0, Math.PI * 2);
+        ctx.fill();
+      }
       if (isLit) {
         ctx.globalAlpha = 0.2;
         ctx.fillStyle = colors.accent;
@@ -232,6 +320,14 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     view.goal = { ...HOME, yaw: view.cam.yaw }; // also undoes any panning (tx, ty, tz back to 0)
     wake();
   }
+  function toggleAlive() {
+    view.alive = !view.alive;
+    aliveBtn.setAttribute("aria-pressed", String(view.alive));
+    if (!view.alive) (pulses = []), glow.clear();
+    wake();
+  }
+  const onVisible = () => !document.hidden && wake(); // signals pause while the window is hidden
+  document.addEventListener("visibilitychange", onVisible);
   function toggleSpin() {
     view.spin = !view.spin;
     spinBtn.setAttribute("aria-pressed", String(view.spin));
@@ -357,6 +453,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
   function destroy() {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
+    document.removeEventListener("visibilitychange", onVisible);
     themeWatch.disconnect();
     sizeWatch.disconnect();
     if (current?.root === root) current = null;
