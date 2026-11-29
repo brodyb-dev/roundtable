@@ -71,3 +71,11 @@ test("the Lead can't give doing-work to a Reviewer seat", async () => {
   assert.equal(r.tasks[0].seat, "builder");
   assert.equal(r.tasks[0].checker, "reviewer");
 });
+
+test("Home: hidden cards are the saved list, else a calmer default; an empty list shows everything", async () => {
+  const { hiddenCards } = await import("../src/ui/todayView.js");
+  assert.ok(hiddenCards({}).includes("Weekly review"));
+  assert.ok(!hiddenCards({}).includes("Your tasks"));
+  assert.deepEqual(hiddenCards({ homeHidden: [] }), []);
+  assert.deepEqual(hiddenCards({ homeHidden: ["Calendar"] }), ["Calendar"]);
+});

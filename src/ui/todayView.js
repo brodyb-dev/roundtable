@@ -116,9 +116,9 @@ function draw() {
         "header",
         { class: "td-head" },
         h("div", {}, h("p", { class: "td-kick" }, "HOME"), h("h1", {}, hello), h("p", { class: "muted" }, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }))),
-        h("div", { class: "td-head-stats" }, stat(tv.tasks.length, tv.tasks.length === 1 ? "task for you" : "tasks for you"), stat(tv.tasks.filter((t) => t.days !== null && t.days <= 0).length, "due or late"), stat(tv.projects.length, tv.projects.length === 1 ? "project" : "projects")),
+        h("div", { class: "td-head-right" }, customizeButton(), h("div", { class: "td-head-stats" }, stat(tv.tasks.length, tv.tasks.length === 1 ? "task for you" : "tasks for you"), stat(tv.tasks.filter((t) => t.days !== null && t.days <= 0).length, "due or late"), stat(tv.projects.length, tv.projects.length === 1 ? "project" : "projects"))),
       ),
-      capture(),
+      hiddenCards().includes(CAPTURE) ? null : capture(),
       cards(),
       settingsRow(),
     ),
@@ -127,7 +127,11 @@ function draw() {
 
 /** The cards in the saved order, packed tightly (no holes). */
 function cards() {
-  const built = [calendar(), tasksBlock(), whatNow(), morning(), projectsBlock(), reminders(), weekly(), progressBlock(), tokensBlock()].filter(Boolean);
+  const hidden = hiddenCards();
+  // Hidden cards aren't built at all, so they cost nothing (the token chart's data isn't even read).
+  const makers = { Calendar: calendar, "Your tasks": tasksBlock, "What should I do now?": whatNow, "Morning note": morning, "Next step per project": projectsBlock, "Gentle reminders": reminders, "Weekly review": weekly, "Projects progress": progressBlock, "Tokens per day": tokensBlock };
+  const built = Object.entries(makers).filter(([title]) => !hidden.includes(title)).map(([, make]) => make()).filter(Boolean);
+  if (!built.length) return h("p", { class: "muted td-none" }, 'Every card is hidden. Press "Customize" at the top to show some.');
   const byTitle = new Map(built.map((el) => [el.dataset.widget, el]));
   const order = orderCards([...byTitle.keys()], state.settings.homeOrder ?? []);
   const grid = h("div", { class: "td-grid" }, order.map((t) => byTitle.get(t)));
@@ -202,6 +206,49 @@ const MIN_SPAN = 3;
 const MIN_HEIGHT = 110;
 const DEFAULT_SPAN = { "Your tasks": 8, Calendar: 4, "Next step per project": 8, "What should I do now?": 4, "Gentle reminders": 8, "Morning note": 4, "Weekly review": 12, "Projects progress": 6, "Tokens per day": 6 };
 const DEFAULT_ORDER = ["Your tasks", "Calendar", "Next step per project", "What should I do now?", "Gentle reminders", "Morning note", "Weekly review", "Projects progress", "Tokens per day"];
+const CAPTURE = "Quick capture box";
+// A calmer first look (owner, 2026-11-28: "seems cluttered, let the user select"). Everything can be ticked back on.
+const DEFAULT_HIDDEN = ["What should I do now?", "Gentle reminders", "Morning note", "Weekly review", "Projects progress"];
+
+/** Pure: the cards (and the quick capture box) the person chose to hide. */
+export function hiddenCards(settings = state.settings) {
+  return Array.isArray(settings.homeHidden) ? settings.homeHidden : DEFAULT_HIDDEN;
+}
+
+/** "Customize": tick the cards Home shows. Changes apply right away (the page redraws behind the panel). */
+function customizeButton() {
+  const btn = h("button", { type: "button", class: "btn td-customize", "aria-haspopup": "dialog" }, "Customize");
+  btn.addEventListener("click", () => {
+    const list = h("div", { class: "td-pick" });
+    const fill = () => {
+      const hidden = hiddenCards();
+      list.replaceChildren(
+        ...[...DEFAULT_ORDER, CAPTURE].map((title) => {
+          const box = h("input", { type: "checkbox", checked: hidden.includes(title) ? null : true });
+          box.addEventListener("change", async () => {
+            const now = hiddenCards().filter((t) => t !== title);
+            await saveSettings({ homeHidden: box.checked ? now : [...now, title] });
+            draw();
+          });
+          return h("label", { class: "td-pick-row" }, box, " ", title);
+        }),
+      );
+    };
+    fill();
+    const reset = h("button", { type: "button", class: "btn" }, "Reset to default");
+    reset.addEventListener("click", async () => {
+      await saveSettings({ homeHidden: undefined });
+      fill();
+      draw();
+      announce("Home is back to the default cards");
+    });
+    const done = h("button", { type: "button", class: "btn btn-primary" }, "Done");
+    const close = infoDialog({ title: "Customize Home", content: h("div", {}, h("p", { class: "muted" }, "Pick what Home shows. Hidden cards keep their size and place for when you show them again."), list), actions: [reset, done] });
+    done.addEventListener("click", () => close());
+  });
+  return btn;
+}
+
 const OLD_SIZES = { s: 4, m: 6, l: 8, full: 12 }; // the earlier size menu, carried over once
 
 /** Pure: a card's width in columns (saved, else the earlier menu size, else the default). */
@@ -280,6 +327,7 @@ function openCardMenu(title, anchor) {
       item("Full width", () => setSpan(title, COLS), span === COLS),
       item("Move up", () => moveCard(title, -1), i <= 0),
       item("Move down", () => moveCard(title, 1), i >= order.length - 1),
+      item("Hide this card", () => saveLayout({ homeHidden: [...hiddenCards().filter((t) => t !== title), title] })),
       item("Reset size", () => saveLayout({ homeSpans: { ...(state.settings.homeSpans ?? {}), [title]: DEFAULT_SPAN[title] ?? 6 }, homeHeights: Object.fromEntries(Object.entries(state.settings.homeHeights ?? {}).filter(([k]) => k !== title)) })),
     ),
   });
