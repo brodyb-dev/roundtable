@@ -14,10 +14,10 @@ import { newId } from "../lib/chats.js";
 import { saveTextFile } from "../actions.js";
 import { showMessage } from "./banner.js";
 import { on } from "../state.js";
+import { trapFocus } from "./focus.js";
 
 /** Added to the end of a previewed page: passes Esc up to Roundtable so the canvas can close. */
 const ESC_RELAY = '<script>addEventListener("keydown",function(e){if(e.key==="Escape")parent.postMessage({roundtableCanvas:"escape"},"*")},true)</script>';
-import { trapFocus } from "./focus.js";
 
 let panel = null;
 let returnTo = null;

@@ -367,7 +367,7 @@ export function lanes(msg, { live = false, onRetry, retryCost } = {}) {
         step.firstCheck ? h("p", { class: "faint team-checks" }, `First check asked ${step.firstCheck.targetName ?? "an agent"} for a fix; this is the second check.`) : null,
         step.revisedAfterReview ? h("p", { class: "faint team-checks" }, "Revised after review") : null,
         step.status === "waiting" || step.status === "skipped" ? null : details,
-        step.status === "failed" && onRetry ? h("div", {}, h("button", { type: "button", class: "btn orch-retry", onclick: onRetry, "data-focus-key": `retry-step-${step.id}` }, retryCost ? `Retry step (${retryCost})` : "Retry step")) : null,
+        step.status === "failed" && onRetry ? h("div", {}, h("button", { type: "button", class: "btn orch-retry", onclick: onRetry, "data-focus-key": `retry-step-${step.id}` }, step.limitPaused ? (retryCost ? `Continue (${retryCost})` : "Continue") : retryCost ? `Retry step (${retryCost})` : "Retry step")) : null,
       );
     }),
   );
@@ -395,9 +395,9 @@ export function finalCard(msg, { live = false, footer = null, onRetry, retryCost
     el: h(
       "section",
       { class: "sub-card team-final", "aria-label": "Final answer" },
-      h("div", { class: "orch-line team-lane-head" }, statusIcon(status), h("span", { class: "orch-text" }, statusLine({ type, modelId: msg.managerModelId, stats: msg.finalStats, error: msg.finalError }, modelLabel, agentName))),
+      h("div", { class: "orch-line team-lane-head" }, statusIcon(status), h("span", { class: "orch-text" }, msg.finalLimitPaused && status === "failed" ? `Paused at the spending limit before the final answer. ${msg.finalError ?? ""}` : statusLine({ type, modelId: msg.managerModelId, stats: msg.finalStats, error: msg.finalError }, modelLabel, agentName))),
       answerEl,
-      status === "failed" && onRetry ? h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: onRetry, "data-focus-key": `retry-final-${msg.id}` }, retryCost ? `Retry final answer (${retryCost})` : "Retry final answer")) : null,
+      status === "failed" && onRetry ? h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: onRetry, "data-focus-key": `retry-final-${msg.id}` }, msg.finalLimitPaused ? (retryCost ? `Continue (${retryCost})` : "Continue") : retryCost ? `Retry final answer (${retryCost})` : "Retry final answer")) : null,
       footer,
     ),
     answerEl,

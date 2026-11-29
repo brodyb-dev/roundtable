@@ -239,7 +239,7 @@ export const DEFAULT_RUN_LIMIT = 1;
  */
 export function runLimitReached(spentUsd, limitUsd = DEFAULT_RUN_LIMIT) {
   if (!limitUsd || limitUsd <= 0 || spentUsd < limitUsd) return null;
-  return `Paused: this run has spent $${spentUsd.toFixed(2)}, which reaches its $${limitUsd.toFixed(2)} limit. Raise the limit in Agents > Team settings, then press Continue the run.`;
+  return `Paused: this run has spent $${spentUsd.toFixed(2)}, which reaches its $${limitUsd.toFixed(2)} limit. Press Continue to allow one more limit's worth, or change the limit in Agents > Team settings.`;
 }
 
 /**

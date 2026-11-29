@@ -27,7 +27,7 @@ export const PIXEL_LOOKS = {
 };
 
 const HEX = /^#[0-9a-f]{6}$/i;
-const safe = (c, fallback) => (HEX.test(String(c)) || c === "currentColor" ? c : fallback);
+const safe = (c, fallback, allowText = false) => (HEX.test(String(c)) || (allowText && c === "currentColor") ? c : fallback);
 function darker(hex, f = 0.8) {
   const n = parseInt(hex.slice(1), 16);
   const ch = (v) => Math.max(0, Math.min(255, Math.round(v * f))).toString(16).padStart(2, "0");
@@ -43,7 +43,7 @@ function darker(hex, f = 0.8) {
 export function pixelPersonSvg(p = {}, size = 48) {
   const skin = safe(p.skin, SKIN_TONES[2]);
   const hair = safe(p.hair, HAIR_COLORS[0]);
-  const shirt = safe(p.shirt, "currentColor");
+  const shirt = safe(p.shirt, "currentColor", true); // only the shirt may use the text color
   const look = p.look ?? "";
   const jacket = look === "suit" ? safe(p.jacket, "#2b2f3d") : null;
   const out = [];
@@ -53,7 +53,7 @@ export function pixelPersonSvg(p = {}, size = 48) {
   r(2, 12, 12, 4, line);
   r(3, 12, 10, 4, jacket ?? shirt);
   if (jacket) { r(6, 12, 4, 4, "#f4f4f6"); r(7, 12, 2, 4, shirt); }
-  else r(6, 12, 4, 1, darker(skin === "currentColor" ? "#e0ac69" : skin, 0.85)); // the neckline
+  else r(6, 12, 4, 1, darker(skin, 0.85)); // the neckline
   // neck
   r(7, 11, 2, 1, darker(skin, 0.85));
   // head with an outline
