@@ -136,3 +136,9 @@ test("shortCount: big counts fit in a few characters", async () => {
   assert.equal(shortCount(716_521), "717k");
   assert.equal(shortCount(1_234_567), "1.2M");
 });
+
+test("shortCount: no 100.0k or 1000k at the band edges", async () => {
+  const { shortCount } = await import("../src/lib/format.js");
+  assert.equal(shortCount(99_950), "100k");
+  assert.equal(shortCount(999_500), "1.0M");
+});

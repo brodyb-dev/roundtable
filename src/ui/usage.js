@@ -122,7 +122,7 @@ function summaryStrip(s, t, events) {
     cell(formatCount(events.length), "AI calls"),
     cell(`${shortCount(t.inTok)} / ${shortCount(t.outTok)}`, "Tokens in / out", `${formatCount(t.inTok)} / ${formatCount(t.outTok)}`),
     cell(formatCount(t.freeLocal), "Free local answers"),
-    s.questions ? cell(formatUsd(s.totalUsd / s.questions, { precise: true }), "Avg cost per question") : null,
+    s.questions ? cell(money(s.totalUsd / s.questions, s.estimated), "Avg cost per question (all spending ÷ questions)") : null,
     cell(
       t.questions ? shortCount((t.inTok + t.outTok) / t.questions) : "0",
       t.questions ? `Avg tokens per question (${shortCount(t.inTok / t.questions)} in · ${shortCount(t.outTok / t.questions)} out)` : "Avg tokens per question",

@@ -170,7 +170,8 @@ function toBase64(buffer) {
 
 /**
  * Files dropped on Projects (or picked with "Add files") are copied into the open project's
- * folder, so every AI on the team can use them. PDF and Word also get a .txt copy of their text.
+ * folder, where the AIs can see them. PDF and Word also get a .txt copy of their text (an AI reads it
+ * in full when the task names the file; otherwise only if there's room).
  * A checkpoint is taken first, so "Undo last change" puts things back.
  */
 export async function addFilesToProject(files) {
@@ -187,22 +188,22 @@ export async function addFilesToProject(files) {
   }
   if (!todo.length) return problems.length && showMessage(problems.join(" "));
   const io = projectIO();
-  const byName = new Map([...files].map((f) => [f.name, f]));
+  const list = [...files];
   const done = [];
   try {
     await io.checkpoint(p.folder, "Before adding files", todo.flatMap((x) => [x.path, x.textPath].filter(Boolean)));
-  } catch {
-    // no checkpoint (nothing there yet to save): adding still works
+  } catch (err) {
+    // Without a checkpoint, Undo couldn't bring replaced files back, so nothing is replaced.
+    if (todo.some((x) => x.replaces.length)) return showMessage(`Couldn't save a checkpoint first (${err?.message ?? err}), so no files were replaced. Free some disk space, or rename the files, then try again.`);
   }
   for (const item of todo) {
-    const file = byName.get(item.name);
+    const file = list[item.index];
     try {
-      if (item.how === "text") await io.writeFile(p.folder, item.path, await file.text());
-      else await io.writeBytes(p.folder, item.path, toBase64(await file.arrayBuffer()));
+      await io.writeBytes(p.folder, item.path, toBase64(await file.arrayBuffer())); // an exact copy, whatever the file is
       if (item.how === "document") {
         try {
           const { text } = await extractDocumentText(file);
-          await io.writeFile(p.folder, item.textPath, text.slice(0, 1_000_000));
+          await io.writeFile(p.folder, item.textPath, text.slice(0, 600_000)); // stays under the 2 MB text limit
         } catch (err) {
           problems.push(`${item.name} was added, but its text couldn't be read (${err?.message ?? err}), so the AIs can't read it.`);
           delete item.textPath;

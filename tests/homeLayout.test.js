@@ -79,3 +79,12 @@ test("Home: hidden cards are the saved list, else a calmer default; an empty lis
   assert.deepEqual(hiddenCards({ homeHidden: [] }), []);
   assert.deepEqual(hiddenCards({ homeHidden: ["Calendar"] }), ["Calendar"]);
 });
+
+test("Home: moving a card steps over hidden ones", async () => {
+  const { movedOrder } = await import("../src/ui/todayView.js");
+  const order = ["A", "B", "C", "D"];
+  assert.deepEqual(movedOrder(order, "C", -1, ["B"]), ["C", "A", "B", "D"]);
+  assert.deepEqual(movedOrder(order, "A", 1, ["B", "C"]), ["B", "C", "D", "A"]);
+  assert.equal(movedOrder(order, "A", -1, []), null);
+  assert.equal(movedOrder(order, "B", 1, ["C", "D"]), null);
+});
