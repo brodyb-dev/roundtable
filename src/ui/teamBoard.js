@@ -43,14 +43,14 @@ export function sweepBoards() {
 const openDrawers = new Set(); // cards whose ▾ drawer is open, kept across redraws
 
 /** A step stopped by the run's spending limit shows as paused, not failed (its Retry button says Continue). */
-const shownStatus = (step) => (step.limitPaused && step.status === "failed" ? "paused" : step.status);
+const pillStatus = (step) => (step.limitPaused && step.status === "failed" ? "paused" : step.status);
 
 /** The pill's color class for each kind from cardTone(). */
 const PILL_CLASS = { blue: "chip-blue", amber: "chip-amber", green: "chip-green", agreed: "chip-agreed", red: "chip-red", grey: "chip-muted" };
 
 /** The status pill's words and color class for a step (from cardTone in lib/agentLook.js). */
 export function chipFor(step) {
-  const { pill } = cardTone(shownStatus(step), step.verdict);
+  const { pill } = cardTone(pillStatus(step), step.verdict);
   return { text: pill.text, cls: PILL_CLASS[pill.kind] };
 }
 
@@ -210,7 +210,7 @@ function boardCard(step, i, { planned, selected, onSelect, onRetry, retryCost, o
   const agent = state.personas.find((p) => p.id === step.agentId);
   const look = lookOf(agent ?? { id: step.agentId });
   const name = stepName(step); // plain, like the mockup ("Researcher")
-  const tone = cardTone(shownStatus(step), step.verdict);
+  const tone = cardTone(pillStatus(step), step.verdict);
   const chip = chipFor(step);
   const second = secondPill(step);
   const drawerId = `board-drawer-${step.id}`;
