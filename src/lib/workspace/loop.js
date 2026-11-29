@@ -28,6 +28,7 @@
 //   queueSuggestions?(suggestions, info)                        (Brain suggestions -> review queue)
 //   save(project), emit?(event), stopped?() -> boolean, labelOf?(modelId), now?() -> Date
 
+import { countCall } from "./usage.js";
 import { seatByKey, seatKey } from "./seats.js";
 import { today } from "./plan.js";
 import { intakePrompt, parseIntake, reviewPrompt, parseReview, stuckMessage } from "./plan.js";
@@ -147,9 +148,8 @@ async function askSeat(project, deps, seat, { system, prompt, kind }) {
   // A seat can be given one of the person's Agents (its name and instructions), in Team mode too.
   if (seat.agentId) system = withAgent(system, deps.agent?.(seat.agentId));
   const res = await deps.ask({ seat, modelId: seat.modelId, system, prompt, kind });
-  const cost = Number(res.costUsd) || 0;
+  const cost = countCall(project, seat.modelId, res); // also adds to the project's total and per-AI tokens
   project.run.spent += cost;
-  project.spentTotal = (project.spentTotal ?? 0) + cost;
   return { text: String(res.text ?? ""), cost };
 }
 
@@ -632,9 +632,8 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
       // A subscription app edits the files itself (files only). Checkpoint the whole project first.
       await deps.files.checkpoint(`${seat.name}: task ${task.n} (before ${deps.labelOf?.(seat.modelId) ?? "the app"} ran)`, null);
       const res = await deps.runAgent({ seat, modelId: seat.modelId, prompt });
-      cost = Number(res.costUsd) || 0;
+      cost = countCall(project, seat.modelId, res);
       project.run.spent += cost;
-      project.spentTotal = (project.spentTotal ?? 0) + cost;
       text = String(res.text ?? "");
     } else {
       ({ text, cost } = await askSeat(project, deps, seat, { system, prompt, kind }));
@@ -838,9 +837,8 @@ export async function messageSeat(project, deps, seat, text) {
     if (builder && deps.isAgent?.(seat.modelId)) {
       await deps.files.checkpoint(`${seat.name}: your message (before ${deps.labelOf?.(seat.modelId) ?? "the app"} ran)`, null);
       const res = await deps.runAgent({ seat, modelId: seat.modelId, prompt });
-      cost = Number(res.costUsd) || 0;
+      cost = countCall(project, seat.modelId, res);
       project.run.spent += cost;
-      project.spentTotal = (project.spentTotal ?? 0) + cost;
       answer = String(res.text ?? "");
     } else {
       ({ text: answer, cost } = await askSeat(project, deps, seat, { system, prompt, kind: builder ? "build" : "chat" }));
