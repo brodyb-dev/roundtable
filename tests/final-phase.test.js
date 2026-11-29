@@ -3,7 +3,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { yourTasks, nextStep, pickForNow, nudges, inboxItems, captureLine, toIcs, dueText, parseSteps, breakdownPrompt } from "../src/lib/today.js";
 import { takeTidy, tidyRequest } from "../src/lib/brain/helper.js";
-import { setBrainIO, memoryIO, proposeChange, approveChange, notesFor, isPrivateNote, readNote } from "../src/lib/brain/store.js";
+import { setBrainIO, memoryIO, proposeChange, approveChange, notesFor, isPrivateNote, readNote, deleteFromBrain, loadQueue } from "../src/lib/brain/store.js";
 import { set } from "../src/lib/storage.js";
 import { state } from "../src/state.js";
 
@@ -69,10 +69,11 @@ test("Tidy up: archive, delete, template and merge suggestions; protected notes 
 <brain-tidy file="dup.md" action="delete">Same as learnings.md.</brain-tidy>
 <brain-tidy file="trip-checklist.md" action="template">- passport\n- chargers</brain-tidy>
 <brain-tidy file="changelog.md" action="delete">noise</brain-tidy>
+<brain-tidy file="projects/rt-test-trip/" action="delete">Only a test.</brain-tidy>
 <brain-change file="learnings.md" action="replace"># Learnings\n- merged</brain-change>`;
   const { text, changes, problems } = takeTidy(answer);
   assert.equal(text, "Here's my tidy-up.");
-  assert.deepEqual(changes.map((c) => [c.file, c.action]), [["projects/old/notes.md", "archive"], ["dup.md", "delete"], ["templates/trip-checklist.md", "append"], ["learnings.md", "replace"]]);
+  assert.deepEqual(changes.map((c) => [c.file, c.action]), [["projects/old/notes.md", "archive"], ["dup.md", "delete"], ["templates/trip-checklist.md", "append"], ["projects/rt-test-trip/", "delete"], ["learnings.md", "replace"]]);
   assert.match(problems[0], /changelog\.md is left as it is/);
   assert.match(tidyRequest([{ name: "Trip", status: "Done", modified: "11/20/2026" }]), /Trip \(Done, last worked on 11\/20\/2026\)/);
 });
@@ -86,14 +87,52 @@ beforeEach(async () => {
   state.settings.brainInPrompts = true;
 });
 
-test("approving a Tidy up delete moves the note to archive/deleted (never erased) and logs it", async () => {
+test("approving a Tidy up delete removes the note (no archive copy) and logs it", async () => {
   const r = await proposeChange({ file: "dup.md", action: "delete", text: "Same as learnings.md.", seat: "Brain helper" });
   assert.equal(r.proposal.action, "delete");
   const ok = await approveChange(r.proposal.id);
   assert.equal(ok.ok, true);
   assert.equal(io.disk.has("dup.md"), false);
-  assert.equal(io.disk.get("archive/deleted/dup.md"), "# Dup\n");
+  assert.ok(![...io.disk.keys()].some((k) => k.startsWith("archive/")), "nothing goes to archive/");
   assert.match(await readNote("changelog.md"), /dup\.md/);
+  assert.equal((await loadQueue()).length, 0);
+});
+
+test("a Tidy up delete can name a whole project folder; notes Roundtable needs can't be deleted", async () => {
+  io.disk.set("projects/rt-test-trip/README.md", "# Trip");
+  io.disk.set("projects/rt-test-trip/progress.md", "# Progress");
+  const r = await proposeChange({ file: "projects\\rt-test-trip", action: "delete", text: "Only a test.", seat: "Brain helper" });
+  assert.equal(r.proposal.file, "projects/rt-test-trip/");
+  assert.equal((await approveChange(r.proposal.id)).ok, true);
+  assert.ok(![...io.disk.keys()].some((k) => k.startsWith("projects/rt-test-trip/")));
+  assert.match(await readNote("changelog.md"), /projects\/rt-test-trip\/ \| folder deleted/);
+  for (const keep of ["map.md", "changelog.md", "projects/", "me"]) {
+    assert.equal((await proposeChange({ file: keep, action: "delete", text: "x", seat: "AI" })).ok, false, keep);
+  }
+});
+
+test("right-click Delete: a note or a folder goes, its waiting suggestions go too, protected notes stay", async () => {
+  io.disk.set("projects/old/README.md", "# Old");
+  const waiting = await proposeChange({ file: "projects/old/README.md", action: "append", text: "- more", seat: "AI" });
+  assert.equal(waiting.ok, true);
+  const gone = await deleteFromBrain("projects/old");
+  assert.deepEqual(gone, { ok: true, file: "projects/old/" });
+  assert.equal(io.disk.has("projects/old/README.md"), false);
+  assert.equal((await loadQueue()).length, 0, "the suggestion for the deleted note is dropped");
+  assert.equal((await deleteFromBrain("dup.md")).ok, true);
+  assert.equal(io.disk.has("dup.md"), false);
+  const kept = await deleteFromBrain("map.md");
+  assert.equal(kept.ok, false);
+  assert.match(kept.error, /Roundtable needs/);
+  assert.equal(io.disk.has("map.md"), true);
+  assert.equal((await deleteFromBrain("../x.md")).ok, false);
+  assert.equal((await deleteFromBrain("missing.md")).ok, false);
+});
+
+test("archived notes are never sent to an AI", async () => {
+  io.disk.set("archive/old-plan.md", "# Old savings plan\nmoney notes");
+  const { notes } = await notesFor("old savings plan money");
+  assert.ok(!notes.some((n) => n.path.startsWith("archive/")));
 });
 
 test("private notes are never sent to an AI", async () => {

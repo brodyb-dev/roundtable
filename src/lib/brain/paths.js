@@ -18,6 +18,26 @@ export function cleanNotePath(rel) {
   return parts.join("/");
 }
 
+/**
+ * "projects\\old-trip\\" -> "projects/old-trip", or null if it isn't a safe folder name
+ * (same part rules as cleanNotePath, no .md needed). Used by Delete for whole folders.
+ */
+export function cleanFolderPath(rel) {
+  const text = String(rel ?? "").trim().replace(/[\\/]+$/, "");
+  if (!text || text.length > 200) return null;
+  const parts = text.split(/[\\/]/);
+  for (const part of parts) {
+    if (!part || part === "." || part === ".." || part.startsWith(".") || part.endsWith(".") || part.endsWith(" ") || BAD_CHARS.test(part)) return null;
+  }
+  return parts.join("/");
+}
+
+/** Notes and folders Roundtable needs (same list as is_protected in brain.rs): never deleted. */
+const KEEP = new Set(["map.md", "learnings.md", "corrections.md", "changelog.md", "me/readme.md", "projects/readme.md", "skills/readme.md", "me", "projects", "skills"]);
+export function isProtectedPath(rel) {
+  return KEEP.has(String(rel ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase());
+}
+
 /** "Explain like I'm 5!" -> "explain-like-i-m-5" (for skill and file names). */
 export function slug(text, fallback = "note") {
   const s = String(text ?? "")

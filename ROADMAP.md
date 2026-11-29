@@ -256,6 +256,12 @@ The owner's device tests come **last**, after everything above is built and revi
 - Drag a PDF into chat
 - Export a comparison as an image
 
+## Brain clean-up (owner request 2026-11-29)
+- [x] Right-click a note or folder in the Brain list (or the note's Delete button) to delete it after a confirm; Windows Recycle Bin; notes Roundtable needs are protected.
+- [x] Tidy up's approved Delete really deletes (Recycle Bin), and can delete whole project folders; no more archive/deleted/.
+- [x] Archive folded at the bottom of the list, off the map and never sent to the AIs.
+- [ ] Owner's hands-on check in the desktop app (docs/TESTING-CHECKLIST.md 4k).
+
 ## Agent office (owner request and mockups 2026-11-29, built 2026-11-29)
 - [x] Pixel-art isometric office above the Projects Team board (mockup rounds 1-6 approved by the owner): Lead's glass office, 8 desks, break room for idle seats.
 - [x] Voxel people in their AI's color; papers carried for hand-offs, paper plane for send-backs; approval tray; printer for the result; whiteboard shows the plan.

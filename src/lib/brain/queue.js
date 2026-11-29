@@ -5,9 +5,11 @@
 // A proposal:
 //   { id, file, action: "append" | "replace", text, why, seat, seatId, modelId, from: { chatId, msgId }, at }
 //   seat = who suggested it, in words ("Researcher (DeepSeek V4.1 Flash)" or "You").
+//   action can also be "archive" or "delete" (Tidy up). A delete can name a whole
+//   folder, written with a / at the end ("projects/old-trip/").
 
 import { newId } from "../chats.js";
-import { cleanNotePath } from "./paths.js";
+import { cleanNotePath, cleanFolderPath, isProtectedPath } from "./paths.js";
 import { findSecrets, secretMessage } from "./secrets.js";
 
 export const MAX_QUEUE = 100;
@@ -18,7 +20,11 @@ export const MAX_PROPOSAL_CHARS = 8000;
  * @returns {{ ok: true, queue, proposal } | { ok: false, error }}
  */
 export function propose(queue, input, { knownKeys = [], now = new Date() } = {}) {
-  const file = cleanNotePath(input.file);
+  // A delete may name a whole folder: "projects/old-trip/" (kept with the / so it reads as a folder).
+  const isFolder = input.action === "delete" && !/\.md$/i.test(String(input.file ?? "").trim());
+  const folderName = isFolder ? cleanFolderPath(input.file) : null;
+  const file = isFolder ? (folderName ? `${folderName}/` : null) : cleanNotePath(input.file);
+  if (file && (input.action === "delete" || input.action === "archive") && isProtectedPath(file)) return { ok: false, error: `${file} is one of the notes Roundtable needs, so it stays.` };
   if (!file) return { ok: false, error: `"${input.file}" isn't a note name the Brain can use. Use something like learnings.md or projects/bakery.md.` };
   if (file.toLowerCase() === "changelog.md") return { ok: false, error: "changelog.md is written by Roundtable itself, so changes can't be suggested for it." };
   const text = String(input.text ?? "").trim();

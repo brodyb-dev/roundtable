@@ -14,7 +14,8 @@ import { h, icon, render, renderKeepingFocus, announce, toggle } from "./dom.js"
 import { listBody } from "./sidebar.js";
 import { state, on, saveSettings, emit, setMode } from "../state.js";
 import { listVersions, readVersion, restoreVersion } from "../lib/brain/store.js";
-import { listNotes, readNote, openNote, writeNote, loadQueue, approveChange, rejectChange, editChange, openInNotepad, forgetReads, readAllNotes, loadSkills } from "../lib/brain/store.js";
+import { listNotes, readNote, openNote, writeNote, loadQueue, approveChange, rejectChange, editChange, openInNotepad, forgetReads, readAllNotes, loadSkills, deleteFromBrain, isArchived } from "../lib/brain/store.js";
+import { isProtectedPath } from "../lib/brain/paths.js";
 import { applyProposal, diffLines } from "../lib/brain/queue.js";
 import { recentChanges } from "../lib/brain/changelog.js";
 import { layoutMap, findLinks, groupOf } from "../lib/brain/mapLayout.js";
@@ -48,6 +49,7 @@ const ui = {
   loaded: null, // { path, text } as read from disk when the note was opened (Save checks it's unchanged), or { path, error }
   editingId: null, // the queue card being edited
   showQueue: false, // v1.0: the review queue + changelog column opens from the "to review" button
+  archiveOpen: false, // the folded Archive section at the bottom of the notes list
   error: null,
 };
 
@@ -139,10 +141,10 @@ function brainHeader() {
     "div",
     { class: "brain-head" },
     h("h1", { class: "brain-title" }, "Brain"),
-    h("span", { class: "faint" }, `${ui.files.length} ${ui.files.length === 1 ? "note" : "notes"}${ui.skills ? ` · ${ui.skills} skills` : ""}${last ? ` · changed ${last}` : ""}`),
+    h("span", { class: "faint" }, `${liveFiles().length} ${liveFiles().length === 1 ? "note" : "notes"}${ui.skills ? ` · ${ui.skills} skills` : ""}${last ? ` · changed ${last}` : ""}`),
     h("span", { class: "grow" }),
     reviewBtn,
-    h("button", { type: "button", class: "btn", "data-focus": "brain-tidy", title: "An AI suggests what to archive, delete, merge or save as a template. Nothing changes until you approve.", onclick: () => ((ui.view = "helper"), redrawKeepingFocus("brain-tidy")) }, "Tidy up"),
+    h("button", { type: "button", class: "btn", "data-focus": "brain-tidy", title: "An AI suggests what to delete, merge or save as a template. Nothing changes until you approve. To delete something yourself, right-click it in the list.", onclick: () => ((ui.view = "helper"), redrawKeepingFocus("brain-tidy")) }, "Tidy up"),
     optionsBtn,
   );
 }
@@ -260,8 +262,36 @@ function fileColumn() {
  */
 function fileRows() {
   const q = ui.query.trim().toLowerCase();
-  const shown = q ? ui.files.filter((f) => f.path.toLowerCase().includes(q) || (ui.texts.get(f.path) ?? "").toLowerCase().includes(q)) : ui.files;
-  if (!shown.length) return h("p", { class: "brain-empty" }, q ? `No notes match '${ui.query.trim()}'.` : "No notes yet.");
+  const match = (f) => !q || f.path.toLowerCase().includes(q) || (ui.texts.get(f.path) ?? "").toLowerCase().includes(q);
+  const shown = liveFiles().filter(match);
+  const archived = ui.files.filter((f) => isArchived(f.path) && match(f));
+  if (!shown.length && !archived.length) return h("p", { class: "brain-empty" }, q ? `No notes match '${ui.query.trim()}'.` : "No notes yet.");
+  return [shown.length ? folderTree(shown) : h("p", { class: "brain-empty" }, `No notes match '${ui.query.trim()}'.`), archived.length ? archiveSection(archived, Boolean(q)) : null];
+}
+
+/** Notes that aren't archived: the ones the list, the map and the count show. */
+function liveFiles() {
+  return ui.files.filter((f) => !isArchived(f.path));
+}
+
+/**
+ * The archive, folded at the bottom of the list (closed unless you open it or a search
+ * matches inside it). Archived notes stay on this PC, but aren't on the map or sent to the AIs.
+ */
+function archiveSection(files, searching) {
+  const box = h(
+    "details",
+    { class: "brain-archive", open: ui.archiveOpen || searching ? true : null },
+    h("summary", {}, icon("folder"), h("span", {}, "Archive"), h("span", { class: "faint" }, String(files.length))),
+    h("p", { class: "faint brain-archive-note" }, "Kept on this PC, but not on the map or sent to the AIs. Right-click a note or folder to delete it."),
+    folderTree(files, { archived: true }),
+  );
+  box.addEventListener("toggle", () => !searching && (ui.archiveOpen = box.open));
+  return box;
+}
+
+/** Notes grouped by folder, each folder with a header. In the archive: no "+" (new note) and no "private" tags. */
+function folderTree(shown, { archived = false } = {}) {
   const lit = new Set(ui.lit?.paths ?? []);
   const byFolder = new Map(); // "" = the top of the Brain
   for (const f of shown) {
@@ -276,13 +306,13 @@ function fileRows() {
     const head = folder
       ? h(
           "div",
-          { class: "brain-folder", style: `--depth:${depth - 1}` },
+          { class: "brain-folder", style: `--depth:${depth - 1}`, tabindex: "0", "aria-label": `${folder} folder, ${files.length} ${files.length === 1 ? "note" : "notes"}. Menu key or Shift+F10 for Delete`, title: `${folder}/ (right-click for Delete)`, oncontextmenu: (e) => openItemMenu(e, folder, true) },
           icon("folder"),
           h("span", { class: "brain-folder-name" }, `${folder}/`),
           h("span", { class: "faint" }, String(files.length)),
           h("span", { class: "grow" }),
           isTauri() ? h("button", { type: "button", class: "btn-text", title: `Open ${folder} in File Explorer`, "aria-label": `Open ${folder} in File Explorer`, onclick: () => openInNotepad(folder) }, "Open") : null,
-          h("button", { type: "button", class: "icon-btn brain-folder-add", title: `New note in ${folder}`, "aria-label": `New note in ${folder}`, onclick: () => newNote(`${folder}/`) }, icon("plus")),
+          archived ? null : h("button", { type: "button", class: "icon-btn brain-folder-add", title: `New note in ${folder}`, "aria-label": `New note in ${folder}`, onclick: () => newNote(`${folder}/`) }, icon("plus")),
         )
       : null;
     return h(
@@ -303,18 +333,74 @@ function fileRows() {
               "aria-current": f.path === ui.selected ? "true" : null,
               title: f.path,
               onclick: () => selectNote(f.path, "note"),
+              oncontextmenu: (e) => openItemMenu(e, f.path, false),
             },
             h("span", { class: `brain-dot g-${groupOf(f.path)}${lit.has(f.path) ? " is-lit" : ""}`, "aria-hidden": "true" }),
             h("span", { class: "brain-file-name" }, f.path.slice(folder ? folder.length + 1 : 0)),
             lit.has(f.path) ? h("span", { class: "visually-hidden" }, " (read by the AI)") : null,
             ui.blocked.has(f.path) ? h("span", { class: "brain-file-flag", title: "Not sent to the AIs: it looks like it holds a key or password" }, "not sent") : null,
             ui.unreadable.has(f.path) ? h("span", { class: "brain-file-flag", title: "Roundtable can't open this note (not UTF-8 text, or too big)" }, "can't open") : null,
-            ui.private?.has(f.path) ? h("span", { class: "brain-file-flag", title: "Private: never sent to an AI (it's in a private/ folder or starts with private: true)" }, "private") : null,
+            ui.private?.has(f.path) && !archived ? h("span", { class: "brain-file-flag", title: "Private: never sent to an AI (it's in a private/ folder or starts with private: true)" }, "private") : null,
           ),
         ),
       ),
     );
   });
+}
+
+// ---------- Right-click: Delete ----------
+
+/** Where a delete goes in the desktop app. "Normally": Windows asks first if it can't use the Recycle Bin. */
+const RECYCLE_TEXT = "It normally goes to the Windows Recycle Bin, so you can get it back from there.";
+
+/**
+ * The small menu for a note or folder in the list (right-click, or the Menu key /
+ * Shift+F10 on a focused row). Notes and folders Roundtable needs only get "Open".
+ */
+function openItemMenu(e, path, isFolder) {
+  e.preventDefault();
+  e.stopPropagation();
+  const anchor = e.currentTarget;
+  const close = () => closeMenu?.();
+  const item = (label, fn, cls = "") => h("button", { type: "button", class: `brain-menu-item${cls}`, onclick: () => (close(), fn()) }, label);
+  const kept = isProtectedPath(path);
+  const closeMenu = openPopover({
+    anchor,
+    label: `${path}${isFolder ? "/" : ""} actions`,
+    className: "brain-menu",
+    content: h(
+      "div",
+      {},
+      isFolder ? null : item("Open", () => selectNote(path, "note")),
+      isTauri() ? item(isFolder ? "Open in File Explorer" : "Open in Notepad", () => openInNotepad(path)) : null,
+      kept ? h("p", { class: "faint brain-menu-note" }, "Roundtable needs this one, so it can't be deleted.") : item(isFolder ? "Delete folder..." : "Delete...", () => confirmDelete(path, isFolder), " is-danger"),
+    ),
+  });
+}
+
+/** Ask first, then delete a note or a whole folder (Windows: to the Recycle Bin). */
+async function confirmDelete(path, isFolder) {
+  const inside = isFolder ? ui.files.filter((f) => f.path.startsWith(`${path}/`)) : [];
+  const where = isTauri() ? RECYCLE_TEXT : "This can't be undone.";
+  const ok = await confirmDialog({
+    title: isFolder ? `Delete the ${path}/ folder?` : `Delete ${path}?`,
+    message: isFolder ? `This deletes the folder and everything in it (${inside.length} ${inside.length === 1 ? "note" : "notes"}, plus any other files) from your Brain. ${where}` : `This deletes the note from your Brain. ${where}`,
+    confirmLabel: "Delete",
+    danger: true,
+  });
+  if (!ok) return;
+  const result = await deleteFromBrain(isFolder ? `${path}/` : path);
+  if (!result.ok) return showError(result.error);
+  const goneSelected = isFolder ? ui.selected.startsWith(`${path}/`) : ui.selected === path;
+  if (goneSelected) {
+    ui.selected = "map.md";
+    ui.draft = null;
+    if (ui.view === "note") ui.view = "map";
+  }
+  announce(`Deleted ${path}${isFolder ? "/" : ""}`);
+  // The row that was right-clicked is gone: put focus on the search box instead of nowhere.
+  setTimeout(() => document.querySelector(".brain-search input")?.focus(), 0);
+  // The page redraws itself: deleteFromBrain sends the "brain" event.
 }
 
 /** "New project": a folder in projects/ with README.md (goal and done checks), decisions.md and progress.md. */
@@ -465,13 +551,13 @@ function mainColumn() {
 /** The 3D map. Clicking a note selects it (no page redraw, so the view stays smooth); "Open note" opens it. */
 function map3dView() {
   const links = findLinks([...ui.texts].map(([path, text]) => ({ path, text })));
-  const { nodes, edges, hidden } = layoutMap3d(ui.files.map((f) => f.path), { links });
+  const { nodes, edges, hidden } = layoutMap3d(liveFiles().map((f) => f.path), { links });
   const canvas = map3d({
     nodes,
     edges,
     lit: new Set(ui.lit?.paths ?? []),
     litLabel: ui.lit?.label ?? "",
-    count: ui.files.length,
+    count: liveFiles().length,
     selected: ui.selected,
     onSelect: (path) => {
       if (ui.draft !== null && path !== ui.selected) return false; // keep the note with unsaved changes selected
@@ -513,7 +599,7 @@ function litNote() {
 function mapView() {
   const links = findLinks([...ui.texts].map(([path, text]) => ({ path, text })));
   const { nodes, edges, hidden } = layoutMap(
-    ui.files.map((f) => f.path),
+    liveFiles().map((f) => f.path),
     { links },
   );
   const at = new Map(nodes.map((n) => [n.path, n]));
@@ -581,6 +667,7 @@ function noteView() {
       used,
       h("span", { class: "grow" }),
       isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad(ui.selected) }, "Open in Notepad") : null,
+      isProtectedPath(ui.selected) ? null : h("button", { type: "button", class: "btn", onclick: () => confirmDelete(ui.selected, false) }, "Delete"),
       h("button", { type: "button", class: "btn btn-primary brain-save", disabled: true, onclick: saveNote, "aria-keyshortcuts": "Control+S" }, "Save"),
     ),
     box,
@@ -713,9 +800,11 @@ function queueColumn() {
 
 function queueCard(p) {
   const move = p.action === "archive" || p.action === "delete";
-  const verb = p.action === "archive" ? "archive" : p.action === "delete" ? "delete" : p.action === "replace" ? "rewrite" : ui.files.some((f) => f.path === p.file) ? "add to" : "create";
+  const verb = p.action === "archive" ? "archive" : p.action === "delete" ? (p.file.endsWith("/") ? "delete the folder" : "delete") : p.action === "replace" ? "rewrite" : ui.files.some((f) => f.path === p.file) ? "add to" : "create";
+  const bin = isTauri() ? RECYCLE_TEXT : "This can't be undone.";
+  const inside = p.file.endsWith("/") ? ui.files.filter((f) => f.path.startsWith(p.file)).length : 0;
   const diffEl = move
-    ? h("p", { class: "brain-move" }, p.action === "archive" ? `The whole note moves to archive/${p.file}. It stays on your PC and can be moved back.` : `The whole note moves to archive/deleted/${p.file}. Nothing is erased: you can move it back, or remove it for good in File Explorer.`, h("br"), h("span", { class: "faint" }, `Reason: ${p.text}`))
+    ? h("p", { class: "brain-move" }, p.action === "archive" ? `The note moves to the Archive at the bottom of the list. It stays on your PC, off the map, and isn't sent to the AIs.` : p.file.endsWith("/") ? `Approving deletes this folder and everything in it (${inside} ${inside === 1 ? "note" : "notes"}, plus any other files). ${bin}` : `Approving deletes this note. ${bin}`, h("br"), h("span", { class: "faint" }, `Reason: ${p.text}`))
     : h("div", { class: "brain-diff", "aria-label": "What changes" }, h("span", { class: "faint" }, "Loading..."));
   if (!move) readNote(p.file).then((current) => {
     const rows = diffLines(current ?? "", applyProposal(current, p)).filter((r, i, all) => r.type !== "same" || all.length < 40);
@@ -740,7 +829,7 @@ function queueCard(p) {
       const result = await approveChange(p.id);
       if (!result.ok) return showError(result.error);
       if (result.warning) showError(result.warning);
-      announce(`Approved. ${result.file} updated`);
+      announce(p.action === "delete" ? `Approved. ${result.file} deleted` : `Approved. ${result.file} updated`);
     }),
   );
   const editBtn = h("button", { type: "button", class: "btn", hidden: move ? true : null }, editing ? "Save edit" : "Edit");
@@ -767,7 +856,7 @@ function queueCard(p) {
       "div",
       {},
       // Every suggestion is one of three kinds: a new fact, a change to an old one, or removing what's out of date.
-      h("span", { class: `chip mem-op mem-${move ? "delete" : verb === "rewrite" ? "update" : "add"}` }, move ? "DELETE" : verb === "rewrite" ? "UPDATE" : "ADD"),
+      h("span", { class: `chip mem-op mem-${p.action === "delete" ? "delete" : p.action === "archive" || verb === "rewrite" ? "update" : "add"}` }, p.action === "delete" ? "DELETE" : p.action === "archive" ? "ARCHIVE" : verb === "rewrite" ? "UPDATE" : "ADD"),
       " ",
       h("b", {}, p.seat),
       ` wants to ${verb} `,

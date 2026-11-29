@@ -8,6 +8,7 @@ import { state, usableModels, saveSettings } from "../state.js";
 import { send, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
 import { confirmDialog } from "./focus.js";
+import { isTauri } from "../lib/http.js";
 import { helperSystem, takeChanges, takeTidy, tidyRequest, helperMessages, STARTERS } from "../lib/brain/helper.js";
 import { listProjects } from "../lib/workspace/projects.js";
 import { readAllNotes, proposeChange, approveChange } from "../lib/brain/store.js";
@@ -135,20 +136,22 @@ export function brainHelper({ selected, onChanged }) {
             "div",
             { class: "bh-props" },
             h("p", { class: "faint" }, `Suggested ${m.proposals.length === 1 ? "change" : "changes"} (also listed under "Waiting for your OK"):`),
-            h("ul", {}, m.proposals.map((p) => h("li", {}, h("span", { class: "bh-mono" }, { replace: "REPLACE", archive: "ARCHIVE", delete: "DELETE (to archive/deleted)", append: "ADD TO" }[p.action] ?? "ADD TO"), ` ${p.file}`, p.done ? h("span", { class: "faint" }, ` · ${p.done}`) : null))),
+            h("ul", {}, m.proposals.map((p) => h("li", {}, h("span", { class: "bh-mono" }, { replace: "REPLACE", archive: "ARCHIVE", delete: "DELETE", append: "ADD TO" }[p.action] ?? "ADD TO"), ` ${p.file}`, p.done ? h("span", { class: "faint" }, ` · ${p.done}`) : null))),
             waiting.length
               ? h("button", { type: "button", class: "btn", onclick: async () => {
                   const replaces = waiting.filter((p) => p.action === "replace").map((p) => p.file);
-                  const moves = waiting.filter((p) => p.action === "archive" || p.action === "delete").map((p) => `${p.file} (${p.action === "archive" ? "to archive/" : "to archive/deleted/"})`);
+                  const archives = waiting.filter((p) => p.action === "archive").map((p) => p.file);
+                  const deletes = waiting.filter((p) => p.action === "delete").map((p) => p.file);
                   const ok = await confirmDialog({
                     title: `Save ${waiting.length === 1 ? "this change" : `these ${waiting.length} changes`}?`,
-                    message: `${moves.length ? `This MOVES ${moves.join(", ")}; nothing is erased. ` : ""}${replaces.length ? `This REPLACES the whole text of ${replaces.join(", ")} with the helper's version (any edits made since it was suggested are replaced too; the old text is kept under Earlier versions). ` : ""}To see each change line by line first, use "Waiting for your OK" on the right.`,
-                    confirmLabel: "Save",
+                    message: `${deletes.length ? `This DELETES ${deletes.join(", ")}${deletes.some((f) => f.endsWith("/")) ? " (folders with everything in them)" : ""}${isTauri() ? ", normally to the Windows Recycle Bin" : ""}. ` : ""}${archives.length ? `This moves ${archives.join(", ")} to the Archive. ` : ""}${replaces.length ? `This REPLACES the whole text of ${replaces.join(", ")} with the helper's version (any edits made since it was suggested are replaced too; the old text is kept under Earlier versions). ` : ""}To see each change line by line first, use "Waiting for your OK" on the right.`,
+                    confirmLabel: deletes.length ? "Approve and delete" : "Save",
+                    danger: deletes.length > 0,
                   });
                   if (!ok) return;
                   for (const p of waiting) {
                     const r = await approveChange(p.id);
-                    p.done = r.ok ? "saved" : r.error;
+                    p.done = r.ok ? (p.action === "delete" ? "deleted" : "saved") : /isn't waiting any more/.test(r.error ?? "") ? "dropped (its note was deleted)" : r.error;
                   }
                   announce("Saved the suggested changes");
                   onChanged();

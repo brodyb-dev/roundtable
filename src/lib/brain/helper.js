@@ -14,6 +14,7 @@
 
 import { pickNotes } from "./context.js";
 import { MAX_PROPOSAL_CHARS } from "./queue.js";
+import { isProtectedPath } from "./paths.js";
 
 /** About how much note text the helper reads per question (characters, about 4,000 tokens). */
 export const HELPER_BUDGET = 16000;
@@ -115,18 +116,20 @@ export function takeChanges(answer) {
 /** The "Tidy up" request. `projects`: [{ name, status, modified (date text) }] from the Workspace. */
 export function tidyRequest(projects = []) {
   return `Go through my whole Brain${projects.length ? " and my Workspace projects" : ""} and help me tidy up. For each note that needs it, suggest ONE of:
-- archive (old or finished, worth keeping but not reading every day): <brain-tidy file="name.md" action="archive">why</brain-tidy>
-- delete (empty, a duplicate, or no longer true): <brain-tidy file="name.md" action="delete">why</brain-tidy>
+- delete (empty, a test, a duplicate, or no longer true): <brain-tidy file="name.md" action="delete">why</brain-tidy>
+- delete a whole folder (a project that's finished, abandoned or only a test): <brain-tidy file="projects/folder-name/" action="delete">why</brain-tidy>
+- archive (only for something finished that I'd still want to look back at): <brain-tidy file="name.md" action="archive">why</brain-tidy>
 - merge two notes that say the same thing: a <brain-change file="keep.md" action="replace"> with the merged text, then delete the other one
 - save as a template (a note or finished project worth reusing): <brain-tidy file="templates/short-name.md" action="template">the template text</brain-tidy>
-Leave alone anything that's fine (say so briefly), never touch map.md's purpose, changelog.md, or anything in archive/. At most ${MAX_CHANGES} suggestions; start with the ones that help most. Give a one-line reason for each.${projects.length ? `\n\nMy Workspace projects:\n${projects.map((p) => `- ${p.name} (${p.status}, last worked on ${p.modified})`).join("\n")}` : ""}`;
+Prefer delete over archive: a deleted note goes to the Windows Recycle Bin once I approve. Leave alone anything that's fine (say so briefly), and never touch map.md, changelog.md or the me/, projects/ and skills/ README notes. At most ${MAX_CHANGES} suggestions; start with the ones that help most. Give a one-line reason for each.${projects.length ? `\n\nMy Workspace projects:\n${projects.map((p) => `- ${p.name} (${p.status}, last worked on ${p.modified})`).join("\n")}` : ""}`;
 }
 
 const TIDY_BLOCK = /<brain-tidy\s+file\s*=\s*["']([^"'<>]{1,200})["']\s+action\s*=\s*["'](archive|delete|template)["']\s*>([\s\S]*?)<\/brain-tidy>/gi;
 
 /**
  * Take the Tidy up blocks out of an answer (as well as normal change blocks).
- * archive/delete -> a move (the reason is kept); template -> a new note under templates/.
+ * delete -> to the Recycle Bin once approved (a note, or a folder ending in /);
+ * archive -> a move to archive/ (the reason is kept); template -> a new note under templates/.
  * @returns {{ text, changes: { file, action, text }[], problems: string[] }}
  */
 export function takeTidy(answer) {
@@ -135,8 +138,8 @@ export function takeTidy(answer) {
   const rest = String(answer ?? "").replace(TIDY_BLOCK, (_, file, action, body) => {
     const clean = body.trim();
     const f = file.trim();
-    if (/^(changelog\.md|map\.md|archive\/)/i.test(f) && action !== "template") {
-      problems.push(`${f} is left as it is: Tidy up doesn't move that one.`);
+    if (action !== "template" && (isProtectedPath(f) || (action === "archive" && /^archive\//i.test(f)))) {
+      problems.push(`${f} is left as it is: Tidy up doesn't ${action} that one.`);
       return "";
     }
     if (action === "template") tidy.push({ file: f.startsWith("templates/") ? f : `templates/${f.split("/").pop()}`, action: "append", text: clean || "(empty template)" });
