@@ -12,6 +12,15 @@ export function formatCount(n) {
   return Math.round(n).toLocaleString("en-US");
 }
 
+/** "950", "12.4k", "717k", "1.2M": a big count in a few characters (the full number goes in a tooltip). */
+export function shortCount(n) {
+  const v = Math.round(n);
+  if (Math.abs(v) < 10_000) return v.toLocaleString("en-US");
+  if (Math.abs(v) < 100_000) return `${(v / 1000).toFixed(1)}k`;
+  if (Math.abs(v) < 1_000_000) return `${Math.round(v / 1000)}k`;
+  return `${(v / 1_000_000).toFixed(1)}M`;
+}
+
 /** "Free", "$0.002", or "Cost unknown". */
 export function formatCost(costUsd) {
   if (costUsd === null || costUsd === undefined) return "Cost unknown";

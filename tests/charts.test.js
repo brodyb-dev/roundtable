@@ -35,17 +35,17 @@ test("categoryStats: questions, most used and best approved per type", () => {
   assert.equal(rows[1].best.score, 50);
 });
 
-test("donutSlices: top 5 own a color, the rest is Other, colors follow the AI", () => {
-  const rows = ["a", "b", "c", "d", "e", "f", "g"].map((id, i) => ({ modelId: id, tokens: 70 - i * 10 }));
+test("donutSlices: top 7 own a color, the rest is Other, colors follow the AI", () => {
+  const rows = ["a", "b", "c", "d", "e", "f", "g", "h", "i"].map((id, i) => ({ modelId: id, tokens: 90 - i * 10 }));
   const order = rows.map((r) => r.modelId);
   const slices = donutSlices(rows, (r) => r.tokens, order, (id) => id.toUpperCase());
-  assert.equal(slices.length, 6);
-  assert.deepEqual(slices.map((s) => s.color), ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5", "--series-other"]);
-  assert.equal(slices[5].label, "Other");
-  assert.equal(slices[5].value, 30); // f (20) + g (10)
+  assert.equal(slices.length, 8);
+  assert.deepEqual(slices.map((s) => s.color), ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6", "--series-7", "--series-other"]);
+  assert.equal(slices[7].label, "Other");
+  assert.equal(slices[7].value, 30); // h (20) + i (10)
 });
 
-test("donutSlices: Other adds up everyone outside the top 5; zero values are left out", () => {
+test("donutSlices: Other adds up everyone outside the top 7; zero values are left out", () => {
   const rows = [
     { modelId: "a", v: 50 },
     { modelId: "b", v: 30 },
@@ -126,4 +126,13 @@ test("thinking is picked up from every kind of AI", () => {
   assert.equal(parseSseLine('data: {"choices":[{"delta":{"content":"hi"}}]}').thinking, "");
   assert.deepEqual(parseCli('{"type":"stream_event","event":{"delta":{"type":"thinking_delta","thinking":"why"}}}'), { thinking: "why" });
   assert.deepEqual(parseCli('{"type":"item.completed","item":{"type":"reasoning","text":"plan"}}'), { thinking: "plan\n" });
+});
+
+test("shortCount: big counts fit in a few characters", async () => {
+  const { shortCount } = await import("../src/lib/format.js");
+  assert.equal(shortCount(950), "950");
+  assert.equal(shortCount(9999), "9,999");
+  assert.equal(shortCount(12_449), "12.4k");
+  assert.equal(shortCount(716_521), "717k");
+  assert.equal(shortCount(1_234_567), "1.2M");
 });

@@ -36,6 +36,8 @@
   --series-3: #199e70;
   --series-4: #c98500;
   --series-5: #d55181;
+  --series-6: #8b6fe0;
+  --series-7: #2aa3b8;
   --series-other: #6b7280;
   /* Lines on the Home token chart: the same colors in the dark theme. */
   --line-1: var(--series-1);
@@ -123,6 +125,8 @@
   --series-3: #1baf7a;
   --series-4: #eda100;
   --series-5: #e87ba4;
+  --series-6: #7a5ccf;
+  --series-7: #1f93a8;
   --series-other: #9aa0aa;
   /* Darker line steps for the light theme: each has at least 3:1 on white (4.4 to 5.7:1). */
   --line-1: #2a78d6;

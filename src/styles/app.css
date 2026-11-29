@@ -1589,6 +1589,7 @@ body.is-resizing {
   margin: 0 auto;
   padding: var(--s5) var(--s5) var(--s6);
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a wide table scrolls in its own box instead of widening the page */
   gap: var(--s4);
 }
 .page-title {
@@ -2099,6 +2100,7 @@ body.is-resizing {
 .donut-legend {
   flex: 1;
   min-width: 220px;
+  max-width: 460px; /* the numbers stay next to the names, not across the page */
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2107,11 +2109,19 @@ body.is-resizing {
 }
 .donut-legend li {
   display: grid;
-  grid-template-columns: 12px 1fr auto auto;
+  grid-template-columns: 12px minmax(0, 1fr) auto 40px;
   align-items: center;
   gap: var(--s2);
   padding: 4px var(--s2);
   border-radius: var(--r-sm);
+}
+.donut-legend li > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.donut-legend li > span:last-child {
+  text-align: right;
 }
 .donut-legend li.hot {
   background: var(--hover);

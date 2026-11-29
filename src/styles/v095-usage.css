@@ -11,6 +11,7 @@
 /* Everything behind "More data". Same spacing as the page column it sits in. */
 .usage-more {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s4);
 }
 
@@ -67,7 +68,9 @@
 }
 .us-value {
   font: 500 18px/1.2 var(--mono);
-  overflow-wrap: anywhere;
+  white-space: nowrap; /* big numbers are shortened (717k); the full number is in the tooltip */
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .us-label {
   font-size: 12px;
