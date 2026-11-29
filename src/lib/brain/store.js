@@ -12,7 +12,7 @@ import { get, set } from "../storage.js";
 import { isTauri } from "../http.js";
 import { state, emit } from "../../state.js";
 import { fromDisk, toDisk } from "./text.js";
-import { cleanNotePath } from "./paths.js";
+import { cleanNotePath, cleanFolderPath, isProtectedPath } from "./paths.js";
 import { findSecrets, secretMessage } from "./secrets.js";
 import { propose, dropProposal, editProposal, applyProposal } from "./queue.js";
 import { changelogLine, appendChangelog } from "./changelog.js";
@@ -73,6 +73,12 @@ export function memoryIO(files = MEMORY_STARTERS) {
       disk.delete(from);
       return name;
     },
+    async remove(path) {
+      const folder = /\.md$/i.test(path) ? null : `${path.replace(/\/+$/, "")}/`;
+      const hits = folder ? [...disk.keys()].filter((k) => k.startsWith(folder)) : disk.has(path) ? [path] : [];
+      if (!hits.length) throw new Error(`${path} isn't in the Brain any more.`);
+      for (const k of hits) disk.delete(k);
+    },
     async open() {},
   };
 }
@@ -97,6 +103,10 @@ const tauriIO = {
   async move(from, to) {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke("brain_move", { from, to });
+  },
+  async remove(path) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke("brain_delete", { path }); // Windows: to the Recycle Bin
   },
   async saveVersion(path, text) {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -341,15 +351,50 @@ export function proposeChange(input) {
   });
 }
 
+/**
+ * Delete a note, or a whole folder ("projects/old-trip/"), from the Brain. On Windows it
+ * goes to the Recycle Bin. The page asks first; this just does it, logs it, and drops
+ * any waiting suggestions for what was deleted.
+ * @returns {Promise<{ ok: true, file } | { ok: false, error }>}
+ */
+export function deleteFromBrain(path, { seat = "You", approver = "you" } = {}) {
+  return oneAtATime(() => removeNow(path, { seat, approver }));
+}
+
+async function removeNow(path, { seat, approver }) {
+  const isNote = /\.md$/i.test(String(path ?? "").trim());
+  const clean = isNote ? cleanNotePath(path) : cleanFolderPath(path);
+  if (!clean) return { ok: false, error: `"${path}" isn't a note or folder in the Brain.` };
+  if (isProtectedPath(clean)) return { ok: false, error: `${clean} is one of the notes Roundtable needs, so it can't be deleted. You can clear its text instead.` };
+  try {
+    await folder().remove(clean);
+  } catch (err) {
+    return { ok: false, error: errorText(err, `Couldn't delete ${clean}.`) };
+  }
+  const prefix = isNote ? null : `${clean}/`;
+  const gone = (f) => (prefix ? String(f).startsWith(prefix) : f === clean);
+  for (const k of [...cache.keys()]) if (gone(k)) cache.delete(k);
+  await logChange({ file: isNote ? clean : prefix, action: isNote ? "deleted" : "folder deleted", seat, approver });
+  // Suggestions for something that's gone can't be approved any more.
+  await set("brainQueue", (await loadQueue()).filter((x) => !gone(x.file)));
+  emit("brain");
+  return { ok: true, file: isNote ? clean : prefix };
+}
+
 /** "Approve": write the change to its note (from a fresh read) and log it. */
 export function approveChange(id, { approver = "you" } = {}) {
   return oneAtATime(async () => {
     const p = (await loadQueue()).find((x) => x.id === id);
     if (!p) return { ok: false, error: "That change isn't waiting any more." };
-    if (p.action === "archive" || p.action === "delete") {
-      // Tidy up: the note is moved, never erased. Deleted notes go to archive/deleted/,
-      // where they can be moved back (or removed for good in File Explorer).
-      const to = `${p.action === "archive" ? "archive" : "archive/deleted"}/${p.file}`;
+    if (p.action === "delete") {
+      // Tidy up "delete", approved: gone from the Brain (Windows: the Recycle Bin).
+      // removeNow also drops this suggestion (and any others for the same note) from the queue.
+      return removeNow(p.file, { seat: p.seat, approver });
+    }
+    if (p.action === "archive") {
+      // Tidy up "archive": the note moves to archive/, which the page keeps out of the way
+      // (folded at the bottom of the list, off the map, never sent to the AIs).
+      const to = `archive/${p.file}`;
       let moved;
       try {
         moved = await folder().move(p.file, to);
@@ -357,7 +402,7 @@ export function approveChange(id, { approver = "you" } = {}) {
         return { ok: false, error: errorText(err, `Couldn't move ${p.file}.`) };
       }
       cache.delete(p.file);
-      await logChange({ file: p.file, action: p.action === "archive" ? `archived to ${moved}` : `moved to ${moved}`, seat: p.seat, approver });
+      await logChange({ file: p.file, action: `archived to ${moved}`, seat: p.seat, approver });
       await set("brainQueue", dropProposal(await loadQueue(), id));
       emit("brain");
       return { ok: true, file: moved };
@@ -444,10 +489,15 @@ async function readAll({ limit = 200, maxBytes = 20_000 } = {}) {
       }
     }
     if (findSecrets(text, keys).length) blocked.push(f.path);
-    else if (isPrivateNote(f.path, text) || /^archive\/deleted\//i.test(f.path)) privateNotes.push(f.path); // deleted by Tidy up: kept, never sent
+    else if (isPrivateNote(f.path, text) || isArchived(f.path)) privateNotes.push(f.path); // archived: kept on the PC, never sent
     else files.push({ path: f.path, text });
   }
   return { files, blocked, unreadable, private: privateNotes };
+}
+
+/** Notes in archive/ (Tidy up's Archive, and the old archive/deleted/): kept on the PC, out of the way. */
+export function isArchived(path) {
+  return /^archive\//i.test(path);
 }
 
 /** True when the brain should be sent with questions (Brain page switch, on by default). */

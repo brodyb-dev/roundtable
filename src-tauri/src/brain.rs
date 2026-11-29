@@ -174,7 +174,7 @@ pub fn brain_write(app: tauri::AppHandle, path: String, text: String) -> Result<
     write_note(&brain_root(&app)?, &path, &text)
 }
 
-/// Move a note inside the Brain (Tidy up: Archive, or Delete into archive/deleted/).
+/// Move a note inside the Brain (Tidy up: Archive moves it into archive/).
 /// Never replaces a note: if the new name is taken, " (2)", " (3)"... is added.
 /// Returns the name it ended up with.
 pub fn move_note(root: &Path, from: &str, to: &str) -> Result<String, String> {
@@ -200,6 +200,86 @@ pub fn move_note(root: &Path, from: &str, to: &str) -> Result<String, String> {
 #[tauri::command]
 pub fn brain_move(app: tauri::AppHandle, from: String, to: String) -> Result<String, String> {
     move_note(&brain_root(&app)?, &from, &to)
+}
+
+/// Notes and folders Roundtable needs: they can't be deleted (they'd come straight back
+/// anyway, because ensure_brain makes any missing starter file).
+pub fn is_protected(rel: &str) -> bool {
+    let rel = rel.trim().trim_end_matches(['/', '\\']).replace('\\', "/").to_ascii_lowercase();
+    matches!(rel.as_str(), "me" | "projects" | "skills") || STARTER_FILES.iter().any(|(p, _)| p.eq_ignore_ascii_case(&rel))
+}
+
+/// Check a delete request and return the full path: a note (.md) or a folder inside the brain.
+pub fn delete_target(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let clean = rel.trim().trim_end_matches(['/', '\\']);
+    if is_protected(clean) {
+        return Err(format!("{clean} is one of the notes Roundtable needs, so it can't be deleted. You can clear its text instead."));
+    }
+    let path = if clean.to_ascii_lowercase().ends_with(".md") { safe_join(root, clean)? } else { safe_folder(root, clean)? };
+    if !path.exists() {
+        return Err(format!("{clean} isn't in the Brain any more."));
+    }
+    // Check the real place on disk too, so a Windows short name ("PROJEC~1") or different
+    // capitals can't reach the Brain itself or a note Roundtable needs.
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let target = real(&path);
+    let kept = std::iter::once(root.to_path_buf())
+        .chain(["me", "projects", "skills"].iter().map(|d| root.join(d)))
+        .chain(STARTER_FILES.iter().map(|(p, _)| root.join(p)));
+    for k in kept {
+        if target.is_some() && real(&k) == target {
+            return Err(format!("{clean} is one of the notes Roundtable needs, so it can't be deleted. You can clear its text instead."));
+        }
+    }
+    Ok(path)
+}
+
+/// Delete a note or a whole folder (Brain list: right-click, Delete; or an approved Tidy up delete).
+/// On Windows it goes to the Recycle Bin, so a mistake can still be undone from there.
+/// `async` so Tauri runs it off the main thread: a big folder can't freeze the window.
+#[tauri::command]
+pub async fn brain_delete(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let target = delete_target(&brain_root(&app)?, &path)?;
+    to_recycle_bin(&target).map_err(|e| format!("Couldn't delete {path}. {e}"))
+}
+
+#[cfg(windows)]
+fn to_recycle_bin(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{SHFileOperationW, SHFILEOPSTRUCTW};
+    // The Windows "move to the Recycle Bin" call. It wants the path ending in two zeros.
+    let mut from: Vec<u16> = path.as_os_str().encode_wide().collect();
+    from.extend([0, 0]);
+    const FO_DELETE: u32 = 3;
+    const FOF_SILENT: u16 = 0x4; // no progress window
+    const FOF_NOCONFIRMATION: u16 = 0x10; // the app already asked
+    const FOF_ALLOWUNDO: u16 = 0x40; // Recycle Bin, not erased
+    const FOF_NOERRORUI: u16 = 0x400; // errors come back here instead of a Windows box
+    const FOF_WANTNUKEWARNING: u16 = 0x4000; // if it can't go to the Recycle Bin, Windows asks before erasing
+    // SAFETY: every field is set or zero (null pointers are allowed), and `from` lives until the call returns.
+    let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
+    op.wFunc = FO_DELETE as _;
+    op.pFrom = from.as_ptr();
+    op.fFlags = (FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI | FOF_WANTNUKEWARNING) as _;
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if op.fAnyOperationsAborted != 0 {
+        return Err("Nothing was deleted (it was cancelled).".to_string());
+    }
+    if code != 0 || path.exists() {
+        // 32 and 0x20 = in use; the rest are rare (too long a path, no permission).
+        return Err(if code == 32 || code == 0x20 {
+            "It's open in another program. Close it in Notepad or File Explorer, then try again.".to_string()
+        } else {
+            format!("Windows refused (code {code}). Try deleting it in File Explorer (Options, Open the Brain folder).")
+        });
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn to_recycle_bin(path: &Path) -> Result<(), String> {
+    let result = if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+    result.map_err(|e| e.to_string())
 }
 
 /// Open a note in Notepad (Windows), a folder inside the brain in File Explorer,
@@ -392,6 +472,40 @@ mod tests {
         assert_eq!(list_versions(&hist, "learnings.md").unwrap()[0].0, back);
         assert_eq!(read_version(&hist, "learnings.md", &back).unwrap(), "after clock change");
         let _ = std::fs::remove_dir_all(&hist);
+    }
+
+    #[test]
+    fn deletes_notes_and_folders_but_not_the_ones_roundtable_needs() {
+        let root = std::env::temp_dir().join(format!("rt-brain-del-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        ensure_brain(&root).unwrap();
+        write_note(&root, "projects/old-trip/README.md", "# Old trip").unwrap();
+        for keep in ["map.md", "changelog.md", "me/README.md", "projects", "projects/", "skills\\", "ME"] {
+            assert!(delete_target(&root, keep).is_err(), "{keep} should be kept");
+        }
+        for bad in ["../x.md", "C:/Windows", "", "..", "projects/../../x"] {
+            assert!(delete_target(&root, bad).is_err(), "{bad} should be refused");
+        }
+        assert!(delete_target(&root, "projects/missing").unwrap_err().contains("isn't in the Brain"));
+        assert_eq!(delete_target(&root, "projects/old-trip/").unwrap(), root.join("projects").join("old-trip"));
+        assert!(delete_target(&root, "projects/old-trip/README.md").is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The real Recycle Bin call. Ignored by default (it leaves a test folder in the
+    /// Recycle Bin); run it with `cargo test -- --ignored recycle`.
+    #[test]
+    #[ignore]
+    fn recycle_bin_delete_really_removes_the_folder() {
+        let root = std::env::temp_dir().join(format!("rt-brain-bin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write_note(&root, "projects/old-trip/README.md", "# Old trip").unwrap();
+        write_note(&root, "dup.md", "# Dup").unwrap();
+        to_recycle_bin(&delete_target(&root, "projects/old-trip/").unwrap()).unwrap();
+        to_recycle_bin(&delete_target(&root, "dup.md").unwrap()).unwrap();
+        assert!(!root.join("projects").join("old-trip").exists());
+        assert!(!root.join("dup.md").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -157,6 +157,12 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Spending limit:** set Agents > Team settings > limit to 0.01 and run a paid Team task: it pauses with a plain message; Continue the run carries on.
 - [ ] **Idle clean-up (optional):** Brain > Options > Free clean-up suggestions on, Ollama running with a model, leave the app alone 2 minutes: suggestions appear in "to review", labeled ADD/UPDATE/DELETE.
 
+## 4k. Brain clean-up (2026-11-29)
+- [ ] **Right-click Delete:** in the Brain list, right-click a project folder (e.g. projects/rt-test-trip/): Delete folder... asks first, then the folder leaves the list and the map and shows up in the Windows Recycle Bin. The same works on one note, and with the Menu key or Shift+F10 on a focused row.
+- [ ] **Protected notes:** right-click map.md or projects/: the menu says Roundtable needs it, with no Delete.
+- [ ] **Tidy up delete:** Tidy up, then Approve a DELETE suggestion: the note (or folder) goes to the Recycle Bin, not to archive/.
+- [ ] **Archive:** archived notes sit in the closed Archive section at the bottom of the list, aren't on the map, and aren't in "What it saw" for a question.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.
