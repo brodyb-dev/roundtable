@@ -255,3 +255,10 @@ The owner's device tests come **last**, after everything above is built and revi
 ## Someday
 - Drag a PDF into chat
 - Export a comparison as an image
+
+## Agent office (owner request and mockups 2026-11-29, built 2026-11-29)
+- [x] Pixel-art isometric office above the Projects Team board (mockup rounds 1-6 approved by the owner): Lead's glass office, 8 desks, break room for idle seats.
+- [x] Voxel people in their AI's color; papers carried for hand-offs, paper plane for send-backs; approval tray; printer for the result; whiteboard shows the plan.
+- [x] Drop a note for a seat: answered right away when the table is free, otherwise read at that seat's next step (`pendingNotes`, read once).
+- [x] Both / Office / Boxes switch (remembered), zoom and drag, "while you were away", night/day from the theme, reduce motion = still office.
+- [ ] Owner's hands-on check with a real run.

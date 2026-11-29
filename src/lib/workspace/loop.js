@@ -382,7 +382,8 @@ async function doTask(project, deps, task) {
     const { text: files, shown } = await fileContext(deps.files, FILE_BUDGET, `${task.title} ${task.checks.join(" ")} ${work.text}`);
     // A Researcher's whole answer is in its note, which the Reviewer sees below: don't send it twice.
     const note = shownNote(work.note, shown);
-    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: note ? `Its whole result is saved in ${note} (shown below).` : work.text });
+    const notes = pendingNotes(project, reviewer);
+    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: note ? `Its whole result is saved in ${note} (shown below).` : work.text }) + notes.text;
     if (!(await canSpend(project, deps, reviewer.modelId, ROLE_HOW.reviewer + prompt, "review"))) return "paused";
     let res;
     try {
@@ -390,6 +391,7 @@ async function doTask(project, deps, task) {
     } catch (err) {
       return failed(project, deps, err);
     }
+    notes.markRead();
     const verdict = parseReview(res.text, task);
     task.round++;
     task.lastReview = verdict.checks;
@@ -600,6 +602,20 @@ export function notesPath(task) {
 }
 
 /**
+ * Notes the person dropped for a seat while the team worked (the office's "Drop note"). They go into
+ * that seat's next prompt once: markRead() is called only after the call succeeded, so a pause
+ * for the cost limit, an error or Stop doesn't lose them.
+ * @returns {{text: string, markRead: () => void}}
+ */
+export function pendingNotes(project, seat) {
+  const mine = (project.messages ?? []).filter((m) => m.kind === "note" && m.from === "you" && m.to === seat?.name && !m.readAt);
+  return {
+    text: mine.length ? `\n\nNotes from the person for you (take them into account):\n${mine.map((m) => `- ${m.text}`).join("\n")}` : "",
+    markRead: () => { const at = new Date().toISOString(); for (const m of mine) m.readAt = at; },
+  };
+}
+
+/**
  * Pure: the note a result was saved to this run, if the AI is shown that note's file.
  * Then the prompt points to it instead of sending the same text twice (tokens cost money).
  */
@@ -633,7 +649,8 @@ ${files}`;
 async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const about = `${task.title} ${task.checks.join(" ")} ${task.feedback ?? ""}`;
   const { text: files, shown } = await fileContext(deps.files, seat.role === "builder" ? BUILDER_BUDGET : FILE_BUDGET, about);
-  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown }) + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
+  const notes = pendingNotes(project, seat);
+  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown }) + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
   const kind = seat.role === "builder" ? "build" : "research";
   const system = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };
@@ -667,6 +684,7 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   } catch (err) {
     return { status: await failed(project, deps, err) };
   }
+  notes.markRead(); // only now: a failed or stopped call keeps the notes for the next try
   // A seat that can't change files (Researcher...): its result is saved as a note in the project,
   // so the work is kept and the Reviewer can check it (before, such tasks could never pass).
   let saved = null; // the note this round's answer went to (later prompts point to it instead of repeating it)
@@ -854,8 +872,8 @@ Sum up for the person in a few plain sentences: what was made, how to open or us
 /**
  * Send a message to one seat only. A Builder may change files (checkpointed, gated).
  */
-export async function messageSeat(project, deps, seat, text) {
-  say(project, deps, { from: "you", kind: "chat", to: seat.name, text: `@${seat.name} ${text}` });
+export async function messageSeat(project, deps, seat, text, { viaOffice = false } = {}) {
+  say(project, deps, { from: "you", kind: "chat", to: seat.name, text: `@${seat.name} ${text}`, ...(viaOffice ? { viaOffice: true } : {}) });
   if (!seat.modelId) {
     say(project, deps, { from: "app", kind: "note", text: `Pick an AI for the ${seat.name} seat first.` });
     return saveNow(project, deps);
@@ -864,7 +882,8 @@ export async function messageSeat(project, deps, seat, text) {
   const builder = seat.role === "builder" && deps.canEdit(seat.modelId);
   const { text: files, shown } = await fileContext(deps.files, builder ? BUILDER_BUDGET : FILE_BUDGET, text);
   const recent = project.messages.slice(-8, -1).map((m) => `${m.from === "you" ? "Person" : m.seat ?? "App"}: ${String(m.text ?? "").slice(0, 600)}`).join("\n");
-  const prompt = `Project: ${project.name}\nGoal: ${project.goal}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}\n\n${files}`;
+  const notes = pendingNotes(project, seat); // notes left on this seat's desk while the team worked
+  const prompt = `Project: ${project.name}\nGoal: ${project.goal}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}${notes.text}\n\n${files}`;
   const system = builder ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   // Over the limit: say so, but don't pause the run (a message isn't part of the plan's run).
   const next = callCost(seat.modelId, system + prompt, builder ? "build" : "chat") ?? 0;
@@ -892,6 +911,7 @@ export async function messageSeat(project, deps, seat, text) {
       }
     }
     say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "chat", text: [answer, ...lines].filter(Boolean).join("\n\n") || "(no answer)", cost });
+    notes.markRead();
   } catch (err) {
     say(project, deps, { from: "app", kind: "error", text: errorText(err) });
   }
