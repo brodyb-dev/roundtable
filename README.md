@@ -35,7 +35,7 @@ A single AI model can give an answer that is incomplete or wrong, with no indica
 ### Workspace and Brain
 - **Workspace:** a small team of AI models builds a project in a real folder (Documents\Round Table Projects). A Lead plans tasks with pass/fail done checks, a Builder writes the files, and a Reviewer checks each task, sending it back up to a set number of rounds. The plan and its estimated cost are shown before anything runs, and each run stops to ask before passing a spending limit.
 - **Safety in the Workspace:** every file change is saved as a checkpoint first, so changes can be undone. Deleting a file, running a command, installing software and anything that connects to another computer wait for the user's approval. Projects can be previewed in the app, exported as a zip file, or pushed to GitHub after approval.
-- **Home:** the start of each day, with a month calendar of due tasks. Quick capture into an inbox, the user's own tasks from every project (soonest due first) with Mark done and a 25-minute focus timer, "What should I do now?" based on available time and energy, the next step per project, gentle reminders worked out from saved dates, an optional weekly review, and a calendar file of due dates.
+- **Home:** a customizable dashboard (choose which cards to show) and the start of each day, with a month calendar of due tasks. Quick capture into an inbox, the user's own tasks from every project (soonest due first) with Mark done and a 25-minute focus timer, "What should I do now?" based on available time and energy, the next step per project, gentle reminders worked out from saved dates, an optional weekly review, and a calendar file of due dates.
 - **The user as a seat:** the Lead plans who does each task, who checks it and what it builds on, and gives the user the steps only they can do (with due dates). Life templates cover trips and events, job searches, moves and big purchases, learning a skill, health and habit goals, and paperwork. Tasks can be broken into smaller steps, and finished projects can be saved as templates.
 - **Brain memory:** a chat linked to a project always receives that project's brief; notes linked from a matching note are included one link deep. Suggested changes are labeled ADD, UPDATE or DELETE. An optional setting lets a local model suggest clean-ups when the application is idle.
 - **Brain:** plain Markdown notes that the AI models read with each question, shown as a list, a flat map or a 3D map. AI models may suggest changes, and an "Ask an AI" helper can answer questions about the notes and suggest edits, sort the inbox, or tidy up (archive, delete into an archive folder, merge, or save as a template). Notes in a private/ folder, or marked "private: true", are never sent to an AI. No note is changed until the user approves it.
@@ -48,10 +48,12 @@ A single AI model can give an answer that is incomplete or wrong, with no indica
 ### Files and pictures
 - Text, code, data, PDF and Word files can be attached; their text is extracted on the computer and sent with the question.
 - Pictures can be attached for models that support images, by file, paste, or screen snap.
+- Files can be dropped onto a project (or added with "Add files"). They are copied into the project folder; PDF and Word files also get a text copy that the AI models can read.
 
 ### Cost and usage
 - A running cost tracker shows spending per service for the current month.
-- A usage page summarizes calls, costs and answer reviews, with CSV export.
+- A usage page summarizes calls, costs and answer reviews, with averages per question and per model, and CSV export.
+- Each project shows the tokens and cost used per model.
 
 ### Setup and accessibility
 - A setup wizard checks for Ollama and recommends a local model that fits the computer's memory.
