@@ -27,7 +27,7 @@ test("accentHex picks the theme's version; iconSvg always gives an SVG", () => {
   assert.equal(accentHex("sky", "dark"), "#38bdf8"); // Gemini's own color
   assert.equal(accentHex("sky", "light"), "#0369a1");
   assert.equal(accentHex("nope", "dark"), accentHex("slate", "dark"));
-  assert.match(iconSvg("king"), /^<svg viewBox="0 0 16 16" width="20" height="20"/); // a small pixel person
+  assert.match(iconSvg("king"), /^<svg viewBox="1.5 1 13 13" width="20" height="20"/); // a small pixel person
   assert.equal(iconSvg("nope"), iconSvg("scribe"));
 });
 
@@ -124,7 +124,7 @@ test("every sketch has a detailed portrait; portraitSvg sizes it and thickens th
   // Since 2026-11-29 the pictures are pixel people (lib/pixelPerson.js), sized to fit.
   const at = (size) => portraitSvg("king", size);
   assert.match(at(48), /width="48" height="48"/);
-  assert.match(at(), /viewBox="0 0 16 16"/);
+  assert.match(at(), /viewBox="1.5 1 13 13"/);
   assert.match(at(28), /shape-rendering="crispEdges"/);
   assert.notEqual(portraitSvg("king", 36), portraitSvg("knight", 36), "each agent picture looks different");
   assert.equal(portraitSvg("nobody", 36), portraitSvg("scribe", 36)); // unknown ids get the scribe

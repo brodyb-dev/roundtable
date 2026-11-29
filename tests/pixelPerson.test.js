@@ -5,7 +5,7 @@ import { AGENT_ICONS } from "../src/lib/agentLook.js";
 
 test("a pixel person is plain SVG squares at the asked size", () => {
   const svg = pixelPersonSvg({ skin: "#f1c27d", hair: "#141414", shirt: "#d97757" }, 36);
-  assert.match(svg, /^<svg viewBox="0 0 16 16" width="36" height="36" shape-rendering="crispEdges">/);
+  assert.match(svg, /^<svg viewBox="1.5 1 13 13" width="36" height="36" shape-rendering="crispEdges">/);
   assert.match(svg, /fill="#f1c27d"/);
   assert.match(svg, /fill="#d97757"/);
   assert.doesNotMatch(svg, /<script|on\w+=|href/i);
