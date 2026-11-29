@@ -16,6 +16,7 @@ const tauriIO = {
   listFiles: (folder) => invoke("project_files", { folder }),
   readFile: (folder, path) => invoke("project_read", { folder, path }),
   writeFile: (folder, path, text) => invoke("project_write", { folder, path, text }),
+  writeBytes: (folder, path, data) => invoke("project_write_bytes", { folder, path, data }), // data = base64 text
   deleteFile: (folder, path) => invoke("project_delete", { folder, path }),
   readMeta: (folder) => invoke("project_meta_read", { folder }),
   writeMeta: (folder, text) => invoke("project_meta_write", { folder, text }),
@@ -110,6 +111,9 @@ export function memoryIO(start = {}) {
     },
     async writeFile(folder, path, text) {
       project(folder).set(safe(path), String(text));
+    },
+    async writeBytes(folder, path, data) {
+      project(folder).set(safe(path), atob(data)); // the stand-in keeps bytes as a "binary string"
     },
     async deleteFile(folder, path) {
       const files = project(folder);

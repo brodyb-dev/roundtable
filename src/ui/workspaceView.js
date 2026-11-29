@@ -37,6 +37,8 @@ import { pushGate } from "../lib/workspace/gates.js";
 import { notesFor, queueSuggestions, writeNote } from "../lib/brain/store.js";
 import { showInBrain } from "./lazyViews.js";
 import { isTauri } from "../lib/http.js";
+import { planDrop, dropNote } from "../lib/workspace/dropped.js";
+import { extractDocumentText } from "../lib/documents.js";
 
 let viewEl;
 const ws = {
@@ -155,6 +157,76 @@ function projectList() {
 
 /** The project open in the Workspace (the Today page sends its ticks there, so two copies never overwrite each other). */
 export const workspaceFolder = () => ws.project?.folder ?? null;
+
+/** Bytes -> base64 text, in chunks (one huge String.fromCharCode call would overflow). */
+function toBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+/**
+ * Files dropped on Projects (or picked with "Add files") are copied into the open project's
+ * folder, so every AI on the team can use them. PDF and Word also get a .txt copy of their text.
+ * A checkpoint is taken first, so "Undo last change" puts things back.
+ */
+export async function addFilesToProject(files) {
+  const p = ws.project;
+  if (!p) return;
+  if (ws.busy) return showMessage("The table is working right now. Add files when it's finished (or press Stop).");
+  const plan = planDrop([...files], ws.files.map(([path]) => path));
+  const problems = plan.filter((x) => x.problem).map((x) => x.problem);
+  let todo = plan.filter((x) => !x.problem);
+  const clashes = todo.filter((x) => x.replaces.length);
+  if (clashes.length) {
+    const ok = await confirmDialog({ title: `Replace ${clashes.length === 1 ? "a file" : `${clashes.length} files`}?`, message: `Already in the project: ${clashes.flatMap((x) => x.replaces).join(", ")}. Replace ${clashes.length === 1 ? "it" : "them"} with the new ${clashes.length === 1 ? "one" : "ones"}? (Undo can bring the old ones back.)`, confirmLabel: "Replace" });
+    if (!ok) todo = todo.filter((x) => !x.replaces.length);
+  }
+  if (!todo.length) return problems.length && showMessage(problems.join(" "));
+  const io = projectIO();
+  const byName = new Map([...files].map((f) => [f.name, f]));
+  const done = [];
+  try {
+    await io.checkpoint(p.folder, "Before adding files", todo.flatMap((x) => [x.path, x.textPath].filter(Boolean)));
+  } catch {
+    // no checkpoint (nothing there yet to save): adding still works
+  }
+  for (const item of todo) {
+    const file = byName.get(item.name);
+    try {
+      if (item.how === "text") await io.writeFile(p.folder, item.path, await file.text());
+      else await io.writeBytes(p.folder, item.path, toBase64(await file.arrayBuffer()));
+      if (item.how === "document") {
+        try {
+          const { text } = await extractDocumentText(file);
+          await io.writeFile(p.folder, item.textPath, text.slice(0, 1_000_000));
+        } catch (err) {
+          problems.push(`${item.name} was added, but its text couldn't be read (${err?.message ?? err}), so the AIs can't read it.`);
+          delete item.textPath;
+        }
+      }
+      done.push(item);
+    } catch (err) {
+      problems.push(`${item.name} wasn't added: ${err?.message ?? err}`);
+    }
+  }
+  if (done.length) {
+    p.messages.push({ id: `drop-${Date.now()}`, at: new Date().toISOString(), from: "app", kind: "files", text: dropNote(done) });
+    await saveProject(p);
+    await refreshFiles();
+    announce(dropNote(done));
+  }
+  if (problems.length) showMessage(problems.join(" "));
+  draw();
+}
+
+/** "Add files": the same as dropping them. */
+function addFilesButton() {
+  const input = h("input", { type: "file", multiple: true, hidden: true });
+  input.addEventListener("change", () => input.files.length && addFilesToProject(input.files));
+  return [input, h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, title: "Copy files into this project (you can also drag them onto the page)", onclick: () => input.click() }, icon("plus"), "Add files")];
+}
 
 /** Open a project in the Workspace from elsewhere (the Today page). `doneTask`: ask to tick that task done. */
 export async function openWorkspaceProject(folder, { doneTask = null } = {}) {
@@ -1010,7 +1082,7 @@ function filesTab(p) {
   const io = projectIO();
   const list = ws.files.length
     ? h("ul", { class: "ws-files" }, ws.files.map(([path, bytes]) => h("li", {}, h("button", { type: "button", class: `ws-file${ws.openFile?.path === path ? " is-on" : ""}`, onclick: () => openFile(p, path) }, path, h("span", { class: "faint" }, ` ${formatBytes(bytes)}`)))))
-    : h("p", { class: "faint ws-pad" }, "No files yet.");
+    : h("p", { class: "faint ws-pad" }, "No files yet. Drag files onto this page, or press Add files.");
   const viewer = ws.openFile
     ? h("div", { class: "ws-viewer" }, h("div", { class: "ws-viewer-head" }, h("b", {}, ws.openFile.path), h("span", { class: "faint" }, " · read only")), h("pre", { class: "ws-code" }, ws.openFile.text.split("\n").map((line, i) => h("span", { class: "ws-line" }, h("span", { class: "ws-ln", "aria-hidden": "true" }, String(i + 1)), line, "\n"))))
     : null;
@@ -1033,6 +1105,7 @@ function filesTab(p) {
     h(
       "div",
       { class: "ws-pad ws-file-tools" },
+      addFilesButton(),
       h("button", { type: "button", class: "btn", disabled: !undoable.length || ws.busy ? true : null, onclick: undo }, "Undo last change"),
       h("button", { type: "button", class: "btn", disabled: !ws.checkpoints.length ? true : null, onclick: () => timelineDialog(p) }, `Checkpoints (${ws.checkpoints.length})`),
       isTauri() ? h("button", { type: "button", class: "btn", onclick: () => io.openFolder(p.folder) }, icon("folder"), "Open folder") : null,

@@ -10,7 +10,7 @@ import { initComposer, openComposerModelPicker, addComposerFiles, pickTeamMode }
 import { initChatView, sendChat, openDiscussionsFolder, discussFromCompare, addPictureToChat } from "./ui/chatView.js";
 import { initCompareView, renderCompare, runCompare, compareFromChat } from "./ui/compareView.js";
 import { initHistory, renderHistory } from "./ui/historyView.js";
-import { loadBrain, loadWorkspace } from "./ui/lazyViews.js";
+import { loadBrain, loadWorkspace, workspaceFolder } from "./ui/lazyViews.js";
 import { initToday, renderToday } from "./ui/todayView.js";
 import { migrateOldData } from "./lib/brain/store.js";
 import { applyAppearance } from "./lib/theme.js";
@@ -80,6 +80,8 @@ function onCompareThis(prompt, modelId, images = [], files = []) {
 /** Drag text files or pictures anywhere over the main area to add them to the message. */
 function initFileDrop(mainEl) {
   const overlay = h("div", { class: "drop-overlay", hidden: true }, "Drop text files or pictures to add them to your message");
+  // On Projects with a project open, dropped files go into that project's folder instead.
+  const intoProject = () => state.mode === "workspace" && Boolean(workspaceFolder());
   mainEl.append(overlay);
   let depth = 0; // dragenter/dragleave fire for every child element, so count them
 
@@ -88,6 +90,7 @@ function initFileDrop(mainEl) {
     if (!hasFiles(e)) return;
     e.preventDefault();
     depth++;
+    overlay.textContent = intoProject() ? "Drop files to add them to this project's folder" : "Drop text files or pictures to add them to your message";
     overlay.hidden = false;
   });
   mainEl.addEventListener("dragover", (e) => {
@@ -103,6 +106,7 @@ function initFileDrop(mainEl) {
     overlay.hidden = true;
     const files = [...e.dataTransfer.files];
     if (!files.length) return;
+    if (intoProject()) return (await loadWorkspace()).addFilesToProject(files);
     if (!["chat", "compare"].includes(state.mode)) setMode("chat");
     await addComposerFiles(files);
   });
