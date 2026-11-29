@@ -420,7 +420,8 @@ export async function runPlan(chat, msg) {
       // The spending limit for one run: pause before the next paid call (Continue the run picks up here).
       const limitNote = runLimitReached(msg.stats?.costUsd ?? 0, state.settings.teamRunLimit ?? DEFAULT_RUN_LIMIT);
       if (limitNote) {
-        Object.assign(step, { status: "failed", error: limitNote });
+        // limitPaused: shown as "Paused at limit" (not "Failed"); Retry continues from this step.
+        Object.assign(step, { status: "failed", error: limitNote, limitPaused: true });
         msg.status = "failed";
         announce(limitNote);
         return; // the "finally" part below still runs and saves
@@ -430,6 +431,7 @@ export async function runPlan(chat, msg) {
       const target = j >= 0 && msg.steps[j].status === "done" ? msg.steps[j] : null;
       const loopCheck = Boolean(step.loopReviewer) && !target; // loop B: the Reviewer checks everyone's work
       step.status = "running";
+      step.limitPaused = false;
       block = draw(chat, msg, true);
       announce(statusLine({ type: "step-start", step }, modelLabel, agentName));
       const outputEl = block?.outputs[i];

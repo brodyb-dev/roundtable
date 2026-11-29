@@ -317,7 +317,7 @@ export function layoutForWidth(width) {
  * A card's tone: each agent keeps ITS OWN accent color; the status changes
  * how strongly it shows. `border` and `tint` are how much of the agent's color
  * is used (0 to 1); the pill always says the status in words.
- * @param {string} status  "waiting" | "running" | "revising" | "done" | "failed" | "stopped" | "skipped"
+ * @param {string} status  "waiting" | "running" | "revising" | "done" | "failed" | "paused" | "stopped" | "skipped"
  * @param {"agree"|"revise"|null|undefined} [verdict]  a checking step's answer
  * @returns {{tone: string, border: number|"red", tint: number, glow: boolean, pill: {text: string, kind: "blue"|"amber"|"green"|"agreed"|"red"|"grey"}}}
  */
@@ -332,6 +332,7 @@ export function cardTone(status, verdict) {
     if (verdict === "fix") return { tone: "done", border: 0.7, tint: 0, glow: false, pill: { text: "Asked for a fix", kind: "amber" } };
     return { tone: "done", border: 0.7, tint: 0, glow: false, pill: { text: "Done", kind: "green" } };
   }
+  if (status === "paused") return { tone: "awaiting", border: 0.45, tint: 0.05, glow: false, pill: { text: "Paused at limit", kind: "amber" } }; // the run's spending limit
   if (status === "failed") return { tone: "failed", border: "red", tint: 0, glow: false, pill: { text: "Failed", kind: "red" } };
   if (status === "stopped") return { tone: "muted", border: 0.3, tint: 0, glow: false, pill: { text: "Stopped", kind: "grey" } };
   if (status === "skipped") return { tone: "muted", border: 0.3, tint: 0, glow: false, pill: { text: "Skipped", kind: "grey" } };

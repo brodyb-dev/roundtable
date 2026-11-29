@@ -129,3 +129,9 @@ test("every sketch has a detailed portrait; portraitSvg sizes it and thickens th
   assert.notEqual(portraitSvg("king", 36), portraitSvg("knight", 36), "each agent picture looks different");
   assert.equal(portraitSvg("nobody", 36), portraitSvg("scribe", 36)); // unknown ids get the scribe
 });
+
+test("a step paused by the spending limit says so, in amber, not Failed", () => {
+  const t = cardTone("paused");
+  assert.equal(t.pill.text, "Paused at limit");
+  assert.equal(t.pill.kind, "amber");
+});
