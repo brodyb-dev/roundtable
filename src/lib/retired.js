@@ -85,7 +85,8 @@ export function retiringModels(ids, today = new Date()) {
 
 /**
  * Pure: settings with one model id swapped for another everywhere it's saved
- * (added models, the default, compare picks, the judge). Returns only the changed fields.
+ * (added models, the default, compare picks, the judge, think-first, hidden, price overrides).
+ * Returns only the changed fields.
  */
 export function swapModelInSettings(settings, fromId, toId) {
   const out = {};
@@ -100,6 +101,18 @@ export function swapModelInSettings(settings, fromId, toId) {
   if (settings.judgeModelId === fromId) out.judgeModelId = toId;
   if ((settings.compareModelIds ?? []).includes(fromId)) {
     out.compareModelIds = [...new Set(settings.compareModelIds.map((x) => (x === fromId ? toId : x)))];
+  }
+  // Per-model settings: "think first" moves to the new model; the old one leaves the hidden list
+  // (you're switching to its replacement, which stays visible); an old price override is dropped,
+  // because the new model has its own price.
+  if (settings.thinkModels && fromId in settings.thinkModels) {
+    const { [fromId]: think, ...rest } = settings.thinkModels;
+    out.thinkModels = think ? { ...rest, [toId]: true } : rest;
+  }
+  if ((settings.hiddenModels ?? []).includes(fromId)) out.hiddenModels = settings.hiddenModels.filter((x) => x !== fromId && x !== toId);
+  const priceKeys = [fromId, from?.[2]].filter(Boolean);
+  if (priceKeys.some((k) => k in (settings.priceOverrides ?? {}))) {
+    out.priceOverrides = Object.fromEntries(Object.entries(settings.priceOverrides).filter(([k]) => !priceKeys.includes(k)));
   }
   return out;
 }

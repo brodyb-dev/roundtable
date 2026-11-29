@@ -115,3 +115,17 @@ test("usage saves made at the same time are all kept", async () => {
   assert.equal((await loadUsage()).length, before + 3);
   void storage;
 });
+
+test("swapModelInSettings also moves think-first, un-hides, and drops the old price override", () => {
+  const s = {
+    addedModels: [{ provider: "openai", model: "gpt-5" }],
+    thinkModels: { "api:openai/gpt-5": true, "ollama:qwen3:8b": true },
+    hiddenModels: ["api:openai/gpt-5", "api:openai/gpt-6.1-sol", "ollama:x"],
+    priceOverrides: { "api:openai/gpt-5": { input: 1, output: 2 }, "gpt-5": { input: 1, output: 2 }, other: { input: 3, output: 4 } },
+  };
+  const out = swapModelInSettings(s, "api:openai/gpt-5", "api:openai/gpt-6.1-sol");
+  assert.deepEqual(out.thinkModels, { "ollama:qwen3:8b": true, "api:openai/gpt-6.1-sol": true });
+  assert.deepEqual(out.hiddenModels, ["ollama:x"]);
+  assert.deepEqual(out.priceOverrides, { other: { input: 3, output: 4 } });
+  assert.equal(swapModelInSettings({ addedModels: [] }, "a", "b").thinkModels, undefined, "nothing to change: field left out");
+});
