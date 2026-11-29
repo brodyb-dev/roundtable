@@ -109,6 +109,7 @@ async function loadAll() {
   }
   const all = ui.error ? { files: [], blocked: [], unreadable: [] } : await readAllNotes();
   ui.texts = new Map(all.files.map((f) => [f.path, f.text]));
+  ui.searchTexts = new Map((all.searchOnly ?? []).map((f) => [f.path, f.text])); // private and archived notes: for the search box only
   ui.blocked = new Set(all.blocked);
   ui.unreadable = new Set(all.unreadable);
   ui.private = new Set(all.private ?? []);
@@ -343,7 +344,7 @@ async function deletePicked() {
  */
 function fileRows() {
   const q = ui.query.trim().toLowerCase();
-  const match = (f) => !q || f.path.toLowerCase().includes(q) || (ui.texts.get(f.path) ?? "").toLowerCase().includes(q);
+  const match = (f) => !q || f.path.toLowerCase().includes(q) || (ui.texts.get(f.path) ?? ui.searchTexts?.get(f.path) ?? "").toLowerCase().includes(q);
   const shown = liveFiles().filter(match);
   const archived = ui.files.filter((f) => isArchived(f.path) && match(f));
   if (!shown.length && !archived.length) return h("p", { class: "brain-empty" }, q ? `No notes match '${ui.query.trim()}'.` : "No notes yet.");
