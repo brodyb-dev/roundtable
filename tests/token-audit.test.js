@@ -111,3 +111,15 @@ test("token audit: the project's done check (Run to the end) also sends each ans
   for (const n of [1, 2, 3]) assert.equal(done.prompt.split(`MARK-${n} `).length - 1, 1, `task ${n}'s answer appears once`);
   assert.match(done.prompt, /Task 2 \(Researcher\): its result is saved in notes\/task-2-research-topic-2\.md \(shown below\)/);
 });
+
+test("a named file bigger than the file budget is shortened, not skipped (the Reviewer must see it)", async () => {
+  const { fileContext } = await import("../src/lib/workspace/loop.js");
+  const big = "# Plan\n" + "line of the test plan\n".repeat(1500); // about 33,000 characters
+  const files = { list: async () => [["README.md", big.length]], read: async () => big };
+  const { text } = await fileContext(files, 24000, "README.md");
+  assert.match(text, /--- README\.md \(only the first 24000 of \d+ characters fit here\) ---/);
+  assert.ok(text.includes("line of the test plan"));
+  assert.match(text, /Shortened here: README\.md/);
+  assert.doesNotMatch(text, /Not shown here/);
+  assert.ok(text.length < 25000, "stays inside the budget");
+});
