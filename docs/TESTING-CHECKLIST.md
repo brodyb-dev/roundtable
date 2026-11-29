@@ -163,6 +163,20 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Tidy up delete:** Tidy up, then Approve a DELETE suggestion: the note (or folder) goes to the Recycle Bin, not to archive/.
 - [ ] **Archive:** archived notes sit in the closed Archive section at the bottom of the list, aren't on the map, and aren't in "What it saw" for a question.
 
+## 4l. Owner fixes (2026-11-29, evening)
+
+- [ ] **Plan review:** in a Team project press Plan it. The plan card shows "Who works on this plan" with an AI picker per seat; change one and the estimate updates. Each task's "Done by" / "checked by" lists name the AI in brackets.
+- [ ] **Office, dark theme:** it's night: dark room, dark window frames, no bright white blinds. Windows in the Lead's office, over the desk row and over the kitchen sink.
+- [ ] **Office, light theme:** daytime sky, same layout.
+- [ ] **Layout:** a desk row under the windows, a 4-desk pod (two people face you), a meeting table, water cooler and copier against walls, a kitchen with cabinets, sink, microwave, fridge, couch and dining table. The police box and arcade stand against the kitchen wall; no purple boxes.
+- [ ] **Walls:** the Lead's office and kitchen walls look solid; when someone walks behind one it turns see-through, then solid again.
+- [ ] **Desks:** the Builder has headphones, a glowing keyboard and dinosaurs; the Reviewer books, a picture frame and a glass of water; other seats a poster on their own panel and a mug.
+- [ ] **People:** seated people lean back a little (no stiff right angle); skin tones are mixed. The droid is easy to see on the floor.
+- [ ] **Whiteboard:** a normal goal fits on the board. With a very long goal, "Shorten the goal for the board" appears; pressing it asks first and shows the price (free with a local AI).
+- [ ] **Team chat and Agents:** the agent pictures are pixel people (no knights or kings), in each agent's color. The identity dialog's picture names are Manager, Builder, Thinker, Researcher, Advisor, Reviewer, Writer, Mapmaker.
+- [ ] **Brain Select:** press Select under the notes: check boxes appear. Tick a folder (its notes tick too), press Delete selected, confirm: they go to the Recycle Bin. Cancel hides the boxes again.
+- [ ] **Small fixes:** in a canvas preview, click into the page and press Esc: it closes. A Team chat run that reaches its spending limit says "Paused at limit" with Continue. Searching the Brain finds words inside archived notes.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.
