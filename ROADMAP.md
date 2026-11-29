@@ -219,8 +219,10 @@ The owner's "Roundtable 1.0 Master Build Specification", with Claude's five sugg
 - [x] Home: Customize (pick the cards), Hide this card, calmer default
 - [x] Projects: drop files in or "Add files" (PDF/Word also get a text copy)
 - [x] Projects: tokens and cost per AI at the bottom of every project
-- [ ] Projects: Team | Output windows (agent board) and a Result card with the combined answers (approved, next)
-- [ ] Brain "neurons firing" map, brain-themed palette, Usage dropdowns and an Answers section (mockup sent, waiting for OK)
+- [x] Projects: Team | Output windows (agent board) and a Result card with the combined answers and the main file shown
+- [x] Brain "neurons firing" map (Alive switch), neural palette across the app
+- [x] Usage: every section a dropdown with a one-line summary; Answers by AI (speed, length, cost per answer, accepted %)
+- [x] Tested with real AIs: Simple project ~1.2k tokens/$0.005 per answer; Team website 11.5k/$0.011; Team research brief 8k/$0.008; Chat ~550-800 tokens in per turn
 
 ## Fix before 1.0 (logged 2026-11-14, not built yet)
 - [x] **Gemini "your Google account" no longer works.** (2026-11-27: no longer offered in Add an AI or Settings; existing setups keep working. Antigravity CLI not looked into.) Google stopped Google-account sign-in for Gemini CLI on 2026-06-18 for individual accounts (including Google AI Pro/Ultra). Sign-in now fails with "This client is no longer supported for Gemini Code Assist for individuals… migrate to Antigravity" ([Google's release notes](https://docs.cloud.google.com/gemini/docs/codeassist/release-notes), [gemini-cli issue #28229](https://github.com/google-gemini/gemini-cli/issues/28229)). To do:
