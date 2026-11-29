@@ -1128,7 +1128,9 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-office-zoomer { position: absolute; inset: 0; transform-origin: 0 0; }
 .ws-office-zoomer canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
 .ws-office-ov { --s: 2; position: absolute; inset: 0; pointer-events: none; }
-.ws-office-wb { position: absolute; display: grid; color: #2b2d38; font: 600 calc(var(--s) * 2.9px) / 1.3 ui-monospace, Consolas, monospace; padding: calc(var(--s) * 1px) calc(var(--s) * 1.5px); transform: skewY(-26.565deg); transform-origin: 0 0; text-transform: uppercase; overflow: hidden; }
+.ws-office-wb { position: absolute; display: grid; align-content: start; height: calc(var(--s) * 24px); color: #2b2d38; font: 600 calc(var(--s) * 2.5px) / 1.25 ui-monospace, Consolas, monospace; padding: calc(var(--s) * 1px) calc(var(--s) * 1.6px); transform: skewY(-26.565deg); transform-origin: 0 0; text-transform: uppercase; overflow: hidden; white-space: nowrap; }
+.ws-office-shorten { position: absolute; left: 8px; bottom: 8px; z-index: 2; font-size: 12px; padding: 3px 9px; border-radius: 7px; border: 1px solid var(--control-border); background: color-mix(in srgb, var(--surface) 92%, transparent); color: var(--text); cursor: pointer; }
+.ws-office-shorten[hidden] { display: none; }
 .ws-office-wb b { color: #3a4f8f; }
 .ws-office-wb .is-ok { color: #187a3e; }
 .ws-office-wb .is-run { color: #2f5fc4; }
