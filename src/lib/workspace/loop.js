@@ -660,6 +660,7 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
     try {
       await deps.files.write(notesPath(task), `# Task ${task.n}: ${task.title}\n\n_By the ${seat.name}, ${today()}._\n\n${text.trim()}\n`);
       lines.push(`Saved to ${notesPath(task)}.`);
+      noteMade(project, notesPath(task), "saved");
     } catch (err) {
       lines.push(`Couldn't save the result to ${notesPath(task)} (${err?.message ?? err}).`);
     }
@@ -675,11 +676,6 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
 }
 
 /**
- * Apply an AI's file actions: one checkpoint first, writes straight away,
- * deletes and commands only after the person approves each one.
- * @returns {string[]} plain-words lines for the conversation
- */
-/**
  * What happened to each file in this run ("saved", "deleted", or "kept" after you said no).
  * The Result card lists it, and the Lead's summary is told it, so the summary can't claim
  * something that didn't happen (it once said a file "still needs your approval" after you'd approved).
@@ -692,9 +688,14 @@ function noteMade(project, path, what) {
 /** Pure: the run's file changes as plain lines for a prompt ("Saved index.html", "Deleted styles.css"). */
 export function madeLines(made = {}) {
   const word = { saved: "Saved", deleted: "Deleted", kept: "Kept (you said no to deleting it)" };
-  return Object.entries(made).map(([path, what]) => `${word[what] ?? what} ${path}`);
+  return Object.entries(made).map(([path, what]) => (what === "ran" ? `Ran ${path} (it may have changed other files)` : `${word[what] ?? what} ${path}`));
 }
 
+/**
+ * Apply an AI's file actions: one checkpoint first, writes straight away,
+ * deletes and commands only after the person approves each one.
+ * @returns {string[]} plain-words lines for the conversation
+ */
 export async function applyActions(project, deps, actions, label, seatName = "An AI", { shown = null } = {}) {
   const lines = [];
   if (shown) {
@@ -740,6 +741,7 @@ export async function applyActions(project, deps, actions, label, seatName = "An
         await deps.files.checkpoint(`Before running "${a.command}"`, null);
         const [code, output] = await deps.files.run(a.program, a.args);
         const out = String(output ?? "").trim();
+        noteMade(project, `"${a.command}"`, "ran"); // a command can change files the list doesn't name
         lines.push(`Ran "${a.command}" (${code === 0 ? "finished OK" : `exit code ${code}`}).${out ? `\n${out.slice(0, 2000)}` : ""}`);
       }
     } catch (err) {

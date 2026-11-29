@@ -228,7 +228,8 @@ function fold(id, title, sum, section) {
   const head = section.querySelector(":scope > h2.section-title");
   head?.remove();
   const details = h("details", { class: "us-fold", open: open ? true : null }, h("summary", {}, h("h2", { class: "section-title", id: head?.id ?? null }, title), sum ? h("span", { class: "us-sum" }, sum) : null), section);
-  details.addEventListener("toggle", () => saveSettings({ usageOpen: { ...(state.settings.usageOpen ?? {}), [id]: details.open } }));
+  // A <details> made already open fires "toggle" once when drawn: only save a real change.
+  details.addEventListener("toggle", () => details.open !== open && saveSettings({ usageOpen: { ...(state.settings.usageOpen ?? {}), [id]: details.open } }));
   return details;
 }
 

@@ -11,7 +11,7 @@ Friends who are **not** AI-savvy, often on **low-end Windows computers**.
 - Must run well on modest hardware; never assume a GPU. Offer a cloud-only path.
 - API keys stay on the user's machine (local config file, never committed). Add a `.gitignore` entry for it before any key exists.
 - No telemetry or tracking.
-- Look: dark, single-color theme, one app accent color; on the Team board each agent may have its own accent, and status chips use blue/amber/green/red. Generous spacing, clean sans-serif (Apple/X style).
+- Look: dark, neutral graphite greys with a neural palette (owner-approved 2026-11-28): axon blue `--accent` (buttons, selection, the agent working now), synapse violet `--synapse` (memory, Brain notes), spark amber `--spark` (activity, signals), dendrite teal `--dendrite` (projects), green `--ok` (done). Each color keeps that one meaning on every page; agents on the board may have their own accent. Generous spacing, clean sans-serif (Apple/X style).
 - Errors must be written in plain English with a next step.
 - I'm still learning Python and JavaScript: keep code readable and explain new concepts briefly.
 

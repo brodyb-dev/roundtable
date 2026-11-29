@@ -49,7 +49,10 @@ const ws = {
   project: null, // the open project's record
   panel: "plan", // "plan" | "files" | "preview"
   view: null, // Team mode's middle: "team" (the board) | "output" | null = automatic (board while working)
-  convOpen: null, // the "Full conversation" fold under a Result card (null = folded when the run is done)
+  convOpen: null, // the "Full conversation" fold under a Result card (null = folded, unless newer messages came in)
+  resultSeen: null, // which Result card was already scrolled to the top once
+  editing: null, // { seat, box, close } while a seat's side panel is open, so it follows changes
+  peekCache: new Map(), // "folder:path" -> text of the main made file (no re-read on every redraw)
   files: [], // [[path, bytes, modified]]
   openFile: null, // { path, text }
   checkpoints: [],
@@ -136,7 +139,9 @@ function draw() {
   c.key = key;
   const list = c.center.querySelector(".ws-msgs");
   // At the bottom: follow new messages. Reading further up: stay put (it used to jump to the top).
-  const resultKey = list?.classList.contains("has-result") ? `${p.folder}:${p.messages.at(-1)?.id}` : null;
+  const summaryId = [...(p?.messages ?? [])].reverse().find((m) => m.kind === "summary")?.id;
+  const resultKey = list?.classList.contains("has-result") ? `${p.folder}:${summaryId}` : null;
+  refreshSeatPanel(p);
   if (list && resultKey && ws.resultSeen !== resultKey) {
     list.scrollTop = 0; // a new result: show it from the top
     ws.resultSeen = resultKey;
@@ -516,7 +521,9 @@ function conversation(p) {
   const head = strip("03", p.name, h("span", { class: "ws-head-end" }, team ? viewSwitch(view) : null, modeSwitch(p), team ? h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run)) : null));
   let body;
   if (view === "team") {
-    body = h("div", { class: "ws-boardview" }, teamBoard(p), actionBar(p), tableTools(p));
+    // An approval waiting while the board shows: it goes on top, so the run never sits on a hidden question.
+    const waiting = p.messages.filter((m) => m.kind === "approval" && m.gate?.state === "waiting" && ws.waiting.has(m.id));
+    body = h("div", { class: "ws-boardview" }, waiting.map((m) => approvalCard(m)), teamBoard(p), actionBar(p), tableTools(p));
   } else {
     const msgs = p.messages.map((m) => messageView(p, m));
     if (ws.live) msgs.push(h("div", { class: "ws-msg is-live", style: `--seat:${seatColor(p, ws.live.role)}` }, h("div", { class: "ws-msg-who" }, h("b", {}, ws.live.seat), " · ", modelLabel(ws.live.modelId), " · writing..."), h("div", { class: "ws-msg-text md", "aria-busy": "true" }, liveText(ws.live.text))));
@@ -526,7 +533,10 @@ function conversation(p) {
     let content = msgs;
     if (result) {
       // The answer first; the whole conversation (with the checks) folded under it.
-      const fold = h("details", { class: "ws-fold", open: ws.convOpen ? true : null }, h("summary", {}, `Full conversation and checks (${p.messages.length} messages)`), msgs);
+      // Newer messages than the summary (an @Builder reply, an error): open the fold so they're seen.
+      const summaryAt = p.messages.findLastIndex((m) => m.kind === "summary");
+      const newer = summaryAt >= 0 && summaryAt < p.messages.length - 1;
+      const fold = h("details", { class: "ws-fold", open: (ws.convOpen ?? newer) ? true : null }, h("summary", {}, `Full conversation and checks (${p.messages.length} messages)`), msgs);
       fold.addEventListener("toggle", () => (ws.convOpen = fold.open));
       content = [result, fold];
     }
@@ -606,7 +616,8 @@ function seatNode(p, seat, working) {
   const key = seatKey(seat);
   const agent = seat.agentId ? state.personas.find((x) => x.id === seat.agentId) : null;
   const look = agent ? lookOf(agent).icon : ROLE_ICON[seat.role] ?? "scribe";
-  const mine = tasks.filter((t) => t.seat === key || (t.checker ?? "reviewer") === key);
+  // Tasks this seat does or checks (your own tasks have no AI checker).
+  const mine = tasks.filter((t) => t.seat === key || (t.seat !== "you" && (t.checker ?? "reviewer") === key));
   let pill = ["READY", "p-wait"];
   let active = false;
   if (!seat.modelId) pill = ["NO AI", "p-warn"];
@@ -617,7 +628,7 @@ function seatNode(p, seat, working) {
   } else if (working && working.seat === key && working.state === "working") [pill, active] = [["WORKING", "p-run"], true];
   else if (working && (working.checker ?? "reviewer") === key && working.state === "review") [pill, active] = [["CHECKING", "p-run"], true];
   else if (mine.length && mine.every((t) => t.state === "passed")) pill = ["DONE", "p-ok"];
-  else if (mine.some((t) => t.state === "stuck" || t.state === "failed")) pill = ["NEEDS YOU", "p-warn"];
+  else if (mine.some((t) => t.state === "needs-you")) pill = ["NEEDS YOU", "p-warn"];
   else if (mine.length) pill = ["WAITING", "p-wait"];
   const doing = currentTask(run, seat.role, key) ?? (mine[0] ? `Task ${mine[0].n}: ${mine[0].title}` : SEAT_ROLES.find((r) => r.role === seat.role)?.job ?? "");
   const used = p.usage?.[seat.modelId];
@@ -627,8 +638,8 @@ function seatNode(p, seat, working) {
   const price = findModel(seat.modelId)?.subscription ? "your plan" : used?.cost ? `$${used.cost.toFixed(3)}` : "free";
   return h(
     "button",
-    { type: "button", class: `ws-node${active ? " is-active" : ""}`, style: `--seat:${seat.color ?? "#7aa7ff"}`, title: `Change ${seat.name}'s Agent or AI`, onclick: () => editSeat(p, seat) },
-    h("span", { class: "ws-node-top" }, portrait, h("span", { class: "ws-node-names" }, h("b", {}, seatTitle(seat)), h("span", { class: "faint" }, seat.modelId ? modelLabel(seat.modelId) : "Pick an AI")), h("span", { class: `ws-pill ${pill[1]}` }, pill[0])),
+    { type: "button", class: `ws-node${active ? " is-active" : ""}`, style: `--seat:${seat.color ?? "#7aa7ff"}`, "aria-label": `${seatTitle(seat)}: change its Agent or AI`, "aria-describedby": `ws-node-st-${key}`, onclick: () => editSeat(p, seat) },
+    h("span", { class: "ws-node-top" }, portrait, h("span", { class: "ws-node-names" }, h("b", {}, seatTitle(seat)), h("span", { class: "faint" }, seat.modelId ? modelLabel(seat.modelId) : "Pick an AI")), h("span", { class: `ws-pill ${pill[1]}`, id: `ws-node-st-${key}` }, pill[0])),
     h("span", { class: "ws-node-doing" }, doing),
     live,
     used ? h("span", { class: "ws-node-use", title: "This AI's total in this project" }, `${shortCount(used.inTok + used.outTok)} tokens · ${price}`) : null,
@@ -658,8 +669,23 @@ function liveTail(text) {
 /** A seat's Agent and AI, in a side panel (the same controls the seat cards had). */
 function editSeat(p, seat) {
   const done = h("button", { type: "button", class: "btn btn-primary" }, "Done");
-  const close = infoDialog({ title: seatTitle(seat), content: h("div", { class: "ws-seat-edit" }, seatCard(p, seat)), actions: [done] });
+  const box = h("div", { class: "ws-seat-edit" }, seatCard(p, seat));
+  const close = infoDialog({ title: seatTitle(seat), content: box, actions: [done] });
+  ws.editing = { seat, box, close };
   done.addEventListener("click", () => close());
+  document.querySelector("dialog.sheet[open]")?.addEventListener("close", () => {
+    if (ws.editing?.box === box) ws.editing = null;
+  });
+}
+
+/** After a redraw: refresh the open seat panel (an Agent may have filled in its AI), or close it if the seat is gone. */
+function refreshSeatPanel(p) {
+  const e = ws.editing;
+  if (!e || !e.box.isConnected) return;
+  if (!p || !p.seats.includes(e.seat)) return e.close();
+  const focusedLabel = e.box.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
+  e.box.replaceChildren(seatCard(p, e.seat));
+  if (focusedLabel) e.box.querySelector(`[aria-label="${focusedLabel}"]`)?.focus();
 }
 
 // ---------- The Result card ----------
@@ -673,7 +699,8 @@ function resultCard(p) {
   const summary = [...p.messages].reverse().find((m) => m.kind === "summary");
   const made = Object.entries(run.made ?? {});
   const have = new Set(ws.files.map(([f]) => f));
-  const saved = made.filter(([path, what]) => what === "saved" && have.has(path)).map(([path]) => path);
+  // attempts/ holds both Builders' tries in a comparison: the winner's files are already in the project.
+  const saved = made.filter(([path, what]) => what === "saved" && have.has(path) && !path.startsWith("attempts/")).map(([path]) => path);
   const other = made.filter(([, what]) => what !== "saved");
   const passed = tasks.filter((t) => t.state === "passed").length;
   const md = (text) => {
@@ -682,16 +709,29 @@ function resultCard(p) {
     return el;
   };
   const results = [...(run.results ?? [])].sort((a, b) => a.n - b.n);
-  const main = saved.find((f) => /(^|\/)readme\.md$/i.test(f)) ?? saved.find((f) => /\.(md|txt|csv)$/i.test(f));
-  const peek = main ? h("pre", { class: "ws-peek", "aria-label": `Start of ${main}` }, "Loading…") : null;
+  // The main thing that was made, shown in full right here: a note or text file other than the
+  // README (that's usually the answer, like notes/laptops.md), else the README.
+  const readable = (f) => /\.(md|txt|csv)$/i.test(f);
+  const isReadme = (f) => /(^|\/)readme\.md$/i.test(f);
+  const main = saved.find((f) => readable(f) && !isReadme(f)) ?? saved.find(isReadme);
+  const peek = main ? h("div", { class: "ws-mainfile-body" }) : null;
+  const fillPeek = (t) => {
+    const text = t.length > 12000 ? `${t.slice(0, 12000)}\n\n…(the rest is in the file: press Open)` : t;
+    if (/\.md$/i.test(main)) {
+      peek.className = "ws-mainfile-body ws-msg-text md";
+      peek.innerHTML = renderMarkdown(text);
+    } else peek.replaceChildren(h("pre", { class: "ws-peek" }, text));
+  };
   if (peek) {
-    projectIO()
-      .readFile(p.folder, main)
-      .then((t) => {
-        const rows = t.split(/\r?\n/);
-        peek.textContent = rows.slice(0, 24).join("\n") + (rows.length > 24 ? "\n…" : "");
-      })
-      .catch(() => (peek.textContent = "Couldn't show it here. Press Open."));
+    const cacheKey = `${p.folder}:${main}:${ws.files.find(([f]) => f === main)?.[1]}`; // name + size: re-read only if it changed
+    if (ws.peekCache.has(cacheKey)) fillPeek(ws.peekCache.get(cacheKey));
+    else {
+      peek.append(h("p", { class: "faint" }, "Loading…"));
+      projectIO()
+        .readFile(p.folder, main)
+        .then((t) => (ws.peekCache.set(cacheKey, t), fillPeek(t)))
+        .catch(() => peek.replaceChildren(h("p", { class: "faint" }, "Couldn't show it here. Press Open.")));
+    }
   }
   const openIt = (path) => async () => {
     ws.panel = "files";
@@ -705,23 +745,26 @@ function resultCard(p) {
   const copy = h("button", { type: "button", class: "btn" }, "Copy result");
   copy.addEventListener("click", () => {
     const text = [summary?.text ?? "", ...results.map((r) => `Task ${r.n} (${r.seat}):\n${r.text}`), saved.length ? `Files: ${saved.join(", ")}` : ""].filter(Boolean).join("\n\n");
-    navigator.clipboard?.writeText(text).then(() => announce("Result copied"), () => showMessage("Couldn't copy. Select the text and press Ctrl+C."));
+    if (!navigator.clipboard) return showMessage("Copying isn't available here. Select the text and press Ctrl+C.");
+    navigator.clipboard.writeText(text).then(() => announce("Result copied"), () => showMessage("Couldn't copy. Select the text and press Ctrl+C."));
   });
   return h(
     "section",
     { class: "ws-result", "aria-label": "Result" },
     h("div", { class: "ws-result-head" }, h("span", { class: "ws-pill p-ok" }, "RESULT"), h("b", {}, `${passed} of ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} done`), h("span", { class: "faint" }, `$${(run.spent ?? 0).toFixed(3)} this run`)),
     summary ? md(summary.text) : h("p", { class: "faint" }, "The Lead didn't write a summary (the spending limit may have stopped it). Every answer is below."),
-    results.length ? h("div", { class: "ws-answers" }, h("span", { class: "ws-mono faint" }, "What each task produced"), results.map((r) => h("div", { class: "ws-answer", style: `--seat:${p.seats.find((x) => x.name === r.seat)?.color ?? "#8a92a0"}` }, h("span", { class: "faint" }, `Task ${r.n} · ${r.seat}`), md(r.text)))) : null,
+    results.length ? h("div", { class: "ws-answers" }, h("span", { class: "ws-mono faint" }, "What each task produced"), results.map((r) => h("div", { class: "ws-answer", style: `--seat:${p.seats.find((x) => x.name === r.seat)?.color ?? "#8a92a0"}` }, h("span", { class: "faint" }, `Task ${r.n} · ${r.seat}`), md(r.text.length >= 1500 ? `${r.text}…\n\n_(Shortened here: the full answer is in the conversation below.)_` : r.text)))) : null,
     saved.length
       ? h(
           "div",
           { class: "ws-made" },
           h("span", { class: "ws-mono faint" }, "Files made"),
           saved.map((path) => h("div", { class: "ws-made-row" }, h("code", {}, path), h("span", { class: "ws-made-btns" }, h("button", { type: "button", class: "btn", onclick: openIt(path) }, "Open"), /\.html?$/i.test(path) ? h("button", { type: "button", class: "btn", onclick: preview(path) }, "Preview") : null))),
-          peek,
+          peek ? h("div", { class: "ws-mainfile", role: "region", "aria-label": main }, h("div", { class: "ws-mainfile-head" }, h("span", { class: "ws-mono" }, main)), peek) : null,
         )
-      : null,
+      : run.made
+        ? null
+        : h("p", { class: "faint" }, "This run is from before version 1.0.3, so its files aren't listed here. They're on the Files tab."),
     other.length ? h("p", { class: "faint" }, other.map(([path, what]) => (what === "deleted" ? `Deleted ${path}` : `Kept ${path} (you said no to deleting it)`)).join(" · ")) : null,
     h("div", { class: "ws-result-btns" }, copy, isTauri() ? h("button", { type: "button", class: "btn", onclick: () => projectIO().openFolder(p.folder) }, icon("folder"), "Show folder") : null),
   );
@@ -821,7 +864,7 @@ function addSeatButton(p) {
     await saveProject(p);
     announce(`${seat.name} added. Pick its Agent and AI.`);
     draw();
-    setTimeout(() => viewEl.querySelector(`[aria-label="Agent in the ${seat.name} seat"]`)?.focus(), 0);
+    editSeat(p, seat); // its Agent and AI are picked in its panel
   });
   return h("div", { class: "ws-add-seat" }, role, add);
 }
