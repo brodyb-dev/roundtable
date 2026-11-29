@@ -512,7 +512,8 @@ function conversation(p) {
   const run = p.run;
   const team = modeOf(p) === "team";
   const view = team ? currentView(p) : "output";
-  const head = strip("03", p.name, team ? viewSwitch(view) : null, modeSwitch(p), h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, !team && !run?.plan ? "Simple" : statusText(run)));
+  // strip() takes one item for its right end, so the switches go in together.
+  const head = strip("03", p.name, h("span", { class: "ws-head-end" }, team ? viewSwitch(view) : null, modeSwitch(p), team ? h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run)) : null));
   let body;
   if (view === "team") {
     body = h("div", { class: "ws-boardview" }, teamBoard(p), actionBar(p), tableTools(p));
@@ -542,9 +543,12 @@ function conversation(p) {
   );
 }
 
-/** Team mode's middle: the board while the team works, the output when it's done (unless the person picked one). */
+/**
+ * Team mode's middle (unless the person picked one): the board before there's a plan (to seat
+ * the team) and while it works; the output once there's something to read.
+ */
 function currentView(p) {
-  return ws.view ?? (ws.busy || ["planning", "running"].includes(p.run?.status) ? "team" : "output");
+  return ws.view ?? (ws.busy || !p.run?.plan || ["planning", "running"].includes(p.run?.status) ? "team" : "output");
 }
 
 /** Team | Output: the agents and how work flows between them, or everything they said and made. */
