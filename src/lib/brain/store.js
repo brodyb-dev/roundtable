@@ -472,6 +472,7 @@ async function readAll({ limit = 200, maxBytes = 20_000 } = {}) {
   const privateNotes = [];
   const blocked = [];
   const unreadable = [];
+  const searchOnly = []; // private and archived notes: searchable on the Brain page, never sent to an AI
   const keys = knownKeys();
   for (const f of list) {
     const hit = cache.get(f.path);
@@ -489,10 +490,10 @@ async function readAll({ limit = 200, maxBytes = 20_000 } = {}) {
       }
     }
     if (findSecrets(text, keys).length) blocked.push(f.path);
-    else if (isPrivateNote(f.path, text) || isArchived(f.path)) privateNotes.push(f.path); // archived: kept on the PC, never sent
+    else if (isPrivateNote(f.path, text) || isArchived(f.path)) { privateNotes.push(f.path); searchOnly.push({ path: f.path, text }); } // archived: kept on the PC, never sent
     else files.push({ path: f.path, text });
   }
-  return { files, blocked, unreadable, private: privateNotes };
+  return { files, blocked, unreadable, private: privateNotes, searchOnly };
 }
 
 /** Notes in archive/ (Tidy up's Archive, and the old archive/deleted/): kept on the PC, out of the way. */
