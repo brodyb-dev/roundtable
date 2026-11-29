@@ -1,5 +1,7 @@
 # Start here (for Claude, or anyone picking this up)
 
+> **Newest (2026-11-29): read `docs/CLAUDE-HANDOFF.md` first** (current status, stack, commands, pitfalls). The owner's guide is `READ.md`. Everything below is the 2026-11-08 history.
+
 ## Status (2026-11-11): v0.95 built, v0.98 version built. Waiting on the owner's tests.
 
 Everything on the v0.95 list is built (see `docs/HANDOFF.md`, newest section at the bottom). Next: the owner tests with real AIs (`docs/TESTING-CHECKLIST.md` sections 4 and 4b), then the optional agent-team review, then the v1.0 device tests (Windows + Mac) and the first commit and GitHub release, which the owner approves.
