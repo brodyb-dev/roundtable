@@ -16,6 +16,7 @@ import { state, on, saveSettings, emit, setMode } from "../state.js";
 import { listVersions, readVersion, restoreVersion } from "../lib/brain/store.js";
 import { listNotes, readNote, openNote, writeNote, loadQueue, approveChange, rejectChange, editChange, openInNotepad, forgetReads, readAllNotes, loadSkills, deleteFromBrain, isArchived } from "../lib/brain/store.js";
 import { isProtectedPath } from "../lib/brain/paths.js";
+import { pickedTargets, notesCovered } from "../lib/brain/select.js";
 import { applyProposal, diffLines } from "../lib/brain/queue.js";
 import { recentChanges } from "../lib/brain/changelog.js";
 import { layoutMap, findLinks, groupOf } from "../lib/brain/mapLayout.js";
@@ -50,6 +51,10 @@ const ui = {
   editingId: null, // the queue card being edited
   showQueue: false, // v1.0: the review queue + changelog column opens from the "to review" button
   archiveOpen: false, // the folded Archive section at the bottom of the notes list
+  selecting: false, // Select mode: check boxes on notes and folders, then "Delete selected"
+  picked: new Set(), // in Select mode: ticked notes ("a.md") and folders ("trips/")
+  listEl: null,
+  pickCountEl: null,
   error: null,
 };
 
@@ -234,25 +239,101 @@ function meaningSwitch() {
 
 function fileColumn() {
   const search = h("input", { class: "input", type: "search", placeholder: "Search the notes", "aria-label": "Search the notes", value: ui.query });
-  const list = h("div", { class: "brain-files", role: "list" }, fileRows());
+  const list = h("div", { class: `brain-files${ui.selecting ? " is-selecting" : ""}`, role: "list" }, fileRows());
+  ui.listEl = list;
   search.addEventListener("input", () => {
     ui.query = search.value;
     render(list, fileRows());
   });
+  const foot = ui.selecting
+    ? h(
+        "div",
+        { class: "brain-files-foot is-selecting" },
+        (ui.pickCountEl = h("span", { class: "faint brain-pick-count", "aria-live": "polite" }, pickCountText())),
+        h("button", { type: "button", class: "btn btn-danger", onclick: deletePicked }, "Delete selected"),
+        h("button", { type: "button", class: "btn", onclick: () => setSelecting(false) }, "Cancel"),
+      )
+    : h(
+        "div",
+        { class: "brain-files-foot" },
+        h("button", { type: "button", class: "btn", onclick: () => newNote() }, icon("plus"), "New note"),
+        h("button", { type: "button", class: "btn", onclick: newProject }, icon("plus"), "New project"),
+        h("button", { type: "button", class: "btn", title: "Pick several notes or folders to delete at once", onclick: () => setSelecting(true) }, "Select"),
+        h("button", { type: "button", class: "btn", onclick: () => (forgetReads(), renderBrain()) }, "Refresh"),
+      );
   return h(
     "div",
     { class: "brain-notes-list" },
     h("div", { class: "brain-search" }, search),
     ui.error ? h("p", { class: "brain-empty", role: "alert" }, ui.error) : list,
     leftOutNote(),
-    h(
-      "div",
-      { class: "brain-files-foot" },
-      h("button", { type: "button", class: "btn", onclick: () => newNote() }, icon("plus"), "New note"),
-      h("button", { type: "button", class: "btn", onclick: newProject }, icon("plus"), "New project"),
-      h("button", { type: "button", class: "btn", onclick: () => (forgetReads(), renderBrain()) }, "Refresh"),
-    ),
+    foot,
   );
+}
+
+// ---------- Select mode: tick several notes or folders, then delete them together ----------
+// The check boxes only show after pressing Select, so the list stays clean otherwise.
+
+function setSelecting(on) {
+  ui.selecting = on;
+  ui.picked = new Set();
+  renderBrain({ reload: false });
+  announce(on ? "Select mode: tick the notes or folders to delete" : "Select mode off");
+  setTimeout(() => document.querySelector(on ? ".brain-pick input" : ".brain-files-foot .btn")?.focus(), 0);
+}
+
+function pickCountText() {
+  const { targets } = pickedTargets(ui.picked, isProtectedPath);
+  const n = notesCovered(targets, ui.files);
+  return targets.length ? `${n} ${n === 1 ? "note" : "notes"} selected` : "Nothing selected yet";
+}
+
+/** A check box for a note ("a.md") or folder ("trips/"); a note inside a ticked folder shows ticked. */
+function pickBox(path, label) {
+  const inPicked = [...ui.picked].some((p) => p.endsWith("/") && p !== path && path.startsWith(p));
+  const kept = isProtectedPath(path.endsWith("/") ? path.slice(0, -1) : path);
+  const box = h("input", { type: "checkbox", "data-path": path, "aria-label": kept ? `${label} (Roundtable needs it, so it can't be deleted)` : `Select ${label}`, checked: ui.picked.has(path) || inPicked ? true : null, disabled: kept || inPicked ? true : null });
+  box.addEventListener("change", () => {
+    if (box.checked) ui.picked.add(path);
+    else ui.picked.delete(path);
+    if (path.endsWith("/")) {
+      render(ui.listEl, fileRows()); // the notes inside follow the folder
+      ui.listEl.querySelector(`input[data-path="${CSS.escape(path)}"]`)?.focus();
+    }
+    if (ui.pickCountEl) ui.pickCountEl.textContent = pickCountText();
+  });
+  return box;
+}
+
+/** Delete everything ticked, after one confirm (Windows: to the Recycle Bin). */
+async function deletePicked() {
+  const { targets, kept } = pickedTargets(ui.picked, isProtectedPath);
+  if (!targets.length) return showError(kept.length ? "Roundtable needs the notes you picked, so they can't be deleted." : "Tick the notes or folders to delete first.");
+  const n = notesCovered(targets, ui.files);
+  const folders = targets.filter((t) => t.endsWith("/")).length;
+  const ok = await confirmDialog({
+    title: `Delete ${n} ${n === 1 ? "note" : "notes"}?`,
+    message: `This deletes ${n} ${n === 1 ? "note" : "notes"}${folders ? ` (including ${folders} ${folders === 1 ? "folder" : "folders"} and everything in ${folders === 1 ? "it" : "them"})` : ""} from your Brain. ${isTauri() ? RECYCLE_TEXT : "This can't be undone."}`,
+    confirmLabel: "Delete",
+    danger: true,
+  });
+  if (!ok) return;
+  const failed = [];
+  for (const t of targets) {
+    const result = await deleteFromBrain(t);
+    if (!result.ok) failed.push(result.error);
+  }
+  const gone = (p) => targets.some((t) => (t.endsWith("/") ? p.startsWith(t) : p === t));
+  if (gone(ui.selected)) {
+    ui.selected = "map.md";
+    ui.draft = null;
+    if (ui.view === "note") ui.view = "map";
+  }
+  ui.selecting = false;
+  ui.picked = new Set();
+  renderBrain({ reload: true });
+  if (failed.length) showError(`${targets.length - failed.length} of ${targets.length} deleted. ${failed[0]}`);
+  else announce(`Deleted ${n} ${n === 1 ? "note" : "notes"}`);
 }
 
 /**
@@ -307,6 +388,7 @@ function folderTree(shown, { archived = false } = {}) {
       ? h(
           "div",
           { class: "brain-folder", style: `--depth:${depth - 1}`, tabindex: "0", "aria-label": `${folder} folder, ${files.length} ${files.length === 1 ? "note" : "notes"}. Menu key or Shift+F10 for Delete`, title: `${folder}/ (right-click for Delete)`, oncontextmenu: (e) => openItemMenu(e, folder, true) },
+          ui.selecting ? h("label", { class: "brain-pick" }, pickBox(`${folder}/`, `the ${folder} folder`)) : null,
           icon("folder"),
           h("span", { class: "brain-folder-name" }, `${folder}/`),
           h("span", { class: "faint" }, String(files.length)),
@@ -323,7 +405,15 @@ function folderTree(shown, { archived = false } = {}) {
         "div",
         { role: "list", "aria-label": folder ? `${folder} folder` : "Top of the Brain" },
         files.map((f) =>
-          h(
+          ui.selecting
+            ? h(
+                "label",
+                { class: "brain-file brain-pick", role: "listitem", style: `--depth:${depth}`, title: f.path },
+                pickBox(f.path, f.path),
+                h("span", { class: `brain-dot g-${groupOf(f.path)}`, "aria-hidden": "true" }),
+                h("span", { class: "brain-file-name" }, f.path.slice(folder ? folder.length + 1 : 0)),
+              )
+            : h(
             "button",
             {
               type: "button",

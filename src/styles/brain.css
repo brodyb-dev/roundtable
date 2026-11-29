@@ -995,3 +995,21 @@
     transition: none;
   }
 }
+
+/* ---------- Select mode (tick several notes or folders, then Delete selected) ---------- */
+.brain-pick {
+  cursor: pointer;
+}
+.brain-pick input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--danger);
+  flex: none;
+}
+.brain-files-foot.is-selecting {
+  align-items: center;
+}
+.brain-pick-count {
+  flex-basis: 100%;
+}
