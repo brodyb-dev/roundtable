@@ -1,5 +1,7 @@
 # Next session plan (owner request 2026-11-28, run on 2026-11-29)
 
+> **Done (2026-11-29).** Every item below was built and reviewed (see ROADMAP.md and git history). Kept as history; open work is in `docs/FIX-LIST.md`.
+
 Start by reading this file, then `docs/KNOWN_ISSUES.md`. Project rules still apply
 (`CLAUDE.md`): show a mockup first for anything visual and get the owner's OK, commit after
 each item, ask before adding a dependency or pushing, keep AI token use low, and **keep the
