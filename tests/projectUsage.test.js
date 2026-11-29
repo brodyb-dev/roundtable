@@ -22,3 +22,9 @@ test("usageRows: a project from before has no rows; missing tokens count as 0", 
   assert.equal(p.usage.x.inTok, 0);
   assert.equal(p.spentTotal, 0.004);
 });
+
+test("madeLines: the run's real file changes, for the Lead's summary", async () => {
+  const { madeLines } = await import("../src/lib/workspace/loop.js");
+  assert.deepEqual(madeLines({ "index.html": "saved", "styles.css": "deleted", "a.txt": "kept" }), ["Saved index.html", "Deleted styles.css", "Kept (you said no to deleting it) a.txt"]);
+  assert.deepEqual(madeLines(undefined), []);
+});

@@ -40,13 +40,16 @@ import { isTauri } from "../lib/http.js";
 import { planDrop, dropNote } from "../lib/workspace/dropped.js";
 import { countCall, usageRows } from "../lib/workspace/usage.js";
 import { formatCount, shortCount } from "../lib/format.js";
+import { lookOf, portraitSvg } from "../lib/agentLook.js";
 import { extractDocumentText } from "../lib/documents.js";
 
 let viewEl;
 const ws = {
   projects: [],
   project: null, // the open project's record
-  panel: "plan", // "plan" | "files" | "preview" | "run"
+  panel: "plan", // "plan" | "files" | "preview"
+  view: null, // Team mode's middle: "team" (the board) | "output" | null = automatic (board while working)
+  convOpen: null, // the "Full conversation" fold under a Result card (null = folded when the run is done)
   files: [], // [[path, bytes, modified]]
   openFile: null, // { path, text }
   checkpoints: [],
@@ -107,7 +110,6 @@ function panelKey(p) {
     plan: [ws.busy, p.limit, p.cap, p.spentTotal, p.checks, run?.status, run?.spent, run?.limit, tasks, p.seats.map((s) => [seatKey(s), s.modelId, s.agentId]), run?.plan?.tasks?.map((t) => [t.seat, t.checker, t.compareWith])],
     files: [ws.busy, ws.files, ws.checkpoints.map((c) => c[0]), ws.openFile?.path, ws.openFile?.text, p.undone],
     preview: [ws.files, ws.previewPage, ws.previewBump],
-    run: [run?.status, run?.taskIndex, run?.cap, tasks],
   };
   return JSON.stringify([p.folder, ws.panel, byTab[ws.panel]]);
 }
@@ -122,9 +124,10 @@ function draw() {
   c.root.classList.toggle("no-right", !p);
   // The project list lives in the app's list column; the page's left column shows the open project's seats.
   renderKeepingFocus(listBody("projects"), projectList());
-  c.root.classList.toggle("no-left", !p);
-  c.left.hidden = !p;
-  renderKeepingFocus(c.left, p ? (modeOf(p) === "simple" ? whoAnswers(p) : seatList(p)) : null);
+  const simple = p && modeOf(p) === "simple";
+  c.root.classList.toggle("no-left", !simple); // Team mode: the seats are boxes on the Team board
+  c.left.hidden = !simple;
+  renderKeepingFocus(c.left, simple ? whoAnswers(p) : null);
   c.center.setAttribute("aria-label", p ? `Conversation: ${p.name}` : "Workspace");
   renderKeepingFocus(c.center, p ? conversation(p) : welcome());
   c.right.hidden = !p;
@@ -133,7 +136,11 @@ function draw() {
   c.key = key;
   const list = c.center.querySelector(".ws-msgs");
   // At the bottom: follow new messages. Reading further up: stay put (it used to jump to the top).
-  if (list) list.scrollTop = atBottom ? list.scrollHeight : keepTop;
+  const resultKey = list?.classList.contains("has-result") ? `${p.folder}:${p.messages.at(-1)?.id}` : null;
+  if (list && resultKey && ws.resultSeen !== resultKey) {
+    list.scrollTop = 0; // a new result: show it from the top
+    ws.resultSeen = resultKey;
+  } else if (list) list.scrollTop = atBottom ? list.scrollHeight : keepTop;
 }
 
 const strip = (num, title, end = null) => h("div", { class: "ws-strip" }, h("span", { class: "ws-num" }, num), h("span", { class: "ws-strip-title" }, title), h("span", { class: "grow" }), end);
@@ -252,6 +259,8 @@ async function openProject(folder) {
   }
   ws.openFile = null;
   ws.panel = "plan";
+  ws.view = null;
+  ws.convOpen = null;
   await refreshFiles();
   draw();
 }
@@ -378,71 +387,63 @@ function whoAnswers(p) {
   );
 }
 
-function seatList(p) {
+function seatCard(p, seat) {
   const models = usableModels();
   const run = p.run;
-  const cards = p.seats.map((seat) => {
-    const model = findModel(seat.modelId);
-    const select = h(
-      "select",
-      { class: "input ws-seat-model", "aria-label": `AI in the ${seat.name} seat`, disabled: ws.busy ? true : null },
-      h("option", { value: "" }, "No AI"),
-      models.map((m) => h("option", { value: m.id, selected: m.id === seat.modelId ? true : null }, m.label)),
-    );
-    select.addEventListener("change", async () => {
-      seat.modelId = select.value || null;
-      await saveProject(p);
-      draw();
-    });
-    // Which of your Agents sits in this seat: the seat keeps its job (only the Builder changes files),
-    // and works with the Agent's instructions and name.
-    const agents = state.personas.filter((a) => !a.manager);
-    const agentSel = h(
-      "select",
-      { class: "input ws-seat-agent", "aria-label": `Agent in the ${seat.name} seat`, disabled: ws.busy ? true : null },
-      h("option", { value: "" }, `No agent (plain ${seat.name})`),
-      agents.map((a) => h("option", { value: a.id, selected: a.id === seat.agentId ? true : null }, a.name)),
-    );
-    agentSel.addEventListener("change", async () => {
-      seat.agentId = agentSel.value || null;
-      const a = agents.find((x) => x.id === seat.agentId);
-      const usual = a ? agentModelId(a, models) : null;
-      if (usual && !seat.modelId) seat.modelId = usual; // the Agent's usual AI fills an empty seat
-      await saveProject(p);
-      draw();
-    });
-    const task = currentTask(run, seat.role, seatKey(seat));
-    const badge = seatBadge(seat, model);
-    return h(
-      "div",
-      { class: "ws-seat", style: `--seat:${seat.color ?? "#7aa7ff"}` },
-      h("div", { class: "ws-seat-head" }, h("span", { class: "ws-seat-dot", "aria-hidden": "true" }), h("span", { class: "ws-seat-name" }, seatTitle(seat)), h("span", { class: "ws-seat-role" }, seat.role.toUpperCase())),
-      agentSel,
-      select,
-      h("span", { class: `ws-chip${badge.startsWith("Chat only") ? " is-warn" : ""}` }, badge),
-      h("span", { class: "ws-seat-task" }, task ?? SEAT_ROLES.find((r) => r.role === seat.role)?.job ?? ""),
-      h("span", { class: "ws-bar", "aria-hidden": "true" }, h("span", { style: `width:${seatProgress(run, seat.role, seatKey(seat))}%` })),
-      seat.role === "lead" ? null : seatTools(p, seat),
-    );
+  const model = findModel(seat.modelId);
+  const select = h(
+    "select",
+    { class: "input ws-seat-model", "aria-label": `AI in the ${seat.name} seat`, disabled: ws.busy ? true : null },
+    h("option", { value: "" }, "No AI"),
+    models.map((m) => h("option", { value: m.id, selected: m.id === seat.modelId ? true : null }, m.label)),
+  );
+  select.addEventListener("change", async () => {
+    seat.modelId = select.value || null;
+    await saveProject(p);
+    draw();
   });
-  const suggestion = suggestSeating(models);
+  // Which of your Agents sits in this seat: the seat keeps its job (only the Builder changes files),
+  // and works with the Agent's instructions and name.
+  const agents = state.personas.filter((a) => !a.manager);
+  const agentSel = h(
+    "select",
+    { class: "input ws-seat-agent", "aria-label": `Agent in the ${seat.name} seat`, disabled: ws.busy ? true : null },
+    h("option", { value: "" }, `No agent (plain ${seat.name})`),
+    agents.map((a) => h("option", { value: a.id, selected: a.id === seat.agentId ? true : null }, a.name)),
+  );
+  agentSel.addEventListener("change", async () => {
+    seat.agentId = agentSel.value || null;
+    const a = agents.find((x) => x.id === seat.agentId);
+    const usual = a ? agentModelId(a, models) : null;
+    if (usual && !seat.modelId) seat.modelId = usual; // the Agent's usual AI fills an empty seat
+    await saveProject(p);
+    draw();
+  });
+  const task = currentTask(run, seat.role, seatKey(seat));
+  const badge = seatBadge(seat, model);
   return h(
     "div",
-    { class: "ws-block" },
-    strip("02", "Your table", h("span", { class: "faint" }, `${p.seats.filter((s) => s.modelId).length} seats`)),
-    h("div", { class: "ws-seats" }, cards, addSeatButton(p)),
-    h(
-      "div",
-      { class: "ws-suggest" },
-      h("p", { class: "faint" }, suggestion.reason),
-      h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: async () => {
-        for (const s of p.seats) s.modelId = suggestion.seats.find((x) => x.role === s.role)?.modelId ?? s.modelId;
-        await saveProject(p);
-        draw();
-        announce("Seated the table as suggested");
-      } }, "Use suggested seating"),
-    ),
+    { class: "ws-seat", style: `--seat:${seat.color ?? "#7aa7ff"}` },
+    h("div", { class: "ws-seat-head" }, h("span", { class: "ws-seat-dot", "aria-hidden": "true" }), h("span", { class: "ws-seat-name" }, seatTitle(seat)), h("span", { class: "ws-seat-role" }, seat.role.toUpperCase())),
+    agentSel,
+    select,
+    h("span", { class: `ws-chip${badge.startsWith("Chat only") ? " is-warn" : ""}` }, badge),
+    h("span", { class: "ws-seat-task" }, task ?? SEAT_ROLES.find((r) => r.role === seat.role)?.job ?? ""),
+    h("span", { class: "ws-bar", "aria-hidden": "true" }, h("span", { style: `width:${seatProgress(run, seat.role, seatKey(seat))}%` })),
+    seat.role === "lead" ? null : seatTools(p, seat),
   );
+}
+
+/** Add an agent and "Use suggested seating" (under the Team board). */
+function tableTools(p) {
+  const models = usableModels();
+  const suggestion = suggestSeating(models);
+  return h("div", { class: "ws-board-tools" }, addSeatButton(p), h("p", { class: "faint" }, suggestion.reason), h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: async () => {
+    for (const st of p.seats) st.modelId = suggestion.seats.find((x) => x.role === st.role)?.modelId ?? st.modelId;
+    await saveProject(p);
+    draw();
+    announce("Seated the table as suggested");
+  } }, "Use suggested seating"));
 }
 
 /** What a seat is doing now, in one line (for its card and the status strip). */
@@ -509,18 +510,216 @@ function statusText(run) {
 
 function conversation(p) {
   const run = p.run;
-  const msgs = p.messages.map((m) => messageView(p, m));
-  if (ws.live) msgs.push(h("div", { class: "ws-msg is-live", style: `--seat:${seatColor(p, ws.live.role)}` }, h("div", { class: "ws-msg-who" }, h("b", {}, ws.live.seat), " · ", modelLabel(ws.live.modelId), " · writing..."), h("div", { class: "ws-msg-text md", "aria-busy": "true" }, liveText(ws.live.text))));
-  // While an AI writes, only this bubble changes (updateLive), so the page stays light on slow PCs.
-  msgs.unshift(h("div", { class: "ws-goalbox" }, h("span", { class: "ws-mono faint" }, "GOAL"), h("p", {}, p.goal || "Tell the table what to make: type it below.")));
+  const team = modeOf(p) === "team";
+  const view = team ? currentView(p) : "output";
+  const head = strip("03", p.name, team ? viewSwitch(view) : null, modeSwitch(p), h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, !team && !run?.plan ? "Simple" : statusText(run)));
+  let body;
+  if (view === "team") {
+    body = h("div", { class: "ws-boardview" }, teamBoard(p), actionBar(p), tableTools(p));
+  } else {
+    const msgs = p.messages.map((m) => messageView(p, m));
+    if (ws.live) msgs.push(h("div", { class: "ws-msg is-live", style: `--seat:${seatColor(p, ws.live.role)}` }, h("div", { class: "ws-msg-who" }, h("b", {}, ws.live.seat), " · ", modelLabel(ws.live.modelId), " · writing..."), h("div", { class: "ws-msg-text md", "aria-busy": "true" }, liveText(ws.live.text))));
+    // While an AI writes, only this bubble changes (updateLive), so the page stays light on slow PCs.
+    msgs.unshift(h("div", { class: "ws-goalbox" }, h("span", { class: "ws-mono faint" }, "GOAL"), h("p", {}, p.goal || "Tell the table what to make: type it below.")));
+    const result = team && run?.status === "done" && run.plan ? resultCard(p) : null;
+    let content = msgs;
+    if (result) {
+      // The answer first; the whole conversation (with the checks) folded under it.
+      const fold = h("details", { class: "ws-fold", open: ws.convOpen ? true : null }, h("summary", {}, `Full conversation and checks (${p.messages.length} messages)`), msgs);
+      fold.addEventListener("toggle", () => (ws.convOpen = fold.open));
+      content = [result, fold];
+    }
+    body = h("div", { class: `ws-msgs${result ? " has-result" : ""}`, role: "log", "aria-live": "polite", "aria-busy": ws.live ? "true" : null }, content, actionBar(p));
+  }
   return h(
     "div",
     { class: "ws-conv" },
-    strip("03", p.name, modeSwitch(p), h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, modeOf(p) === "simple" && !run?.plan ? "Simple" : statusText(run))),
-    h("div", { class: "ws-msgs", role: "log", "aria-live": "polite", "aria-busy": ws.live ? "true" : null }, msgs, actionBar(p)),
-    statusStrip(p),
+    head,
+    body,
+    team && view === "output" && ws.busy ? statusStrip(p) : null,
     composer(p),
     usageStrip(p),
+  );
+}
+
+/** Team mode's middle: the board while the team works, the output when it's done (unless the person picked one). */
+function currentView(p) {
+  return ws.view ?? (ws.busy || ["planning", "running"].includes(p.run?.status) ? "team" : "output");
+}
+
+/** Team | Output: the agents and how work flows between them, or everything they said and made. */
+function viewSwitch(view) {
+  const set = (v) => {
+    ws.view = v;
+    draw();
+    setTimeout(() => viewEl.querySelector(`.ws-view button[data-view="${v}"]`)?.focus(), 0);
+  };
+  return h(
+    "div",
+    { class: "segmented ws-view", role: "group", "aria-label": "Show" },
+    h("button", { type: "button", "data-view": "team", "aria-pressed": String(view === "team"), title: "The agents and how work moves between them", onclick: () => set("team") }, "Team"),
+    h("button", { type: "button", "data-view": "output", "aria-pressed": String(view === "output"), title: "The result, every answer and the files made", onclick: () => set("output") }, "Output"),
+  );
+}
+
+// ---------- The Team board ----------
+// The Lead on top, the seats that do the work in the middle, the checkers under them, and
+// "Result" at the bottom. The line into the seats that are working now is blue; the review
+// loop between doers and checkers is dashed amber and lights up while a check runs.
+// Click a box to change its Agent or AI (the same controls the seat cards had).
+
+const ROLE_ICON = { lead: "king", builder: "scribe", researcher: "scout", reviewer: "guardian" };
+
+function teamBoard(p) {
+  const run = p.run;
+  const tasks = run?.plan?.tasks ?? [];
+  const working = run?.status === "running" ? tasks[run.taskIndex] : null;
+  const flow = working ? (working.state === "review" ? "review" : "work") : null;
+  const lead = p.seats.find((x) => x.role === "lead");
+  const doers = p.seats.filter((x) => x.role !== "lead" && x.role !== "reviewer");
+  const checkers = p.seats.filter((x) => x.role === "reviewer");
+  const yours = tasks.filter((t) => t.seat === "you");
+  const row = (cls, nodes) => h("div", { class: `ws-board-row ${cls}` }, nodes);
+  const link = (on, kind, label = "") => h("div", { class: `ws-link k-${kind}${on ? " is-on" : ""}`, "aria-hidden": "true" }, h("span", { class: "ws-link-line" }), label ? h("span", { class: "ws-link-label" }, label) : null);
+  const done = run?.status === "done";
+  return h(
+    "div",
+    { class: "ws-board", role: "group", "aria-label": "The team and how work moves between them" },
+    lead ? row("r-lead", seatNode(p, lead, working)) : null,
+    link(flow === "work", "work", run?.plan ? "hands out tasks" : ""),
+    row("r-doers", [...doers.map((x) => seatNode(p, x, working)), yours.length ? youNode(yours) : null]),
+    checkers.length ? link(flow === "review", "review", "checks the work · sends back fixes") : null,
+    checkers.length ? row("r-check", checkers.map((x) => seatNode(p, x, working))) : null,
+    link(done, "work"),
+    h("button", { type: "button", class: `ws-node ws-node-end${done ? " is-done" : ""}`, onclick: () => ((ws.view = "output"), draw()) }, h("b", {}, done ? "Result ready" : "Result"), h("span", { class: "faint" }, done ? "Open the output" : "The Lead sums up after the last task")),
+  );
+}
+
+/** One seat as a box: portrait, name, AI, a status pill, what it's doing, and its AI's use in this project. */
+function seatNode(p, seat, working) {
+  const run = p.run;
+  const tasks = run?.plan?.tasks ?? [];
+  const key = seatKey(seat);
+  const agent = seat.agentId ? state.personas.find((x) => x.id === seat.agentId) : null;
+  const look = agent ? lookOf(agent).icon : ROLE_ICON[seat.role] ?? "scribe";
+  const mine = tasks.filter((t) => t.seat === key || (t.checker ?? "reviewer") === key);
+  let pill = ["READY", "p-wait"];
+  let active = false;
+  if (!seat.modelId) pill = ["NO AI", "p-warn"];
+  else if (seat.role === "lead") {
+    const st = run?.status;
+    pill = st === "planning" ? ["PLANNING", "p-run"] : st === "questions" ? ["ASKING YOU", "p-warn"] : st === "done" ? ["SUMMED UP", "p-ok"] : run?.plan ? ["PLANNED", "p-ok"] : ["READY", "p-wait"];
+    active = ws.busy && (st === "planning" || ws.live?.seat === seat.name);
+  } else if (working && working.seat === key && working.state === "working") [pill, active] = [["WORKING", "p-run"], true];
+  else if (working && (working.checker ?? "reviewer") === key && working.state === "review") [pill, active] = [["CHECKING", "p-run"], true];
+  else if (mine.length && mine.every((t) => t.state === "passed")) pill = ["DONE", "p-ok"];
+  else if (mine.some((t) => t.state === "stuck" || t.state === "failed")) pill = ["NEEDS YOU", "p-warn"];
+  else if (mine.length) pill = ["WAITING", "p-wait"];
+  const doing = currentTask(run, seat.role, key) ?? (mine[0] ? `Task ${mine[0].n}: ${mine[0].title}` : SEAT_ROLES.find((r) => r.role === seat.role)?.job ?? "");
+  const used = p.usage?.[seat.modelId];
+  const portrait = h("span", { class: "ws-node-ava", "aria-hidden": "true" });
+  portrait.innerHTML = portraitSvg(look, 34);
+  const live = active && ws.live && ws.live.seat === seat.name ? h("span", { class: "ws-node-live" }, liveTail(ws.live.text)) : null;
+  const price = findModel(seat.modelId)?.subscription ? "your plan" : used?.cost ? `$${used.cost.toFixed(3)}` : "free";
+  return h(
+    "button",
+    { type: "button", class: `ws-node${active ? " is-active" : ""}`, style: `--seat:${seat.color ?? "#7aa7ff"}`, title: `Change ${seat.name}'s Agent or AI`, onclick: () => editSeat(p, seat) },
+    h("span", { class: "ws-node-top" }, portrait, h("span", { class: "ws-node-names" }, h("b", {}, seatTitle(seat)), h("span", { class: "faint" }, seat.modelId ? modelLabel(seat.modelId) : "Pick an AI")), h("span", { class: `ws-pill ${pill[1]}` }, pill[0])),
+    h("span", { class: "ws-node-doing" }, doing),
+    live,
+    used ? h("span", { class: "ws-node-use", title: "This AI's total in this project" }, `${shortCount(used.inTok + used.outTok)} tokens · ${price}`) : null,
+  );
+}
+
+/** You, when the plan gives you tasks. */
+function youNode(yours) {
+  const turn = yours.find((t) => t.state === "yours");
+  const allDone = yours.every((t) => t.state === "passed");
+  const portrait = h("span", { class: "ws-node-ava", "aria-hidden": "true" });
+  portrait.innerHTML = portraitSvg("advisor", 34);
+  return h(
+    "div",
+    { class: `ws-node is-you${turn ? " is-active" : ""}`, style: "--seat:#f472b6" },
+    h("span", { class: "ws-node-top" }, portrait, h("span", { class: "ws-node-names" }, h("b", {}, "You"), h("span", { class: "faint" }, `${yours.length} ${yours.length === 1 ? "task" : "tasks"}`)), h("span", { class: `ws-pill ${turn ? "p-warn" : allDone ? "p-ok" : "p-wait"}` }, turn ? "YOUR TURN" : allDone ? "DONE" : "LATER")),
+    h("span", { class: "ws-node-doing" }, turn ? turn.title : yours[0].title),
+  );
+}
+
+/** The last words an AI is writing, for its box on the board (file contents are left out). */
+function liveTail(text) {
+  const plain = String(text ?? "").replace(/<rt-file\s+path="([^"]+)"[\s\S]*?(<\/rt-file>|$)/g, "[writing $1]").replace(/\s+/g, " ").trim();
+  return plain.length > 140 ? `…${plain.slice(-140)}` : plain || "Thinking…";
+}
+
+/** A seat's Agent and AI, in a side panel (the same controls the seat cards had). */
+function editSeat(p, seat) {
+  const done = h("button", { type: "button", class: "btn btn-primary" }, "Done");
+  const close = infoDialog({ title: seatTitle(seat), content: h("div", { class: "ws-seat-edit" }, seatCard(p, seat)), actions: [done] });
+  done.addEventListener("click", () => close());
+}
+
+// ---------- The Result card ----------
+// What the person came for, first: the Lead's summary, every task's answer, and the files
+// that were made, with the main one shown right there. The checks and the full conversation
+// are folded underneath.
+
+function resultCard(p) {
+  const run = p.run;
+  const tasks = run.plan?.tasks ?? [];
+  const summary = [...p.messages].reverse().find((m) => m.kind === "summary");
+  const made = Object.entries(run.made ?? {});
+  const have = new Set(ws.files.map(([f]) => f));
+  const saved = made.filter(([path, what]) => what === "saved" && have.has(path)).map(([path]) => path);
+  const other = made.filter(([, what]) => what !== "saved");
+  const passed = tasks.filter((t) => t.state === "passed").length;
+  const md = (text) => {
+    const el = h("div", { class: "ws-msg-text md" });
+    el.innerHTML = renderMarkdown(text ?? "");
+    return el;
+  };
+  const results = [...(run.results ?? [])].sort((a, b) => a.n - b.n);
+  const main = saved.find((f) => /(^|\/)readme\.md$/i.test(f)) ?? saved.find((f) => /\.(md|txt|csv)$/i.test(f));
+  const peek = main ? h("pre", { class: "ws-peek", "aria-label": `Start of ${main}` }, "Loading…") : null;
+  if (peek) {
+    projectIO()
+      .readFile(p.folder, main)
+      .then((t) => {
+        const rows = t.split(/\r?\n/);
+        peek.textContent = rows.slice(0, 24).join("\n") + (rows.length > 24 ? "\n…" : "");
+      })
+      .catch(() => (peek.textContent = "Couldn't show it here. Press Open."));
+  }
+  const openIt = (path) => async () => {
+    ws.panel = "files";
+    await openFile(p, path);
+  };
+  const preview = (path) => () => {
+    ws.panel = "preview";
+    ws.previewPage = path;
+    draw();
+  };
+  const copy = h("button", { type: "button", class: "btn" }, "Copy result");
+  copy.addEventListener("click", () => {
+    const text = [summary?.text ?? "", ...results.map((r) => `Task ${r.n} (${r.seat}):\n${r.text}`), saved.length ? `Files: ${saved.join(", ")}` : ""].filter(Boolean).join("\n\n");
+    navigator.clipboard?.writeText(text).then(() => announce("Result copied"), () => showMessage("Couldn't copy. Select the text and press Ctrl+C."));
+  });
+  return h(
+    "section",
+    { class: "ws-result", "aria-label": "Result" },
+    h("div", { class: "ws-result-head" }, h("span", { class: "ws-pill p-ok" }, "RESULT"), h("b", {}, `${passed} of ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"} done`), h("span", { class: "faint" }, `$${(run.spent ?? 0).toFixed(3)} this run`)),
+    summary ? md(summary.text) : h("p", { class: "faint" }, "The Lead didn't write a summary (the spending limit may have stopped it). Every answer is below."),
+    results.length ? h("div", { class: "ws-answers" }, h("span", { class: "ws-mono faint" }, "What each task produced"), results.map((r) => h("div", { class: "ws-answer", style: `--seat:${p.seats.find((x) => x.name === r.seat)?.color ?? "#8a92a0"}` }, h("span", { class: "faint" }, `Task ${r.n} · ${r.seat}`), md(r.text)))) : null,
+    saved.length
+      ? h(
+          "div",
+          { class: "ws-made" },
+          h("span", { class: "ws-mono faint" }, "Files made"),
+          saved.map((path) => h("div", { class: "ws-made-row" }, h("code", {}, path), h("span", { class: "ws-made-btns" }, h("button", { type: "button", class: "btn", onclick: openIt(path) }, "Open"), /\.html?$/i.test(path) ? h("button", { type: "button", class: "btn", onclick: preview(path) }, "Preview") : null))),
+          peek,
+        )
+      : null,
+    other.length ? h("p", { class: "faint" }, other.map(([path, what]) => (what === "deleted" ? `Deleted ${path}` : `Kept ${path} (you said no to deleting it)`)).join(" · ")) : null,
+    h("div", { class: "ws-result-btns" }, copy, isTauri() ? h("button", { type: "button", class: "btn", onclick: () => projectIO().openFolder(p.folder) }, icon("folder"), "Show folder") : null),
   );
 }
 
@@ -583,6 +782,8 @@ function updateLive() {
   liveTimer = setTimeout(() => {
     liveTimer = 0;
     if (!ws.live) return; // the answer already finished
+    const boardLive = viewEl?.querySelector(".ws-node-live");
+    if (boardLive) return void (boardLive.textContent = liveTail(ws.live.text));
     const box = viewEl?.querySelector(".ws-msg.is-live .ws-msg-text");
     if (!box) return draw(); // the bubble isn't on screen yet
     const list = viewEl.querySelector(".ws-msgs");
@@ -1038,8 +1239,8 @@ function deps(p) {
 
 function projectPanel(p) {
   const tab = (id, label) => h("button", { type: "button", role: "tab", class: `ws-tab${ws.panel === id ? " is-on" : ""}`, "aria-selected": String(ws.panel === id), onclick: () => ((ws.panel = id), draw()) }, label);
-  const body = { plan: planTab, files: filesTab, preview: previewTab, run: runMapTab }[ws.panel](p);
-  return h("div", { class: "ws-panel" }, h("div", { class: "ws-tabs", role: "tablist", "aria-label": "Project panel" }, tab("plan", "Plan"), tab("files", "Files"), tab("preview", "Preview"), tab("run", "Run map")), h("div", { class: "ws-panel-body", role: "tabpanel" }, body));
+  const body = { plan: planTab, files: filesTab, preview: previewTab }[ws.panel]?.(p) ?? planTab(p);
+  return h("div", { class: "ws-panel" }, h("div", { class: "ws-tabs", role: "tablist", "aria-label": "Project panel" }, tab("plan", "Plan"), tab("files", "Files"), tab("preview", "Preview")), h("div", { class: "ws-panel-body", role: "tabpanel" }, body));
 }
 
 /** A checkbox with a short explanation under it. */
@@ -1077,6 +1278,9 @@ function runSettings(p) {
 
 function planTab(p) {
   const tasks = p.run?.plan?.tasks ?? [];
+  if (!tasks.length && modeOf(p) === "simple") {
+    return [strip("04", "Plan"), h("div", { class: "ws-pad" }, h("p", { class: "faint" }, 'Simple mode: one AI answers in the conversation. For a to-do list, tasks and checked work, press "Plan and run with the team".'), p.checks?.length ? [h("p", {}, h("b", {}, "Project done checks")), h("ul", { class: "ws-plain" }, p.checks.map((c) => h("li", {}, c)))] : null)];
+  }
   if (!tasks.length) {
     return [strip("04", "Pipeline"), h("div", { class: "ws-pad" }, h("p", { class: "faint" }, "No plan yet. The Lead writes one when you press Plan it."), p.checks?.length ? [h("p", {}, h("b", {}, "Project done checks")), h("ul", { class: "ws-plain" }, p.checks.map((c) => h("li", {}, c)))] : null), runSettings(p)];
   }
@@ -1303,31 +1507,6 @@ function previewPicker(pages, current) {
   const picker = h("select", { class: "input", "aria-label": "Page to preview" }, pages.map((x) => h("option", { value: x, selected: x === current ? true : null }, x)));
   picker.addEventListener("change", () => ((ws.previewPage = picker.value), draw()));
   return picker;
-}
-
-function runMapTab(p) {
-  const run = p.run;
-  const tasks = run?.plan?.tasks ?? [];
-  const node = (label, sub, cls = "") => h("div", { class: `ws-node ${cls}` }, h("b", {}, label), sub ? h("span", { class: "faint" }, sub) : null);
-  const arrow = (on) => h("div", { class: `ws-arrow${on ? " is-on" : ""}`, "aria-hidden": "true" });
-  const working = run?.status === "running" ? tasks[run.taskIndex] : null;
-  const items = [node("Lead", run?.plan ? "planned the tasks" : run?.status === "planning" ? "planning..." : "plans and routes", "n-lead")];
-  for (const t of tasks) {
-    items.push(arrow(working === t));
-    const seat = seatName(p, t.seat);
-    const checker = t.checker && t.checker !== "none" && t.seat !== "you" ? seatName(p, t.checker) : null;
-    items.push(
-      h(
-        "div",
-        { class: `ws-node-pair t-${t.state}` },
-        node(`${t.n}. ${seat}`, t.title, working === t && t.state === "working" ? "is-active" : ""),
-        h("div", { class: `ws-loop${t.round ? " is-on" : ""}`, "aria-hidden": "true" }),
-        checker ? node(checker, t.state === "passed" ? `passed${t.round > 1 ? ` in round ${t.round}` : ""}` : t.round ? `round ${t.round} of ${run.cap}` : "checks it", working === t && t.state === "review" ? "is-active" : "") : node(t.seat === "you" ? "You tick it done" : "No checker", t.state === "passed" ? "done" : t.state === "yours" ? "waiting on you" : "", t.state === "yours" ? "is-active" : ""),
-      ),
-    );
-  }
-  items.push(arrow(false), node("Lead sums up", run?.status === "done" ? "done" : "after the last task", "n-end"));
-  return [strip("07", "Run map", run?.status === "running" && working ? h("span", { class: "ws-state st-running" }, `Task ${working.n}`) : null), h("div", { class: "ws-pad ws-map" }, items)];
 }
 
 function formatBytes(n) {

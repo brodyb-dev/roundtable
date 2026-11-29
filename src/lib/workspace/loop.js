@@ -679,6 +679,22 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
  * deletes and commands only after the person approves each one.
  * @returns {string[]} plain-words lines for the conversation
  */
+/**
+ * What happened to each file in this run ("saved", "deleted", or "kept" after you said no).
+ * The Result card lists it, and the Lead's summary is told it, so the summary can't claim
+ * something that didn't happen (it once said a file "still needs your approval" after you'd approved).
+ */
+function noteMade(project, path, what) {
+  if (!project.run) return;
+  project.run.made = { ...(project.run.made ?? {}), [path]: what };
+}
+
+/** Pure: the run's file changes as plain lines for a prompt ("Saved index.html", "Deleted styles.css"). */
+export function madeLines(made = {}) {
+  const word = { saved: "Saved", deleted: "Deleted", kept: "Kept (you said no to deleting it)" };
+  return Object.entries(made).map(([path, what]) => `${word[what] ?? what} ${path}`);
+}
+
 export async function applyActions(project, deps, actions, label, seatName = "An AI", { shown = null } = {}) {
   const lines = [];
   if (shown) {
@@ -706,6 +722,7 @@ export async function applyActions(project, deps, actions, label, seatName = "An
       deps.emit?.({ type: "gate", message: card });
       if (!ok) {
         lines.push(a.type === "delete" ? `You said no, so ${a.path} was kept.` : `You said no, so "${a.command}" didn't run.`);
+        if (a.type === "delete") noteMade(project, a.path, "kept");
         continue;
       }
     }
@@ -713,9 +730,11 @@ export async function applyActions(project, deps, actions, label, seatName = "An
       if (a.type === "write") {
         await deps.files.write(a.path, a.text);
         lines.push(`Saved ${a.path}.`);
+        noteMade(project, a.path, "saved");
       } else if (a.type === "delete") {
         await deps.files.remove(a.path);
         lines.push(`Deleted ${a.path}.`);
+        noteMade(project, a.path, "deleted");
       } else if (a.type === "run") {
         // A command can change any file, so the whole project is saved first.
         await deps.files.checkpoint(`Before running "${a.command}"`, null);
@@ -789,7 +808,10 @@ ${run.plan.tasks.map((t) => `${t.n}. ${t.title}: ${t.state === "passed" ? "passe
 What the team said:
 ${(run.results ?? []).map((r) => `Task ${r.n} (${r.seat}): ${r.text}`).join("\n\n")}
 
-Sum up for the person in a few plain sentences: what was made, how to open or use it, and anything they should check themselves.`;
+What really happened to the files in this run (these are facts; trust them over what the team said):
+${madeLines(run.made).join("\n") || "No files were changed."}
+
+Sum up for the person in a few plain sentences: what was made, how to open or use it, and anything they should check themselves. Only mention file changes listed above.`;
   const system = `${ROLE_HOW.lead}\n\n${SUGGEST_HOW}`;
   if (lead?.modelId && (await canSpend(project, deps, lead.modelId, system + summaryPrompt, "summary"))) {
     try {
