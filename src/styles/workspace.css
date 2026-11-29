@@ -1082,3 +1082,4 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-brainchip { border-color: color-mix(in srgb, var(--synapse) 55%, transparent); color: var(--text); }
 .ws-node-use { color: var(--faint); }
 .ws-proj-status.s-done { color: var(--ok); }
+.ws-head-end { display: inline-flex; align-items: center; gap: var(--s2); flex-wrap: wrap; justify-content: flex-end; }
