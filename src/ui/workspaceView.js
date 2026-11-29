@@ -401,7 +401,7 @@ function seatCard(p, seat) {
   const model = findModel(seat.modelId);
   const select = h(
     "select",
-    { class: "input ws-seat-model", "aria-label": `AI in the ${seat.name} seat`, disabled: ws.busy ? true : null },
+    { class: "input ws-seat-model", "aria-label": `AI in the ${seat.name} seat`, disabled: seatLocked(p, seat) ? true : null },
     h("option", { value: "" }, "No AI"),
     models.map((m) => h("option", { value: m.id, selected: m.id === seat.modelId ? true : null }, m.label)),
   );
@@ -415,7 +415,7 @@ function seatCard(p, seat) {
   const agents = state.personas.filter((a) => !a.manager);
   const agentSel = h(
     "select",
-    { class: "input ws-seat-agent", "aria-label": `Agent in the ${seat.name} seat`, disabled: ws.busy ? true : null },
+    { class: "input ws-seat-agent", "aria-label": `Agent in the ${seat.name} seat`, disabled: seatLocked(p, seat) ? true : null },
     h("option", { value: "" }, `No agent (plain ${seat.name})`),
     agents.map((a) => h("option", { value: a.id, selected: a.id === seat.agentId ? true : null }, a.name)),
   );
@@ -937,9 +937,17 @@ function seatTools(p, seat) {
 }
 
 /** + Add an agent: a new seat with a job (Researcher, Builder or Reviewer), then pick its Agent and AI. */
+/**
+ * Can seats be added or changed now? Yes when the table is free, and also while the Lead is
+ * planning (owner request 2026-11-29): only the Lead is working then, so other seats are safe to change.
+ */
+const seatsOpen = (p) => !ws.busy || p.run?.status === "planning";
+/** Is this seat's Agent and AI locked right now? (While planning: only the Lead's.) */
+const seatLocked = (p, seat) => ws.busy && !(p.run?.status === "planning" && seat.role !== "lead");
+
 function addSeatButton(p) {
   const role = h("select", { class: "input ws-mini-select", "aria-label": "Job of the new seat" }, [["researcher", "Researcher"], ["builder", "Builder (changes files)"], ["reviewer", "Reviewer (checks work)"]].map(([v, l]) => h("option", { value: v }, l)));
-  const add = h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null }, icon("plus"), "Add an agent");
+  const add = h("button", { type: "button", class: "btn", disabled: seatsOpen(p) ? null : true, title: seatsOpen(p) ? "Add a seat to the table; pick its Agent and AI next" : "Wait until the team has finished this step" }, icon("plus"), "Add an agent");
   add.addEventListener("click", async () => {
     const seat = newSeat(p.seats, role.value);
     p.seats.push(seat);
@@ -1159,7 +1167,8 @@ function compareControl(p, t) {
 function planModels(p) {
   const tasks = p.run?.plan?.tasks ?? [];
   const used = new Set(tasks.flatMap((t) => [t.seat, t.checker, t.compareWith]).filter((k) => k && k !== "you" && k !== "none"));
-  const seats = p.seats.filter((s) => s.role === "lead" || used.has(seatKey(s)));
+  // Every seat, so one added here can get its AI and then be picked in "Done by" below.
+  const seats = p.seats;
   const models = usableModels();
   return h(
     "div",
@@ -1181,8 +1190,11 @@ function planModels(p) {
         draw();
         announce(`${seatTitle(s)} now uses ${modelLabel(s.modelId)}`);
       });
-      return h("label", { class: "ws-plan-model", style: `--seat:${s.color ?? "var(--accent)"}` }, h("b", {}, seatTitle(s)), sel);
+      const idle = s.role !== "lead" && !used.has(seatKey(s));
+      return h("label", { class: "ws-plan-model", style: `--seat:${s.color ?? "var(--accent)"}` }, h("b", {}, seatTitle(s)), sel, idle ? h("span", { class: "faint" }, "no task yet") : null);
     }),
+    addSeatButton(p),
+    h("span", { class: "faint ws-plan-models-hint" }, "A new seat shows up in the \"Done by\" and \"checked by\" lists once it has an AI."),
   );
 }
 
