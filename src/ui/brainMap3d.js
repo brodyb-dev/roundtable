@@ -157,7 +157,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     pulses = pulses.filter((sig) => sig.t < 1.12);
     for (const [path, g] of glow) g < 0.03 ? glow.delete(path) : glow.set(path, g * 0.93);
     // A calm signal from the Core now and then; notes an AI just read fire every 1.5 s.
-    if (Math.random() < 0.04 && pulses.length < 12) {
+    if (Math.random() < 0.07 && pulses.length < 14) {
       const out = links.get(core) ?? [];
       if (out.length) fire(core, out[Math.floor(Math.random() * out.length)]);
     }
@@ -215,12 +215,31 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
       const a = screen.get(sig.from);
       const b = screen.get(sig.to);
       if (!a || !b) continue;
-      for (let k = 0; k < 5; k++) {
-        const t = Math.min(1, Math.max(0, sig.t - k * 0.04));
-        ctx.globalAlpha = k ? 0.55 - k * 0.1 : 1;
+      // The link lights up behind the signal, then a bright head with a soft halo.
+      const t0 = Math.max(0, sig.t - 0.25);
+      const t1 = Math.min(1, sig.t);
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = colors.spark;
+      ctx.lineWidth = 1.5 * scale;
+      ctx.beginPath();
+      ctx.moveTo(a.sx + (b.sx - a.sx) * t0, a.sy + (b.sy - a.sy) * t0);
+      ctx.lineTo(a.sx + (b.sx - a.sx) * t1, a.sy + (b.sy - a.sy) * t1);
+      ctx.stroke();
+      if (sig.t <= 1) {
+        const x = a.sx + (b.sx - a.sx) * t1;
+        const y = a.sy + (b.sy - a.sy) * t1;
+        const halo = ctx.createRadialGradient(x, y, 0, x, y, 9 * scale);
+        halo.addColorStop(0, colors.spark);
+        halo.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.globalAlpha = 0.6;
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(x, y, 9 * scale, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
         ctx.fillStyle = colors.spark;
         ctx.beginPath();
-        ctx.arc(a.sx + (b.sx - a.sx) * t, a.sy + (b.sy - a.sy) * t, Math.max(1, (k ? 2.2 - k * 0.35 : 3) * scale), 0, Math.PI * 2);
+        ctx.arc(x, y, 3 * scale, 0, Math.PI * 2);
         ctx.fill();
       }
     }

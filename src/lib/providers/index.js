@@ -341,7 +341,8 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
   // "estimated" when the price is an estimate, the service didn't report its tokens, or the price is unknown.
   const priceUnknown = costUsd == null && model.kind !== "local" && !model.subscription;
   const estimated = Boolean(priceFor(priceId, overrides)?.estimate || result.tokensEstimated || priceUnknown);
-  await recordUsage({ modelId, servedBy: usageId, inTok: result.inputTokens, outTok: result.outputTokens, costUsd: costUsd ?? 0, estimated, priceUnknown: priceUnknown || undefined, kind, qid, category });
+  // ms: how long the answer took (v1.0.3, for "Answers by AI" on the Usage page).
+  await recordUsage({ modelId, servedBy: usageId, inTok: result.inputTokens, outTok: result.outputTokens, costUsd: costUsd ?? 0, estimated, priceUnknown: priceUnknown || undefined, kind, qid, category, ms: Number.isFinite(result.ms) ? Math.round(result.ms) : undefined });
 
   const answer = {
     text: result.text,
