@@ -757,6 +757,28 @@
   font-size: 13px;
   margin: 4px 0;
 }
+.ws-plan-models {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-sm);
+}
+.ws-plan-models > .ws-mono {
+  flex-basis: 100%;
+}
+.ws-plan-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.ws-plan-model b {
+  border-left: 3px solid var(--seat);
+  padding-left: 6px;
+}
 .ws-mini-select {
   width: auto;
   min-height: 28px;

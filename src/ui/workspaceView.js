@@ -1004,8 +1004,9 @@ function actionBar(p) {
       { class: "ws-plan-card" },
       h("div", { class: "ws-plan-head" }, h("b", {}, `Plan: ${run.plan.tasks.length} ${run.plan.tasks.length === 1 ? "task" : "tasks"}`), h("span", { class: "faint" }, `Estimated ${rangeText(run.estimate ?? { low: 0, high: 0 })} · stops at $${run.limit.toFixed(2)} to ask${run.estimate?.unknown ? " (AIs with no known price aren't counted toward the limit)" : ""}`)),
       h("p", { class: "ws-how" }, howItWorks(run.plan.tasks)),
+      planModels(p),
       h("ol", { class: "ws-plan-tasks" }, run.plan.tasks.map((t) => planTaskEditor(p, t))),
-      h("p", { class: "faint" }, "You can change who does and who checks each task before you press Run."),
+      h("p", { class: "faint" }, "You can change which AI each seat uses, and who does and checks each task, before you press Run."),
       h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Run"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again")),
     );
   }
@@ -1118,11 +1119,45 @@ function compareControl(p, t) {
 }
 
 /** One task in the plan card: who does it and who checks it can be changed before Run. */
+/**
+ * The plan card's "Who works on this plan": every seat the plan uses (and the Lead, who sums up),
+ * with the AI it runs on and a picker to change it. A change re-prices the plan right away.
+ */
+function planModels(p) {
+  const tasks = p.run?.plan?.tasks ?? [];
+  const used = new Set(tasks.flatMap((t) => [t.seat, t.checker, t.compareWith]).filter((k) => k && k !== "you" && k !== "none"));
+  const seats = p.seats.filter((s) => s.role === "lead" || used.has(seatKey(s)));
+  const models = usableModels();
+  return h(
+    "div",
+    { class: "ws-plan-models", role: "group", "aria-label": "Which AI each seat uses" },
+    h("span", { class: "ws-mono faint" }, "WHO WORKS ON THIS PLAN"),
+    seats.map((s) => {
+      const sel = h(
+        "select",
+        { class: "input ws-mini-select", "aria-label": `AI for the ${seatTitle(s)}` },
+        s.modelId ? null : h("option", { value: "" }, "Pick an AI"),
+        models.map((m) => h("option", { value: m.id, selected: m.id === s.modelId ? true : null }, m.label)),
+      );
+      sel.addEventListener("change", async () => {
+        s.modelId = sel.value || null;
+        p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap });
+        await saveProject(p);
+        draw();
+        announce(`${seatTitle(s)} now uses ${modelLabel(s.modelId)}`);
+      });
+      return h("label", { class: "ws-plan-model", style: `--seat:${s.color ?? "#7aa7ff"}` }, h("b", {}, seatTitle(s)), sel);
+    }),
+  );
+}
+
 function planTaskEditor(p, t) {
   const doers = [...p.seats.filter((s) => s.role !== "lead" && s.role !== "reviewer" && s.modelId).map(seatKey), "you"]; // Reviewers check, they don't do
   const checkers = p.seats.filter((s) => s.role !== "lead" && s.modelId && seatKey(s) !== t.seat).map(seatKey);
   const pick = (label, value, options, onPick) => {
-    const sel = h("select", { class: "input ws-mini-select", "aria-label": `${label} for task ${t.n}` }, options.map((r) => h("option", { value: r, selected: r === value ? true : null }, seatName(p, r))));
+    // Each choice names the seat's AI too, so the plan shows which model does what.
+    const withModel = (r) => { const s = seatByKey(p.seats, r); return s?.modelId ? `${seatName(p, r)} (${modelLabel(s.modelId)})` : seatName(p, r); };
+    const sel = h("select", { class: "input ws-mini-select", "aria-label": `${label} for task ${t.n}` }, options.map((r) => h("option", { value: r, selected: r === value ? true : null }, withModel(r))));
     sel.addEventListener("change", async () => {
       onPick(sel.value);
       p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap });
