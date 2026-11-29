@@ -4,7 +4,7 @@ Written 2026-11-29 for the next Claude session. It replaces the stale parts of `
 
 ## 1. Status right now
 
-- Version **1.0.3**, `master`. Last pushed: `73753f6` (origin = github.com/brodyb-dev/roundtable, **private**). Not pushed: `f64284b` (Brain clean-up) and the commit adding this file and `READ.md`. **Ask before pushing.**
+- Version **1.0.3**, `master`. Last pushed: `eb4ee69` (origin = github.com/brodyb-dev/roundtable, **private**). Pushed through `eb4ee69` on 2026-11-29 (Brain clean-up + these docs). **Ask before pushing.**
 - Installed build: 1.0.3 at f64284b (Brain clean-up included), installed 2026-11-29 15:08 to A:\Program Files\Roundtable. App data backup before install: scratchpad `appdata-backup-8` (126 files).
 - Tests: **534 JS** (`npm test`), **40 Rust** + 1 ignored (`cargo test`), **117 UI checks** (`npm run test:ui`).
 - Waiting on the owner: the hands-on test of the newest sections of `docs/TESTING-CHECKLIST.md` (4k Brain clean-up, 4j, 4i), the agent office with a real run, Snap screen, MCP and picture calls with real keys.
