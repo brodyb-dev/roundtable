@@ -558,7 +558,11 @@ function conversation(p) {
  * the team) and while it works; the output once there's something to read.
  */
 function currentView(p) {
-  return ws.view ?? (ws.busy || !p.run?.plan || ["planning", "running"].includes(p.run?.status) ? "team" : "output");
+  if (ws.view) return ws.view;
+  if (ws.busy || ["planning", "running"].includes(p.run?.status)) return "team";
+  // Before any plan, the board is where the team is seated; but questions or an error from the Lead are read in Output.
+  const before = !p.run?.plan && !["questions", "paused", "stuck"].includes(p.run?.status) && !p.messages.length;
+  return before ? "team" : "output";
 }
 
 /** Team | Output: the agents and how work flows between them, or everything they said and made. */
@@ -685,7 +689,7 @@ function refreshSeatPanel(p) {
   if (!p || !p.seats.includes(e.seat)) return e.close();
   const focusedLabel = e.box.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
   e.box.replaceChildren(seatCard(p, e.seat));
-  if (focusedLabel) e.box.querySelector(`[aria-label="${focusedLabel}"]`)?.focus();
+  if (focusedLabel) e.box.querySelector(`[aria-label="${CSS.escape(focusedLabel)}"]`)?.focus();
 }
 
 // ---------- The Result card ----------
@@ -723,7 +727,9 @@ function resultCard(p) {
     } else peek.replaceChildren(h("pre", { class: "ws-peek" }, text));
   };
   if (peek) {
-    const cacheKey = `${p.folder}:${main}:${ws.files.find(([f]) => f === main)?.[1]}`; // name + size: re-read only if it changed
+    const row = ws.files.find(([f]) => f === main);
+    const cacheKey = `${p.folder}:${main}:${row?.[1]}:${row?.[2]}`; // name, size and time: re-read only if it changed
+    if (ws.peekCache.size > 20) ws.peekCache.clear();
     if (ws.peekCache.has(cacheKey)) fillPeek(ws.peekCache.get(cacheKey));
     else {
       peek.append(h("p", { class: "faint" }, "Loading…"));
@@ -765,7 +771,7 @@ function resultCard(p) {
       : run.made
         ? null
         : h("p", { class: "faint" }, "This run is from before version 1.0.3, so its files aren't listed here. They're on the Files tab."),
-    other.length ? h("p", { class: "faint" }, other.map(([path, what]) => (what === "deleted" ? `Deleted ${path}` : `Kept ${path} (you said no to deleting it)`)).join(" · ")) : null,
+    other.length ? h("p", { class: "faint" }, other.map(([path, what]) => ({ deleted: `Deleted ${path}`, kept: `Kept ${path} (you said no to deleting it)`, ran: `Ran ${path} (it may have changed other files)` })[what] ?? `${path}: ${what}`).join(" · ")) : null,
     h("div", { class: "ws-result-btns" }, copy, isTauri() ? h("button", { type: "button", class: "btn", onclick: () => projectIO().openFolder(p.folder) }, icon("folder"), "Show folder") : null),
   );
 }

@@ -991,8 +991,8 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-node-end.is-done { border-color: var(--ok); }
 .ws-pill {
   flex: none;
-  font: 10px var(--mono);
-  letter-spacing: 0.08em;
+  font: 12px var(--mono);
+  letter-spacing: 0.04em;
   padding: 2px 7px;
   border-radius: var(--r-pill);
   border: 1px solid currentColor;
