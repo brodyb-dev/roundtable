@@ -1,0 +1,99 @@
+# Claude handoff: read this first next session
+
+Written 2026-11-29 for the next Claude session. It replaces the stale parts of `START-HERE.md` and `docs/HANDOFF.md` (both are frozen at 2026-11-08; keep them only as history). Owner-facing guide: `READ.md`. Public feature list: `README.md`. Rules: `CLAUDE.md`.
+
+## 1. Status right now
+
+- Version **1.0.3**, `master`. Last pushed: `73753f6` (origin = github.com/brodyb-dev/roundtable, **private**). Not pushed: `f64284b` (Brain clean-up) and the commit adding this file and `READ.md`. **Ask before pushing.**
+- Installed build: 1.0.3 at f64284b (Brain clean-up included), installed 2026-11-29 15:08 to A:\Program Files\Roundtable. App data backup before install: scratchpad `appdata-backup-8` (126 files).
+- Tests: **534 JS** (`npm test`), **40 Rust** + 1 ignored (`cargo test`), **117 UI checks** (`npm run test:ui`).
+- Waiting on the owner: the hands-on test of the newest sections of `docs/TESTING-CHECKLIST.md` (4k Brain clean-up, 4j, 4i), the agent office with a real run, Snap screen, MCP and picture calls with real keys.
+- Open leftovers: `docs/KNOWN_ISSUES.md`, `docs/TOMORROW.md`, unticked items in `ROADMAP.md`. Small ones: Esc can't close the canvas while focus is inside the preview frame; a spending-limit pause shows as "failed"; Workspace file writes have no per-write approval; searching the Brain Archive matches file names only (archived notes aren't read).
+
+## 2. Stack and languages
+
+| Layer | What | Notes |
+|---|---|---|
+| Desktop shell | **Tauri v2** (2.12.x), **Rust** (edition 2021) | `src-tauri/`. Commands in `src/*.rs`, registered in `lib.rs` `invoke_handler`. Plugins: http (with `unsafe-headers`), store. |
+| Front end | **Vanilla JavaScript** (ES modules), no framework | `src/`. DOM built with `h()` from `src/ui/dom.js`. |
+| Styles | Plain **CSS** with design tokens | `src/styles/tokens.css` (+ app, brain, workspace, team, today, orchestration, v095-*). |
+| Build | **Vite 6.4.5** (pinned: Node is **20.12**, Vite 7+ needs 20.19) | `npm run build` -> `dist/`. |
+| Tests | `node:test` + `node:assert/strict`; `cargo test`; headless Edge over CDP | `tests/*.test.js`, `tests/fakes/`, `scripts/ui-smoke.mjs`. |
+| Data | Markdown files (Brain, projects), JSON via plugin-store, DPAPI for keys | See section 6. |
+| JS deps | `@anthropic-ai/sdk`, `@tauri-apps/api`, plugin-http, plugin-store, `mammoth` (Word), `pdfjs-dist` (PDF) | **No new dependency without the owner's OK.** |
+| Rust deps | tauri, plugins, `sysinfo`, `windows-sys` (DPAPI, job objects, Recycle Bin `Win32_UI_Shell`) | Adding a *feature* to an approved crate is OK; mention it. |
+| Scripts | PowerShell `scripts/measure-ram.ps1`; Node `scripts/ui-smoke.mjs` | RAM target: core about 190 MB, always under 1 GB before a model loads. |
+
+## 3. Commands (Windows, Git Bash)
+
+```
+cd A:/roundtable
+npm test                                   # all JS tests (~2 s)
+npm run build                              # dist/ (ALWAYS before test:ui: it serves dist/)
+npm run test:ui                            # 117 checks, headless Edge, port 4179/9339
+export PATH="$HOME/.cargo/bin:$PATH"       # cargo isn't on PATH in fresh shells
+cd src-tauri && cargo test                 # Rust tests
+cargo test --lib recycle -- --ignored      # the real Recycle Bin test (leaves a temp folder in the bin)
+npx tauri build --bundles nsis             # installer -> src-tauri/target/release/bundle/nsis/Roundtable_<ver>_x64-setup.exe
+npm run dev -- --port 5199                 # browser preview (uses the in-memory Brain, no Tauri)
+```
+
+**Install for the owner** (needs a UAC prompt; a plain Start-Process silently does nothing):
+1. Back up app data: copy `%APPDATA%\com.brucietheg.roundtable` to the scratchpad (`appdata-backup-N`). Never open `api-keys.json`.
+2. Close Roundtable (`Stop-Process -Name roundtable`).
+3. PowerShell: `Start-Process "<setup.exe>" -ArgumentList "/S","/D=A:\Program Files\Roundtable" -Verb RunAs -Wait`.
+4. Launch `A:\Program Files\Roundtable\roundtable.exe`.
+Minor fixes keep the version number; the owner decides bumps (package.json, tauri.conf.json, Cargo.toml together).
+
+## 4. Code map
+
+- `src/main.js` start-up · `src/state.js` shared state + pub/sub (`on("brain", fn)` / `emit("brain")`) and `DEFAULT_SETTINGS` · `src/actions.js`.
+- `src/ui/` one file per page or panel: `chatView`, `workspaceView` (Projects), `brainView` (+ `brainMap3d`, `brainHelper`, `groom`), `todayView` (Home), `agentsPage`, `usage`, `settings`, `canvas`, `officeView`, `sidebar` (rail + list column), `lazyViews.js` (pages load on first open, for RAM), `focus.js` (`openPopover`, `confirmDialog`, `infoDialog`, focus trap), `dom.js` (`h`, `render`, `renderKeepingFocus`, `announce`, `toggle`, `icon`).
+- `src/lib/` pure logic (tested): `providers/` (claude, openai, deepseek, ollama, cli = Claude Code/Codex, catalog, vision), `brain/` (store = files + queue + changelog; paths = safe names; queue = proposals; helper = Ask an AI and Tidy up prompts; context/meaning = which notes go with a question), `workspace/` (loop = run engine, plan, seats, gates, costGuard, office), `mcp/`, `orchestrator.js` (Team mode in chats), `pricing.js`, `costs.js`, `retired.js` (model retirement map), `today.js`.
+- `src-tauri/src/`: `brain.rs` (notes folder, safe_join, versions, move, delete -> Recycle Bin), `project_fs.rs` (project folders, private git dir per project in app data), `cli.rs` (Claude Code/Codex), `mcp.rs` (local tool servers), `secrets.rs` (DPAPI), `jobs.rs`, `applog.rs`, `ollama_dir.rs`.
+
+### Patterns to follow (reuse, don't rewrite)
+- **The AI never changes files by itself.** Brain changes are proposals (`proposeChange`) until `approveChange`. Text blocks are parsed from answers: `<brain-change>`, `<brain-tidy>`, and in the Workspace `<rt-file>`, `<rt-delete>`, `<rt-run>` (no native tool calls).
+- **Every path is checked twice**: JS (`src/lib/brain/paths.js`) and Rust (`safe_join` / `safe_parts`). Keep the two in step (e.g. `isProtectedPath` <-> `is_protected`).
+- **Cost first:** any paid call shows its price before running; unknown prices ask. Never spend tokens automatically (idle clean-up is local-only).
+- **Tests use fakes:** `memoryIO()` stands in for the Brain folder (`setBrainIO`), `tests/fakes/` for providers. Pure logic lives in `src/lib` so it can be tested without a DOM.
+- **Browser preview vs desktop:** `isTauri()` decides. The preview has no file system; write UI text that's true in both (e.g. "Recycle Bin" only when `isTauri()`).
+- **Errors:** plain English plus a next step (`friendlyError`, `errorText`). Comments explain new concepts briefly (the owner is learning JS/Rust).
+- **Look:** dark graphite with the neural palette. `--accent` blue = selection/working now, `--synapse` violet = memory/Brain, `--spark` amber = activity, `--dendrite` teal = projects, `--ok` green = done, `--danger` for destructive. One meaning per color everywhere. Use tokens (`--s1..`, `--r-sm/md/lg`, `--hover`, `--divider`), never raw hex in components.
+- **Accessibility:** WCAG 2.2: every button has a name, keyboard paths for everything (right-click menus also open with the Menu key or Shift+F10 on a focusable row), `announce()` for screen readers, respect reduced motion.
+
+## 5. How to check work (minimise bugs)
+
+1. `npm test` and `cargo test` after every change; add a test next to the closest existing one (`tests/final-phase.test.js` for Brain/Tidy, `tests/workspace.test.js`, `tests/token-audit.test.js` for prompt size).
+2. `npm run build` **then** `npm run test:ui` (it serves the old `dist/` otherwise).
+3. Visual check: a throwaway script in the scratchpad that starts `vite` on 5199 plus headless Edge (`--remote-debugging-port`, a temp `--user-data-dir`), then uses `Runtime.evaluate` + `Page.captureScreenshot`; run with `node --experimental-websocket`. In the dev server you can `await import("/src/lib/brain/store.js")` to seed notes. Example from 2026-11-29: `brain-shots.mjs` (scratchpad, may be gone; easy to recreate from `scripts/ui-smoke.mjs`).
+4. The `reviewer` agent before anything is called done; fix its must/should items, then commit.
+5. **Subagents must never launch browsers or the app.** Only the main session does.
+
+## 6. Data and safety rules
+
+- App data: `%APPDATA%\com.brucietheg.roundtable\` (`roundtable-data.json`, `api-keys.json` = **never read**, `brain-history`, `checkpoints`, `pictures`, `canvas`, `logs`). Brain: `Documents\Round Table Brain`. Projects: `Documents\Round Table Projects`.
+- Ask before deleting, overwriting or moving any owner data (test projects `rt-test-*` and "Token test" included).
+- No telemetry. Keys stay local. Hard rule from the owner: never use employer/contract data.
+- Tests with real paid AIs only with the owner's OK. A past incident: a new chat fell back to `defaultModelId` (then gpt-5) and made paid calls. Check the default model before any live test; cheap picks are local Qwen3 8B, gpt-6.1-terra, DeepSeek Flash.
+
+## 7. Known pitfalls (things that bit us)
+
+- **Bash heredocs with quotes/backslashes break** (`unexpected EOF`). For multi-line code edits, write a Python script to the scratchpad and run it, or use the Edit tool.
+- Files edited by scripts must be re-Read before using the Edit tool on them.
+- Git prints LF->CRLF warnings on commit: harmless.
+- Ollama returns 403 for origin `http://tauri.localhost`; the app strips Origin (plugin-http `unsafe-headers`). Don't remove it.
+- `openPopover` has no arrow-key menu handling: don't add `role="menu"` without it.
+- Sync Tauri commands run on the main thread: make slow ones (`brain_delete`, folder work) `async`.
+- `SHFileOperationW` with `FOF_ALLOWUNDO` can still erase for good when the bin can't take it; `FOF_WANTNUKEWARNING` makes Windows ask first. UI text says "normally to the Recycle Bin".
+- Brain list caps at 500 files and notes over 1 MB aren't read; folder deletes remove everything in the folder (not just notes).
+- Model names change fast: check `src/lib/retired.js` and the provider catalogs against official docs (claude-api skill for Anthropic) before changing defaults. Never answer model/pricing questions from memory.
+- The owner's usage limits sometimes cut sessions short: commit after each fix so nothing is lost.
+
+## 8. Workflow the owner expects
+
+1. Restate the goal in a line, list the fixes, get an OK (mockup first for anything visual; `ux-designer` for specs).
+2. Build directly (no `software-engineer` agent by default in this repo), test, `reviewer`, fix, commit (with the Co-Authored-By line).
+3. Update `README.md` "Features", `ROADMAP.md` checkboxes, `docs/TESTING-CHECKLIST.md` (a new numbered section) and this file.
+4. Install only when the owner wants to test; push only when asked.
+5. Report briefly: what changed, what the reviewer flagged, what's left.
