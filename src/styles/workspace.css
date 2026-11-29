@@ -766,7 +766,8 @@
   border: 1px solid var(--divider);
   border-radius: var(--r-sm);
 }
-.ws-plan-models > .ws-mono {
+.ws-plan-models > .ws-mono,
+.ws-plan-models-hint {
   flex-basis: 100%;
 }
 .ws-plan-model {
@@ -1157,3 +1158,17 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-office-to button { border: 1px solid var(--divider); background: var(--bg); color: var(--text); border-radius: 999px; padding: 3px 10px; font-size: 13px; cursor: pointer; }
 .ws-office-to button[aria-checked="true"] { border-color: var(--accent); background: var(--accent-tint); color: var(--accent); }
 .ws-office-hint { font-size: 12.5px; margin-top: 4px; }
+
+/* The plan card's seat row: names and "no task yet" stay on one line; Add an agent sits inline. */
+.ws-plan-model b,
+.ws-plan-model .faint {
+  white-space: nowrap;
+}
+.ws-plan-models .ws-add-seat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ws-plan-models .ws-add-seat select {
+  width: auto;
+}
