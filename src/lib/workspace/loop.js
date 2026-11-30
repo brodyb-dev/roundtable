@@ -719,7 +719,8 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const agentMode = seat.role === "builder" && deps.isAgent?.(seat.modelId);
   const tasks = project.run.plan?.tasks ?? [];
   const teammates = project.allowAsk && !agentMode && !task.asked ? project.seats.filter((s) => s !== seat && s.modelId && canTalk(tasks, project.links ?? [], seatKey(seat), seatKey(s))).map((s) => s.name) : [];
-  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown, teammates }) + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
+  const earlierAnswer = task.askReply ? `\n\nYou asked the ${task.askReply.name} earlier; their answer: ${task.askReply.text}` : ""; // paid for before a pause: reused, not asked again
+  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown, teammates }) + earlierAnswer + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
   const kind = seat.role === "builder" ? "build" : "research";
   const system = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };

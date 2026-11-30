@@ -285,3 +285,13 @@ The list is `docs/FIX-LIST.md` sections A and E.
 - [x] Small fixes: Esc closes the canvas from inside the preview; spending-limit pause says "Paused at limit"; Brain search reads archived notes; retired-model switch carries per-model settings
 - [ ] Owner hand checks: TESTING-CHECKLIST 4l
 
+## Teamwork and quality of life (owner request 2026-11-29, built 2026-11-29)
+- [x] Team board as job-tinted note cards with lines (hands work to, checks, the Lead's tasks, and the user's own "talks to" lines); draw lines by dragging or with "Works with"
+- [x] Fewer tasks for the user: the Lead treats the user as CEO and only assigns what truly needs them; "Don't give me tasks"; Remove any task; "Hands-off" note on the plan card
+- [x] Hand-off notes between seats; optional one question to a connected teammate (counted in the estimate)
+- [x] Cheaper suggested seating (cheapest capable AI leads and reviews); Reviewer "can't see the work" stop; optional approval for every saved file; what's left to spend next to Continue; long files flagged
+- [x] Home: Connections card (keys saved, plan sign-ins, Ollama)
+- [x] Checked live: the home-budget goal planned with zero tasks for the user; Researcher and Builder passed notes; both tasks passed in round 1 for $0.0185 (DeepSeek Flash)
+- [ ] Owner hand checks: TESTING-CHECKLIST 4m
+- [ ] Devil's-advocate suggestions waiting for the owner's choice (see docs/FIX-LIST.md section F)
+

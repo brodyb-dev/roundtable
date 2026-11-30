@@ -177,6 +177,18 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Brain Select:** press Select under the notes: check boxes appear. Tick a folder (its notes tick too), press Delete selected, confirm: they go to the Recycle Bin. Cancel hides the boxes again.
 - [ ] **Small fixes:** in a canvas preview, click into the page and press Esc: it closes. A Team chat run that reaches its spending limit says "Paused at limit" with Continue. Searching the Brain finds words inside archived notes.
 
+## 4m. Teamwork and quality of life (2026-11-29, late)
+
+- [ ] **Home > Connections:** shows your saved API keys (names only), signed-in plans, and whether Ollama is running, each with a small green/red bar.
+- [ ] **Hands-off plan:** a goal like "piece me together a budget for buying a home" plans with no tasks for you, and the plan card says "Hands-off".
+- [ ] **Remove a task:** on the plan card, press Remove on any task; the others renumber.
+- [ ] **Don't give me tasks:** turn it on (plan card or Plan tab), press Plan again: no task is yours.
+- [ ] **Team board:** cards are tinted by job with lines between them. Drag the ⟷ from one card onto another: a dotted line appears (drag again to remove). Open a card: "Works with" check boxes do the same with the keyboard.
+- [ ] **Hand-off notes:** after a run, each AI answer ends with "Note for the team: ...", and the next seat mentions it.
+- [ ] **Teammates ask each other (Plan tab):** with it on and two seats connected, a seat may ask one question; it shows as "Question for the ..." and the reply.
+- [ ] **Ask before each file change (Plan tab):** every file a Builder saves waits for your OK.
+- [ ] **Continue / Try again** show "What's left: about $...".
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.
