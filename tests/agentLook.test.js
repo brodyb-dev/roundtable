@@ -5,7 +5,8 @@ import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, ic
 import { readFileSync } from "node:fs";
 
 test("8 icons and 6 colors, with unique ids", () => {
-  assert.deepEqual(AGENT_ICONS.map((i) => i.id), ["king", "knight", "mage", "scout", "advisor", "guardian", "scribe", "cartographer"]);
+  // The first 8 ids never change (saved agents keep their picture); 6 more were added on 2026-11-30.
+  assert.deepEqual(AGENT_ICONS.map((i) => i.id), ["king", "knight", "mage", "scout", "advisor", "guardian", "scribe", "cartographer", "architect", "systems", "designer", "analyst", "editor", "planner"]);
   assert.deepEqual(ACCENTS.map((c) => c.id), ["sky", "amber", "emerald", "rose", "violet", "slate"]);
   for (const i of AGENT_ICONS) assert.ok(i.label && i.body.includes("<"), i.id);
 });
@@ -116,7 +117,7 @@ test("the Agreed badge text reaches 4.5:1 on its own green tint, in both themes"
 // ---------- v0.99.8: detailed portraits ----------
 
 test("every sketch has a detailed portrait; portraitSvg sizes it and thickens the line when small", () => {
-  for (const i of AGENT_ICONS) {
+  for (const i of AGENT_ICONS.filter((x) => AGENT_PORTRAITS[x.id])) { // the 8 original sketches (the 6 newer ones are pixel people only)
     assert.ok(AGENT_PORTRAITS[i.id], `${i.id} has a portrait`);
     assert.ok((AGENT_PORTRAITS[i.id].match(/M[\d.]|<circle/g) ?? []).length >= 15, `${i.id} is detailed (15+ strokes)`);
     assert.doesNotMatch(AGENT_PORTRAITS[i.id], /<script|on\w+=|href/i, `${i.id} is plain drawing commands`);

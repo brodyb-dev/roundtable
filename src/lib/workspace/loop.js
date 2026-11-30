@@ -881,13 +881,14 @@ ${(project.run.results ?? []).length ? `\nWhat the team has done so far:\n${proj
 Answer in a few sentences (under 150 words), in plain words. You don't change files.`;
   const system = `You are the ${target.name} of a small AI team in the Roundtable app, answering a teammate's question. Be brief and concrete; say when you're not sure.`;
   if (!(await canSpend(project, deps, target.modelId, system + prompt, "research"))) return { status: "paused" };
+  // The question shows first (and its "?" in the office) while the teammate answers.
+  say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "ask", task: task.n, text: `Question for the ${target.name}: ${ask.question}` });
   let res;
   try {
     res = await askSeat(project, deps, target, { system, prompt, kind: "research" });
   } catch (err) {
     return { status: await failed(project, deps, err) };
   }
-  say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "ask", task: task.n, text: `Question for the ${target.name}: ${ask.question}` });
   say(project, deps, { from: target.role, seat: target.name, modelId: target.modelId, kind: "reply", task: task.n, text: res.text, cost: res.cost });
   return { text: String(res.text ?? "").slice(0, 1500), name: target.name };
 }

@@ -63,7 +63,66 @@ export const OBSTACLES = [
   { x: 192, y: 82, w: 10, d: 12 }, // the arcade cabinet, against the wall
   { x: 192, y: 128, w: 14, d: 14 }, // the blue police box, against the wall
   { x: 250, y: 30, w: 8, d: 8 }, // kitchen plant
+  { x: 20, y: 57, w: 24, d: 6 }, // the Brain shelf, against the Lead's office wall (main-room side): BRAIN_SHELF below
+  { x: 152, y: 134, w: 6, d: 6 }, // the grey weighted cube, on the floor by the copier
 ];
+
+/**
+ * The Brain shelf (2026-11-30): against the Lead's office front wall, on the main-room side, facing
+ * the room (the left wall below the door is the whiteboard's).
+ * Its books glow when a seat reads a note (amber), saves one (green) or suggests one (violet).
+ */
+export const BRAIN_SHELF = { x: 20, y: 57, w: 24, d: 6, h: 20 };
+
+/**
+ * Small sci-fi nods with a hover note (Roundtable's own words). Each stands where nobody walks:
+ * on the couch arm, on the meeting table, by the copier (in OBSTACLES above), on the dining table.
+ * x, y, z: where the hover point is (office units).
+ */
+export const OFFICE_NODS = [
+  { id: "towel", x: 197, y: 42, z: 13, tip: "A towel, folded on the couch, with 42 on it. Never travel without one." },
+  { id: "dinos", x: 140, y: 110, z: 10, tip: "Two toy dinosaurs on the meeting table, mid-argument." },
+  { id: "cube", x: 155, y: 137, z: 6, tip: "A grey weighted cube with a pink heart. It just sits there, being supportive." },
+  { id: "terminal", x: 246, y: 101, z: 13, tip: "An old green-screen terminal. The numbers on it feel scary for no reason." },
+  { id: "brain-shelf", x: 32, y: 63, z: 12, tip: "The Brain shelf: it lights up when an agent reads, saves or suggests a note." },
+];
+
+/**
+ * Pure: the Lifeline marks over people's heads: "?" over a seat that just asked a teammate,
+ * "!" over the teammate that just answered (messages of kind "ask" / "reply" from the last `ms`).
+ * @returns {{ key: string, mark: "?" | "!" }[]}  seat keys
+ */
+export function lifelineMarks(messages = [], seats = [], now = Date.now(), ms = 8000) {
+  const out = [];
+  for (const m of messages.slice(-12)) {
+    if (m.kind !== "ask" && m.kind !== "reply") continue;
+    if (now - new Date(m.at).getTime() > ms) continue;
+    const seat = seats.find((s) => s.name === m.seat);
+    if (!seat) continue;
+    const key = seatKey(seat);
+    const mark = m.kind === "ask" ? "?" : "!";
+    const i = out.findIndex((x) => x.key === key);
+    if (i >= 0) out.splice(i, 1); // the newest mark wins
+    out.push({ key, mark });
+  }
+  return out;
+}
+
+/** Pure: is it time to draw the next office frame? About 15 a second, about 7 in Calm office (low-power PCs). */
+export function shouldDrawOfficeFrame(now, last, { calm = false } = {}) {
+  return now - last >= (calm ? 140 : 66);
+}
+
+/** Pure: the nod nearest a point on the drawing (screen units), if one is within `reach`. `toScreen` maps office units to screen. */
+export function nodAt(sx, sy, toScreen, reach = 9) {
+  let best = null;
+  for (const n of OFFICE_NODS) {
+    const p = toScreen(n.x, n.y, n.z);
+    const d = Math.hypot(p.x - sx, p.y - sy);
+    if (d <= reach && (!best || d < best.d)) best = { nod: n, d };
+  }
+  return best?.nod ?? null;
+}
 
 // ---------- walking: a coarse grid and a breadth-first search ----------
 export const CELL = 4;
@@ -202,7 +261,10 @@ export function aiFamily(modelId = "") {
 // the boards match. The usual seats get a fixed mix of light and dark skin (owner request
 // 2026-11-29: not everyone brown); extra seats pick from an alternating light/dark list.
 const ROLE_SKIN = { lead: 1, builder: 5, reviewer: 0, researcher: 3 };
+// The office's people keep the first 7 skin tones and hair colors: the arrays grew on 2026-11-30, and picking
+// from the longer lists would have changed how every saved seat looks. The new tones are for the agent pictures.
 const MIXED_SKIN = [0, 4, 2, 6, 1, 5, 3];
+const OFFICE_HAIRS = 7;
 const LOOKS = ["", "glasses", "headphones", "", "glasses", "headphones"];
 
 /** Pure: how a seat's person looks. The same seat always looks the same; the Lead wears a suit. */
@@ -216,7 +278,7 @@ export function lookFor(seat) {
   return {
     color,
     skin: SKIN_TONES[skin],
-    hair: HAIR_COLORS[(h >>> 3) % HAIR_COLORS.length],
+    hair: HAIR_COLORS[(h >>> 3) % OFFICE_HAIRS],
     look: seat?.role === "lead" ? "suit" : LOOKS[(h >>> 6) % LOOKS.length],
     jacket: seat?.role === "lead" ? "#2b2f3d" : null,
   };

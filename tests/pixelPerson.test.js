@@ -29,3 +29,19 @@ test("every agent picture has a pixel look, with light and dark skin both used",
   assert.ok(skins.filter((s) => s >= 4).length >= 3, "at least 3 darker skin tones");
   assert.equal(agentPixelSvg("nobody"), agentPixelSvg("scribe"));
 });
+
+// ---------- 2026-11-30: 14 people ----------
+
+test("14 different people: every one renders plain SVG, no two look the same, and the first 8 are unchanged", () => {
+  const ids = Object.keys(PIXEL_LOOKS);
+  assert.equal(ids.length, 14);
+  assert.deepEqual(ids.slice(0, 8), ["king", "knight", "mage", "scout", "advisor", "guardian", "scribe", "cartographer"]);
+  const pics = ids.map((id) => agentPixelSvg(id));
+  for (const svg of pics) {
+    assert.match(svg, /^<svg [^>]*shape-rendering="crispEdges">(<rect [^>]+\/>)+<\/svg>$/);
+    assert.doesNotMatch(svg, /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u, "no emoji");
+  }
+  assert.equal(new Set(pics).size, 14);
+  assert.equal(SKIN_TONES[0], "#f6d3b3", "old skin numbers keep their color");
+  assert.equal(SKIN_TONES[6], "#5c3a21");
+});

@@ -7,12 +7,17 @@
 // NEW CONCEPT – pixel art in SVG: a 16 x 16 grid of <rect> squares, with
 // shape-rendering="crispEdges" so the browser keeps the square edges sharp at any size.
 
-/** Skin tones, light to dark. The office and the agent pictures both use these. */
-export const SKIN_TONES = ["#f6d3b3", "#f1c27d", "#e0ac69", "#c68642", "#a8693e", "#8d5524", "#5c3a21"];
-export const HAIR_COLORS = ["#2b1d14", "#141414", "#7a3e1d", "#c98e4a", "#5a3a28", "#9a9aa3", "#e6c27a"];
+/**
+ * Skin tones. The first 7 go light to dark; 2026-11-30 added 5 more (porcelain, fair, warm olive,
+ * sunlit tan, light warm tan) AT THE END, so the numbers saved seats use keep the same color.
+ * The office and the agent pictures both use these.
+ */
+export const SKIN_TONES = ["#f6d3b3", "#f1c27d", "#e0ac69", "#c68642", "#a8693e", "#8d5524", "#5c3a21", "#fce5d4", "#f9dfc8", "#e2b48c", "#d69f72", "#eac29b"];
+/** Hair colors; copper, sandy blonde and espresso were added at the end (2026-11-30). */
+export const HAIR_COLORS = ["#2b1d14", "#141414", "#7a3e1d", "#c98e4a", "#5a3a28", "#9a9aa3", "#e6c27a", "#b84a27", "#d9b26f", "#2e231d"];
 
 /**
- * How each of the 8 agent pictures looks as a pixel person (the ids are kept from the old sketches,
+ * How each of the 14 agent pictures looks as a pixel person (the ids are kept from the old sketches,
  * so saved agents keep their picture). A mix of light and dark skin.
  */
 export const PIXEL_LOOKS = {
@@ -24,6 +29,13 @@ export const PIXEL_LOOKS = {
   guardian: { skin: SKIN_TONES[0], hair: "#7a3e1d", look: "glasses" },
   scribe: { skin: SKIN_TONES[2], hair: "#2b1d14", look: "" },
   cartographer: { skin: SKIN_TONES[4], hair: "#141414", look: "beanie" },
+  // Six more (2026-11-30), so the office has 14 different people; more light and warm tan skin.
+  architect: { skin: SKIN_TONES[8], hair: HAIR_COLORS[7], look: "glasses" },
+  systems: { skin: SKIN_TONES[11], hair: HAIR_COLORS[8], look: "headphones" },
+  designer: { skin: SKIN_TONES[9], hair: HAIR_COLORS[9], look: "" },
+  analyst: { skin: SKIN_TONES[10], hair: HAIR_COLORS[1], look: "cap" },
+  editor: { skin: SKIN_TONES[7], hair: HAIR_COLORS[4], look: "glasses" },
+  planner: { skin: SKIN_TONES[11], hair: HAIR_COLORS[0], look: "suit" },
 };
 
 const HEX = /^#[0-9a-f]{6}$/i;

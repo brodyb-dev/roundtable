@@ -24,6 +24,13 @@ export const AGENT_ICONS = [
   { id: "guardian", label: "Reviewer", body: '<path d="M12 2L4 5v6c0 5.5 3.5 10.5 8 12 4.5-1.5 8-6.5 8-12V5l-8-3z"/><circle cx="12" cy="10" r="2.5"/><path d="M8 17c0-1.5 1.5-2.5 4-2.5s4 1 4 2.5"/>' },
   { id: "scribe", label: "Writer", body: '<circle cx="10" cy="8" r="3"/><path d="M4 20c0-3 2.5-5 6-5s6 2 6 5"/><path d="M16 15l4-8c-2 0-4 2-4 5v3z"/>' },
   { id: "cartographer", label: "Mapmaker", body: '<path d="M6 8h8l-1-3H7L6 8z"/><circle cx="10" cy="11" r="2.8"/><path d="M4 20c0-2.8 2.5-4.5 6-4.5s6 1.7 6 4.5"/><circle cx="19" cy="15" r="2.5"/><path d="M19 13.5v3M17.5 15h3"/>' },
+  // Six more (2026-11-30): drawn as pixel people like the rest; the body is the small line icon.
+  { id: "architect", label: "Architect", body: '<circle cx="10" cy="8" r="3"/><path d="M4 20c0-3 2.5-5 6-5s6 2 6 5"/><path d="M16 19l3-12 3 12M17 15h4"/>' },
+  { id: "systems", label: "Systems", body: '<circle cx="10" cy="8" r="3"/><path d="M4 20c0-3 2.5-5 6-5s6 2 6 5"/><rect x="16" y="9" width="6" height="6" rx="1"/><path d="M19 15v3"/>' },
+  { id: "designer", label: "Designer", body: '<circle cx="10" cy="8" r="3"/><path d="M4 20c0-3 2.5-5 6-5s6 2 6 5"/><circle cx="19" cy="12" r="3"/><path d="M18 11h.01M20 13h.01"/>' },
+  { id: "analyst", label: "Analyst", body: '<circle cx="10" cy="8" r="3"/><path d="M4 20c0-3 2.5-5 6-5s6 2 6 5"/><path d="M16 19v-4M19 19V9M22 19v-7"/>' },
+  { id: "editor", label: "Editor", body: '<circle cx="10" cy="8" r="3"/><path d="M4 20c0-3 2.5-5 6-5s6 2 6 5"/><path d="M16 8h6M16 12h6M16 16h4"/>' },
+  { id: "planner", label: "Planner", body: '<circle cx="10" cy="8" r="3"/><path d="M4 20c0-3 2.5-5 6-5s6 2 6 5"/><rect x="16" y="8" width="6" height="8" rx="1"/><path d="M16 11h6"/>' },
 ];
 
 /**
@@ -137,7 +144,7 @@ export const AGENT_PORTRAITS = {
  * @param {number} [size]  the size it's shown at, in CSS pixels
  */
 export function portraitSvg(iconId, size = 72) {
-  return agentPixelSvg(AGENT_PORTRAITS[iconId] ? iconId : "scribe", size);
+  return agentPixelSvg(AGENT_ICONS.some((i) => i.id === iconId) ? iconId : "scribe", size); // every picture is a pixel person now
 }
 
 /**

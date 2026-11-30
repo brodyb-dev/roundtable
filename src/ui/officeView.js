@@ -19,9 +19,9 @@
 
 import {
   A, B, WALL, DESKS, LEAD, DOOR, TRAY, TRAY_STAND, BREAK_SPOTS, WALLS, route, along, pathLength, walkable, roomOf,
-  seatPlaces, seatOfDesk, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary, hiddenBehind, whiteboardLines, officePhrase, projectTalk, GUESTS, tokenBoard, failedChecks,
-} from "../lib/workspace/office.js";
+  seatPlaces, seatOfDesk, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary, hiddenBehind, whiteboardLines, officePhrase, projectTalk, GUESTS, tokenBoard, failedChecks, BRAIN_SHELF, nodAt, shouldDrawOfficeFrame, lifelineMarks } from "../lib/workspace/office.js";
 import { seatKey } from "../lib/workspace/seats.js";
+import { state, on } from "../state.js";
 
 const W = 432, H = 243;
 const OX = 11 + B, OY = 36;
@@ -336,6 +336,9 @@ export function officeFor(p, ctx) {
   return current.root;
 }
 
+// A seat read, saved or suggested a Brain note: the shelf in the office glows (seatBrain.js sends it).
+on("brain-beam", (ev) => ev && current?.glowShelf(ev.direction));
+
 /** Stop drawing (the Projects page closed or another project opened). */
 export function stopOffice() {
   current?.destroy();
@@ -465,6 +468,14 @@ class Office {
     this.box.addEventListener("pointerdown", (e) => { if (this.view.z <= 1 || e.target.closest("button")) return; drag = { x: e.clientX, y: e.clientY, tx: this.view.tx, ty: this.view.ty }; this.box.setPointerCapture(e.pointerId); this.box.classList.add("is-grab"); });
     this.box.addEventListener("pointermove", (e) => { if (!drag) return; this.view.tx = drag.tx + e.clientX - drag.x; this.view.ty = drag.ty + e.clientY - drag.y; this.applyView(); });
     const endDrag = () => { drag = null; this.box.classList.remove("is-grab"); };
+    // Point at a nod (the towel, the cube...) and its note shows as the picture's tooltip.
+    this.box.addEventListener("mousemove", (e) => {
+      if (drag) return;
+      const r = this.zoomer.getBoundingClientRect();
+      const nod = nodAt(((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H, P);
+      const tip = nod?.tip ?? "";
+      if (this.box.title !== tip) this.box.title = tip;
+    });
     this.box.addEventListener("pointerup", endDrag);
     this.box.addEventListener("pointercancel", endDrag);
     // drop a note on someone
@@ -649,7 +660,7 @@ class Office {
       const a = this.activity[seatKey(s)];
       return `${s.name} ${a?.atWork ? (this.places[seatKey(s)].lead ? "in the Lead's office" : "at their desk") : "in the break room"}, ${a?.status ?? "ready"}`;
     });
-    return `The team's office. ${parts.join("; ")}.`;
+    return `The team's office. ${parts.join("; ")}. By the Lead's office, the Brain shelf lights up when an agent reads, saves or suggests a note.`;
   }
 
   homeOf(k) {
@@ -687,7 +698,7 @@ class Office {
   loop(now) {
     this.raf = 0;
     if (!this.root.isConnected || document.hidden || !this.visible) return; // stopped until shown again (kick)
-    if (now - this.lastTick >= 66) { // about 15 frames a second
+    if (shouldDrawOfficeFrame(now, this.lastTick, { calm: state.settings.calmOffice === true })) { // about 15 frames a second (7 in Calm office)
       const t = now / 1000, dt = Math.min(0.25, t - this.t);
       this.t = t;
       this.lastTick = now;
@@ -758,6 +769,7 @@ class Office {
     this.clock += dt;
     for (const [name, e] of Object.entries(this.events)) {
       if (e.t >= 0) { e.t += dt; if (e.t > EVENT_LEN[name]) { e.t = -1; e.next = this.clock + EVENT_GAP[name][0] + Math.random() * EVENT_GAP[name][1]; } }
+      else if (state.settings.calmOffice === true) e.next = Math.max(e.next, this.clock + EVENT_GAP[name][0]); // Calm office: no surprise visits (and none piled up for later)
       else if (this.clock >= e.next) e.t = 0;
     }
   }
@@ -919,6 +931,9 @@ class Office {
     add(TRAY.x, TRAY.y, 1, () => { const waiting = (this.ctx?.approvals ?? 0) > 0; isoBox(c, 4, 82, 0, 8, 8, 5, "#e9ecf1", "#cfd5df", "#b9c0cc"); isoBox(c, 5, 83, 5, 6, 6, 1.2, waiting ? "#ffd27a" : "#e9ecf1", waiting ? "#e0a030" : "#cfd5df", waiting ? "#c58a20" : "#b9c0cc"); { const q = P(8, 86, 6.4); paper(c, q.x - 3, q.y - 2, 6, 3); paper(c, q.x - 2, q.y - 3, 6, 3); } if (waiting) { const p = P(8, 86, 8); paper(c, p.x - 3, p.y - 2, 6, 3); if (this.frame % 10 < 6) fillPoly(c, floorRect(2, 80, 14, 92), "rgba(242,180,90,0.18)"); } });
     add(70, 3, 1, () => { const p = P(70, 3); px(c, "#cfd5df", p.x - 2, p.y - 8, 5, 8); px(c, "#9aa0ab", p.x, p.y - 12, 1, 4); px(c, "#2f6b3d", p.x - 1, p.y - 24, 3, 12); px(c, "#8dffa4", p.x, p.y - 24, 1, 12); }); // the green laser sword on its stand, at the end of the wall
     add(70, 140, 1, () => plant(c, 66, 136, t, 1.1));
+    add(32, 60, 1, () => this.brainShelf(c, t)); // the Brain shelf, against the Lead's office wall
+    add(155, 137, 1, () => this.weightedCube(c));
+    add(141, 111, 1, () => this.dinos(c), 1 + 141 + 111); // on the meeting table, drawn after it
     // the kitchen: cabinets and counter (sink, coffee maker, microwave, the pie), upper cabinets, the fridge
     add(216, 5, 2, () => {
       isoBox(c, 196, 0, 0, 40, 10, 9, "#e9e3d6", "#c9b48f", "#b89f76");
@@ -945,6 +960,8 @@ class Office {
     add(197, 88, 2, () => this.arcade(c, t)); // against the wall, its screen facing the kitchen
     add(254, 34, 2, () => plant(c, 250, 30, t));
     add(199, 135, 2, () => this.policeBox(c, 192, 128));
+    add(198, 44, 2, () => this.towel(c), 1 + 198 + 55); // on the couch's back arm, after the couch
+    add(246, 101, 2, () => this.oldTerminal(c), 1 + 239 + 104); // on the dining table, after it
     return items;
   }
 
@@ -1100,6 +1117,59 @@ class Office {
     line(c, P(x0, y0, h), t(y0, h), o); line(c, P(x0, y0, h), P(x0, y0 + d, h), o);
   }
 
+  /**
+   * The Brain shelf: like the Lead's bookshelf, with notebooks in the Brain's colors. When a seat reads,
+   * saves or suggests a note (a "brain-beam" event), the books glow in that color for a few seconds.
+   */
+  brainShelf(c, t) {
+    const { x: x0, y: y0, w, d, h } = BRAIN_SHELF;
+    const fy = y0 + d; // the front, facing the room
+    isoBox(c, x0, y0, 0, w, d, h, "#3a3150", "#2e2742", "#262036", null);
+    fillPoly(c, faceY(x0 + 1, x0 + w - 1, fy, 1, h - 1), "#1b1626"); // the dark inside, seen between the books
+    const glow = this.shelfGlow && performance.now() < this.shelfGlow.until ? this.shelfGlow : null;
+    const pulse = glow ? 0.55 + 0.45 * Math.sin(t * 6) : 0;
+    const books = [["#b48cff", 2], ["#9a72e6", 3], [null, 1], ["#c7a8ff", 2], ["#8a62d6", 2], ["#b48cff", 3], [null, 1.5], ["#9a72e6", 2], ["#c7a8ff", 2], ["#8a62d6", 3]]; // Brain violet shades only
+    for (const z of [2, 11]) {
+      fillPoly(c, faceY(x0 + 1, x0 + w - 1, fy, z - 1, z), "#4a4066"); // the shelf board
+      let x = x0 + 2;
+      for (const [col, bw] of books) { if (x + bw > x0 + w - 1) break; if (col) fillPoly(c, faceY(x, x + bw, fy, z, z + 7 - (bw === 2 ? 1 : 0)), col); x += bw + 0.5; }
+    }
+    // In use: the books glow, and a soft pool of the same light spreads on the floor in front.
+    if (glow) { c.globalAlpha = 0.45 * pulse; fillPoly(c, faceY(x0 + 1, x0 + w - 1, fy, 1, h - 1), glow.color); c.globalAlpha = 0.25 * pulse; fillPoly(c, floorRect(x0 - 2, fy, x0 + w + 2, fy + 8), glow.color); c.globalAlpha = 1; }
+    const o = OUTL;
+    line(c, P(x0, fy, 0), P(x0 + w, fy, 0), o); line(c, P(x0, fy, h), P(x0 + w, fy, h), o);
+    line(c, P(x0, fy, 0), P(x0, fy, h), o); line(c, P(x0 + w, fy, 0), P(x0 + w, fy, h), o);
+    line(c, P(x0 + w, y0, h), P(x0 + w, fy, h), o); line(c, P(x0 + w, y0, 0), P(x0 + w, y0, h), o); line(c, P(x0, y0, h), P(x0 + w, y0, h), o);
+  }
+  /** A seat used the Brain: the shelf glows (amber = read, green = saved, violet = suggested). */
+  glowShelf(direction) {
+    if (!this.root.isConnected || document.hidden) return; // not showing: nothing to light up later
+    this.shelfGlow = { color: { write: "#4ade80", suggest: "#b48cff" }[direction] ?? "#f2b45a", until: performance.now() + 4000 };
+    this.kick();
+    clearTimeout(this.glowTimer);
+    this.glowTimer = setTimeout(() => this.kick(), 4100); // with reduced motion no frames run: draw once more so it goes out
+  }
+  weightedCube(c) {
+    isoBox(c, 152, 134, 0, 6, 6, 6, "#c9ced8", "#aab1bd", "#959dab");
+    const f = P(158, 137, 3); // the heart, on the front face
+    px(c, "#ff8ab3", f.x - 1, f.y - 1, 1, 1); px(c, "#ff8ab3", f.x + 1, f.y - 1, 1, 1); px(c, "#ff8ab3", f.x - 1, f.y, 3, 1); px(c, "#ff8ab3", f.x, f.y + 1, 1, 1);
+    line(c, P(152, 140, 6), P(158, 140, 6), OUTL); line(c, P(158, 134, 6), P(158, 140, 6), OUTL);
+  }
+  dinos(c) {
+    const a = P(139, 109, 10), b = P(143, 112, 10);
+    px(c, "#5a8f3a", a.x - 2, a.y - 4, 4, 3); px(c, "#5a8f3a", a.x + 1, a.y - 6, 2, 2); px(c, "#3f6b28", a.x - 2, a.y - 1, 1, 1); px(c, "#3f6b28", a.x + 1, a.y - 1, 1, 1); // a long-neck
+    px(c, "#c0703a", b.x - 2, b.y - 4, 4, 3); px(c, "#c0703a", b.x - 3, b.y - 6, 2, 2); px(c, "#8a4a22", b.x - 2, b.y - 1, 1, 1); px(c, "#8a4a22", b.x + 1, b.y - 1, 1, 1); // a toothy one
+  }
+  towel(c) {
+    const p = P(197, 42, 13);
+    px(c, "#f2c94c", p.x - 3, p.y - 2, 7, 3); px(c, "#d9a93a", p.x - 3, p.y + 1, 7, 1); px(c, "#5a3d22", p.x - 1, p.y - 1, 1, 1); px(c, "#5a3d22", p.x + 1, p.y - 1, 1, 1); // "42", as two dots at this size
+  }
+  oldTerminal(c) {
+    isoBox(c, 243, 98, 9, 7, 6, 6, "#d8d2bf", "#bfb8a2", "#a9a28c");
+    fillPoly(c, faceY(244, 249, 104, 10.5, 14), "#0e3b2a");
+    const g = P(246, 104, 13); px(c, "#4ade80", g.x - 1, g.y, 1, 1); px(c, "#4ade80", g.x + 1, g.y, 1, 1);
+  }
+
   cat(c, p, t) { const flick = Math.floor(t * 1.5) % 5 === 0; px(c, "#9aa0ab", p.x - 3, p.y - 4, 5, 4); px(c, "#9aa0ab", p.x - 4, p.y - 7, 4, 3); px(c, "#9aa0ab", p.x - 4, p.y - 8); px(c, "#9aa0ab", p.x - 1, p.y - 8); px(c, "#222", p.x - 3, p.y - 6); px(c, "#e05a5a", p.x - 3, p.y - 4, 3, 1); px(c, "#9aa0ab", p.x + 2, p.y - (flick ? 7 : 5), 1, flick ? 4 : 2); }
   coatRack(c, p) { px(c, "#5a3d2a", p.x, p.y - 26, 1, 26); px(c, "#5a3d2a", p.x - 3, p.y - 1, 7, 1); px(c, "#c0392b", p.x - 4, p.y - 22, 9, 9); px(c, "#9e2c20", p.x - 4, p.y - 22, 1, 9); px(c, "#111", p.x - 1, p.y - 22, 3, 1); px(c, C.gold, p.x + 2, p.y - 19); px(c, "#6b4a2e", p.x - 4, p.y - 27, 9, 1); px(c, "#7a5636", p.x - 2, p.y - 30, 5, 3); px(c, "#2a1d14", p.x - 2, p.y - 28, 5, 1); for (const [dx, dy] of [[3, -12], [4, -11], [4, -10], [3, -9], [2, -10]]) px(c, "#5a3d22", p.x + dx, p.y + dy); }
   policeBox(c, bx, by) {
@@ -1167,6 +1237,8 @@ class Office {
     }
     for (const [k, tag] of this.tags) if (!seen.has(k)) { tag.remove(); this.tags.delete(k); }
     const talk = [];
+    // Lifelines first: "?" over a seat that asked a teammate, "!" over the one that answered.
+    for (const { key, mark } of lifelineMarks(this.project?.messages, this.seats)) { const a = this.actors[key]; if (a) { const p = P(a.x, a.y, 30); talk.push({ x: p.x, y: p.y, label: mark, col: mark === "?" ? "#7aa7ff" : "#f2b45a" }); } }
     for (const s of this.seats) { const k = seatKey(s), a = this.actors[k]; if (a?.pts && a.carry) { const p = P(a.x, a.y, 30); talk.push({ x: p.x, y: p.y, label: a.carry, col: this.looks[k].color }); } }
     if (plane) talk.push({ x: plane.x, y: plane.y - 2, label: plane.label, col: "#ff8a80" });
     this.bubs.forEach((b, i) => { const m = talk[i]; b.hidden = !m; if (!m) return; b.textContent = m.label; b.style.setProperty("--c", m.col); this.place(b, { x: Math.max(60, Math.min(W - 60, m.x)), y: m.y }); });
