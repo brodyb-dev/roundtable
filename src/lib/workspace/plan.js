@@ -34,7 +34,7 @@ export function today(now = new Date()) {
 export function intakePrompt({ goal, projectName, kind, checks = [], files = [], seats = [], answers = "", coach = false, noYou = false, links = [], now = new Date() }) {
   const all = [...seats.filter((s) => s.role !== "you"), ...(noYou ? [] : [{ role: "you", name: "You" }])];
   const seatList = all.map((s) => `- ${s.key ?? s.role}: ${s.title ?? s.name} (${SEAT_HOW[s.role] ?? "a custom role"})`).join("\n");
-  return `You lead a small AI team helping the person finish a project.
+  return `You lead a small AI team helping the person finish a project. The person is the boss, like a company's CEO: your team does the work (aim for the AI seats to do 98% or more of it), and the person only approves the result.
 
 Project: ${projectName} (${kind})
 Goal: ${goal}

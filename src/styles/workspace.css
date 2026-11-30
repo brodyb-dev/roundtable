@@ -1200,3 +1200,4 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-plan-you { padding: 4px 0; }
 .ws-file-long { color: var(--warn); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .ws-line { transition: none; } }
+.ws-handsoff { margin: 0; padding: 6px 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--text); font-size: 13px; }

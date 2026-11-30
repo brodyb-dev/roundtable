@@ -1154,6 +1154,7 @@ function actionBar(p) {
       { class: "ws-plan-card" },
       h("div", { class: "ws-plan-head" }, h("b", {}, `Plan: ${run.plan.tasks.length} ${run.plan.tasks.length === 1 ? "task" : "tasks"}`), h("span", { class: "faint" }, `Estimated ${rangeText(run.estimate ?? { low: 0, high: 0 })} · stops at $${run.limit.toFixed(2)} to ask${run.estimate?.unknown ? " (AIs with no known price aren't counted toward the limit)" : ""}`)),
       h("p", { class: "ws-how" }, howItWorks(run.plan.tasks)),
+      run.plan.tasks.some((t) => t.seat === "you") ? null : h("p", { class: "ws-handsoff" }, h("b", {}, "Hands-off: "), "the team does every task. You just press Run and check the result."),
       planModels(p),
       run.plan.tasks.some((t) => t.seat === "you") || p.noYouTasks ? h("div", { class: "ws-plan-you" }, check("Don't give me tasks", "Takes you off the team: the Lead gives every task to an AI. Press Plan again to use it now, or remove your tasks below.", Boolean(p.noYouTasks), async (on) => ((p.noYouTasks = on), await saveProject(p), draw()))) : null,
       h("ol", { class: "ws-plan-tasks" }, run.plan.tasks.map((t) => planTaskEditor(p, t))),
