@@ -1174,12 +1174,17 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 }
 
 /* ---------- Team board as note cards tinted by job, with lines (2026-11-29) ---------- */
-.ws-board.is-cards { position: relative; gap: 48px; padding: 14px 0 var(--s2); }
+.ws-board.is-cards { position: relative; gap: 64px; padding: 14px 12px var(--s2); } /* 64: room under the team row for its lanes and the line into Result */
 .ws-board.is-cards .ws-board-row { gap: 48px 40px; }
 .ws-board.is-cards .ws-board-row, .ws-board.is-cards > .ws-node-end { position: relative; z-index: 1; }
 .ws-board.is-cards > .ws-node-end { background: var(--surface); }
 .ws-lines { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: visible; }
-.ws-line { fill: none; stroke-width: 1.5; stroke: color-mix(in srgb, var(--text) 28%, transparent); }
+.ws-line { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke: color-mix(in srgb, var(--text) 28%, transparent); }
+.ws-arr { fill: color-mix(in srgb, var(--text) 45%, transparent); }
+.ws-arr.k-checks { fill: color-mix(in srgb, var(--warn) 80%, transparent); }
+.ws-arr.k-on { fill: var(--accent); }
+.ws-line.k-done { stroke: var(--ok); stroke-width: 2; } /* the finished run's line into Result: green = done */
+.ws-arr.k-done { fill: var(--ok); }
 .ws-line.k-lead { stroke: color-mix(in srgb, var(--text) 40%, transparent); stroke-width: 1; }
 .ws-line.k-hands { stroke: color-mix(in srgb, var(--text) 45%, transparent); }
 .ws-line.k-checks { stroke: color-mix(in srgb, var(--warn) 70%, transparent); stroke-dasharray: 5 4; }
@@ -1207,13 +1212,15 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-handsoff { margin: 0; padding: 6px 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--text); font-size: 13px; }
 
 /* The office token board: a dark stock-ticker screen on the back wall (skewed to sit on it). */
-.ws-office-board { position: absolute; display: grid; align-content: start; gap: 0; width: calc(var(--s) * 46px) !important; height: calc(var(--s) * 15px); padding: calc(var(--s) * 1px) calc(var(--s) * 1.4px); transform: skewY(26.565deg); transform-origin: 0 0; overflow: hidden; font-family: ui-monospace, Consolas, monospace; color: #4ade80; line-height: 1.15; }
-.ws-board-title { font-size: calc(var(--s) * 2.1px); color: #8fd3a8; letter-spacing: 0.06em; }
-.ws-board-big { font-size: calc(var(--s) * 4px); font-weight: 700; color: #7dffa8; }
-.ws-board-delta { font-size: calc(var(--s) * 2.2px); color: #9aa3b5; }
+/* The token board: 5 short lines in a 46 x 15 office-pixel screen (sizes add up to about 12.7, padding included). */
+.ws-office-board { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; width: calc(var(--s) * 46px) !important; height: calc(var(--s) * 15px); padding: calc(var(--s) * 0.7px) calc(var(--s) * 1.2px); transform: skewY(26.565deg); transform-origin: 0 0; overflow: hidden; font-family: ui-monospace, Consolas, monospace; color: #4ade80; line-height: 1.05; }
+.ws-office-board > * { flex: none; }
+.ws-board-title { font-size: calc(var(--s) * 1.8px); color: #8fd3a8; letter-spacing: 0.05em; }
+.ws-board-big { font-size: calc(var(--s) * 3.4px); font-weight: 700; color: #7dffa8; }
+.ws-board-delta { font-size: calc(var(--s) * 1.9px); color: #9aa3b5; }
 .ws-board-delta.is-up { color: #4ade80; }
-.ws-board-cost { font-size: calc(var(--s) * 2.2px); color: #fbbf24; }
-.ws-board-ticker { display: block; overflow: hidden; white-space: nowrap; font-size: calc(var(--s) * 2.1px); color: #b5f5c8; margin-top: calc(var(--s) * 0.6px); }
+.ws-board-cost { font-size: calc(var(--s) * 1.9px); color: #fbbf24; }
+.ws-board-ticker { display: block; overflow: hidden; white-space: nowrap; font-size: calc(var(--s) * 1.8px); color: #b5f5c8; }
 .ws-board-track { display: inline-block; animation: ws-ticker 18s linear infinite; }
 @keyframes ws-ticker { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 @media (prefers-reduced-motion: reduce) { .ws-board-track { animation: none; } }

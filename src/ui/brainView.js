@@ -2,11 +2,10 @@
 //
 //   stats strip:  notes, skills, waiting for your OK, last change, folder
 //   01 Notes:     the file list with search
-//   02 3D/Constellation/Note/Ask an AI/Train agents: the map (dots per note, grouped by folder,
+//   02 3D/Constellation/Note/Ask an AI (Train agents opens the Train page): the map (dots per note, grouped by folder,
 //                 lit-up notes an AI read), in 3D (brainMap3d.js) or as a Constellation (SVG, every
 //                 note can be tabbed to, dragged notes stay put, lines show what a project's seats
-//                 read or add: synapseBeams.js), the selected note in a simple editor, or Train agents
-//                 (Growth mode, the rules in me/agent-rules.md, and how to train agents well)
+//                 read or add: synapseBeams.js), or the selected note in a simple editor
 //   03 Suggestions: Waiting (Approve / Edit / Reject with a small diff) and Recently approved (Undo)
 //   04 Changelog: the newest changes
 //
@@ -18,11 +17,7 @@ import { state, on, saveSettings, emit, setMode } from "../state.js";
 import { listVersions, readVersion, restoreVersion } from "../lib/brain/store.js";
 import { listNotes, readNote, openNote, writeNote, loadQueue, approveChange, rejectChange, editChange, openInNotepad, forgetReads, readAllNotes, loadSkills, deleteFromBrain, isArchived } from "../lib/brain/store.js";
 import { recentApprovals, undoApproval } from "../lib/brain/store.js";
-import { RULES_NOTE, RULE_WHO, parseRules, rulesNoteFrom } from "../lib/brain/context.js";
-import { TRAINING_INSIGHTS } from "../lib/brain/trainingGuide.js";
-import { GROWTH_MODES, DEFAULT_GROWTH_MODE } from "../lib/workspace/seatBrain.js";
 import { beamLayer } from "./synapseBeams.js";
-import { openExternal } from "../actions.js";
 import { isProtectedPath } from "../lib/brain/paths.js";
 import { pickedTargets, notesCovered } from "../lib/brain/select.js";
 import { applyProposal, diffLines } from "../lib/brain/queue.js";
@@ -48,11 +43,10 @@ const ui = {
   queue: [],
   changes: [],
   selected: "map.md",
-  view: "map", // "map" | "note" | "helper" (Ask an AI) | "train" (Train agents)
+  view: "map", // "map" | "note" | "helper" (Ask an AI); Train agents is its own page (trainView.js)
   mapStyle: "3d", // "3d" | "flat" (the Constellation) – which map "map" shows
   queueTab: "waiting", // Suggestions: "waiting" | "recent"
   recent: [], // Recently approved: [{ id, file, seat, why, at, created }]
-  ruleEdit: null, // Train agents: the index of the rule being edited
   query: "",
   lit: null, // { paths, label } – the notes one AI read, lit up on the map
   draft: null, // the editor's unsaved text for `selected`, or null
@@ -654,18 +648,19 @@ function newNote(start = "") {
 
 function mainColumn() {
   // The three view buttons: 3D map, flat map, or the note's text.
-  const current = ["note", "helper", "train"].includes(ui.view) ? ui.view : ui.mapStyle;
+  const current = ["note", "helper"].includes(ui.view) ? ui.view : ui.mapStyle;
   const pickView = (id) => {
-    if (id === "note" || id === "helper" || id === "train") ui.view = id;
+    if (id === "train") return setMode("train"); // Train has its own place on the rail since 2026-11-30
+    if (id === "note" || id === "helper") ui.view = id;
     else (ui.view = "map"), (ui.mapStyle = id);
     renderBrain({ reload: false });
   };
   const seg = (id, label) => h("button", { type: "button", class: `brain-seg${current === id ? " is-on" : ""}`, "aria-pressed": String(current === id), onclick: () => pickView(id) }, label);
   return h(
     "section",
-    { class: "brain-col brain-main", "aria-label": ui.view === "map" ? "Map of the notes" : ui.view === "helper" ? "Ask an AI about your notes" : ui.view === "train" ? "Train agents" : `Note ${ui.selected}` },
-    strip("02", ui.view === "map" ? "Map" : ui.view === "helper" ? "Brain helper" : ui.view === "train" ? "Train agents" : ui.selected, h("span", { class: "brain-segs", role: "group", "aria-label": "View" }, seg("3d", "3D"), seg("flat", "Constellation"), seg("note", "Note"), seg("helper", "Ask an AI"), seg("train", "Train agents"))),
-    ui.view === "helper" ? brainHelper({ selected: ui.selected, onChanged: () => renderBrain({ reload: true }) }) : ui.view === "train" ? trainView() : ui.view === "map" ? (ui.mapStyle === "3d" ? map3dView() : mapView()) : noteView(),
+    { class: "brain-col brain-main", "aria-label": ui.view === "map" ? "Map of the notes" : ui.view === "helper" ? "Ask an AI about your notes" : `Note ${ui.selected}` },
+    strip("02", ui.view === "map" ? "Map" : ui.view === "helper" ? "Brain helper" : ui.selected, h("span", { class: "brain-segs", role: "group", "aria-label": "View" }, seg("3d", "3D"), seg("flat", "Constellation"), seg("note", "Note"), seg("helper", "Ask an AI")), h("button", { type: "button", class: "brain-seg", onclick: () => pickView("train") }, "Train agents")),
+    ui.view === "helper" ? brainHelper({ selected: ui.selected, onChanged: () => renderBrain({ reload: true }) }) : ui.view === "map" ? (ui.mapStyle === "3d" ? map3dView() : mapView()) : noteView(),
   );
 }
 
@@ -822,96 +817,6 @@ function mapView() {
     ? h("button", { type: "button", class: "btn-text", "data-focus": "pins-reset", onclick: async () => (await saveSettings({ brainPins: {} }), announce("Every note is back in its place."), redrawKeepingFocus("map-help")) }, `Put ${moved === 1 ? "the moved note" : `all ${moved} moved notes`} back`)
     : null;
   return h("div", { class: "brain-map" }, svg, mapLegend(), litNote(), h("p", { class: "faint brain-map-help", tabindex: "-1", "data-focus": "map-help" }, "Drag a note to move it (or Shift + arrow keys); it stays there. Lines show what a project's agents read (amber), save (green) or suggest (violet). ", reset), hidden ? h("p", { class: "faint" }, `${hidden} more notes aren't drawn, to keep the map quick.`) : null);
-}
-
-// ---------- Train agents ----------
-// Growth mode (what happens to what agents find), the rules they follow (me/agent-rules.md,
-// so the person can read and edit them in the note too), and five sourced principles.
-
-const GROWTH_TEXT = {
-  manual: ["Manual", "Every find waits in Suggestions for your OK."],
-  guided: ["Guided", "New assets and sources save themselves; lessons wait for your OK."],
-  auto: ["Auto-grow", "Every new note saves itself. Undo is in Suggestions > Recently approved."],
-};
-
-function trainView() {
-  const mode = GROWTH_MODES.includes(state.settings.growthMode) ? state.settings.growthMode : DEFAULT_GROWTH_MODE;
-  const growth = h(
-    "fieldset",
-    { class: "train-modes" },
-    h("legend", {}, "Growth mode: what happens when an agent finds something worth keeping"),
-    GROWTH_MODES.map((m) =>
-      h(
-        "label",
-        { class: `train-mode${m === mode ? " is-on" : ""}` },
-        // Arrow keys pick the next mode (a "change"); the redraw puts focus back on the picked one.
-        h("input", { type: "radio", name: "growth-mode", value: m, "data-focus": `growth-${m}`, checked: m === mode ? true : null, onchange: async () => (await saveSettings({ growthMode: m }), announce(`Growth mode: ${GROWTH_TEXT[m][0]}`), redrawKeepingFocus(`growth-${m}`)) }),
-        h("b", {}, GROWTH_TEXT[m][0], m === DEFAULT_GROWTH_MODE ? h("span", { class: "faint" }, " (default)") : null, m === mode ? h("span", { class: "train-picked" }, " ", icon("check"), "Selected") : null),
-        h("span", {}, GROWTH_TEXT[m][1]),
-      ),
-    ),
-    h("p", { class: "faint" }, "Nothing is saved before the task passes review. In Guided and Auto-grow only brand-new notes save themselves; an addition to a note you already have always waits for your OK."),
-  );
-  const oldText = ui.texts.get(RULES_NOTE) ?? "";
-  const rules = parseRules(oldText);
-  // Only the rule lines change; anything else typed in the note stays. `expect`: not over an edit made in Notepad meanwhile.
-  const saveRules = async (next, said, focusKey) => {
-    const r = await writeNote(RULES_NOTE, rulesNoteFrom(oldText, next), { seat: "You", approver: "you", action: "edit", ...(ui.texts.has(RULES_NOTE) ? { expect: oldText } : {}) });
-    if (!r.ok) return showError(r.error);
-    ui.ruleEdit = null;
-    announce(said);
-    redrawKeepingFocus(focusKey, { reload: true });
-  };
-  const whoSelect = (value, label) => h("select", { class: "input train-who", "aria-label": label }, RULE_WHO.map((w) => h("option", { value: w, selected: w === value ? true : null }, w)));
-  const rows = rules.map((r, i) => {
-    if (ui.ruleEdit === i) {
-      const text = h("input", { class: "input grow", value: r.text, "aria-label": "Rule text", "data-focus": `rule-text-${i}` });
-      const who = whoSelect(r.who, "Who follows it");
-      return h("li", { class: "train-rule" }, text, who, h("button", { type: "button", class: "btn btn-primary", onclick: () => text.value.trim() && saveRules(rules.map((x, j) => (j === i ? { ...x, text: text.value.trim(), who: who.value, known: true } : x)), "Rule saved.", `rule-edit-${i}`) }, "Save"), h("button", { type: "button", class: "btn", onclick: () => ((ui.ruleEdit = null), redrawKeepingFocus(`rule-edit-${i}`)) }, "Cancel"));
-    }
-    const sw = toggle({ label: `Rule on: ${r.text}`, checked: r.on, onChange: (on) => saveRules(rules.map((x, j) => (j === i ? { ...x, on } : x)), on ? "Rule on." : "Rule off.", `rule-on-${i}`) });
-    sw.setAttribute("data-focus", `rule-on-${i}`);
-    return h(
-      "li",
-      { class: `train-rule${r.on ? "" : " is-off"}` },
-      sw,
-      h("span", { class: "grow" }, r.text, " ", h("span", { class: "chip train-chip" }, r.who), r.known ? null : h("span", { class: "train-warn" }, ` "${r.who}" isn't one of the agents, so this rule is off. Edit it to pick who follows it.`)),
-      h("button", { type: "button", class: "btn-text", "data-focus": `rule-edit-${i}`, "aria-label": `Edit rule: ${r.text}`, onclick: () => ((ui.ruleEdit = i), redrawKeepingFocus(`rule-text-${i}`)) }, "Edit"),
-      h("button", { type: "button", class: "btn-text", "aria-label": `Delete rule: ${r.text}`, onclick: () => saveRules(rules.filter((_, j) => j !== i), "Rule deleted. Its old text is in the note's Earlier versions.", "rule-new") }, "Delete"),
-    );
-  });
-  const newText = h("input", { class: "input grow", placeholder: "e.g. Use metric units; give imperial in brackets", "aria-label": "New rule", "data-focus": "rule-new" });
-  const newWho = whoSelect("Every agent", "Who follows the new rule");
-  const add = () => newText.value.trim() && saveRules([...rules, { on: true, who: newWho.value, text: newText.value.trim(), known: true }], "Rule added.", "rule-new");
-  newText.addEventListener("keydown", (e) => e.key === "Enter" && add());
-  const has = (text) => rules.some((r) => r.text === text);
-  const insights = h(
-    "details",
-    { class: "train-insights", open: rules.length ? null : true },
-    h("summary", {}, h("b", {}, "How to train your agents well"), h("span", { class: "faint" }, ` ${TRAINING_INSIGHTS.length} principles, each with a rule you can add`)),
-    TRAINING_INSIGHTS.map((t) =>
-      h(
-        "div",
-        { class: "train-insight" },
-        h("b", {}, t.title),
-        h("p", { class: "muted" }, t.summary),
-        h("p", { class: "train-rule-preview" }, t.rule, h("span", { class: "faint" }, ` (${t.who})`)),
-        h(
-          "div",
-          { class: "row-actions" },
-          has(t.rule) ? h("span", { class: "faint", tabindex: "-1", "data-focus": `insight-${t.id}` }, "Added") : h("button", { type: "button", class: "btn", "aria-label": `Add as rule: ${t.title}`, onclick: () => saveRules([...rules, { on: true, who: t.who, text: t.rule, known: true }], "Rule added.", `insight-${t.id}`) }, "Add as rule"),
-          h("button", { type: "button", class: "btn-text", onclick: () => openExternal(t.url) }, `Source: ${t.source}`),
-        ),
-      ),
-    ),
-  );
-  return h(
-    "div",
-    { class: "train" },
-    growth,
-    h("section", { class: "train-rules", "aria-label": "Rules your agents follow" }, h("h3", {}, "Rules your agents follow"), rows.length ? h("ul", {}, rows) : h("p", { class: "faint" }, "No rules yet. Add one below, or pick one from the principles."), h("div", { class: "train-add" }, newText, newWho, h("button", { type: "button", class: "btn btn-primary", onclick: add }, "Add rule")), h("p", { class: "faint" }, "Saved in your Brain as ", h("button", { type: "button", class: "btn-text mono", onclick: () => selectNote(RULES_NOTE, "note") }, RULES_NOTE), ". Rules for Every agent go to chats and project seats; rules for one job (Builder, Reviewer...) go to that seat in projects.")),
-    insights,
-  );
 }
 
 function noteView() {

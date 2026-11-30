@@ -26,7 +26,7 @@ const APP_PORT = 4179;
 const CDP_PORT = 9339;
 const SNAPPY_MS = 400; // a place should show within this (first opens of lazy places get 2x)
 const FIRST_LOAD_MS = 3000;
-const PLACES = ["Home", "Chats", "Projects", "Brain", "Agents", "Usage", "Settings"];
+const PLACES = ["Home", "Chats", "Projects", "Brain", "Train", "Agents", "Usage", "Settings"];
 const WIDTHS = [1280, 800];
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));

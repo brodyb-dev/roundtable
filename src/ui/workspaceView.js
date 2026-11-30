@@ -24,6 +24,7 @@ import { projectIO } from "../lib/workspace/fs.js";
 import { listProjects, createProject, loadProject, saveProject, filesFor, stopCommands, deleteProject } from "../lib/workspace/projects.js";
 import { intake, runPlan, messageSeat, markYoursDone, simpleAnswer, modeOf, answerFileName } from "../lib/workspace/loop.js";
 import { howItWorks, taskFlow, teamLinks } from "../lib/workspace/plan.js";
+import { teamRoutes } from "../lib/workspace/teamRoutes.js";
 import { estimateRun } from "../lib/workspace/costGuard.js";
 import { breakdownPrompt, parseSteps, STEP_SIZES, dueText, progressLine } from "../lib/today.js";
 import { proposeChange } from "../lib/brain/store.js";
@@ -728,24 +729,25 @@ function drawTeamLines(board, svg, p, tasks, working, leadKey) {
   svg.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`);
   svg.setAttribute("width", String(box.width));
   svg.setAttribute("height", String(box.height));
-  const at = (k) => {
-    const el = board.querySelector(`.ws-card[data-key="${CSS.escape(k)}"]`);
+  const rel = (el) => {
     if (!el) return null;
     const r = el.getBoundingClientRect();
-    return { x: r.left - box.left + r.width / 2, y: r.top - box.top + r.height / 2, h: r.height };
+    return { left: r.left - box.left, right: r.right - box.left, top: r.top - box.top, bottom: r.bottom - box.top };
   };
+  const rects = Object.fromEntries([...board.querySelectorAll(".r-team .ws-card")].map((el) => [el.dataset.key, rel(el)]));
+  const lead = leadKey ? rel(board.querySelector(`.ws-card[data-key="${CSS.escape(leadKey)}"]`)) : null;
   const doers = [...new Set(tasks.map((t) => t.seat))].filter((k) => k && k !== leadKey);
-  const all = [...doers.map((k) => ({ a: leadKey, b: k, kind: "lead" })), ...teamLinks(tasks, p.links ?? [])];
   const live = new Set(working ? [working.seat, working.state === "review" ? working.checker ?? "reviewer" : leadKey] : []);
-  svg.replaceChildren(...all.map((l) => {
-    const A = at(l.a), B = at(l.b);
-    if (!A || !B) return null;
-    const on = live.has(l.a) && live.has(l.b);
-    // Cards in the same row: an arc over the top; otherwise a soft S-curve between the rows.
-    const lift = A.h / 2 + 26;
-    const d = Math.abs(A.y - B.y) < 4 ? `M${A.x},${A.y} C${A.x},${A.y - lift} ${B.x},${B.y - lift} ${B.x},${B.y}` : `M${A.x},${A.y} C${A.x},${(A.y + B.y) / 2} ${B.x},${(A.y + B.y) / 2} ${B.x},${B.y}`;
-    return svgEl("path", { d, class: `ws-line k-${l.kind}${on ? " is-on" : ""}` });
-  }).filter(Boolean));
+  const lastTask = tasks.at(-1);
+  const lastKey = lastTask ? (lastTask.checker && lastTask.checker !== "none" ? lastTask.checker : lastTask.seat) : null;
+  const routes = teamRoutes({ rects, lead, leadKey, doers, links: teamLinks(tasks, p.links ?? []), live, end: rel(board.querySelector(".ws-node-end")), lastKey, done: p.run?.status === "done" });
+  // Small arrowheads, one per kind of line (and blue for the work happening now).
+  const marker = (id) => svgEl("marker", { id: `ws-arr-${id}`, viewBox: "0 0 8 8", refX: "7", refY: "4", markerWidth: "7", markerHeight: "7", markerUnits: "userSpaceOnUse", orient: "auto" }, svgEl("path", { d: "M1,1 L7,4 L1,7 Z", class: `ws-arr k-${id}` }));
+  const defs = svgEl("defs", {}, ["lead", "hands", "checks", "done", "on"].map(marker));
+  svg.replaceChildren(
+    defs,
+    ...routes.map((r) => svgEl("path", { d: r.d, class: `ws-line k-${r.kind}${r.on ? " is-on" : ""}`, "marker-end": r.arrow ? `url(#ws-arr-${r.on ? "on" : r.kind})` : null })),
+  );
 }
 
 /** What the lines mean, and how to draw your own. */
@@ -1581,6 +1583,7 @@ function deps(p) {
     brainAssets: async (question) => findReusableAssets(question, await notesForSeats()),
     saveLearning,
     growthMode: () => (GROWTH_MODES.includes(state.settings.growthMode) ? state.settings.growthMode : DEFAULT_GROWTH_MODE),
+    captureFolders: () => state.settings.captureFolders,
     isLocal: (id) => findModel(id)?.provider === "ollama", // free on this PC: more Lifelines
     save: (proj) => saveProject(proj).then(() => refreshAttention()), // the Projects dot follows the run
     emit: (ev) => {

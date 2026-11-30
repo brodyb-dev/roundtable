@@ -1,7 +1,8 @@
-// trainingGuide.js – "How to train your agents well" (Brain > Train agents). Pure data, tested.
+// trainingGuide.js – "How to train your agents well" (the Train page). Pure data, tested.
 //
-// Five short principles, each with a rule the person can add in one click. Every source was
-// checked on 2026-11-30; a suggested principle whose source couldn't be found was left out.
+// Seven short principles, each with a rule the person can add in one click. Every source was
+// checked on 2026-11-30; a suggested principle whose source couldn't be found was left out
+// (the last two were added the same day, once their sources were found).
 // The rules are written in Roundtable's own words (not quotes).
 
 export const TRAINING_INSIGHTS = [
@@ -48,6 +49,24 @@ export const TRAINING_INSIGHTS = [
     rule: "When you find a data source, palette, formula or template worth reusing, suggest it as a note under assets/ or sources/.",
     who: "Every agent",
     source: "Andrej Karpathy, \"LLM Wiki\" (April 2026)",
+    url: "https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f",
+  },
+  {
+    id: "verified-memory",
+    title: "Save checked facts, not guesses",
+    summary: "A wrong number or rule saved in memory misleads every later run. Keep what agents save to things that were checked, and label the rest as estimates.",
+    rule: "Only suggest saving facts, sources or templates you checked; label estimates and assumptions as such.",
+    who: "Every agent",
+    source: "OWASP Top 10 for Agentic Applications 2026, ASI06 Memory and Context Poisoning",
+    url: "https://genai.owasp.org/agentic-applications-2026/asi06-memory-context-poisoning/",
+  },
+  {
+    id: "newer-wins",
+    title: "Date notes so newer decisions win",
+    summary: "Specs and preferences change. Dated notes let you (and the agents) spot old claims that a newer note replaced, instead of following both.",
+    rule: "When two notes disagree, follow the newer dated one and say which you followed; the current task's instructions come first.",
+    who: "Every agent",
+    source: "Andrej Karpathy, \"LLM Wiki\" (the lint step: stale claims newer sources replaced)",
     url: "https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f",
   },
 ];

@@ -42,6 +42,17 @@ export const BRAIN_LEARN_HOW = `If you found something reusable that will help i
 </rt-brain-learn>
 Folders: assets, sources, learnings. Only what you checked works. Never include keys, passwords or private details.`;
 
+/**
+ * Pure: BRAIN_LEARN_HOW for the kinds that are on in Train (word for word the same text when all are on,
+ * so the prompt's cached start doesn't change for most people). null when every kind is off.
+ */
+export function learnHow(captureFolders) {
+  const on = ["assets", "sources", "learnings"].filter((f) => captureAllowed(f, captureFolders));
+  if (!on.length) return null;
+  if (on.length === 3) return BRAIN_LEARN_HOW;
+  return BRAIN_LEARN_HOW.replace('folder="assets"', `folder="${on[0]}"`).replace("Folders: assets, sources, learnings.", `Folders: ${on.join(", ")}.`);
+}
+
 // Not "corrections": corrections.md is the person's own fixes, always read; an AI's note there would look like theirs.
 const LEARN_FOLDERS = new Set(["assets", "sources", "learnings"]);
 const SEARCH_TAG = /<rt-brain-search\s+query\s*=\s*["']([^"'<>]{1,120})["']\s*\/?>(?:\s*<\/rt-brain-search>)?/gi;
@@ -100,6 +111,18 @@ export function learningMarkdown(item, { seat, project, date }) {
   return `${head}\n\n${item.content}${related}\n`;
 }
 
+/** Train > What agents may record: the three kinds of finds (each a Brain folder), with what they hold. */
+export const CAPTURE_KINDS = [
+  { folder: "sources", label: "Data sources and links", note: "Where data came from: sites, APIs, files" },
+  { folder: "assets", label: "Palettes, templates and formulas", note: "Color ramps, measurements, starter files" },
+  { folder: "learnings", label: "Lessons and patterns", note: "Code, GIS and CAD ways of working that worked" },
+];
+
+/** Pure: may seats record finds of this folder? (Train > What agents may record; all on unless turned off.) */
+export function captureAllowed(folder, captureFolders) {
+  return captureFolders?.[folder] !== false;
+}
+
 /** Pure: is this learning saved straight away in this Growth Mode (true), or does it wait for an OK? */
 export function savesAtOnce(folder, growthMode = DEFAULT_GROWTH_MODE) {
   if (growthMode === "auto") return true;
@@ -111,7 +134,8 @@ export function savesAtOnce(folder, growthMode = DEFAULT_GROWTH_MODE) {
  * Save or queue a seat's learnings, following the Growth Mode, and tell the screen (a "brain-beam"
  * event: "write" = saved, "suggest" = waiting for an OK) so the Brain map can show it.
  * deps: queueSuggestions(suggestions, info) -> [{file, ok}], saveLearning?(file, text, info) -> {ok},
- *       growthMode?() -> "manual" | "guided" | "auto", emit?(event), now?() -> Date
+ *       growthMode?() -> "manual" | "guided" | "auto", captureFolders?() -> {sources, assets, learnings: boolean},
+ *       emit?(event), now?() -> Date
  * @returns {Promise<{ saved: string[], queued: string[] }>}
  */
 export async function processLearnings(project, deps, seat, items) {
@@ -120,7 +144,9 @@ export async function processLearnings(project, deps, seat, items) {
   const mode = deps.growthMode?.() ?? DEFAULT_GROWTH_MODE;
   const date = (deps.now ? deps.now() : new Date()).toISOString().slice(0, 10);
   const info = { seat: seat.name, seatId: seat.role, modelId: seat.modelId, from: project.name, why: `Found by the ${seat.name} while working on ${project.name}` };
+  const allowed = deps.captureFolders?.();
   for (const item of items ?? []) {
+    if (!captureAllowed(item.folder, allowed)) continue; // that kind of find is turned off in Train
     const text = learningMarkdown(item, { seat: seat.name, project: project.name, date });
     try {
       const now = savesAtOnce(item.folder, mode) && deps.saveLearning ? await deps.saveLearning(item.path, text, info) : null;
@@ -232,7 +258,9 @@ export async function seatSystem(base, { deps, seat, question, systemWithBrain, 
   }
   // One event for the whole slice (the map draws a line to each note, with one label).
   if (notes.length) deps.emit?.({ type: "brain-beam", direction: "pull", seat: seat.name, role: seat.role, path: notes[0].path, paths: notes.map((n) => n.path) });
-  const tools = [lookups && deps.brainSearch ? BRAIN_TOOLS_HOW : "", learn && deps.queueSuggestions ? BRAIN_LEARN_HOW : ""].filter(Boolean);
+  // With every kind of find turned off in Train, the how-to-record text isn't sent at all (fewer tokens).
+  const how = learn && deps.queueSuggestions ? learnHow(deps.captureFolders?.()) : null;
+  const tools = [lookups && deps.brainSearch ? BRAIN_TOOLS_HOW : "", how ?? ""].filter(Boolean);
   return [systemWithBrain(base, notes), ...tools].filter(Boolean).join("\n\n");
 }
 

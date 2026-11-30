@@ -204,6 +204,7 @@ export function renderSidebar() {
     withDot(railBtn("chat", "chat", "Chats", { current: ["chat", "compare", "history"].includes(state.mode), "aria-keyshortcuts": "Control+B" }), attention.approvalsChat, "waiting for you"),
     withDot(railBtn("workspace", "table", "Projects"), attention.approvalsProjects, "waiting for you"),
     withDot(railBtn("brain", "brain", "Brain"), reviewCount, reviewCount === 1 ? "suggestion to review" : "suggestions to review"),
+    railBtn("train", "train", "Train"),
     railBtn("settings", "people", "Agents", { section: "agents", current: agentsOpen, go: () => setMode("settings", { settingsSection: "personas" }) }),
     h("span", { class: "rail-spacer" }),
     railBtn("usage", "chart", "Usage"),

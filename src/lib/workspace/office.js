@@ -35,6 +35,10 @@ export const BREAK_SPOTS = [
   { x: 200, y: 49, pose: "sit", face: "r" }, { x: 216, y: 21, pose: "mug" }, { x: 233, y: 116, pose: "sit", face: "b" },
   { x: 245, y: 116, pose: "sit", face: "b" }, { x: 200, y: 63, pose: "sit", face: "r" }, { x: 238, y: 46, pose: "mug" }, { x: 226, y: 86, pose: "stand" },
 ];
+// The couch is drawn in two parts (depth = draw order, x + y for people): its back, cushions and far arm,
+// then anyone on it (couch spots are x + y = 249 and 263), then its near arm (y 67..70) in front of them.
+export const COUCH_BACK = 240;
+export const COUCH_FRONT = 267;
 export const DOOR = { x: 7, y: 67 }; // the front door (left wall), with the mail slot
 export const TRAY = { x: 8, y: 86 }; // the approvals tray by the door
 export const TRAY_STAND = { x: 18, y: 88 };

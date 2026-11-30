@@ -16,6 +16,7 @@ const PLACES = [
   ["Chats", "chat", "chat"],
   ["Projects", "workspace", "table"],
   ["Brain", "brain", "brain"],
+  ["Train", "train", "train"],
   ["History", "history", "clock"],
   ["Usage", "usage", "chart"],
   ["Settings", "settings", "gear"],

@@ -11,7 +11,7 @@
 // The thinking is in src/lib/today.js (tested).
 
 import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
-import { state, usableModels, saveSettings, setMode } from "../state.js";
+import { state, usableModels, saveSettings, setMode, refreshModels } from "../state.js";
 import { send, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
 import { confirmDialog, openPopover, closePopover } from "./focus.js";
@@ -32,7 +32,7 @@ import { friendlyError } from "../lib/errors.js";
 import { on } from "../state.js";
 import { openFocus } from "./focusSession.js";
 import { showInBrain } from "./lazyViews.js";
-import { projectProgress, progressWord, spendPill, HOME_STARTERS } from "../lib/homeStats.js";
+import { projectProgress, progressWord, spendPill, HOME_STARTERS, ollamaStep, usageChanged } from "../lib/homeStats.js";
 import { startNewProject } from "./lazyViews.js";
 import { loadUsage, formatUsd } from "../lib/costs.js";
 import { noAiNote } from "./noAiNote.js";
@@ -102,9 +102,32 @@ async function load() {
 
 export async function renderToday() {
   await load();
-  tokens.state = "idle"; // read the usage log again each time Home opens
-  tv.ollama = undefined; // checked again each time Home opens
+  // Read the usage log again each time Home opens, but keep the chart showing meanwhile (a loading
+  // skeleton here made the card shrink and the grid jump): it's redrawn only if the log changed.
+  if (tokens.state === "ready") refreshTokens();
+  else tokens.state = "idle";
   draw();
+  watchOllama();
+}
+
+// Ollama: checked every 5 seconds while Home shows (and the window is visible), so starting or stopping
+// it turns the Connections bar green or grey by itself. A change also reloads the AI list (its local models).
+const OLLAMA_EVERY_MS = 5000;
+let ollamaTimer = null;
+function watchOllama() {
+  if (ollamaTimer || state.settings.cloudOnly) return;
+  ollamaTimer = setInterval(async () => {
+    if (state.mode !== "today" || state.settings.cloudOnly) return void (clearInterval(ollamaTimer), (ollamaTimer = null));
+    if (document.hidden || tv.ollama === "checking" || tv.ollamaBusy) return;
+    tv.ollamaBusy = true;
+    const ok = Boolean(await ollamaRunning().catch(() => false));
+    tv.ollamaBusy = false;
+    const step = ollamaStep(tv.ollama, ok);
+    if (!step) return;
+    tv.ollama = ok;
+    if (step.refreshModels) refreshModels().catch(() => draw()); // its "models" event redraws Home
+    else if (state.mode === "today") draw();
+  }, OLLAMA_EVERY_MS);
 }
 
 function draw() {
@@ -141,7 +164,14 @@ function cards() {
   const byTitle = new Map(built.map((el) => [el.dataset.widget, el]));
   const order = orderCards([...byTitle.keys()], state.settings.homeOrder ?? []);
   const grid = h("div", { class: "td-grid" }, order.map((t) => byTitle.get(t)));
-  for (const el of grid.children) packer().observe(el);
+  // The old cards are about to be replaced: stop watching them. Each new card starts with the size its
+  // card had last time, so the grid doesn't collapse for a frame and then jump back (the Home flicker).
+  packObserver?.disconnect();
+  for (const el of grid.children) {
+    const rows = cardRows.get(el.dataset.widget);
+    if (rows) el.style.gridRowEnd = `span ${rows}`;
+    packer().observe(el);
+  }
   return grid;
 }
 
@@ -149,12 +179,14 @@ function cards() {
 // so a short card slides up next to a tall one instead of leaving a gap (like a card board).
 const ROW = 4;
 const CARD_GAP = 16;
+const cardRows = new Map(); // card title -> rows it covered last time
 let packObserver = null; // made the first time Home draws (only the app's browser has ResizeObserver)
 const packer = () =>
   (packObserver ??= new ResizeObserver((entries) => {
     // Measure now, change the layout on the next frame: changing it inside this callback
     // made the browser warn "ResizeObserver loop completed..." (found in the error log).
-    const sizes = entries.map((e) => [e.target, Math.ceil((e.target.getBoundingClientRect().height + CARD_GAP) / ROW)]);
+    const sizes = entries.filter((e) => e.target.isConnected).map((e) => [e.target, Math.ceil((e.target.getBoundingClientRect().height + CARD_GAP) / ROW)]);
+    for (const [el, rows] of sizes) if (el.dataset.widget && rows > 1) cardRows.set(el.dataset.widget, rows);
     requestAnimationFrame(() => {
       for (const [el, rows] of sizes) if (el.style.gridRowEnd !== `span ${rows}`) el.style.gridRowEnd = `span ${rows}`;
     });
@@ -626,6 +658,17 @@ function loadTokens() {
     .then(([mod, events]) => Object.assign(tokens, { state: "ready", mod, events }))
     .catch(() => (tokens.state = "error"))
     .finally(() => state.mode === "today" && draw());
+}
+
+/** Read the usage log again behind the chart that's showing; redraw only when something new was logged. */
+function refreshTokens() {
+  loadUsage()
+    .then((events) => {
+      if (!usageChanged(tokens.events, events)) return;
+      tokens.events = events;
+      if (state.mode === "today") draw();
+    })
+    .catch(() => {}); // the chart already showing stays; Usage shows read errors
 }
 
 function tokensBlock() {
