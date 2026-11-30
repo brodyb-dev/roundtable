@@ -232,6 +232,11 @@ function appearance() {
         renderSettings();
       }),
     ),
+    row(
+      "Calm office",
+      "The pixel office in Projects draws fewer frames and skips its surprise visits. Helps a slower PC. (It never draws while it's hidden; with Reduce motion in Windows it stands still.)",
+      toggle({ label: "Calm office", checked: state.settings.calmOffice === true, onChange: (on) => saveSettings({ calmOffice: on }) }),
+    ),
   ];
 }
 

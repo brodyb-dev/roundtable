@@ -22,6 +22,7 @@ import { loadApiKeys, saveApiKeysLocked } from "./lib/secrets.js";
 export const DEFAULT_SETTINGS = {
   privateMode: false,
   growthMode: "manual", // what seats learn for later projects: "manual" (all wait for your OK), "guided", "auto"
+  calmOffice: false, // Settings > Appearance: fewer office frames, no surprise visits (slower PCs)
   defaultModelId: null,
   hiddenModels: [], // ids hidden from the picker (Settings > Models)
   thinkModels: {}, // { "ollama:qwen3:8b": true } = let it think first

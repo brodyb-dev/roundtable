@@ -258,3 +258,64 @@ test("token board totals tokens and cost per AI, biggest first; the pile lists f
   assert.deepEqual(failedChecks(p).map((f) => `${f.n}:${f.check}`), ["2:has a menu", "3:Still failing after the last round"]);
   assert.deepEqual(failedChecks({}), []);
 });
+
+// ---------- 2026-11-30 (Phase 6): the Brain shelf, the nods, Calm office ----------
+import { BRAIN_SHELF, OFFICE_NODS, OBSTACLES as ALL_OBSTACLES, shouldDrawOfficeFrame, nodAt, walkable as canWalk, route as walkRoute, DESKS as ALL_DESKS, DOOR as FRONT_DOOR, seatOfDesk as seatAt, TRAY_STAND as TRAY_SPOT, BREAK_SPOTS as KITCHEN_SPOTS } from "../src/lib/workspace/office.js";
+
+test("the Brain shelf and the weighted cube are furniture people walk around, and every place can still be reached", () => {
+  assert.ok(ALL_OBSTACLES.some((o) => o.x === BRAIN_SHELF.x && o.y === BRAIN_SHELF.y), "the shelf is an obstacle");
+  assert.ok(ALL_OBSTACLES.some((o) => o.x === 152 && o.y === 134), "the cube is an obstacle");
+  const places = [...ALL_DESKS.map(seatAt), TRAY_SPOT, ...KITCHEN_SPOTS.map(({ x, y }) => ({ x, y }))];
+  for (const p of places) {
+    // route() gives just [from, to] when there's no way, so check the steps in between are real floor.
+    const pts = walkRoute(FRONT_DOOR, p);
+    assert.ok(pts.length > 2, `a way from the door to ${p.x},${p.y}`);
+    assert.ok(pts.slice(1, -1).every(canWalk), `every step to ${p.x},${p.y} is on free floor`);
+  }
+  assert.equal(canWalk({ x: BRAIN_SHELF.x + 10, y: BRAIN_SHELF.y + 3 }), false, "nobody walks through the shelf");
+});
+
+test("every nod has a short hover note in plain words, with no emoji", () => {
+  assert.ok(OFFICE_NODS.length >= 5);
+  for (const n of OFFICE_NODS) {
+    assert.ok(n.tip.length > 10 && n.tip.length < 120, n.id);
+    assert.doesNotMatch(n.tip, /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u, n.id);
+  }
+  const P = (x, y, z = 0) => ({ x: x - y, y: (x + y) / 2 - z }); // the office's drawing rule
+  const cube = OFFICE_NODS.find((n) => n.id === "cube");
+  const at = P(cube.x, cube.y, cube.z);
+  assert.equal(nodAt(at.x + 2, at.y - 1, P)?.id, "cube");
+  assert.equal(nodAt(-500, -500, P), null);
+});
+
+test("Calm office draws about half as many frames; normal is about 15 a second", () => {
+  assert.equal(shouldDrawOfficeFrame(1066, 1000), true);
+  assert.equal(shouldDrawOfficeFrame(1066, 1000, { calm: true }), false);
+  assert.equal(shouldDrawOfficeFrame(1140, 1000, { calm: true }), true);
+});
+
+import { lifelineMarks } from "../src/lib/workspace/office.js";
+
+test("Lifeline marks: '?' over the seat that asked, '!' over the one that answered, only for a few seconds", () => {
+  const seats = [{ role: "builder", name: "Builder" }, { role: "lead", name: "Lead" }];
+  const now = Date.parse("2026-11-30T12:00:10Z");
+  const at = (s) => `2026-11-30T12:00:${String(s).padStart(2, "0")}Z`;
+  const messages = [
+    { kind: "ask", seat: "Builder", at: at(5) },
+    { kind: "reply", seat: "Lead", at: at(7) },
+    { kind: "work", seat: "Builder", at: at(8) },
+  ];
+  assert.deepEqual(lifelineMarks(messages, seats, now), [{ key: "builder", mark: "?" }, { key: "lead", mark: "!" }]);
+  assert.deepEqual(lifelineMarks(messages, seats, now + 60000), [], "gone after a while");
+  assert.deepEqual(lifelineMarks([{ kind: "ask", seat: "Nobody", at: at(9) }], seats, now), []);
+});
+
+test("existing seats keep their office look (the longer color lists don't reshuffle them)", async () => {
+  const { lookFor } = await import("../src/lib/workspace/office.js");
+  const { HAIR_COLORS, SKIN_TONES } = await import("../src/lib/pixelPerson.js");
+  for (const role of ["lead", "builder", "reviewer", "researcher", "researcher-2"]) {
+    const l = lookFor({ role: role.replace(/-\d+$/, ""), key: role, name: role, modelId: "deepseek-chat" });
+    assert.ok(HAIR_COLORS.slice(0, 7).includes(l.hair), `${role} hair from the first 7`);
+    assert.ok(SKIN_TONES.slice(0, 7).includes(l.skin), `${role} skin from the first 7`);
+  }
+});
