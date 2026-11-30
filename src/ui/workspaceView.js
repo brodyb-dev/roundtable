@@ -521,7 +521,12 @@ function conversation(p) {
   const team = modeOf(p) === "team";
   const view = team ? currentView(p) : "output";
   // strip() takes one item for its right end, so the switches go in together.
-  const head = strip("03", p.name, h("span", { class: "ws-head-end" }, team ? viewSwitch(view) : null, modeSwitch(p), team ? h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run)) : null));
+  // Undo is one click away in the header too, not only on the Files tab. Hidden while a run is mid-way
+  // (working, paused or stuck), where undoing would leave the plan saying work was done that's gone.
+  const midRun = ["running", "planning", "paused", "stuck"].includes(run?.status);
+  const canUndo = undoableCheckpoints(p).length > 0 && !ws.busy && !midRun;
+  const undoBtn = canUndo ? h("button", { type: "button", class: "btn btn-ghost ws-head-undo", title: "Put the files back as they were before the last change", onclick: () => undoLast(p) }, "Undo last change") : null;
+  const head = strip("03", p.name, h("span", { class: "ws-head-end" }, undoBtn, team ? viewSwitch(view) : null, modeSwitch(p), team ? h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run)) : null));
   let body;
   if (view === "team") {
     // An approval waiting while the board shows: it goes on top, so the run never sits on a hidden question.
@@ -1547,7 +1552,7 @@ function deps(p) {
         draw();
         announce(`Needs your OK: ${gate.title}`);
       }),
-    notes: (q) => notesFor(q, { project: ws.project ? projectFolder(ws.project.name) : null }), // the project brief is pinned
+    notes: (q, opts = {}) => notesFor(q, { ...opts, project: ws.project ? projectFolder(ws.project.name) : null }), // the project brief is pinned; opts: mode, budget
     queueSuggestions,
     save: (proj) => saveProject(proj).then(() => refreshAttention()), // the Projects dot follows the run
     emit: (ev) => {
@@ -1656,6 +1661,25 @@ function planTab(p) {
   ];
 }
 
+/** The checkpoints "Undo last change" can step back to (the table's changes, not earlier Undos). */
+function undoableCheckpoints(p) {
+  return ws.checkpoints.filter(([id, label]) => !label.startsWith("Undo of:") && !(p.undone ?? []).includes(id));
+}
+
+/** Undo the table's last file change (asks first). Used by the Files tab and the project header. */
+async function undoLast(p) {
+  const last = undoableCheckpoints(p)[0];
+  if (!last) return;
+  const ok = await confirmDialog({ title: "Undo the last change?", message: `Puts the files back as they were before "${last[1]}" (${last[2]} ${last[2] === 1 ? "file" : "files"}).`, confirmLabel: "Undo" });
+  if (!ok) return;
+  step(async () => {
+    if (await restore(p, last[0])) {
+      p.undone = [...(p.undone ?? []), last[0]].slice(-100);
+      await saveProject(p);
+    }
+  });
+}
+
 function filesTab(p) {
   const io = projectIO();
   const list = ws.files.length
@@ -1664,20 +1688,8 @@ function filesTab(p) {
   const viewer = ws.openFile
     ? h("div", { class: "ws-viewer" }, h("div", { class: "ws-viewer-head" }, h("b", {}, ws.openFile.path), h("span", { class: "faint" }, " · read only")), h("pre", { class: "ws-code" }, ws.openFile.text.split("\n").map((line, i) => h("span", { class: "ws-line" }, h("span", { class: "ws-ln", "aria-hidden": "true" }, String(i + 1)), line, "\n"))))
     : null;
-  // "Undo last change" steps back through the table's changes (not through earlier Undos).
-  const undoable = ws.checkpoints.filter(([id, label]) => !label.startsWith("Undo of:") && !(p.undone ?? []).includes(id));
-  const undo = async () => {
-    const last = undoable[0];
-    if (!last) return;
-    const ok = await confirmDialog({ title: "Undo the last change?", message: `Puts the files back as they were before "${last[1]}" (${last[2]} ${last[2] === 1 ? "file" : "files"}).`, confirmLabel: "Undo" });
-    if (!ok) return;
-    step(async () => {
-      if (await restore(p, last[0])) {
-        p.undone = [...(p.undone ?? []), last[0]].slice(-100);
-        await saveProject(p);
-      }
-    });
-  };
+  const undoable = undoableCheckpoints(p);
+  const undo = () => undoLast(p);
   return [
     strip("05", "Files", h("span", { class: "faint" }, `${ws.files.length}`)),
     h(

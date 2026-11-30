@@ -530,3 +530,74 @@ test("a tiny local model never gets the Researcher seat, even as the fallback", 
   const by = Object.fromEntries(suggestSeating(models).seats.map((s) => [s.role, s.modelId]));
   assert.notEqual(by.researcher, "ollama:qwen2.5:1.5b");
 });
+
+// ---------- 2026-11-30 Phase 1: sturdier parsers, CRLF-safe edits, per-AI unknown price ----------
+import { applySingleEdit } from "../src/lib/workspace/actions.js";
+import { unknownPriceOk, approveUnknownPrice, changedPaths } from "../src/lib/workspace/loop.js";
+
+test("takeHandoff reads a cut-off <handoff>, a Markdown heading, and falls back to the files changed", () => {
+  const cut = takeHandoff("Built it.\n<handoff>Assumed USD and a 3-column grid");
+  assert.equal(cut.text, "Built it.");
+  assert.equal(cut.handoff, "Assumed USD and a 3-column grid");
+  const md = takeHandoff("Built the page.\n\n## Handoff\nCheck the mobile layout next.");
+  assert.equal(md.text, "Built the page.");
+  assert.equal(md.handoff, "Check the mobile layout next.");
+  const bold = takeHandoff("Done.\n**Note for the team:** prices are estimates from 2026.");
+  assert.equal(bold.handoff, "prices are estimates from 2026.");
+  assert.equal(takeHandoff("Made the menu page with three sections.").handoff, "", "no fallback unless asked for");
+  const fb = takeHandoff("Made the menu page with three sections.", { fallbackFiles: ["menu.html", "styles.css"] });
+  assert.equal(fb.handoff, "Files touched: menu.html, styles.css. Made the menu page with three sections.");
+});
+
+test("takeAsk accepts single quotes and spaces around =", () => {
+  assert.deepEqual(takeAsk("<rt-ask to='Researcher'>Which year?</rt-ask>"), { to: "Researcher", question: "Which year?" });
+  assert.deepEqual(takeAsk('<rt-ask to = "Lead">Scope?</rt-ask>'), { to: "Lead", question: "Scope?" });
+});
+
+test("applySingleEdit matches when only the line endings differ, and keeps the file's own endings", () => {
+  const file = "<ul>\r\n  <li>One</li>\r\n</ul>\r\n";
+  const r = applySingleEdit(file, "<li>One</li>\n</ul>", "<li>One</li>\n  <li>Two</li>\n</ul>");
+  assert.equal(r.ok, true);
+  assert.equal(r.text, "<ul>\r\n  <li>One</li>\r\n  <li>Two</li>\r\n</ul>\r\n");
+  assert.deepEqual(applySingleEdit("a b a", "a", "x"), { ok: false, reason: "found more than once" });
+  assert.deepEqual(applySingleEdit("abc", "zzz", "x"), { ok: false, reason: "not found" });
+  assert.equal(applySingleEdit("a\nb\n", "b", "c").text, "a\nc\n", "an LF file stays LF");
+});
+
+test("saying go on for one unknown-price AI doesn't approve another", () => {
+  const run = {};
+  assert.equal(unknownPriceOk(run, "mystery-a"), false);
+  approveUnknownPrice(run, "mystery-a");
+  approveUnknownPrice(run, "mystery-a");
+  assert.deepEqual(run.unknownOkModels, ["mystery-a"]);
+  assert.equal(unknownPriceOk(run, "mystery-a"), true);
+  assert.equal(unknownPriceOk(run, "mystery-b"), false);
+  assert.equal(unknownPriceOk({ unknownOk: true }, "anything"), true, "runs saved before keep working");
+});
+
+test("changedPaths lists files added, removed or resized between snapshots", () => {
+  const before = new Set(["a.html:10", "b.css:5", "notes/x:y.md:3"]);
+  const after = new Set(["a.html:12", "notes/x:y.md:3", "c.js:1"]);
+  assert.deepEqual(changedPaths(before, after).sort(), ["a.html", "b.css", "c.js"]);
+});
+
+test("takeHandoff leaves real text alone: a 'Handoff procedure' heading, a bold Handoff sentence, a mid-answer <handoff> mention", () => {
+  const guide = "# Shift guide\n\nIntro text.\n\n## Handoff procedure\n\n1. Nurse reads chart.\n2. Sign the form.";
+  assert.deepEqual(takeHandoff(guide), { text: guide, handoff: "" });
+  const teams = "Notes.\n### Handoffs between teams\nTeam A passes to team B at noon.";
+  assert.equal(takeHandoff(teams).text, teams);
+  const bold = "Plan.\n**Handoff** happens at noon, when the night shift arrives.";
+  assert.equal(takeHandoff(bold).text, bold);
+  const mention = "I used the <handoff> tag idea from the docs. Then here is the real answer with more detail.";
+  assert.equal(takeHandoff(mention).text, mention, "a <handoff> mid-line isn't a cut-off note");
+});
+
+test("takeAsk keeps a double-quoted name with an apostrophe", () => {
+  assert.equal(takeAsk(`<rt-ask to="O'Brien">Ready?</rt-ask>`)?.to, "O'Brien");
+});
+
+test("applySingleEdit gives the new text the file's CRLF endings even on an exact match, and leaves the rest of a mixed file alone", () => {
+  assert.equal(applySingleEdit("x\r\ny", "x\r\n", "Z\nW\n").text, "Z\r\nW\r\ny");
+  assert.equal(applySingleEdit("a\nb\r\nc\n", "b", "B").text, "a\nB\r\nc\n", "only the matched part changes");
+  assert.equal(applySingleEdit("a.b*c", "b*", "X").text, "a.Xc", "regex characters in find are plain text");
+});
