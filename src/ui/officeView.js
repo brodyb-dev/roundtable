@@ -179,7 +179,7 @@ function drawShell(c, day) {
 const tri = (col) => [shade(col, 1.14), col, shade(col, 0.76)];
 const vbox = (c, x, y, z, w, d, h, col, out = null) => { const [t, l, r] = tri(col); isoBox(c, x, y, z, w, d, h, t, l, r, out); };
 /** Sitting: how far the chest and head lean back, by which way the person faces (no stiff 90 degrees). */
-const LEAN = { b: [0, 1], l: [0, -1], r: [-1, 0] };
+const LEAN = { b: [0, 0.6], l: [0, -0.6], r: [0, 0] }; // on the couch ("r") the cushions lean, not the body: a shifted head looked detached
 function person(c, x, y, z, look, o = {}) {
   const { pose = "stand", facing = "l", frame = 0, carry = false, mug = false, typing = false, reading = false } = o;
   const top = look.jacket ?? look.color, pants = "#3b4254";
@@ -781,7 +781,7 @@ class Office {
     for (const reg of [0, 1, 2]) {
       items.filter((i) => i.region === reg).sort((a, b) => a.depth - b.depth).forEach((i) => i.draw());
       if (reg === 0) { solidWall(c, WALLS[0], this.wallA[0], this.day); solidWall(c, WALLS[1], this.wallA[1], this.day); }
-      if (reg === 1) { solidWall(c, WALLS[2], this.wallA[2], this.day); kitchenWallArt(c, this.wallA[2]); }
+      if (reg === 1) solidWall(c, WALLS[2], this.wallA[2], this.day); // (the car poster that hung here read as a ceiling light: removed)
     }
     // the clock with the real time, paper planes, the hungry ghost
     this.wallClock(c);
