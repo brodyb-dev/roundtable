@@ -6,7 +6,7 @@
   --surface: #161617;
   --raised: #1f1f21;
   --hover: #29292c;
-  --divider: #2e2e31; /* decorative hairlines only */
+  --divider: rgba(255, 255, 255, 0.07); /* decorative hairlines only (cards, panels); form fields keep --control-border */
   --control-border: #77777d; /* inputs, toggles, chips (3:1 on --surface) */
   --field: #66666c; /* borders of the message box and its menus: 3.17:1 on --surface */
   --text: #ececee;

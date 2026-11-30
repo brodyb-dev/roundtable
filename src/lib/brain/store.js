@@ -559,12 +559,13 @@ export function brainOn() {
  * The notes to send with a question.
  * @returns {{ notes: {path, text, why, cut}[], blocked: string[] }}  blocked = notes left out because they look like they hold a key
  */
-export async function notesFor(question, { project = null, budget, mode = "chat", role = null } = {}) {
+/** meaning: false skips "Find notes by meaning" (no Ollama call), e.g. for the composer's preview while typing. */
+export async function notesFor(question, { project = null, budget, mode = "chat", role = null, meaning = true } = {}) {
   if (!brainOn()) return { notes: [], blocked: [] };
   try {
     const { files, blocked } = await readAll();
     let prefer = [];
-    if (state.settings.brainMeaning) {
+    if (meaning && state.settings.brainMeaning) {
       // "Find notes by meaning" (Brain page): free, on this PC; falls back to words if Ollama isn't there.
       prefer = await meaningMatchesQuick(question, files).then((m) => m.slice(0, MAX_MEANING).map((x) => x.path)).catch(() => []);
     }
