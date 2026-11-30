@@ -6,7 +6,7 @@ Written 2026-11-29 for the next Claude session. It replaces the stale parts of `
 
 - Version **1.0.3**, `master`, pushed to github.com/brodyb-dev/roundtable (**private**) on 2026-11-29 night. **Ask before pushing.**
 - Installed: a fresh install (uninstall + install, app data kept) of the newest build, 2026-11-29 night, to A:\Program Files\Roundtable.
-- Tests: **565 JS** (`npm test`), **40 Rust** + 1 ignored, **117 UI checks** (`npm run test:ui`). **Always `npm run build` after a UI change:** `npm test` doesn't load every UI file, and twice a broken file only showed up in the build.
+- Tests (2026-11-30): **630 JS** (`npm test`), **41 Rust** + 1 ignored, **117 UI checks** (`npm run test:ui`). **Always `npm run build` after a UI change:** `npm test` doesn't load every UI file, and twice a broken file only showed up in the build.
 - Built 2026-11-29 (see `docs/FIX-LIST.md` sections E, F, G and ROADMAP):
   - Hands-off Projects: the user is the CEO (plan.js intakePrompt), "Don't give me tasks" (project.noYouTasks), Remove task, Autopilot (project.autopilot turns on runToEnd + noYouTasks + allowAsk; the Lead writes project done checks).
   - Teamwork: `<handoff>` notes (takeHandoff) passed to later seats and kept in notes/team-log.md (8 entries, cleared per plan); optional `<rt-ask to="...">` one question to a seat connected on the board (project.allowAsk, project.links, canTalk); the Lead steps in once per stuck task (leadRescue: retry, reassign to a same-job seat, rewrite checks).
@@ -15,7 +15,21 @@ Written 2026-11-29 for the next Claude session. It replaces the stale parts of `
 - Live checks with DeepSeek Flash: home-budget goal planned with zero user tasks ($0.0185); Autopilot website project done in round 1 with the whole-project check ($0.0159).
 - Open: owner hand checks (TESTING-CHECKLIST 4n, 4m, 4l, 4k); not done on purpose: Anthropic prompt caching, one budget per project for Autopilot, renaming the Researcher seat, CRLF line endings in `<rt-edit>` finds.
 
-## Next session: fixes for tomorrow (written 2026-11-29 night; nothing below is built yet)
+## Built 2026-11-30 (local commits a678391..13a48a7, NOT pushed; ask before pushing)
+
+From the owner's outside suggestion files (docs/handoff-2026-11-30 plus roundtable-fixes-patch-v2.js and brain_agent_training_universal_harness_vision.md in the repo root, both left untracked: the owner's files), adapted to the app, one commit per phase, each reviewed:
+- Phase 1 (a678391): no team log / unrelated task notes in a worker's prompt (fileContext tasks/skipTeamLog, wantedTasks), messageSeat files first, pickNotes mode "code" (meNoteFits), takeHandoff reads cut-off and "## Handoff" endings (+ Builder fallback), takeAsk quote-safe, applySingleEdit (CRLF-safe rt-edit), per-AI unknown price (unknownPriceOk / pausedModel), team-log write queue, header Undo. Fixes items 2 and part of 16/17 of the list below.
+- Phase 2 (0514cde): src/lib/workspace/seatBrain.js: every seat's Brain slice (4,000 chars + assets 2,400), <rt-brain-search>/<rt-brain-read> (2, once per task, kept on task.lookedUp), <rt-brain-learn> (assets/sources/learnings only; processed only when the task passes; settings.growthMode manual default / guided / auto; store.saveLearning only creates NEW notes), Lifelines (1 paid; local up to 5 but a paid teammate answers once: task.paidAsks), mayAsk (Lead and used-task seats without a board line), Reviewer gets workerHandoff and may return "handoff" (results[].reviewNote).
+- Phase 3 (1af8db4): kinds print3d, sheet, pictures, desktop (+ starters); .scad readable; openscad allowed with a strict allowlist (openscadArgsProblem / openscad_args_problem, the same in JS and Rust; openscad.com used when present); MCP_PRESETS (OpenSCAD, FreeCAD, Excel, Word) only pre-fill the Add form.
+- Phase 4 (8025a2f): Constellation (layoutConstellation, pins in settings.brainPins, Shift+arrows), synapseBeams.js (labelled lines, recentBeams replay, "new note" ring), Train agents (me/agent-rules.md: parseRules/rulesNoteFrom/rulesText, unknown names go to nobody; trainingGuide.js, 5 sourced principles), Suggestions Waiting / Recently approved (store.recentApprovals/undoApproval, storage key brainApproved), brainAnnex.js beside/under the office. Groups assets (orange) and sources (pale grey).
+- Phase 5 (d7d8cb5): Home spend pill (spendPill) and starters (HOME_STARTERS, startNewProject); composer "Going with this message" (notesFor meaning:false, re-checked only when text/chat change, hidden in Team chats); dark --divider softer; tabular-nums.
+- Phase 6 (13a48a7): 6 more pixel people (agent pictures; arrays only grew at the end; office seats use the first 7 tones), BRAIN_SHELF glow, OFFICE_NODS with hover notes, lifelineMarks, settings.calmOffice.
+- Tests now: 630 JS, 41 Rust + 1 ignored, UI 116/117 here (the one is the Home Connections card reaching for Ollama, which wasn't running on this PC).
+- Owner hand checks: docs/TESTING-CHECKLIST.md 4o (new), then 4n, 4m, 4l, 4k.
+- Not done on purpose: true multi-turn teammate questions (follow-ups repeat the first prompt word for word, cache-friendly); Lead stays on the cheaper mid-tier AI (owner choice 2026-11-29); suggested principles whose sources couldn't be found were left out.
+- Pitfall found: in this Git Bash, heredocs turn "\\" into "\". Write multi-line code with a script FILE (python with raw strings) or the Edit tool.
+
+## Next session: fixes for tomorrow (written 2026-11-29 night; items 2 and the token half of 16/17 were done on 2026-11-30, see above)
 
 Agree the list with the owner first; keep code changes minimal; reviewer before calling anything done.
 

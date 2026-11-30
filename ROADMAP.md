@@ -301,3 +301,14 @@ The list is `docs/FIX-LIST.md` sections A and E.
 - [x] Checked live: Autopilot website project, 3 tasks passed in round 1 plus the whole-project check, $0.0159 (DeepSeek Flash)
 - [ ] Owner hand checks: TESTING-CHECKLIST 4n
 
+
+## Universal harness, living Brain, agent training and office (owner request 2026-11-30, built 2026-11-30)
+Merged from the owner's outside suggestion files (docs/handoff-2026-11-30) and adapted to the app as built.
+- [x] Phase 1: token savings (no team log or unrelated task notes sent twice, cache-friendly message order, code mode skips unrelated me/ notes), sturdier hand-off and question parsers, CRLF-safe part-of-file edits, per-AI unknown-price approval, Undo in the project header
+- [x] Phase 2: the Brain at every seat, look-ups, learnings by Growth Mode (Manual default), Lifelines (1 paid, up to 5 local), the Reviewer's note in the hand-off chain
+- [x] Phase 3: 3D print/CAD, spreadsheet, pictures and desktop app kinds; OpenSCAD runs after Approve with a strict argument check; ready-made MCP servers (OpenSCAD, FreeCAD, Excel, Word)
+- [x] Phase 4: Constellation map with labelled lines from seats, Train agents (rules, Growth Mode, five sourced principles), Suggestions with Recently approved and Undo, Brain annex beside the office
+- [x] Phase 5: still spend pill on Home, one-click starters, Brain notes shown before sending, calmer hairlines, even-width digits
+- [x] Phase 6: 14 pixel people for agent pictures, Brain shelf, small sci-fi nods with hover notes, Lifeline marks, Calm office
+- [ ] Owner hand checks: TESTING-CHECKLIST 4o
+- [ ] Not done on purpose: true multi-turn teammate questions (follow-ups repeat the first prompt word for word instead, which caching providers charge less for); the Lead stays on the cheaper mid-tier AI (owner choice 2026-11-29)

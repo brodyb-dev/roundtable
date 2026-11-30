@@ -197,6 +197,21 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Token board:** the dark screen on the back wall shows TOKENS BURNED, the cost, and a scrolling list per AI; the number jumps (with "+") after each call.
 - [ ] **Failed checks pile:** when a review fails, a red "N failing" badge appears by the Lead's door. Hover or tab to it: the failing checks are listed, and "Send the Lead a note" puts the cursor in the note box addressed to the Lead.
 
+## 4o. Living Brain, agent training, build anything, office (2026-11-30)
+
+- [ ] **Brain > Train agents:** pick Guided, then Manual, with the arrow keys; the picked card says "Selected". Add a rule for the Builder, turn it off and on, edit it; open me/agent-rules.md and see the same rules. Type a line of your own in that note and save a rule: your line is still there.
+- [ ] **How to train your agents well:** five principles; "Add as rule" adds one; each "Source" link opens the right page.
+- [ ] **Constellation:** drag a note; it stays after a restart. Shift + an arrow key moves the focused note. "Put ... back" returns them.
+- [ ] **A project run (DeepSeek Flash is cheap):** with the Brain page open on Constellation, amber lines go from the seat to the notes it reads, with a card naming them. Give a task that finds something reusable (e.g. "pick a color ramp for a flood map"): after the task passes, a suggestion waits in Suggestions (Manual) and a violet line points to a "new note" ring.
+- [ ] **Suggestions > Recently approved:** approve one, then Undo: a new note is deleted (Recycle Bin); an addition goes back to before. Edit the note first and Undo refuses with a plain message.
+- [ ] **Brain annex (Projects, Team view):** who's-who cards show each seat's AI and what it's doing; lines fire to the notes. Hide and Show work.
+- [ ] **Lifelines:** with "Let teammates ask each other" on, a paid seat asks at most once per task; a "?" shows over the asker and "!" over the one answering.
+- [ ] **3D print project:** New project > 3D print or CAD part. With OpenSCAD installed, ask for a part: the Builder's "openscad -o model.stl model.scad" asks for your OK, then model.stl appears in Files.
+- [ ] **Settings > Tools > Ready-made servers:** Set up fills in the form; nothing is added until Add.
+- [ ] **Home:** with no projects, four starters open New project with the right kind picked; the "Today $..." pill opens the per-AI list; in a chat, "Going with this message: Brain: N notes" appears after you stop typing, not in a Team chat.
+- [ ] **Agent pictures:** Agents > an agent's picture offers 14 pixel people (the first 8 unchanged).
+- [ ] **Office:** the Brain shelf by the Lead's office glows when a seat reads a note; hover the towel, the cube, the dinosaurs and the green terminal for their notes. Settings > Appearance > Calm office makes it calmer.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.
