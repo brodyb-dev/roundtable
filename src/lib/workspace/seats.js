@@ -6,6 +6,7 @@
 // notes, no file changes). Each seat shows a badge saying what it can do.
 
 import { sizeClass } from "../providers/catalog.js";
+import { priceFor } from "../pricing.js";
 
 export const SEAT_ROLES = [
   { role: "lead", name: "Lead", color: "#7aa7ff", job: "Plans the work and sums up" },
@@ -69,8 +70,8 @@ const family = (m) => (m.provider === "compat" ? m.service : m.provider === "cli
 
 /**
  * Suggested seating for the AIs that can answer now.
- * Lead and Builder get the strongest AI that can change files; the Reviewer
- * gets a DIFFERENT company's AI when there is one (a second pair of eyes);
+ * The Builder gets the strongest AI that can change files; the Lead gets the cheapest capable chat AI;
+ * the Reviewer gets the cheapest capable AI from a DIFFERENT company when there is one (a second pair of eyes);
  * the Researcher gets a free local AI when there is one, else the cheapest.
  * @param {object[]} models  usable models (not disabled)
  * @returns {{ seats: {role, name, color, modelId}[], reason: string }}
@@ -81,8 +82,13 @@ export function suggestSeating(models) {
   const byStrength = [...usable].sort((a, b) => strength(b) - strength(a));
   const editors = byStrength.filter(canEditFiles);
   const builder = editors[0] ?? null;
-  const lead = byStrength.find((m) => m.provider !== "cli") ?? byStrength[0]; // the Lead answers in JSON, which chat APIs do best
-  const reviewer = byStrength.find((m) => builder && family(m) !== family(builder)) ?? byStrength.find((m) => m !== builder) ?? byStrength[0];
+  // Lead and Reviewer: the CHEAPEST capable chat AI (owner request 2026-11-29: a plan on the priciest
+  // model cost 40x more than on a cheap one, for the same plan). They answer in JSON, which chat APIs do best.
+  const price = (m) => { const p = priceFor(m.id); return p ? p.input + p.output * 2 : 999; };
+  const capable = byStrength.filter((m) => m.provider !== "cli" && strength(m) >= 70);
+  const cheapest = (list) => [...list].sort((a, b) => price(a) - price(b) || strength(b) - strength(a))[0];
+  const lead = cheapest(capable) ?? byStrength.find((m) => m.provider !== "cli") ?? byStrength[0];
+  const reviewer = cheapest(capable.filter((m) => builder && family(m) !== family(builder))) ?? cheapest(capable.filter((m) => m !== builder)) ?? byStrength.find((m) => m !== builder) ?? byStrength[0];
   const local = usable.filter((m) => m.kind === "local").sort((a, b) => strength(b) - strength(a))[0];
   const researcher = local ?? [...usable].sort((a, b) => strength(a) - strength(b))[0];
   const ids = { lead: lead.id, builder: builder?.id ?? null, reviewer: reviewer.id, researcher: researcher.id };

@@ -16,7 +16,7 @@ const SEAT_HOW = {
   builder: "writes and changes the project's files",
   researcher: "finds facts, compares options, drafts text and notes; doesn't change files",
   reviewer: "checks work against its done checks",
-  you: "the person themselves: things only they can do (calls, bookings, buying, deciding, signing, showing up)",
+  you: "the person themselves: ONLY for steps that truly can't be done without them (paying, signing, a decision only they can make, facts only they know)",
 };
 
 /** Today's date as YYYY-MM-DD (local), for due dates. */
@@ -27,10 +27,12 @@ export function today(now = new Date()) {
 
 /**
  * What the Lead is asked. `seats`: the seats it may assign ({role, name}); the
- * person ("you") is always one of them. `coach`: the person wants to do more themselves.
+ * person ("you") is one of them unless `noYou` (the project's "Don't give me tasks" switch).
+ * `coach`: the person wants to do more themselves. `links`: "Builder <-> Researcher" lines the
+ * person drew on the board (who should work with whom).
  */
-export function intakePrompt({ goal, projectName, kind, checks = [], files = [], seats = [], answers = "", coach = false, now = new Date() }) {
-  const all = [...seats.filter((s) => s.role !== "you"), { role: "you", name: "You" }];
+export function intakePrompt({ goal, projectName, kind, checks = [], files = [], seats = [], answers = "", coach = false, noYou = false, links = [], now = new Date() }) {
+  const all = [...seats.filter((s) => s.role !== "you"), ...(noYou ? [] : [{ role: "you", name: "You" }])];
   const seatList = all.map((s) => `- ${s.key ?? s.role}: ${s.title ?? s.name} (${SEAT_HOW[s.role] ?? "a custom role"})`).join("\n");
   return `You lead a small AI team helping the person finish a project.
 
@@ -41,8 +43,10 @@ ${answers ? `\nThe person answered your questions:\n${answers}\n` : ""}
 Seats (who can do a task, and who can check one):
 ${seatList}
 
-Nobody at the table can browse the web, see live prices or book anything: write checks the AI seats can meet from what they know (estimates are fine when labeled), and give live prices, bookings and confirmations to the person ("you"). A seat that can't change files still has its result saved as a note, so a Researcher's task can be checked.
-You decide who works with whom: for each task pick who does it ("seat"), who checks it ("checker", a different seat; "none" only for the person's own tasks), and which earlier tasks it builds on ("uses", task numbers). Give the person ("you") the steps only they can do, with a due date when timing matters (today is ${today(now)}).${coach ? " The person wants to build their own skills: give them the parts worth learning (a first draft, a decision, a first attempt) and let the AI seats coach and check rather than do it all." : ""}
+Read the goal for what the person actually wants, and do exactly that; don't turn it into a bigger or different project (a home budget is a budget with typical costs, not a house hunt).
+Nobody at the table can browse the web, see live prices or book anything: use typical figures and labeled estimates instead of live lookups, and write checks the AI seats can meet from what they know. A seat that can't change files still has its result saved as a note, so a Researcher's task can be checked.
+You decide who works with whom: for each task pick who does it ("seat"), who checks it ("checker", a different seat; "none" only for the person's own tasks), and which earlier tasks it builds on ("uses", task numbers). Seats that build on each other's work pass notes along, so plan real teamwork: a Researcher's findings feed the Builder, the Reviewer checks, and so on.
+${noYou ? "The person asked for no tasks of their own: give every task to an AI seat." : `Give the person ("you") a task ONLY when the work truly can't be done without them (paying, signing, a decision only they can make, facts only they know), with a due date when timing matters (today is ${today(now)}). Zero tasks for the person is normal and best; never ask them to look things up, check, or confirm what an AI seat can estimate.`}${coach && !noYou ? " The person wants to build their own skills: give them the parts worth learning (a first draft, a decision, a first attempt) and let the AI seats coach and check rather than do it all." : ""}${links.length ? `\nThe person wants these seats to work together: ${links.join("; ")}. Plan tasks so these pairs build on or check each other's work.` : ""}
 
 If something essential is missing that you can't reasonably assume, ask at most ${MAX_QUESTIONS} short questions. Otherwise plan.
 Answer with JSON only, in one of these two shapes:
@@ -58,13 +62,13 @@ Rules: use as FEW tasks as the goal needs (a small goal, like one file, is ONE t
  * @param {string[]} [sentNotes]  the Brain notes the Lead was given (only these can be cited)
  * @returns {{questions: string[]} | {summary: string, tasks: {n, title, seat, checks, state, round}[], notesUsed: string[]} | {error: string}}
  */
-export function parseIntake(text, roles, sentNotes = []) {
+export function parseIntake(text, roles, sentNotes = [], { noYou = false } = {}) {
   const data = readJson(text);
   if (!data || typeof data !== "object") return { error: "The Lead's answer wasn't a plan the app could read. Try again, or pick another model for the Lead." };
   const questions = Array.isArray(data.questions) ? data.questions.map((q) => shorten(q, 300)).filter(Boolean).slice(0, MAX_QUESTIONS) : [];
   if (questions.length && !Array.isArray(data.tasks)) return { questions };
   const raw = Array.isArray(data.tasks) ? data.tasks : [];
-  const can = [...new Set([...roles, "you"])]; // the person is always a seat
+  const can = [...new Set([...roles, ...(noYou ? [] : ["you"])])]; // the person is a seat unless they asked for no tasks
   const fallback = roles.includes("builder") ? "builder" : roles.find((r) => r !== "you") ?? "you";
   const checkers = [...new Set([...roles, "reviewer"])].filter((r) => r !== "you");
   const tasks = raw
@@ -159,4 +163,56 @@ export function parseReview(text, task) {
 /** The plain-words message when a task still fails after the last round. */
 export function stuckMessage(task, failing, cap) {
   return `Task ${task.n} ("${task.title}") still fails after ${cap} ${cap === 1 ? "round" : "rounds"}, so the run stopped here. Still failing: ${failing.map((f) => `"${f}"`).join(", ")}. You can tell the Builder what to change (type @Builder ...), change the checks, or press "Try again".`;
+}
+
+// ---------- teamwork: who talks to whom, hand-off notes, one question to a teammate ----------
+
+/**
+ * Pure: the lines between seats on the Team board. With `links` (drawn by the person) those are the
+ * "talks to" lines; the plan adds "checks" (doer to checker) and "hands off" (an earlier task's seat
+ * to the seat that builds on it) lines. Each pair appears once.
+ * @returns {{a: string, b: string, kind: "talks"|"checks"|"hands"}[]}  seat keys ("you" for the person)
+ */
+export function teamLinks(tasks = [], links = []) {
+  const out = [];
+  const key = (a, b) => [a, b].sort().join("|");
+  const seen = new Set();
+  const push = (a, b, kind) => {
+    if (!a || !b || a === b || a === "none" || b === "none" || seen.has(key(a, b))) return;
+    seen.add(key(a, b));
+    out.push({ a, b, kind });
+  };
+  for (const l of links) push(l.a, l.b, "talks");
+  for (const t of tasks) {
+    if (t.checker && t.checker !== "none") push(t.seat, t.checker, "checks");
+    for (const u of t.uses ?? []) push(tasks.find((x) => x.n === u)?.seat, t.seat, "hands");
+  }
+  return out;
+}
+
+/** Pure: may seat `from` ask seat `to` a question? Only along a line on the board. */
+export function canTalk(tasks, links, from, to) {
+  return teamLinks(tasks, links).some((l) => (l.a === from && l.b === to) || (l.a === to && l.b === from));
+}
+
+const HANDOFF = /<handoff>([\s\S]*?)<\/handoff>/i;
+const ASK = /<rt-ask\s+to="([^"]+)"\s*>([\s\S]*?)<\/rt-ask>/i;
+
+/** Pure: take the hand-off note out of an answer. Returns the answer without it, and the note (short). */
+export function takeHandoff(text) {
+  const t = String(text ?? "");
+  const m = HANDOFF.exec(t);
+  if (!m) return { text: t, handoff: "" };
+  return { text: t.replace(HANDOFF, "").trim(), handoff: shorten(m[1].replace(/\s+/g, " ").trim(), 400) };
+}
+
+/** Pure: a question to a teammate in an answer (<rt-ask to="Researcher">...</rt-ask>), or null. */
+export function takeAsk(text) {
+  const m = ASK.exec(String(text ?? ""));
+  return m ? { to: m[1].trim(), question: shorten(m[2].replace(/\s+/g, " ").trim(), 500) } : null;
+}
+
+/** Pure: does a Reviewer's feedback say it couldn't see the work (rather than judging it)? */
+export function reviewerCantSee(text) {
+  return /\b(provide|attach|share|paste|send)\b.{0,40}\b(file|readme|content|it)\b|\b(can(no|')t|could(n't| not)|unable to)\s+(see|view|read|access|verify)|\bnot (shown|provided|visible|included)\b/i.test(String(text ?? ""));
 }

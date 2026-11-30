@@ -16,7 +16,11 @@ import { isInstall, isPush } from "./actions.js";
  * @param {string} [seatName]  who asks ("Builder")
  * @returns {null | {kind: "delete"|"run"|"install"|"push", title: string, detail: string}}
  */
-export function gateFor(action, seatName = "An AI") {
+export function gateFor(action, seatName = "An AI", { askWrites = false } = {}) {
+  // The project's "Ask before each file change" switch: every save waits for a click too.
+  if (action.type === "write" && askWrites) {
+    return { kind: "write", title: `Save ${action.path}?`, detail: `${seatName} wants to save this file. A checkpoint is taken first, so "Undo last change" can bring the old version back.` };
+  }
   if (action.type === "delete") {
     return {
       kind: "delete",
@@ -34,7 +38,7 @@ export function gateFor(action, seatName = "An AI") {
     }
     return { kind: "run", title: `Run ${action.command}?`, detail: `${seatName} asks to start this program. A program can change anything your Windows account can, not just this project, so only approve commands you understand. Roundtable saves a checkpoint of the project first (Undo can put the project's files back, but not changes made elsewhere). It stops after 3 minutes.` };
   }
-  return null; // writes: checkpointed and undoable
+  return null; // writes (unless the project asks first): checkpointed and undoable
 }
 
 /** The approval card for a GitHub push started by the person (the Push button). */
