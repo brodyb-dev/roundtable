@@ -91,6 +91,52 @@ export async function testKey(apiKey) {
   }
 }
 
+/** The most an answer may be (output tokens) unless Claude has told us a lower limit for that model. */
+export const DEFAULT_MAX_TOKENS = 64000;
+
+// Lower limits Claude reported this session ("max_tokens: 64000 > 32000"), by model id.
+const learnedMaxTokens = new Map();
+
+/** The max_tokens to ask for with this model. */
+export function maxTokensFor(model) {
+  return learnedMaxTokens.get(model) ?? CLAUDE_MODELS.find((m) => m.id === model)?.maxTokens ?? DEFAULT_MAX_TOKENS;
+}
+
+/**
+ * Pure: the model's own limit from a "max_tokens is too large" error, or null.
+ * Claude says e.g. "max_tokens: 64000 > 32000, which is the maximum allowed number of output tokens".
+ */
+export function maxTokensLimitFrom(message) {
+  const m = /max_tokens:\s*\d+\s*>\s*(\d+)/i.exec(String(message ?? ""));
+  return m ? Number(m[1]) : null;
+}
+
+/** Prompts shorter than this (letters) aren't worth caching: Claude needs about 1,024+ tokens before it caches. */
+export const CACHE_MIN_CHARS = 2000;
+
+/**
+ * Pure: the system prompt and messages with prompt-cache marks ("cache_control") added.
+ * NEW CONCEPT – prompt caching: Claude can keep the start of a prompt for about 5 minutes.
+ * The next call that starts with exactly the same text reads it from the cache at
+ * a tenth of the price. A mark says "cache everything up to here".
+ * - The system prompt (persona, Brain notes, tools) gets a mark when it's long enough.
+ * - In a conversation (3+ messages), the newest message gets a mark, so the next
+ *   question reuses everything before it.
+ * Short one-off prompts get no mark (writing a cache costs a little more than a normal read).
+ * @param {string|undefined} system
+ * @param {{role: string, content: string|object[]}[]} messages  already in Claude's shape (toClaudeMessages)
+ */
+export function withCacheMarks(system, messages) {
+  const mark = { type: "ephemeral" };
+  const sys = system && system.length >= CACHE_MIN_CHARS ? [{ type: "text", text: system, cache_control: mark }] : system;
+  if (messages.length < 3) return { system: sys, messages };
+  const last = messages.at(-1);
+  const blocks = typeof last.content === "string" ? [{ type: "text", text: last.content }] : [...last.content];
+  if (!blocks.length || (blocks.at(-1).type === "text" && !blocks.at(-1).text)) return { system: sys, messages }; // nothing to mark (an empty text block can't be cached)
+  blocks[blocks.length - 1] = { ...blocks.at(-1), cache_control: mark };
+  return { system: sys, messages: [...messages.slice(0, -1), { ...last, content: blocks }] };
+}
+
 /**
  * Stream a Claude answer.
  * @param {object} p
@@ -101,35 +147,51 @@ export async function testKey(apiKey) {
  * @param {string} [p.system]    instructions like a persona
  * @param {(token: string) => void} [p.onToken]
  * @param {AbortSignal} [p.signal]
- * @returns {Promise<{text: string, inputTokens: number, outputTokens: number, ms: number, refused: boolean, servedBy: string}>}
+ * @returns {Promise<{text: string, inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, ms: number, refused: boolean, servedBy: string}>}
+ *   inputTokens counts every input token; cacheReadTokens / cacheWriteTokens say how many of them were read from / written to the prompt cache.
  */
 export async function chatStream({ apiKey, model, messages, system, onToken, onThinking, signal }) {
   if (!apiKey) throw new AppError("NO_KEY", "", { provider: "claude" });
   const started = performance.now();
   await loadSdk();
-  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, fetch: httpFetch });
-
-  try {
+  // maxRetries 0: the SDK would otherwise quietly re-send a paid request that timed out
+  // part-way through, and both tries would be billed.
+  const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, fetch: httpFetch, maxRetries: 0 });
+  const marked = withCacheMarks(system, toClaudeMessages(messages));
+  /** Start one streamed request and wait for the whole answer. */
+  const ask = () => {
     const stream = client.beta.messages.stream(
       {
         model,
-        max_tokens: 64000,
+        max_tokens: maxTokensFor(model),
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",
         // `...(cond ? {a: 1} : {})` adds the `system` field only when we have one.
-        ...(system ? { system } : {}),
-        messages: toClaudeMessages(messages),
+        ...(marked.system ? { system: marked.system } : {}),
+        messages: marked.messages,
       },
       { signal },
     );
-
     // NEW CONCEPT – events: the stream "emits" a "text" event for each new
     // piece of the answer, and runs our function every time.
     stream.on("text", (delta) => onToken?.(delta));
     // If Claude shares its thinking, it arrives as separate "thinking" pieces.
     stream.on("thinking", (delta) => onThinking?.(delta));
+    return stream.finalMessage();
+  };
 
-    const final = await stream.finalMessage();
+  try {
+    let final;
+    try {
+      final = await ask();
+    } catch (err) {
+      // This model writes less than DEFAULT_MAX_TOKENS: remember its limit and ask once more.
+      // That refusal comes before any text and isn't billed. Any other problem goes to the outer catch.
+      const limit = err?.status === 400 ? maxTokensLimitFrom(err.message) : null;
+      if (!limit || limit >= maxTokensFor(model) || signal?.aborted) throw err;
+      learnedMaxTokens.set(model, limit);
+      final = await ask();
+    }
     const refused = final.stop_reason === "refusal";
     const text = refused
       ? REFUSAL_TEXT
@@ -146,8 +208,11 @@ export async function chatStream({ apiKey, model, messages, system, onToken, onT
     return {
       text,
       thinking,
-      // Cached prompt tokens are still input tokens, so count them too.
+      // Cached prompt tokens are still input tokens, so count them too. They're priced
+      // differently (pricing.js: reads at 0.1x, writes at 1.25x), so they're also reported apart.
       inputTokens: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
+      cacheReadTokens: u.cache_read_input_tokens ?? 0,
+      cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
       outputTokens: u.output_tokens ?? 0,
       ms: Math.round(performance.now() - started),
       refused,

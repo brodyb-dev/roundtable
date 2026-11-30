@@ -22,7 +22,8 @@ import {
 } from "../state.js";
 import { mentionTargets, findMentions, parseMentions } from "../lib/mentions.js";
 import { send, findModel, modelLabel, answerLabel } from "../lib/providers/index.js";
-import { createChat, titleFromPrompt, toApiMessages, trimForSending, newId, firstVisibleIndex } from "../lib/chats.js";
+import { createChat, titleFromPrompt, toApiMessages, trimForSending, newId, firstVisibleIndex, splitChatNotes, withQuestionNotes } from "../lib/chats.js";
+import { roleOf } from "../lib/personas.js";
 import { parseSymbol } from "../lib/symbols.js";
 import { formatStats, formatCost } from "../lib/format.js";
 import { createStream, createScroller } from "./streamView.js";
@@ -1093,7 +1094,13 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
   const matchText = messages.slice(-3).map((m) => (typeof m.content === "string" ? m.content : "")).join(" ");
   // A chat linked to a project gets that project's brief and notes first (Brain folder projects/<name>).
   const project = chat.projectName ? projectFolder(chat.projectName) : null;
-  const { notes, blocked } = useBrain ? await notesFor(matchText, { project }) : { notes: [], blocked: [] };
+  // role: the agent rules for this agent's job ("(Reviewer) ...") come too, not only "(Every agent)".
+  const persona = state.personas.find((p) => p.id === (agentId ?? chat.personaId));
+  const { notes, blocked } = useBrain ? await notesFor(matchText, { project, role: persona ? roleOf(persona) : null }) : { notes: [], blocked: [] };
+  // The steady notes go in the system prompt (the same all chat long, so it can come from the
+  // prompt cache); the notes matched to this question go in front of the newest question.
+  const { steady, forQuestion } = splitChatNotes(notes);
+  const toSend = withQuestionNotes(messages, forQuestion);
   const suggest = Boolean(useBrain) && brainOn(); // the AI may suggest Brain changes (they go to the review queue)
   const saw = promptPicture({ instructions, notes, blocked, suggest, history: messages.slice(0, -1), question: questionText, files: question.files ?? [], pictures: question.images?.length ?? 0 });
   let ok = false;
@@ -1102,7 +1109,7 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
     // Tools (MCP) code is only loaded when a tool server is switched on.
     const toolMod = !messagesOverride && (state.settings.mcpServers ?? []).some((s) => s.on) ? await import("./chatTools.js") : null;
     const tooling = toolMod ? await toolMod.chatTools(chat) : { tools: [], servers: [] };
-    const system = [systemWithBrain(instructions, notes, { suggest }), tooling.prompt].filter(Boolean).join("\n\n");
+    const system = [systemWithBrain(instructions, steady, { suggest }), tooling.prompt].filter(Boolean).join("\n\n");
     const sendOnce = (msgs) =>
       send({
         modelId,
@@ -1117,8 +1124,8 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
         category,
       });
     const result = tooling.tools.length
-      ? await toolMod.runWithTools({ chat, messages, tools: tooling.tools, servers: tooling.servers, sendOnce, modelName: modelLabel(modelId), onNote: (t) => announce(t), signal: controller.signal, priceOf: (convo) => continueCost(modelId, system, convo) })
-      : await sendOnce(messages);
+      ? await toolMod.runWithTools({ chat, messages: toSend, tools: tooling.tools, servers: tooling.servers, sendOnce, modelName: modelLabel(modelId), onNote: (t) => announce(t), signal: controller.signal, priceOf: (convo) => continueCost(modelId, system, convo) })
+      : await sendOnce(toSend);
     // Brain suggestions at the end of the answer are taken out and sent to the review queue.
     // A saved (cached) answer already queued its suggestions the first time.
     const taken = suggest ? takeSuggestions(result.text) : { text: result.text, suggestions: [] };

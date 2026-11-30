@@ -135,6 +135,7 @@ function summaryStrip(s, t, events) {
       t.questions ? formatCount((t.inTok + t.outTok) / t.questions) : "0",
     ),
     t.cacheCount ? cell(formatUsd(t.cacheSavedUsd, { precise: true }), `Saved by the answer cache (${t.cacheCount})`) : null,
+    t.promptCacheSavedUsd > 0 ? cell(formatUsd(t.promptCacheSavedUsd, { precise: true }), `Saved via prompt cache (${Math.round((100 * t.promptCacheTok) / Math.max(1, t.inTok))}% of input tokens)`) : null,
     s.mostUsed ? cell(modelLabel(s.mostUsed.modelId), "Used most") : null,
   );
 }
@@ -284,6 +285,7 @@ function moreTiles(t, reviews) {
     { class: "tiles" },
     tile(`${formatCount(t.inTok)} / ${formatCount(t.outTok)}`, "Tokens (in / out)"),
     t.cacheCount ? tile(`${formatUsd(t.cacheSavedUsd, { precise: true })} · ${t.cacheCount}`, "Saved by answer cache") : null,
+    t.promptCacheSavedUsd > 0 ? tile(`${formatUsd(t.promptCacheSavedUsd, { precise: true })} · ${Math.round((100 * t.promptCacheTok) / Math.max(1, t.inTok))}%`, "Saved via prompt cache (share of input tokens)") : null,
     tile(formatCount(t.freeLocal), "Free local answers"),
     tile(t.questions ? formatCount(Math.round((t.inTok + t.outTok) / t.questions)) : "0", "Average tokens per question"),
   );

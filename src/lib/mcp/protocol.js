@@ -74,12 +74,50 @@ export function answerFrom(body, contentType, id) {
   return found;
 }
 
-/** Does this error mean "an old server that doesn't know 2026-07-28"? (Then use `initialize`.) */
+/**
+ * Pure: feed one line of a server-sent event stream. Returns the finished event's
+ * data text at the blank line that ends it, or null while an event is still coming.
+ * `buf` keeps the event's "data:" lines between calls; start with { data: [] }.
+ */
+export function sseLine(buf, line) {
+  if (line === "") {
+    const data = buf.data.join("\n");
+    buf.data = [];
+    return data || null;
+  }
+  if (line.startsWith("data:")) buf.data.push(line.slice(5).trimStart());
+  return null;
+}
+
+/**
+ * Pure: our answer when a server asks US something (a message with a method AND an id).
+ * "ping" gets an empty result, as the protocol asks; anything else we don't offer gets
+ * "method not found", so the server never waits forever. null for answers and notifications.
+ */
+export function replyTo(msg) {
+  if (!msg || typeof msg.method !== "string" || msg.id == null || "result" in msg || "error" in msg) return null;
+  if (msg.method === "ping") return { jsonrpc: "2.0", id: msg.id, result: {} };
+  return { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Roundtable doesn't support ${msg.method}.` } };
+}
+
+// JSON-RPC codes an older server gives for a method it doesn't know yet or a call it can't take
+// before `initialize` (-32000 is "Server not initialized" in the 2025 SDKs), and HTTP answers
+// an older Streamable HTTP server gives a request without its session.
+const LEGACY_RPC = new Set([-32601, -32600, -32602, -32000]);
+const LEGACY_HTTP = new Set([400, 404, 405, 406]);
+
+/**
+ * Does this error mean "an old server that doesn't know 2026-07-28"? (Then use `initialize`.)
+ * Only protocol and version refusals count. A wrong key (401/403), a server error (5xx), no
+ * connection or no answer in time are real problems: trying the old handshake wouldn't help,
+ * and would hide the real reason from the person.
+ */
 export function looksLegacy(error) {
   if (!error) return false;
   // Modern servers answer with these when only the version is wrong; that's not legacy.
   if (error.code === -32022 || error.code === -32020) return false;
-  return true;
+  if (LEGACY_RPC.has(error.code) || LEGACY_HTTP.has(error.code)) return true;
+  return /initiali[sz]|protocol version|session|method not found|unknown method/i.test(String(error.message ?? ""));
 }
 
 /** A tool result as plain text for the AI (text parts, a note for pictures and files). */
@@ -117,12 +155,36 @@ export function splitCommand(line) {
  */
 export const TOOLS_PROMPT_CHARS = 6000; // about 1,500 tokens at most, added to each question while tools are on
 
+/** Pure: one argument's type in short form: string, number, "stl"|"png", string[], object. */
+function typeText(schema = {}) {
+  if (Array.isArray(schema.enum) && schema.enum.length) return schema.enum.slice(0, 8).map((v) => JSON.stringify(v)).join("|");
+  if (Array.isArray(schema.anyOf ?? schema.oneOf)) return [...new Set((schema.anyOf ?? schema.oneOf).map(typeText))].join("|");
+  const type = Array.isArray(schema.type) ? schema.type.filter((t) => t !== "null").join("|") : schema.type;
+  if (type === "array") return `${typeText(schema.items)}[]`;
+  if (type === "integer") return "number";
+  return type || "any";
+}
+
+/**
+ * Pure: a tool's arguments as one short line instead of its whole JSON schema, e.g.
+ * {path: string, format?: "stl"|"png"}  (? = may be left out). About a third of the tokens,
+ * and never cut off part-way through like a sliced schema would be.
+ */
+export function argsSignature(schema) {
+  const props = Object.entries(schema?.properties ?? {});
+  if (!props.length) return "{}";
+  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+  const shown = props.slice(0, 20).map(([name, s]) => `${name}${required.has(name) ? "" : "?"}: ${typeText(s)}`);
+  if (props.length > 20) shown.push(`...${props.length - 20} more`);
+  return `{${shown.join(", ")}}`;
+}
+
 export function toolsPrompt(tools) {
   if (!tools.length) return "";
   const lines = [];
   let used = 0;
   for (const t of tools) {
-    const line = `- ${t.server}.${t.name}: ${(t.description ?? "").replace(/\s+/g, " ").slice(0, 200)}\n  arguments (JSON schema): ${JSON.stringify(t.inputSchema ?? {}).slice(0, 500)}`;
+    const line = `- ${t.server}.${t.name}: ${(t.description ?? "").replace(/\s+/g, " ").slice(0, 200)}\n  arguments: ${argsSignature(t.inputSchema)}`;
     if (used + line.length > TOOLS_PROMPT_CHARS) {
       lines.push(`- (${tools.length - lines.length} more tools not listed to save cost: limit a server to certain projects in Settings > Tools)`);
       break;
@@ -135,6 +197,7 @@ export function toolsPrompt(tools) {
     "You can use these tools. To use one, write exactly one block and then stop writing:",
     '<rt-tool name="server.tool">{"argument": "value"}</rt-tool>',
     "The person approves each use. You'll then get the result and can continue. Use a tool only when it helps; never invent results.",
+    "Each tool's arguments are shown as {name: type}; a name ending in ? may be left out.",
     "",
     list,
   ].join("\n");

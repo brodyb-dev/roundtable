@@ -23,12 +23,12 @@ import { PROVIDERS, providerById, apiModelId, parseApiModelId, sizeClass } from 
 export { PROVIDERS, providerById, apiModelId, sizeClass, SIZE_LABELS } from "./catalog.js";
 export { listModels as listServiceModels } from "./openai.js";
 export { CLI_MODELS, OTHER_PLANS, detectApps, openSignIn, planUsage, loadPlanUsage } from "./cli.js";
-import { costFor, priceFor, isLocalModel, estimateStoppedCost } from "../pricing.js";
+import { costFor, priceFor, isLocalModel, estimateStoppedCost, promptCacheSaving } from "../pricing.js";
 import { recordUsage } from "../costs.js";
 import { get } from "../storage.js";
 import { getApiKeys } from "../secrets.js";
 import { AppError } from "../errors.js";
-import { MODEL_CATALOG, describeLocalModel } from "../ram.js";
+import { MODEL_CATALOG, describeLocalModel, getRamGb } from "../ram.js";
 import { cacheKey, getCached, putCached } from "../cache.js";
 import { hasImages, latestHasImages, imageSupport, stripImages, toOllamaMessages, ollamaCanSee } from "./vision.js";
 import { expandFiles } from "../files.js";
@@ -38,6 +38,14 @@ export { imageSupport } from "./vision.js";
 // Which downloaded Ollama models can see pictures, as Ollama last told us
 // (filled in by getAvailableModels). findModel() only gets a model's name, so it looks here.
 const localVision = new Map();
+
+// This PC's memory, asked once (it doesn't change while the app runs). Sizes Ollama's context window.
+let ramOnce = null;
+/** The context window for local models on this PC (see ollama.contextSizeFor). Never throws. */
+export async function localContextSize() {
+  ramOnce ??= getRamGb().catch(() => null);
+  return ollama.contextSizeFor(await ramOnce);
+}
 
 /** Cloud models we know about. `provider` matches the key name in apiKeys. */
 export const CLOUD_MODELS = [
@@ -296,6 +304,12 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
     partial += token;
     onToken?.(token);
   };
+  // Thinking is paid output too, so Stop counts it as well.
+  let partialThinking = "";
+  const collectThinking = (t) => {
+    partialThinking += t;
+    onThinking?.(t);
+  };
 
   let result;
   try {
@@ -303,26 +317,30 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
       const all = toOllamaMessages(system ? [{ role: "system", content: system }, ...toSend] : toSend);
       // keepAlive: Settings > Models > "Free the model's memory" (0, "1m" or "5m").
       const keepAlive = settings.keepAlive ?? ollama.DEFAULT_KEEP_ALIVE;
-      result = await ollama.chatStream(model.name, all, collect, signal, { think, keepAlive, onThinking });
+      // numCtx: without it Ollama reads only about 2,000 tokens and cuts off the start of long prompts.
+      const numCtx = await localContextSize();
+      result = await ollama.chatStream(model.name, all, collect, signal, { think, keepAlive, onThinking: collectThinking, numCtx });
     } else if (model.provider === "compat") {
       const apiKeys = await getApiKeys();
       const p = providerById(model.service);
-      result = await openai.chatStream({ p, apiKey: apiKeys[p.id]?.trim(), model: model.model, messages: toSend, system, onToken: collect, onThinking, signal });
+      result = await openai.chatStream({ p, apiKey: apiKeys[p.id]?.trim(), model: model.model, messages: toSend, system, onToken: collect, onThinking: collectThinking, signal });
     } else if (model.provider === "cli") {
       // agentFolder: a Workspace Builder seat; the app edits that project's files (files only).
-      result = await cli.chatStream({ model, messages: toSend, system, onToken: collect, onThinking, signal, folder: agentFolder });
+      result = await cli.chatStream({ model, messages: toSend, system, onToken: collect, onThinking: collectThinking, signal, folder: agentFolder });
     } else {
       const apiKeys = await getApiKeys();
       const apiKey = apiKeys[model.provider]?.trim();
       const provider = model.provider === "claude" ? claude : deepseek;
-      result = await provider.chatStream({ apiKey, model: modelId, messages: toSend, system, onToken: collect, onThinking, signal });
+      result = await provider.chatStream({ apiKey, model: modelId, messages: toSend, system, onToken: collect, onThinking: collectThinking, signal });
     }
   } catch (err) {
     if (err?.code !== "ABORTED") logEvent("error", `ai:${modelId}`, `${err?.code ?? ""} ${err?.message ?? err}${err?.cause?.message ? ` (cause: ${err.cause.message})` : ""}`);
-    if (model.kind === "cloud" && !model.subscription && partial) {
-      // Paid APIs charge for words written before Stop, or before a dropped connection
-      // or server error part-way through. Record an estimate so Usage stays honest.
-      const est = estimateStoppedCost(modelId, messages, system, partial, overrides);
+    // Something was written (text or thinking), or the person pressed Stop: the service has read the question by then.
+    const wasBilled = Boolean(partial || partialThinking) || err?.code === "ABORTED";
+    if (model.kind === "cloud" && !model.subscription && wasBilled) {
+      // Paid APIs charge for the question they read and the words written before Stop, a dropped
+      // connection or a server error part-way through. Record an estimate so Usage stays honest.
+      const est = estimateStoppedCost(modelId, messages, system, partial + partialThinking, overrides);
       await recordUsage({ modelId, servedBy: modelId, inTok: est.inTok, outTok: est.outTok, costUsd: est.costUsd, estimated: true, kind, qid, category });
       err.estimatedCostUsd = est.costUsd;
     }
@@ -337,12 +355,15 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
   const usageId = reportedModel ? cli.subscriptionModelId(servedBy, reportedModel) : servedBy;
   // Price by the model that really answered (if we know its price).
   const priceId = priceFor(servedBy, overrides) ? servedBy : modelId;
-  const costUsd = costFor(priceId, result.inputTokens, result.outputTokens, overrides);
+  // Prompt cache: tokens the service already had cached cost less (pricing.js cacheRates).
+  const cache = { cacheReadTokens: result.cacheReadTokens ?? 0, cacheWriteTokens: result.cacheWriteTokens ?? 0 };
+  const costUsd = costFor(priceId, result.inputTokens, result.outputTokens, overrides, cache);
+  const promptCacheSavedUsd = cache.cacheReadTokens ? promptCacheSaving(priceId, result.inputTokens, overrides, cache) : 0;
   // "estimated" when the price is an estimate, the service didn't report its tokens, or the price is unknown.
   const priceUnknown = costUsd == null && model.kind !== "local" && !model.subscription;
   const estimated = Boolean(priceFor(priceId, overrides)?.estimate || result.tokensEstimated || priceUnknown);
   // ms: how long the answer took (v1.0.3, for "Answers by AI" on the Usage page).
-  await recordUsage({ modelId, servedBy: usageId, inTok: result.inputTokens, outTok: result.outputTokens, costUsd: costUsd ?? 0, estimated, priceUnknown: priceUnknown || undefined, kind, qid, category, ms: Number.isFinite(result.ms) ? Math.round(result.ms) : undefined });
+  await recordUsage({ modelId, servedBy: usageId, inTok: result.inputTokens, outTok: result.outputTokens, costUsd: costUsd ?? 0, estimated, priceUnknown: priceUnknown || undefined, kind, qid, category, ms: Number.isFinite(result.ms) ? Math.round(result.ms) : undefined, ...(cache.cacheReadTokens ? { cacheReadTok: cache.cacheReadTokens, promptCacheSavedUsd } : {}) });
 
   const answer = {
     text: result.text,
@@ -360,7 +381,7 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
     imagesDropped,
   };
   if (key && !answer.refused) {
-    await putCached(key, { text: answer.text, inputTokens: answer.inputTokens, outputTokens: answer.outputTokens, servedBy, reportedModel, imagesDropped: imagesDropped || undefined });
+    await putCached(key, { text: answer.text, thinking: answer.thinking || undefined, inputTokens: answer.inputTokens, outputTokens: answer.outputTokens, servedBy, reportedModel, imagesDropped: imagesDropped || undefined });
   }
   return answer;
 }

@@ -13,6 +13,27 @@ import { toolsPrompt, takeToolCall, resultText, resultImages } from "../lib/mcp/
 
 export const MAX_TOOL_ROUNDS = 5;
 
+/** An older tool result is cut to this many letters once a newer result arrives. */
+export const OLD_RESULT_CHARS = 300;
+
+/**
+ * Pure: the conversation with every tool result except the newest shortened.
+ * Each tool use means one more AI call that re-reads the whole conversation, so five
+ * full 12,000-letter results would be paid for again and again. The AI has already
+ * read and used the older ones; a short start is enough to remember what they were.
+ * @param {{role, content}[]} convo
+ * @param {Set<number>} resultAt  indexes in `convo` of the tool-result messages
+ */
+export function maskOldResults(convo, resultAt) {
+  const newest = Math.max(-1, ...resultAt);
+  return convo.map((m, i) => {
+    if (!resultAt.has(i) || i === newest || m.content.length <= OLD_RESULT_CHARS + 80) return m;
+    const firstLine = m.content.slice(0, m.content.indexOf("\n") + 1); // "Result of server.tool:"
+    const rest = m.content.slice(firstLine.length);
+    return { ...m, content: `${firstLine}${rest.slice(0, OLD_RESULT_CHARS)}\n(... older result shortened to save cost; ask to run the tool again if you need all of it)` };
+  });
+}
+
 /** The tools a chat may use (none when no server is on). */
 export async function chatTools(chat) {
   const servers = serversFor(state.settings.mcpServers, chat?.projectName ?? null);
@@ -93,6 +114,7 @@ export async function runWithTools({ chat, messages, tools, servers, sendOnce, m
     if (signal?.aborted) throw Object.assign(new Error("Stopped."), { code: "ABORTED" });
   };
   let convo = messages;
+  const resultAt = new Set(); // where the tool results sit in `convo`
   let shown = "";
   let total = null;
   const images = [];
@@ -136,6 +158,8 @@ export async function runWithTools({ chat, messages, tools, servers, sendOnce, m
     }
     shown += `${call.before ? `${call.before}\n\n` : ""}> Used tool **${call.name}**${outcome.startsWith("The person didn't") ? " (not allowed)" : ""}\n\n`;
     convo = [...convo, { role: "assistant", content: result.text.slice(0, result.text.indexOf("</rt-tool>") + 10) }, { role: "user", content: `Result of ${call.name}:\n${outcome}` }];
+    resultAt.add(convo.length - 1);
+    convo = maskOldResults(convo, resultAt); // only the newest result is sent in full
   }
   return { ...total, text: shown, toolImages: images };
 }

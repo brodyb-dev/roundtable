@@ -37,9 +37,10 @@ export function estimateTokens(text) {
   return Math.ceil(contentText(text ?? "").length / 4);
 }
 
-/** Local Ollama model ids start with "ollama:" and are always free. */
+/** Models that run on this PC and are always free: Ollama ("ollama:...") and LM Studio ("api:lmstudio/..."). */
 export function isLocalModel(modelId) {
-  return modelId.startsWith("ollama:");
+  const id = String(modelId ?? ""); // a missing id is simply not local (no crash)
+  return id.startsWith("ollama:") || id.startsWith("api:lmstudio/");
 }
 
 /**
@@ -47,25 +48,63 @@ export function isLocalModel(modelId) {
  * @returns {{input: number, output: number, estimate?: boolean} | null}  null if unknown
  */
 export function priceFor(modelId, overrides = {}) {
-  if (isLocalModel(modelId)) return { input: 0, output: 0 };
+  modelId = String(modelId ?? "");
+  if (isLocalModel(modelId)) return { input: 0, output: 0 }; // Ollama and LM Studio run on this PC
   if (modelId.startsWith("sub:")) return { input: 0, output: 0, subscription: true }; // covered by the user's plan
-  if (modelId.startsWith("api:lmstudio/")) return { input: 0, output: 0 }; // runs on this PC
   const base = PRICES[modelId];
-  const override = overrides[modelId];
+  const override = overrides?.[modelId];
   if (!base && !override) return null;
   // If the user typed their own price, it's no longer our estimate.
   return override ? { ...base, ...override, estimate: false } : base;
 }
 
 /**
+ * Prompt-cache prices, as a share of the normal input price (checked 2026-11-30 against the
+ * audit in docs/audit-2026-11-30): input tokens a service read from its cache cost less, and
+ * Claude charges a little extra to write the cache. Services not listed get no discount,
+ * so a cached token is never priced lower than we can vouch for.
+ * @returns {{read: number, write: number}}
+ */
+export function cacheRates(modelId) {
+  const id = String(modelId ?? "");
+  if (id.startsWith("claude-")) return { read: 0.1, write: 1.25 };
+  if (id.startsWith("deepseek-")) return { read: 0.1, write: 1 };
+  if (id.startsWith("api:openai/")) return { read: 0.5, write: 1 };
+  return { read: 1, write: 1 };
+}
+
+/** Pure: the input tokens split into fresh, cache-read and cache-write (never negative, never more than the total). */
+function splitInput(inputTokens, { cacheReadTokens = 0, cacheWriteTokens = 0 } = {}) {
+  const total = Math.max(0, Number(inputTokens) || 0);
+  const read = Math.min(total, Math.max(0, Number(cacheReadTokens) || 0));
+  const write = Math.min(total - read, Math.max(0, Number(cacheWriteTokens) || 0));
+  return { fresh: total - read - write, read, write };
+}
+
+/**
  * Cost in US dollars for one answer.
  * @example costFor("claude-opus-5-5", 1000, 1000) -> 0.024
+ * @param {{cacheReadTokens?: number, cacheWriteTokens?: number}} [cache]  how many of the
+ *        input tokens came from / went into the service's prompt cache (see cacheRates)
  * @returns {number | null}  null if we don't know the model's price
  */
-export function costFor(modelId, inputTokens, outputTokens, overrides = {}) {
+export function costFor(modelId, inputTokens, outputTokens, overrides = {}, cache = {}) {
   const price = priceFor(modelId, overrides);
   if (!price) return null;
-  return (inputTokens * price.input + outputTokens * price.output) / 1_000_000;
+  const rates = cacheRates(modelId);
+  const { fresh, read, write } = splitInput(inputTokens, cache);
+  const inputUnits = fresh + read * rates.read + write * rates.write;
+  return (inputUnits * price.input + (Number(outputTokens) || 0) * price.output) / 1_000_000;
+}
+
+/**
+ * What the prompt cache saved on one answer, in dollars (the price without the cache minus the price with it).
+ * Can be a little below 0 on a call that only wrote Claude's cache. 0 when the price is unknown.
+ */
+export function promptCacheSaving(modelId, inputTokens, overrides = {}, cache = {}) {
+  const full = costFor(modelId, inputTokens, 0, overrides);
+  const withCache = costFor(modelId, inputTokens, 0, overrides, cache);
+  return full == null || withCache == null ? 0 : full - withCache;
 }
 
 /**

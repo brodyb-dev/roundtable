@@ -126,7 +126,12 @@ export async function listModels(baseUrl = OLLAMA_URL) {
  */
 export function parseNdjsonLine(line) {
   if (!line.trim()) return null;
-  const obj = JSON.parse(line);
+  let obj;
+  try {
+    obj = JSON.parse(line);
+  } catch {
+    return null; // a broken or partial line: skip it instead of failing the whole answer
+  }
   if (obj.error) return { token: "", thinking: "", done: true, error: obj.error };
   return {
     token: obj.message?.content ?? "",
@@ -138,11 +143,29 @@ export function parseNdjsonLine(line) {
   };
 }
 
+/**
+ * How many tokens a local model may read at once ("context window", Ollama's num_ctx).
+ * Without it Ollama uses its small default (about 2,000 tokens) and silently cuts off
+ * the START of long prompts, which drops the instructions and Brain notes.
+ * A bigger window needs more memory, so it grows with this PC's RAM.
+ * Pure, exported for tests.
+ * @param {number|null} ramGb  this PC's memory (null when unknown)
+ * @returns {number}
+ */
+export function contextSizeFor(ramGb) {
+  if (!Number.isFinite(ramGb) || ramGb <= 0) return 8192; // unknown: a safe middle size
+  const gb = Math.round(ramGb); // Windows reports "16 GB" as about 15.8
+  if (gb <= 8) return 4096;
+  if (gb < 24) return 8192;
+  return 16384;
+}
+
 /** POST /api/chat. Split out so chatStream can retry without `think`. */
-function postChat(model, messages, think, keepAlive, signal, baseUrl) {
+function postChat(model, messages, think, keepAlive, signal, baseUrl, numCtx) {
   // keep_alive: how long Ollama keeps the model in memory after answering
   // ("0" = free it right away, "1m", "5m").
   const body = { model, messages, stream: true, keep_alive: keepAlive };
+  if (numCtx) body.options = { num_ctx: numCtx };
   if (think !== undefined) body.think = think;
   return ollamaFetch(
     "/api/chat",
@@ -161,16 +184,17 @@ function postChat(model, messages, think, keepAlive, signal, baseUrl) {
  * @param {object} [options]
  * @param {boolean} [options.think=false]  let "thinking" models reason before answering
  *        (slower, sometimes smarter). Off by default so low-end PCs answer sooner.
+ * @param {number} [options.numCtx=8192]  context window in tokens (see contextSizeFor)
  * @returns {Promise<{text: string, inputTokens: number, outputTokens: number, ms: number}>}
  */
-export async function chatStream(model, messages, onToken, signal, { think = false, keepAlive = DEFAULT_KEEP_ALIVE, baseUrl = OLLAMA_URL, onThinking } = {}) {
+export async function chatStream(model, messages, onToken, signal, { think = false, keepAlive = DEFAULT_KEEP_ALIVE, baseUrl = OLLAMA_URL, onThinking, numCtx = contextSizeFor(null) } = {}) {
   const started = performance.now();
-  let res = await postChat(model, messages, think, keepAlive, signal, baseUrl);
+  let res = await postChat(model, messages, think, keepAlive, signal, baseUrl, numCtx);
 
   // Models that can't think may reject the `think` field. Try once without it.
   if (res.status === 400) {
     const detail = await res.text();
-    if (/think/i.test(detail)) res = await postChat(model, messages, undefined, keepAlive, signal, baseUrl);
+    if (/think/i.test(detail)) res = await postChat(model, messages, undefined, keepAlive, signal, baseUrl, numCtx);
     else throw new AppError("UNKNOWN", `Ollama couldn't answer: ${detail.slice(0, 200)}`, { provider: "ollama" });
   }
   if (res.status === 404) {
@@ -265,7 +289,12 @@ export async function pullModel(name, onProgress, signal, baseUrl = OLLAMA_URL) 
   try {
     await readLines(res, (raw) => {
       if (!raw.trim()) return;
-      const line = JSON.parse(raw);
+      let line;
+      try {
+        line = JSON.parse(raw);
+      } catch {
+        return; // a broken progress line: skip it, the next one carries on
+      }
       if (line.error) {
         throw new AppError("UNKNOWN", `Couldn't download ${name}: ${line.error}. Check the name and your internet connection.`, {
           provider: "ollama",
