@@ -47,6 +47,51 @@ function isStarterOnly(text) {
   return body.length <= 1 && /^(\(|Your preferences|One folder per|Reusable instructions|What worked|Fixes you made)/.test(body[0] ?? "");
 }
 
+// ---------- Agent rules (Brain > Train agents) ----------
+// One note, me/agent-rules.md, one rule per line, so the person can read and edit it anywhere:
+//   - [x] (Every agent) Use metric units; give imperial in brackets.
+//   - [ ] (Builder) Make small, surgical changes.      ([ ] = off for now)
+
+export const RULES_NOTE = "me/agent-rules.md";
+export const RULE_WHO = ["Every agent", "Lead", "Builder", "Reviewer", "Researcher"];
+const RULE_LINE = /^\s*-\s*\[( |x|X)\]\s*\(([^)]+)\)\s*(.+?)\s*$/;
+
+/**
+ * Pure: the rules in the note: [{ on, who, text, known }]. Lines that aren't rules are skipped.
+ * A name that isn't one of RULE_WHO ("(Bulder)", a typo) is kept but `known: false`, and such a rule
+ * goes to nobody (never widened to every agent); Train agents says so.
+ */
+export function parseRules(text) {
+  return String(text ?? "").split(/\r?\n/).map((l) => RULE_LINE.exec(l)).filter(Boolean).map((m) => {
+    const who = RULE_WHO.find((w) => w.toLowerCase() === m[2].trim().toLowerCase());
+    return { on: m[1] !== " ", who: who ?? m[2].trim(), text: m[3], known: Boolean(who) };
+  });
+}
+
+const ruleLine = (r) => `- [${r.on ? "x" : " "}] (${r.who}) ${String(r.text).replace(/\s+/g, " ").trim()}`;
+
+/** Pure: the note's text for a list of rules (a new note). */
+export function rulesNote(rules) {
+  return `# Rules for the agents\n\nEdited on the Brain page (Train agents). [x] = on, [ ] = off.\n\n${rules.map(ruleLine).join("\n")}\n`;
+}
+
+/** Pure: the note with its rule lines replaced by `rules`; every other line the person wrote stays where it was. */
+export function rulesNoteFrom(oldText, rules) {
+  if (!String(oldText ?? "").trim()) return rulesNote(rules);
+  const lines = String(oldText).replace(/\r\n/g, "\n").split("\n");
+  const first = lines.findIndex((l) => RULE_LINE.test(l));
+  const kept = lines.filter((l) => !RULE_LINE.test(l));
+  const at = first < 0 ? kept.length : lines.slice(0, first).filter((l) => !RULE_LINE.test(l)).length;
+  const out = [...kept.slice(0, at), ...rules.map(ruleLine), ...kept.slice(at)].join("\n");
+  return out.endsWith("\n") ? out : `${out}\n`;
+}
+
+/** Pure: the rules one AI follows, as prompt text: those that are on, for every agent or for its job (role). */
+export function rulesText(rules, role = null) {
+  const mine = rules.filter((r) => r.on && r.known !== false && (r.who === "Every agent" || (role && r.who.toLowerCase() === String(role).toLowerCase())));
+  return mine.length ? `# Rules from the person (follow them)\n${mine.map((r) => `- ${r.text}`).join("\n")}\n` : "";
+}
+
 /**
  * Pure: does a note about you (me/) go with this question? In a chat, always. For project work
  * (mode "code") only your preferences, style and setup notes, or one whose name the question
@@ -65,15 +110,19 @@ export function meNoteFits(file, questionWords, mode = "chat") {
  * @param {{path, text}[]} files  brain notes (text already read)
  * @returns {{path, text, why, cut}[]}  in the order they're sent; `cut` = shortened to fit
  */
-export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [], project = null, mode = "chat" } = {}) {
+export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [], project = null, mode = "chat", role = null } = {}) {
   const q = wordsOf(question);
-  const usable = files.filter((f) => !NEVER.has(f.path) && topFolder(f.path) !== "skills" && f.text?.trim() && !isStarterOnly(f.text));
+  // The agent rules note (Train agents) is sent as just the rules that are on and are for this AI.
+  const fitted = files.map((f) => (f.path === RULES_NOTE ? { ...f, text: rulesText(parseRules(f.text), role) } : f));
+  const usable = fitted.filter((f) => !NEVER.has(f.path) && topFolder(f.path) !== "skills" && f.text?.trim() && !isStarterOnly(f.text));
   const chosen = [];
   const add = (f, why) => chosen.some((c) => c.path === f.path) || chosen.push({ ...f, why });
   for (const p of ALWAYS) {
     const f = usable.find((x) => x.path === p);
     if (f) add(f, p === "map.md" ? "Always read first" : "Always read");
   }
+  const rules = usable.find((x) => x.path === RULES_NOTE);
+  if (rules) add(rules, "Your rules for the agents");
   // Tier 1, working context: a chat linked to a project always gets that project's brief.
   if (project) {
     const brief = usable.find((x) => x.path === `${project}/README.md`);

@@ -126,13 +126,13 @@ export async function processLearnings(project, deps, seat, items) {
       const now = savesAtOnce(item.folder, mode) && deps.saveLearning ? await deps.saveLearning(item.path, text, info) : null;
       if (now?.ok) {
         saved.push(item.path);
-        deps.emit?.({ type: "brain-beam", direction: "write", seat: seat.name, path: item.path });
+        deps.emit?.({ type: "brain-beam", direction: "write", seat: seat.name, role: seat.role, path: item.path });
       } else if (deps.queueSuggestions) {
         // Manual mode, or it couldn't be saved straight away (e.g. the note exists): it waits for an OK.
         const [r] = await deps.queueSuggestions([{ file: item.path, text }], info);
         if (r?.ok === false) continue;
         queued.push(item.path);
-        deps.emit?.({ type: "brain-beam", direction: "suggest", seat: seat.name, path: item.path });
+        deps.emit?.({ type: "brain-beam", direction: "suggest", seat: seat.name, role: seat.role, path: item.path });
       }
     } catch {
       /* a learning that can't be saved never stops the run */
@@ -196,8 +196,8 @@ export async function runLookups(deps, seat, lookups, { readChars = 3000 } = {})
         const hits = (await deps.brainSearch?.(l.query)) ?? [];
         parts.push(`Search "${l.query}": ${hits.length ? `\n${hits.map((x) => `- ${x.path}: ${x.line}`).join("\n")}` : "nothing found."}`);
       } else {
-        const text = await deps.brainRead?.(l.path);
-        if (text != null) deps.emit?.({ type: "brain-beam", direction: "pull", seat: seat.name, path: l.path });
+        const text = await deps.brainRead?.(l.path, seat.role); // the role: the agent rules note shows only this seat's rules
+        if (text != null) deps.emit?.({ type: "brain-beam", direction: "pull", seat: seat.name, role: seat.role, path: l.path });
         parts.push(text == null ? `${l.path}: not in the Brain (or private).` : `--- ${l.path} ---\n${text.slice(0, readChars)}${text.length > readChars ? "\n(shortened)" : ""}`);
       }
     } catch {
@@ -218,7 +218,7 @@ export async function runLookups(deps, seat, lookups, { readChars = 3000 } = {})
 export async function seatSystem(base, { deps, seat, question, systemWithBrain, learn = true, lookups = true }) {
   let notes = [];
   try {
-    notes = (await deps.notes?.(question, { mode: "code", budget: SEAT_BRAIN_BUDGET }))?.notes ?? [];
+    notes = (await deps.notes?.(question, { mode: "code", budget: SEAT_BRAIN_BUDGET, role: seat.role }))?.notes ?? [];
     let room = ASSETS_BUDGET; // assets never push a seat past its budget (they're paid on every call)
     for (const a of (await deps.brainAssets?.(question)) ?? []) {
       if (room < 200) break; // too little room left to be useful
@@ -230,7 +230,8 @@ export async function seatSystem(base, { deps, seat, question, systemWithBrain, 
   } catch {
     notes = []; // the Brain is a help, never a reason to stop
   }
-  for (const n of notes) deps.emit?.({ type: "brain-beam", direction: "pull", seat: seat.name, path: n.path });
+  // One event for the whole slice (the map draws a line to each note, with one label).
+  if (notes.length) deps.emit?.({ type: "brain-beam", direction: "pull", seat: seat.name, role: seat.role, path: notes[0].path, paths: notes.map((n) => n.path) });
   const tools = [lookups && deps.brainSearch ? BRAIN_TOOLS_HOW : "", learn && deps.queueSuggestions ? BRAIN_LEARN_HOW : ""].filter(Boolean);
   return [systemWithBrain(base, notes), ...tools].filter(Boolean).join("\n\n");
 }

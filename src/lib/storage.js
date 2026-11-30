@@ -17,8 +17,9 @@ import { isTauri } from "./http.js";
  * "votes" (old Blind test votes and picks) and "reviews" are no longer shown, but stay here so
  * every user keeps that data (rework rule: delete nothing). "apiKeysEnc" holds the locked keys.
  * "brainQueue" holds changes the AIs suggest for the Brain, waiting for the person's OK.
+ * "brainApproved" holds the last 10 approved Brain suggestions, so each can be undone (Brain > Suggestions).
  */
-export const KEYS = ["settings", "apiKeys", "chats", "votes", "costs", "cache", "insights", "personas", "notes", "prompts", "reviews", "planUsage", "discussionPrefs", "compares", "apiKeysEnc", "brainQueue", "brainVectors"];
+export const KEYS = ["settings", "apiKeys", "chats", "votes", "costs", "cache", "insights", "personas", "notes", "prompts", "reviews", "planUsage", "discussionPrefs", "compares", "apiKeysEnc", "brainQueue", "brainVectors", "brainApproved"];
 
 const DATA_FILE = "roundtable-data.json";
 const KEYS_FILE = "api-keys.json";

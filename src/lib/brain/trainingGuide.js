@@ -1,0 +1,53 @@
+// trainingGuide.js – "How to train your agents well" (Brain > Train agents). Pure data, tested.
+//
+// Five short principles, each with a rule the person can add in one click. Every source was
+// checked on 2026-11-30; a suggested principle whose source couldn't be found was left out.
+// The rules are written in Roundtable's own words (not quotes).
+
+export const TRAINING_INSIGHTS = [
+  {
+    id: "right-altitude",
+    title: "Write rules at the right height",
+    summary: "Not \"do a good job\", and not a 50-step script: a clear goal, a boundary, and one example of what good looks like.",
+    rule: "When a format or standard is unclear, show one short option and say what you assumed.",
+    who: "Every agent",
+    source: "Anthropic, \"Effective context engineering for AI agents\"",
+    url: "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents",
+  },
+  {
+    id: "lean-context",
+    title: "Treat what the agents read as a budget",
+    summary: "More notes don't make a smarter agent. A short, relevant set beats a whole folder in every prompt.",
+    rule: "Read the project brief and the notes for this task first; look up more only when something specific is missing.",
+    who: "Every agent",
+    source: "Anthropic, \"Effective context engineering for AI agents\"",
+    url: "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents",
+  },
+  {
+    id: "clear-checks",
+    title: "Agree on pass or fail checks up front",
+    summary: "A test, a measurement or a checklist that clearly passes or fails makes the work more reliable than rewording the request.",
+    rule: "End every task with a check that clearly passes or fails, and say which one you ran.",
+    who: "Every agent",
+    source: "Anthropic, \"Building effective agents\" (clear evaluation criteria)",
+    url: "https://www.anthropic.com/engineering/building-effective-agents",
+  },
+  {
+    id: "surgical",
+    title: "Ask for small, surgical changes",
+    summary: "Coding agents tend to rewrite and \"tidy\" code they weren't asked about, which brings new bugs. Ask them to touch only what the task needs.",
+    rule: "Change only what the task needs. Don't reformat, rename or refactor anything else; mention it instead.",
+    who: "Builder",
+    source: "Karpathy-inspired coding guidelines (from Andrej Karpathy's notes on coding agents, January 2026)",
+    url: "https://github.com/forrestchang/andrej-karpathy-skills",
+  },
+  {
+    id: "compounding-notes",
+    title: "Keep a library that grows",
+    summary: "Instead of finding the same data again each project, keep checked data sources, palettes and templates as linked notes the agents can reuse.",
+    rule: "When you find a data source, palette, formula or template worth reusing, suggest it as a note under assets/ or sources/.",
+    who: "Every agent",
+    source: "Andrej Karpathy, \"LLM Wiki\" (April 2026)",
+    url: "https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f",
+  },
+];

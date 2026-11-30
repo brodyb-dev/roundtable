@@ -1226,3 +1226,22 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-office-pile-panel ul { margin: 4px 0; padding-left: 16px; }
 .ws-office-pile-panel p { margin: 4px 0 6px; color: var(--muted); }
 .ws-office-pile:hover .ws-office-pile-panel, .ws-office-pile:focus-within .ws-office-pile-panel, .ws-office-pile.is-open .ws-office-pile-panel { display: block; }
+
+/* ---------- Brain annex beside the table (brainAnnex.js) ---------- */
+/* Beside the office only when the column is wide; otherwise under it, so the office keeps its size. */
+.ws-team-area { container-type: inline-size; }
+.ws-office-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); align-items: start; }
+@container (min-width: 980px) {
+  .ws-office-row { grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); }
+  .ws-office-row.annex-closed { grid-template-columns: minmax(0, 1fr) auto; }
+}
+.ws-office-row > .annex:only-child { grid-column: 1 / -1; }
+.annex { border: 1px solid var(--divider); border-radius: var(--r-lg); background: var(--surface); padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
+.annex-head { display: flex; align-items: baseline; gap: var(--s1); }
+.annex-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--s2); }
+.annex-card { display: flex; flex-direction: column; padding: var(--s2) var(--s2) var(--s2) var(--s3); border-radius: var(--r-sm); background: var(--raised); border-left: 4px solid var(--seat, var(--accent)); font-size: 12px; line-height: 16px; }
+.annex-card b { font-size: 13px; }
+.annex-card span { overflow-wrap: anywhere; }
+.annex-map { width: 100%; height: auto; max-height: 260px; display: block; }
+.annex-dot { fill: var(--g); }
+.annex-key { margin: 0; font-size: 12px; }
