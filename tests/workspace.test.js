@@ -158,7 +158,7 @@ test("suggested seating: a different company reviews, a local AI researches", ()
   ];
   const { seats, reason } = suggestSeating(models);
   const by = Object.fromEntries(seats.map((s) => [s.role, s.modelId]));
-  assert.equal(by.lead, "claude-opus-5-5");
+  assert.equal(by.lead, "deepseek-chat", "the cheapest capable AI leads (plans cost much less)");
   assert.equal(by.builder, "claude-opus-5-5");
   assert.equal(by.reviewer, "deepseek-chat");
   assert.equal(by.researcher, "ollama:qwen3:8b");
@@ -394,4 +394,49 @@ test("deleting a project takes it off the list", async () => {
   assert.deepEqual(names, ["Keep me"]);
   await assert.rejects(() => loadProject(a.folder));
   await assert.rejects(() => deleteProject(a.folder)); // already gone
+});
+
+// ---------- 2026-11-29: the person's tasks, teamwork ----------
+import { intakePrompt, teamLinks, canTalk, takeHandoff, takeAsk, reviewerCantSee } from "../src/lib/workspace/plan.js";
+test("the Lead is told to give the person tasks only when truly needed, and none with the switch on", () => {
+  const seats = [{ role: "builder", name: "Builder" }];
+  const normal = intakePrompt({ goal: "a home budget", projectName: "Budget", kind: "blank", seats });
+  assert.match(normal, /Zero tasks for the person is normal/);
+  assert.match(normal, /- you: You/);
+  assert.doesNotMatch(normal, /give live prices, bookings and confirmations to the person/);
+  const none = intakePrompt({ goal: "a home budget", projectName: "Budget", kind: "blank", seats, noYou: true, links: ["Builder <-> Researcher"] });
+  assert.doesNotMatch(none, /- you: You/);
+  assert.match(none, /give every task to an AI seat/);
+  assert.match(none, /Builder <-> Researcher/);
+  const parsed = parseIntake(JSON.stringify({ tasks: [{ title: "check real homes", seat: "you", checks: ["x"] }] }), ["builder"], [], { noYou: true });
+  assert.equal(parsed.tasks[0].seat, "builder", "with the switch on, a task for the person goes to an AI seat");
+});
+
+test("teamwork lines: the person's lines first, then checks and hand-offs, each pair once", () => {
+  const tasks = [{ n: 1, seat: "researcher", checker: "reviewer", uses: [] }, { n: 2, seat: "builder", checker: "reviewer", uses: [1] }];
+  const lines = teamLinks(tasks, [{ a: "builder", b: "researcher" }]);
+  assert.deepEqual(lines.map((l) => `${l.a}-${l.b}:${l.kind}`), ["builder-researcher:talks", "researcher-reviewer:checks", "builder-reviewer:checks"]);
+  assert.equal(canTalk(tasks, [], "builder", "researcher"), true, "builds on its work");
+  assert.equal(canTalk([{ n: 1, seat: "builder", checker: "none" }], [], "builder", "researcher"), false);
+});
+
+test("hand-off notes and questions are taken out of answers", () => {
+  const h = takeHandoff("Done.\n<handoff>Assumed prices in USD.\nCheck the totals.</handoff>");
+  assert.equal(h.text, "Done.");
+  assert.equal(h.handoff, "Assumed prices in USD. Check the totals.");
+  assert.deepEqual(takeHandoff("no note"), { text: "no note", handoff: "" });
+  assert.deepEqual(takeAsk('<rt-ask to="Researcher">What do starter homes cost?</rt-ask>'), { to: "Researcher", question: "What do starter homes cost?" });
+  assert.equal(takeAsk("nothing to ask"), null);
+});
+
+test("a Reviewer that can't see the work is told apart from one that judges it", () => {
+  assert.equal(reviewerCantSee("Provide the existing README.md for review"), true);
+  assert.equal(reviewerCantSee("I can't see the file contents"), true);
+  assert.equal(reviewerCantSee("The heading is missing and the prices don't add up"), false);
+  assert.equal(reviewerCantSee("Add alt text to the logo image"), false);
+});
+
+test("Ask before each file change: saves wait for a click only when the switch is on", () => {
+  assert.equal(gateFor({ type: "write", path: "a.txt" }), null);
+  assert.equal(gateFor({ type: "write", path: "a.txt" }, "Builder", { askWrites: true }).kind, "write");
 });

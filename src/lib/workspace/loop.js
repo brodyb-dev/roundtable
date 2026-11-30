@@ -30,7 +30,7 @@
 
 import { countCall } from "./usage.js";
 import { seatByKey, seatKey } from "./seats.js";
-import { today } from "./plan.js";
+import { teamLinks, canTalk, takeHandoff, takeAsk, reviewerCantSee, today } from "./plan.js";
 import { intakePrompt, parseIntake, reviewPrompt, parseReview, stuckMessage } from "./plan.js";
 import { readJson, shorten } from "../orchestrator.js";
 import { takeActions, ACTIONS_HOW } from "./actions.js";
@@ -274,7 +274,9 @@ export async function intake(project, deps, { answers = "" } = {}) {
   const { notes = [] } = (await deps.notes?.(`${project.name} ${project.goal}`)) ?? {};
   const working = project.seats.filter((s) => s.role !== "lead" && s.modelId);
   const files = (await deps.files.list()).map(([p]) => p);
-  const prompt = intakePrompt({ goal: project.goal, projectName: project.name, kind: project.kind, checks: project.checks, files, seats: working.map((s) => ({ ...s, title: deps.agent?.(s.agentId)?.name ? `${s.name}, working as ${deps.agent(s.agentId).name}` : s.name })), answers: project.run.answers, coach: Boolean(project.coach) });
+  const nameOf = (k) => seatByKey(project.seats, k)?.name ?? k;
+  const links = (project.links ?? []).map((l) => `${nameOf(l.a)} <-> ${nameOf(l.b)}`);
+  const prompt = intakePrompt({ goal: project.goal, projectName: project.name, kind: project.kind, checks: project.checks, files, seats: working.map((s) => ({ ...s, title: deps.agent?.(s.agentId)?.name ? `${s.name}, working as ${deps.agent(s.agentId).name}` : s.name })), answers: project.run.answers, coach: Boolean(project.coach), noYou: Boolean(project.noYouTasks), links });
   const system = systemWithBrain(ROLE_HOW.lead, notes);
   if (!(await canSpend(project, deps, lead.modelId, system + prompt, "plan"))) return;
   let res;
@@ -285,7 +287,7 @@ export async function intake(project, deps, { answers = "" } = {}) {
     say(project, deps, { from: "app", kind: "error", text: errorText(err) });
     return saveNow(project, deps);
   }
-  const parsed = parseIntake(res.text, working.map((s) => seatKey(s)), notes.map((n) => n.path));
+  const parsed = parseIntake(res.text, working.map((s) => seatKey(s)), notes.map((n) => n.path), { noYou: Boolean(project.noYouTasks) });
   if (parsed.error) {
     project.run.status = "idle";
     say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "error", text: parsed.error, cost: res.cost });
@@ -295,7 +297,7 @@ export async function intake(project, deps, { answers = "" } = {}) {
   } else {
     project.run.plan = parsed;
     project.run.status = "ready";
-    project.run.estimate = estimateRun({ tasks: parsed.tasks, seats: project.seats, promptChars: system.length + 6000, cap });
+    project.run.estimate = estimateRun({ tasks: parsed.tasks, seats: project.seats, promptChars: system.length + 6000, cap, asks: Boolean(project.allowAsk) });
     say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "plan", text: parsed.summary || "Here's the plan.", chips: parsed.notesUsed, cost: res.cost });
   }
   return saveNow(project, deps);
@@ -420,6 +422,19 @@ async function doTask(project, deps, task) {
     // The seat changed nothing and only asked for something (or said nothing): another round
     // would cost money and end the same way, so stop and ask the person (KNOWN_ISSUES #4).
     if (!work.changed && (!work.answer.trim() || asksForSomething(work.answer))) return needsPerson(project, deps, task, seat, work.answer);
+    // The Reviewer keeps saying it can't see the work (not that the work is wrong): two rounds of
+    // that and the run stops, instead of paying for rounds that can't end differently.
+    task.cantSee = reviewerCantSee(`${verdict.summary} ${task.feedback}`) ? (task.cantSee ?? 0) + 1 : 0;
+    if (task.cantSee >= 2) {
+      task.cantSee = 0;
+      task.state = "needs-you";
+      run.status = "paused";
+      run.pausedFor = "needs-you";
+      say(project, deps, { from: "app", kind: "stuck", task: task.n, text: `The ${reviewer.name} said twice that it can't see the work for task ${task.n} ("${shorten(verdict.summary || task.feedback, 200)}"), so the run stopped instead of paying for more rounds. Check that the file is in the project (Files tab), or pick another AI for the ${reviewer.name}, then press Continue.` });
+      deps.emit?.({ type: "task", task });
+      await saveNow(project, deps);
+      return "paused";
+    }
     await saveNow(project, deps);
   }
   task.state = "failed";
@@ -636,9 +651,13 @@ export function shownNote(note, shown) {
   return note && shown?.has(note) ? note : null;
 }
 
-function workPrompt(project, task, files, { savesFor = false, shown = null } = {}) {
+function workPrompt(project, task, files, { savesFor = false, shown = null, teammates = [] } = {}) {
   const results = project.run.results ?? [];
   const wanted = new Set([...(task.uses ?? []), ...results.slice(-3).map((r) => r.n)]);
+  // Teamwork (owner request 2026-11-29): each seat leaves a short note for the next, and reads the notes left for it.
+  const handoffs = results.filter((r) => wanted.has(r.n) && r.handoff && r.n !== task.n).map((r) => `- The ${r.seat} (task ${r.n}): ${r.handoff}`);
+  const teamwork = `${handoffs.length ? `\nNotes from your teammates (take them into account, and say so briefly if one changes what you do):\n${handoffs.join("\n")}\n` : ""}
+At the very end of your answer, leave a short note for your teammates: <handoff>2 or 3 lines: what you assumed, and what the next person should check or watch out for</handoff>${teammates.length ? `\nIf you truly need something from a teammate first (${teammates.join(", ")}), you may ask ONE short question instead of doing the task: <rt-ask to="NAME">your question</rt-ask>. You'll get their answer and then do the task.` : ""}`;
   const earlier = results
     .filter((r) => wanted.has(r.n))
     .map((r) => (shownNote(r.note, shown) ? `Task ${r.n} (${r.seat}): its result is saved in ${r.note} (shown below).` : `Task ${r.n} (${r.seat}): ${r.text}`))
@@ -650,8 +669,42 @@ Goal: ${project.goal}
 Your task (${task.n} of ${project.run.plan.tasks.length}): ${task.title}${savesFor ? `\nYou don't change files: write your whole result as your answer. Roundtable saves it to ${notesPath(task)} for you, and that counts as saved in the project. Keep it short (about 500 words at most; put comparisons in a small table): every extra word costs the person money.` : ""}
 It's done when every check passes:
 ${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
-${task.feedback ? `\nThe Reviewer sent it back. Fix these:\n${task.feedback}\n` : ""}${earlier ? `\nWhat the team did before:\n${earlier}\n` : ""}
+${task.feedback ? `\nThe Reviewer sent it back. Fix these:\n${task.feedback}\n` : ""}${earlier ? `\nWhat the team did before:\n${earlier}\n` : ""}${teamwork}
 ${files}`;
+}
+
+/**
+ * One question to a teammate (the person's "Let teammates ask each other" switch): only along a
+ * line on the Team board, at most once per task. The teammate answers briefly; returns
+ * { text, name }, null when it can't be asked, or { status } when the run had to stop.
+ */
+async function askTeammate(project, deps, seat, task, ask) {
+  const want = ask.to.toLowerCase().replace(/^the\s+/, "");
+  const target = project.seats.find((s) => s !== seat && s.modelId && (s.name.toLowerCase() === want || seatKey(s) === want));
+  const tasks = project.run.plan?.tasks ?? [];
+  if (!target || !canTalk(tasks, project.links ?? [], seatKey(seat), seatKey(target))) {
+    say(project, deps, { from: "app", kind: "note", task: task.n, text: `The ${seat.name} wanted to ask "${ask.to}", but there's no line between them on the Team board, so it carried on without asking.` });
+    return null;
+  }
+  const prompt = `Today is ${today()}.
+Project: ${project.name}
+Goal: ${project.goal}
+
+Your teammate, the ${seat.name}, is working on task ${task.n}: ${task.title}
+They ask you: ${ask.question}
+
+Answer in a few sentences (under 150 words), from what you know and what the team has done. You don't change files.`;
+  const system = ROLE_HOW[target.role] ?? ROLE_HOW.researcher;
+  if (!(await canSpend(project, deps, target.modelId, system + prompt, "research"))) return { status: "paused" };
+  let res;
+  try {
+    res = await askSeat(project, deps, target, { system, prompt, kind: "research" });
+  } catch (err) {
+    return { status: await failed(project, deps, err) };
+  }
+  say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "ask", task: task.n, text: `Question for the ${target.name}: ${ask.question}` });
+  say(project, deps, { from: target.role, seat: target.name, modelId: target.modelId, kind: "reply", task: task.n, text: res.text, cost: res.cost });
+  return { text: String(res.text ?? "").slice(0, 1500), name: target.name };
 }
 
 /**
@@ -663,7 +716,10 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const about = `${task.title} ${task.checks.join(" ")} ${task.feedback ?? ""}`;
   const { text: files, shown } = await fileContext(deps.files, seat.role === "builder" ? BUILDER_BUDGET : FILE_BUDGET, about);
   const notes = pendingNotes(project, seat);
-  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown }) + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
+  const agentMode = seat.role === "builder" && deps.isAgent?.(seat.modelId);
+  const tasks = project.run.plan?.tasks ?? [];
+  const teammates = project.allowAsk && !agentMode && !task.asked ? project.seats.filter((s) => s !== seat && s.modelId && canTalk(tasks, project.links ?? [], seatKey(seat), seatKey(s))).map((s) => s.name) : [];
+  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown, teammates }) + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
   const kind = seat.role === "builder" ? "build" : "research";
   const system = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };
@@ -682,6 +738,18 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
       text = String(res.text ?? "");
     } else {
       ({ text, cost } = await askSeat(project, deps, seat, { system, prompt, kind }));
+      // A question to a teammate first? Ask it, then the seat does the task with the answer (once per task).
+      const ask = teammates.length ? takeAsk(text) : null;
+      if (ask) {
+        task.asked = true;
+        const reply = await askTeammate(project, deps, seat, task, ask);
+        if (reply?.status) return reply;
+        const again = `${prompt}\n\n${reply ? `You asked the ${reply.name}: ${ask.question}\nTheir answer: ${reply.text}` : "Your question couldn't be asked."}\n\nNow do the task. Don't ask again.`;
+        if (!(await canSpend(project, deps, seat.modelId, system + again, kind))) return { status: "paused" };
+        const second = await askSeat(project, deps, seat, { system, prompt: again, kind });
+        text = second.text;
+        cost += second.cost;
+      }
       if (seat.role === "builder") {
         const taken = takeActions(text);
         text = taken.text;
@@ -698,6 +766,8 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
     return { status: await failed(project, deps, err) };
   }
   notes.markRead(); // only now: a failed or stopped call keeps the notes for the next try
+  let handoff = "";
+  ({ text, handoff } = takeHandoff(text)); // the note for teammates, kept apart from the answer
   // A seat that can't change files (Researcher...): its result is saved as a note in the project,
   // so the work is kept and the Reviewer can check it (before, such tasks could never pass).
   let saved = null; // the note this round's answer went to (later prompts point to it instead of repeating it)
@@ -711,9 +781,9 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
       lines.push(`Couldn't save the result to ${notesPath(task)} (${err?.message ?? err}).`);
     }
   }
-  const said = [text, ...lines].filter(Boolean).join("\n\n");
+  const said = [text, ...lines, handoff ? `Note for the team: ${handoff}` : ""].filter(Boolean).join("\n\n");
   say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "work", task: task.n, text: said || "(no answer)", cost });
-  project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== task.n), { n: task.n, seat: seat.name, text: (text || lines.join(" ")).slice(0, 1500), ...(saved ? { note: saved } : {}) }];
+  project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== task.n), { n: task.n, seat: seat.name, text: (text || lines.join(" ")).slice(0, 1500), ...(saved ? { note: saved } : {}), ...(handoff ? { handoff } : {}) }];
   await saveNow(project, deps);
   // changed: did the round change any file? (A note saved for a Researcher doesn't count:
   // it only holds the answer, which is judged by its words.) answer: the AI's own words.
@@ -760,7 +830,7 @@ export async function applyActions(project, deps, actions, label, seatName = "An
       lines.push("Stopped: the rest of this answer's changes weren't made.");
       break;
     }
-    const gate = gateFor(a, seatName);
+    const gate = gateFor(a, seatName, { askWrites: Boolean(project.askWrites) });
     if (gate) {
       const card = say(project, deps, { from: "app", kind: "approval", gate: { ...gate, state: "waiting" }, text: gate.title });
       await deps.save(project);
@@ -768,7 +838,7 @@ export async function applyActions(project, deps, actions, label, seatName = "An
       card.gate.state = ok ? "approved" : "rejected";
       deps.emit?.({ type: "gate", message: card });
       if (!ok) {
-        lines.push(a.type === "delete" ? `You said no, so ${a.path} was kept.` : `You said no, so "${a.command}" didn't run.`);
+        lines.push(a.type === "delete" ? `You said no, so ${a.path} was kept.` : a.type === "write" ? `You said no, so ${a.path} wasn't saved.` : `You said no, so "${a.command}" didn't run.`);
         if (a.type === "delete") noteMade(project, a.path, "kept");
         continue;
       }
