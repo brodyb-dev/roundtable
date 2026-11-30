@@ -47,6 +47,7 @@ let hintLine; // the "Press Enter to send" line
 let textarea, sendBtn, modelBtn, personaSelect, helpBtn, promptsBtn, attachBtn, fileInput, toRow, toLabel, routeEl, hint, form, wrap;
 let snapBtn, picBtn, sendCostEl, brainLine;
 let brainTimer = null;
+let brainTokens = 0; // about how many tokens the previewed Brain notes add (counted in the "about $" estimate)
 let brainAsked = ""; // chat id + text the shown notes were picked for (a newer answer for older text is dropped)
 let attachRow; // the thumbnails and file cards waiting to be sent
 let planCheck, planCheckLabel; // Team mode: "Show the plan first" (the same setting as in Settings > Agents)
@@ -586,7 +587,7 @@ function refresh() {
   // Estimated cost of this message (your text + a typical 500-token answer; earlier messages add a little).
   if (sendCostEl) {
     const price = model && !empty ? priceFor(model.id, state.settings.priceOverrides) : null;
-    const inTok = estimateTokens([textarea.value, filesBlock(pendingFiles)].join("\n\n"));
+    const inTok = estimateTokens([textarea.value, filesBlock(pendingFiles)].join("\n\n")) + (brainLine && !brainLine.hidden ? brainTokens : 0); // + the Brain notes going with it
     const usd = price ? (inTok * price.input + 500 * price.output) / 1_000_000 : null;
     const mentions = /(^|\s)@\w/.test(textarea.value); // @name sends to other AIs too: one price would mislead
     sendCostEl.textContent = !model || empty || mentions ? "" : model.kind === "local" ? "Free" : model.subscription ? "Your plan" : usd == null ? "Price unknown" : `about ${formatCost(usd)}`;
@@ -914,6 +915,7 @@ async function updateBrainPreview() {
   if (brainAsked !== key || previewKey() !== key) return; // typed more, or another chat: a newer check is coming
   if (!notes.length) return void (brainLine.hidden = true);
   const tokens = Math.round(notes.reduce((n, x) => n + String(x.text ?? "").length, 0) / 4);
+  brainTokens = tokens;
   const btn = h("button", { type: "button", class: "composer-brain-btn", "aria-haspopup": "dialog" }, icon("brain"), `Brain: ${notes.length} ${notes.length === 1 ? "note" : "notes"}, about ${formatCount(tokens)} tokens`);
   btn.addEventListener("click", () =>
     openPopover({
@@ -929,4 +931,5 @@ async function updateBrainPreview() {
   );
   render(brainLine, h("span", { class: "faint" }, "Going with this message: "), btn);
   brainLine.hidden = false;
+  refresh(); // the "about $" next to Send now includes the notes (refresh won't re-check: same text and chat)
 }

@@ -327,3 +327,55 @@ test("after a look-up, a later round is told not to look up again (so it can't e
   assert.match(work[2].prompt, /You already looked things up; don't look anything up again\./);
   assert.match(work[2].prompt, /assets\/a\.md/, "round 2 still has the results");
 });
+
+// ---------- final checks (owner's Phase 7 list, 2026-11-30) ----------
+import { takeHandoff } from "../src/lib/workspace/plan.js";
+import { layoutConstellation } from "../src/lib/brain/mapLayout.js";
+import { projectTalk } from "../src/lib/workspace/office.js";
+
+test("hand-off notes: the tag, a cut-off tag, a Markdown heading, and the Builder fallback", () => {
+  assert.equal(takeHandoff("Done.\n<handoff>Check the legend.</handoff>").handoff, "Check the legend.");
+  assert.equal(takeHandoff("Done.\n<handoff>Check the leg").handoff, "Check the leg");
+  assert.equal(takeHandoff("Done.\n\n## Handoff\nCheck the legend next.").handoff, "Check the legend next.");
+  assert.equal(takeHandoff("Made the legend for the flood map.", { fallbackFiles: ["legend.html"] }).handoff, "Files touched: legend.html. Made the legend for the flood map.");
+});
+
+test("the Constellation is the same every time and keeps a dragged note where it was put", () => {
+  const paths = ["map.md", "assets/a.md", "sources/b.md", "projects/x/README.md"];
+  assert.deepEqual(layoutConstellation(paths), layoutConstellation([...paths].reverse()));
+  const pinned = new Map([["assets/a.md", { x: 50, y: 60 }]]);
+  const n = layoutConstellation(paths, { pinned }).nodes.find((x) => x.path === "assets/a.md");
+  assert.deepEqual([n.x, n.y], [50, 60]);
+});
+
+test("a part-of-file edit works in a two-Builder comparison (the attempt starts from the project's file)", async () => {
+  const seats = [...structuredClone(SEATS), { role: "builder", key: "builder-2", name: "Builder 2", modelId: "deepseek-chat" }];
+  const project = await createProject({ name: "Cmp", kind: "website", goal: "Change the title", seats });
+  const files = filesFor(project.folder);
+  await files.write("index.html", "<h1>Old title</h1>\n");
+  const ask = async ({ seat, prompt, kind }) => {
+    const r = (text) => ({ text, costUsd: 0.001, inTok: 10, outTok: 10 });
+    if (kind === "plan") return r(JSON.stringify({ summary: "One step.", tasks: [{ title: "Change the title", seat: "builder", checks: ["title changed"] }] }));
+    if (kind === "review") return r(JSON.stringify({ winner: "A", why: "fine", checks: [{ pass: true, why: "ok" }], summary: "ok" }));
+    if (seat.role === "builder") return r(`<rt-edit path="index.html"><find>Old title</find><replace>New by ${seat.name}</replace></rt-edit>Done.`);
+    return r("All done.");
+  };
+  const deps = { ask, canEdit: () => true, files, approve: async () => true, notes: async () => ({ notes: [] }), queueSuggestions: async () => [], save: (p) => saveProject(p) };
+  await intake(project, deps);
+  project.run.plan.tasks[0].compareWith = "builder-2";
+  await runPlan(project, deps);
+  const names = (await files.list()).map(([p]) => p);
+  const a = names.find((p) => p.startsWith("attempts/") && p.endsWith("index.html") && !p.includes("2"));
+  const b = names.find((p) => p.startsWith("attempts/") && p.endsWith("index.html") && p.includes("2"));
+  assert.ok(a && b, `both attempts made: ${names.join(", ")}`);
+  assert.match(await files.read(a), /New by Builder</);
+  assert.match(await files.read(b), /New by Builder 2</);
+  assert.match(await files.read("index.html"), /New by Builder</, "the winner's file is the project's now");
+});
+
+test("office talk tells a seat about a teammate's notes by name, also for custom seat names", () => {
+  const project = { seats: [{ role: "builder", name: "Maker" }, { role: "researcher", name: "Scout" }], run: { status: "running", taskIndex: 0, plan: { tasks: [{ n: 1, title: "x", seat: "researcher", state: "passed" }] }, results: [{ n: 1, seat: "Scout", handoff: "note" }] } };
+  const lines = (key) => new Set([0, 0.4, 0.99].map((r) => projectTalk(project, key, () => r)));
+  assert.ok([...lines("builder")].includes("Read the Scout's notes. Helpful!"));
+  assert.ok(![...lines("researcher")].includes("Read the Scout's notes. Helpful!"), "not about its own notes");
+});
