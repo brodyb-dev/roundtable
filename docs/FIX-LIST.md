@@ -45,3 +45,17 @@ Scope rule (owner): touch only the code for these items; leave every other part 
 - [ ] D2. README screenshots/GIF.
 - [ ] D3. Final two-machine test (Windows fresh install + MacBook).
 - [ ] D4. Owner decisions still open: "First two models" and "Friends' setup" (ROADMAP top).
+
+## F. Devil's-advocate review (blind agent, 2026-11-29) — waiting for the owner's choice
+Fixed already: fix rounds now respect "Don't give me tasks" (541d7c7). The rest, ranked by the reviewer:
+- [ ] F1. The Lead handles escalations (stuck task, needs-you, Reviewer can't see) with one cheap call before the user is asked. Large; fewer dead-end rounds.
+- [ ] F2. Find/replace edits for the Builder instead of rewriting whole files every fix round. Medium; much cheaper output.
+- [ ] F3. Stable text first in prompts + Anthropic prompt caching. Small–medium; cheaper.
+- [ ] F4. Re-ask the Reviewer (and Lead) once when its JSON can't be read, instead of failing every check. Small; cheaper.
+- [ ] F5. Honest estimates: real prompt size, output scaled to files, fix rounds counted, unknown prices ask instead of $0. Small.
+- [ ] F6. Reviewer memory: send its last verdict; tell the Builder which checks passed. Small.
+- [ ] F7. One "Autopilot" switch (run to the end, no user tasks, teammate questions, Lead writes the project done checks, one budget per project). Medium.
+- [ ] F8. Continue after a fix-round pause shouldn't re-buy the final check; restart mid-task shouldn't redo paid work. Small.
+- [ ] F9. A shared notes/team-log.md every seat reads and adds to; longer hand-offs. Medium.
+- [ ] F10. Mid-tier Lead instead of cheapest; minimum size for a local Researcher; maybe rename Researcher (it can't browse). Small.
+

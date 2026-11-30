@@ -6,7 +6,8 @@ Written 2026-11-29 for the next Claude session. It replaces the stale parts of `
 
 - Version **1.0.3**, `master`. Last pushed: `eb4ee69` (origin = github.com/brodyb-dev/roundtable, **private**). **Not pushed:** the 2026-11-29 evening commits `1d154a6..HEAD` (owner fixes list, `docs/FIX-LIST.md`). **Ask before pushing.**
 - Installed build: 1.0.3 at `bb70432`+docs, a **clean install on 2026-11-29 16:44**: the owner asked to wipe all Roundtable data (app data Roaming + Local, Documents\Round Table Brain, Documents\Round Table Projects) and start fresh; they add their API keys back themselves. Backup of everything before the wipe: scratchpad `roundtable-backup-before-wipe` (temporary; gone after a reboot).
-- Tests: **549 JS** (`npm test`), **40 Rust** + 1 ignored (`cargo test`), **117 UI checks** (`npm run test:ui`). Run `npm run build` after every UI commit: `npm test` doesn't load every UI file (a duplicate name in teamBoard.js broke the build once and only the build caught it).
+- 2026-11-29 late: teamwork + QoL built (board cards and lines, hands-off planning, hand-off notes, teammate questions, Connections card); devil's-advocate suggestions in docs/FIX-LIST.md section F.
+- Tests: **556 JS** (`npm test`), **40 Rust** + 1 ignored (`cargo test`), **117 UI checks** (`npm run test:ui`). Run `npm run build` after every UI commit: `npm test` doesn't load every UI file (a duplicate name in teamBoard.js broke the build once and only the build caught it).
 - Waiting on the owner: TESTING-CHECKLIST 4l (newest), 4k, 4j, 4i; open decisions A3 and A6 in `docs/FIX-LIST.md`.
 - Open leftovers: `docs/FIX-LIST.md` (A3, A6, A7, B4, C, D), `docs/KNOWN_ISSUES.md`, unticked items in `ROADMAP.md`.
 

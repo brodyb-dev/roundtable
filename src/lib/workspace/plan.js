@@ -202,7 +202,7 @@ const ASK = /<rt-ask\s+to="([^"]+)"\s*>([\s\S]*?)<\/rt-ask>/i;
 export function takeHandoff(text) {
   const t = String(text ?? "");
   const m = HANDOFF.exec(t);
-  if (!m) return { text: t, handoff: "" };
+  if (!m) return { text: t.replace(/<rt-ask[^>]*>[\s\S]*?<\/rt-ask>|<\/?rt-ask[^>]*>/gi, "").trim(), handoff: "" };
   return { text: t.replace(new RegExp(HANDOFF.source, "gi"), "").replace(/<\/?rt-ask[^>]*>/gi, "").trim(), handoff: shorten(m[1].replace(/\s+/g, " ").trim(), 400) };
 }
 
@@ -217,7 +217,7 @@ export function reviewerCantSee(text) {
   // Only phrases about the Reviewer itself not seeing the work ("I can't see the file", "provide the
   // README for review"), not judgments like "the total is not shown in the table".
   const t = String(text ?? "");
-  return /\b(I|we)\s+(can(no|')t|could(n't| not)|am unable to|was unable to|did(n't| not))\s+(see|view|read|access|open|find)\b/i.test(t) ||
+  return /\b(I|we)\s+(can(no|')t|could(n't| not)|am unable to|was unable to|did(n't| not))\s+(see|view|read|access|open)\s+(the\s+|any\s+|its\s+)?(file|files|readme|contents?|work|project|attachment)\b/i.test(t) ||
     /\b(provide|attach|paste|include)\b.{0,30}\b(the|existing)\s+(file|readme(\.md)?|contents?|text of)\b.{0,30}\b(review|to check|to verify)\b/i.test(t) ||
     /\b(no|not given|wasn't given|weren't given)\s+(file|content|access)\b.{0,20}\b(to review|was shown|were shown|to check)\b/i.test(t);
 }
