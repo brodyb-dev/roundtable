@@ -312,3 +312,12 @@ Merged from the owner's outside suggestion files (docs/handoff-2026-11-30) and a
 - [x] Phase 6: 14 pixel people for agent pictures, Brain shelf, small sci-fi nods with hover notes, Lifeline marks, Calm office
 - [ ] Owner hand checks: TESTING-CHECKLIST 4o
 - [ ] Not done on purpose: true multi-turn teammate questions (follow-ups repeat the first prompt word for word instead, which caching providers charge less for); the Lead stays on the cheaper mid-tier AI (owner choice 2026-11-29)
+
+## Audit fixes (owner's audit 2026-11-30)
+- [x] Office: token board fits its screen, solid fridge, couch pose and draw order, sheriff hat
+- [x] Home: no flicker or jumping cards on reopen; Ollama status updates by itself
+- [x] Team board: square lines with arrows that don't run behind cards, a line into Result
+- [x] Tables, quotes and --- lines in answers
+- [x] Train as its own rail place, with what agents may record and seven sourced principles
+- [ ] Owner hand checks: TESTING-CHECKLIST 4p
+- [ ] Repo tidy-up (READ.md, the patch file, the old zip): waiting for the owner's OK

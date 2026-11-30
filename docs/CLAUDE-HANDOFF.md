@@ -1,19 +1,41 @@
 # Claude handoff: read this first next session
 
-Written 2026-11-29 for the next Claude session. It replaces the stale parts of `START-HERE.md` and `docs/HANDOFF.md` (both are frozen at 2026-11-08; keep them only as history). Owner-facing guide: `READ.md`. Public feature list: `README.md`. Rules: `CLAUDE.md`.
+Updated 2026-11-30 (night) for the next Claude session. Read this, then `CLAUDE.md` (rules). Owner-facing guide: `READ.md` (NOT a duplicate of README: keep it). Public feature list: `README.md`. Open work: section "Open work" below, then `docs/FIX-LIST.md` and `ROADMAP.md`. `START-HERE.md` and `docs/HANDOFF.md` are history (2026-11-08).
 
-## 1. Status right now
+## 1. Status right now (2026-11-30 night)
 
-- Version **1.0.3**, `master`, pushed to github.com/brodyb-dev/roundtable (**private**) on 2026-11-29 night. **Ask before pushing.**
-- Installed: a fresh install (uninstall + install, app data kept) of the newest build, 2026-11-29 night, to A:\Program Files\Roundtable.
-- Tests (2026-11-30): **630 JS** (`npm test`), **41 Rust** + 1 ignored, **117 UI checks** (`npm run test:ui`). **Always `npm run build` after a UI change:** `npm test` doesn't load every UI file, and twice a broken file only showed up in the build.
-- Built 2026-11-29 (see `docs/FIX-LIST.md` sections E, F, G and ROADMAP):
-  - Hands-off Projects: the user is the CEO (plan.js intakePrompt), "Don't give me tasks" (project.noYouTasks), Remove task, Autopilot (project.autopilot turns on runToEnd + noYouTasks + allowAsk; the Lead writes project done checks).
-  - Teamwork: `<handoff>` notes (takeHandoff) passed to later seats and kept in notes/team-log.md (8 entries, cleared per plan); optional `<rt-ask to="...">` one question to a seat connected on the board (project.allowAsk, project.links, canTalk); the Lead steps in once per stuck task (leadRescue: retry, reassign to a same-job seat, rewrite checks).
-  - Builders may send `<rt-edit path><find>..</find><replace>..</replace></rt-edit>` (exactly-once find); prompts put files before the task; one JSON retry for Reviewer and Lead; task.reviewPending avoids paying twice after a stop; unknown prices pause once per run (pausedFor "price").
-  - Office: real layout, night palette, solid fading walls, desk items by job, glass doors, real-time clock, token board (tokenBoard), failed-checks pile (failedChecks), project/weather talk (projectTalk), a visitor (GUESTS). Home: Connections card.
-- Live checks with DeepSeek Flash: home-budget goal planned with zero user tasks ($0.0185); Autopilot website project done in round 1 with the whole-project check ($0.0159).
-- Open: owner hand checks (TESTING-CHECKLIST 4n, 4m, 4l, 4k); not done on purpose: Anthropic prompt caching, one budget per project for Autopilot, renaming the Researcher seat, CRLF line endings in `<rt-edit>` finds.
+- Version **1.0.3** (owner decides bumps), branch `master`, pushed to github.com/brodyb-dev/roundtable (**private**) on 2026-11-30 night with the owner's OK. **Ask before pushing next time.**
+- Installed: clean install (old version uninstalled, app data kept and backed up first) of the 2026-11-30 night build to `A:\Program Files\Roundtable`. App data backups: `C:\Users\brody\Documents\roundtable-appdata-backup-2026-11-30` (before the afternoon install) and `...-2026-11-30-night` (before this one).
+- Tests: **650 JS** (`npm test`), **41 Rust** + 1 ignored (no Rust changes since), **133 UI checks** (`npm run test:ui`; Train added to the places it opens). Always `npm run build` before `test:ui`.
+- What was built on 2026-11-30, newest first:
+  1. The owner's audit (`roundtable_audit_and_fixes.md` + patch + tests, from Downloads; not copied into the repo): see "Audit fixes" below.
+  2. The 7-phase "Universal AI Harness, Living Brain, Agent Training & Pixel Office" spec: see "Built 2026-11-30" below.
+- The owner works with: you as Manager (plan, delegate where useful, `reviewer` before "done", short report). Mockup first for anything visual. Reuse existing code, surgical edits. No emoji. Commit after each fix; push only when asked.
+
+## Open work (agree with the owner first)
+
+1. **Owner hand checks:** `docs/TESTING-CHECKLIST.md` 4p (audit fixes), 4o (the 7 phases), then 4n, 4m, 4l, 4k.
+2. **Repo tidy-up (audit item 10), waiting for the owner's answer:** `READ.md` is the owner's guide, not a duplicate: keep. `roundtable-fixes-patch-v2.js` and `brain_agent_training_universal_harness_vision.md` were tracked on purpose (owner asked, commit bfd027c): could move to `docs/reference/` so coding agents don't mistake them for app code. `docs/reference/ai-hub-v0.2.zip` (460 KB): deleting it from the folder does not shrink git history.
+3. The older list below ("Next session: fixes for tomorrow", written 2026-11-29): items 2, 3, 8 and the token half of 16/17 are done; 15 (token board readability) is partly done (it now fits; bigger rotating text still open). The rest is open.
+4. Ideas the audit raised but we did not build: office `fillPoly` floor/ceil rounding (not needed: no seams found in zoomed screenshots), a stability "controller" object for Home (done more simply inside todayView.js).
+
+## Decisions made (don't re-ask)
+
+- Growth Mode default stays **Manual** (the audit's mockup said Guided; the project rule "the AI never changes Brain notes without OK" wins).
+- The Lead stays on a cheaper mid-tier AI (owner, 2026-11-29). Global top-bar spend ticker stays removed (2026-11-26); the spend pill is on Home only.
+- Training principles: only ones whose source was checked (7 now: OWASP ASI06 and Karpathy's LLM Wiki "lint" step were checked 2026-11-30).
+- "Corrections" can't be turned into auto-saves: they always wait for an OK (Train page says so).
+- Teammate questions: follow-ups repeat the first prompt word for word (cache-friendly), not true multi-turn.
+
+## Audit fixes 2026-11-30 (after a0f6c2e; from the owner's roundtable_audit_and_fixes.md, adapted)
+- Office: token board CSS fits its screen (box-sizing, flex, smaller type); fridge darker; person() turns a quarter for facing "r" (couch, walking right); couch drawn as back part (COUCH_BACK) and near arm (COUCH_FRONT), sitters at their own x + y; sheriff hat without the hair cap. The audit's fillPoly floor/ceil change was NOT made: shared face edges already round the same way; the fridge only blended with the cream wall.
+- Home: refreshTokens keeps the chart while re-reading usage; cardRows caches each card's row span; watchOllama checks every 5 s while Home shows (ollamaStep), refreshModels when Ollama comes up.
+- Team board: src/lib/workspace/teamRoutes.js (pure, tested) routes square lines with arrow markers, lanes under a row, a rail for wrapped rows, a line into Result.
+- Markdown: pipe tables (only once the --- line arrives), > quotes, --- lines.
+- Train: its own rail place (src/ui/trainView.js, lazy loaded), moved out of brainView.js; settings.captureFolders (CAPTURE_KINDS/captureAllowed in seatBrain.js); 7 principles (OWASP ASI06 and Karpathy's LLM Wiki lint step added, both checked 2026-11-30).
+- Not done: deleting READ.md, roundtable-fixes-patch-v2.js and docs/reference/ai-hub-v0.2.zip (the audit's item 10): ask the owner first.
+- Reviewer: ready with minor fixes; all five should-fixes done (green Result line when done, Train focus fallback and no save over an unreadable rules note, Ollama stop also refreshes the AI list, the record how-to lists only the kinds that are on) plus the dead-code nits. Left as nits: smaller-than-GFM tables (1 column, `:--`, escaped pipes), marker ids shared if two boards ever show at once, a failed rule-toggle save leaves the switch flipped.
+- Tests: tests/regression-2026-11-30.test.js; 650 JS, UI 133/133.
 
 ## Built 2026-11-30 (local commits a678391..13a48a7, NOT pushed; ask before pushing)
 
@@ -78,7 +100,7 @@ Also read docs/handoff-2026-11-30/ (four outside suggestion files from Google's 
 cd A:/roundtable
 npm test                                   # all JS tests (~2 s)
 npm run build                              # dist/ (ALWAYS before test:ui: it serves dist/)
-npm run test:ui                            # 117 checks, headless Edge, port 4179/9339
+npm run test:ui                            # 133 checks, headless Edge, port 4179/9339
 export PATH="$HOME/.cargo/bin:$PATH"       # cargo isn't on PATH in fresh shells
 cd src-tauri && cargo test                 # Rust tests
 cargo test --lib recycle -- --ignored      # the real Recycle Bin test (leaves a temp folder in the bin)
@@ -115,7 +137,7 @@ Minor fixes keep the version number; the owner decides bumps (package.json, taur
 
 1. `npm test` and `cargo test` after every change; add a test next to the closest existing one (`tests/final-phase.test.js` for Brain/Tidy, `tests/workspace.test.js`, `tests/token-audit.test.js` for prompt size).
 2. `npm run build` **then** `npm run test:ui` (it serves the old `dist/` otherwise).
-3. Visual check: a throwaway script in the scratchpad that starts `vite` on 5199 plus headless Edge (`--remote-debugging-port`, a temp `--user-data-dir`), then uses `Runtime.evaluate` + `Page.captureScreenshot`; run with `node --experimental-websocket`. In the dev server you can `await import("/src/lib/brain/store.js")` to seed notes. Example from 2026-11-29: `brain-shots.mjs` (scratchpad, may be gone; easy to recreate from `scripts/ui-smoke.mjs`).
+3. Visual check (used a lot on 2026-11-30): `shot.mjs` + a page script in the scratchpad: starts `vite` dev (port 4188) and headless Edge (CDP 9348), runs the page script (which can `await import("/src/ui/officeView.js")` and mount `officeFor(project, ctx)`, or create a demo project with `createProject`/`saveProject` from `/src/lib/workspace/projects.js` (in-memory in the browser) and open it with `openWorkspaceProject`), then saves `Page.captureScreenshot` clips (`scale` 4-5 for pixel art). Env `W`/`H` set the window size. Recreate from `scripts/ui-smoke.mjs` if the scratchpad is gone. Older note: a throwaway script in the scratchpad that starts `vite` on 5199 plus headless Edge (`--remote-debugging-port`, a temp `--user-data-dir`), then uses `Runtime.evaluate` + `Page.captureScreenshot`; run with `node --experimental-websocket`. In the dev server you can `await import("/src/lib/brain/store.js")` to seed notes. Example from 2026-11-29: `brain-shots.mjs` (scratchpad, may be gone; easy to recreate from `scripts/ui-smoke.mjs`).
 4. The `reviewer` agent before anything is called done; fix its must/should items, then commit.
 5. **Subagents must never launch browsers or the app.** Only the main session does.
 

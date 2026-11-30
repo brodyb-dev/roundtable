@@ -212,6 +212,14 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Agent pictures:** Agents > an agent's picture offers 14 pixel people (the first 8 unchanged).
 - [ ] **Office:** the Brain shelf by the Lead's office glows when a seat reads a note; hover the towel, the cube, the dinosaurs and the green terminal for their notes. Settings > Appearance > Calm office makes it calmer.
 
+## 4p. Audit fixes: office, Home, team lines, tables, Train (2026-11-30)
+
+- [ ] **Office:** the wall token board shows all five lines inside its screen (title, number, steady/up, cost, ticker). The fridge looks solid. Someone on the couch sits sideways on it (shoulders along the couch, feet on the floor), the near couch arm in front of the person at the far end. When the sheriff visits, his hat sits on his head with no hair band under it.
+- [ ] **Home:** open Home, go to Chats and back a few times: the Tokens per day card doesn't turn into a loading skeleton and the cards don't jump. With Home open, start Ollama: within about 5 seconds the Connections bar turns green and the local AIs appear; stop it and it turns grey.
+- [ ] **Team board (Projects > Team > Boxes):** lines have square corners and small arrows: the Lead's line splits to each card with a task, a short line between neighbours, longer links run under the row, a line goes into Result. No line runs behind a card, at a wide and a narrow window.
+- [ ] **Tables:** ask an AI for a comparison table: it shows as a real table (numbers right-aligned when the AI asks for it) in Chats and in a project's Output. A "> quote" and a "---" line show as a quote and a line.
+- [ ] **Train (rail):** Train opens its own page; pick Builder and add a rule: it shows under Builder and in me/agent-rules.md. Turn off "Lessons and patterns" and run a task: no learnings/ suggestion appears. The Brain's "Train agents" button opens Train. Seven principles, each Source link opens.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.

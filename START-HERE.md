@@ -1,6 +1,8 @@
 # Start here (for Claude, or anyone picking this up)
 
-> **Newest (2026-11-29 night): read `docs/CLAUDE-HANDOFF.md` first** (current status, stack, commands, pitfalls), then `docs/FIX-LIST.md` (open work; tomorrow's list is in the handoff). The owner's guide is `READ.md`. Everything below is the 2026-11-08 history.
+> **Newest (2026-11-30 night): read `docs/CLAUDE-HANDOFF.md` first.** It has the current status, what's installed and pushed, open work, decisions already made, the stack, commands, how to check work, and pitfalls. Then `CLAUDE.md` (rules). The owner's guide is `READ.md`. Everything below this box is the 2026-11-08 history.
+>
+> Quick start: `cd A:/roundtable && npm test && npm run build && npm run test:ui`. Rust: `export PATH="$HOME/.cargo/bin:$PATH" && cargo test --manifest-path src-tauri/Cargo.toml`. Installer: `npx tauri build --bundles nsis`.
 
 ## Status (2026-11-11): v0.95 built, v0.98 version built. Waiting on the owner's tests.
 
