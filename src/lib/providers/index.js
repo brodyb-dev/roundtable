@@ -70,19 +70,6 @@ export function localEntry(m) {
   };
 }
 
-/**
- * Pure function: models that can answer right now.
- * - Local models: always (if Ollama has any).
- * - Cloud models: only if that provider has an API key, and never in private mode.
- */
-export function filterModels(ollamaModels, settings = {}, apiKeys = {}, cliFound = []) {
-  const added = addedModels(settings, apiKeys);
-  const local = [...ollamaModels.map(localEntry), ...added.filter((m) => m.kind === "local")];
-  if (settings.privateMode) return local;
-  const cloud = CLOUD_MODELS.filter((m) => Boolean(apiKeys[m.provider]?.trim()));
-  return [...local, ...cloud, ...added.filter((m) => m.kind === "cloud"), ...subscriptionModels(settings, cliFound)];
-}
-
 /** A registry entry for a model added from the catalog ("api:groq/llama-3.1-8b-instant"). */
 export function apiEntry(providerId, model) {
   const p = providerById(providerId);
@@ -124,10 +111,12 @@ export function subscriptionModels(settings = {}, cliFound = [], reported = cli.
 }
 
 /**
- * Pure function: models for the model picker. Like filterModels, but in
- * private mode cloud models stay in the list, marked `disabled` with a reason,
- * so people can see why they're missing. Models hidden in Settings > Models
- * are left out unless `includeHidden` is true.
+ * Pure function: models for the model picker.
+ * - Local models: always (if Ollama has any).
+ * - Cloud models: only if that provider has an API key (a blank key doesn't count).
+ * In private mode cloud models stay in the list, marked `disabled` with a reason,
+ * so people can see why they're missing (usableModels() in state.js leaves those out).
+ * Models hidden in Settings > Models are left out unless `includeHidden` is true.
  */
 export function listPickerModels(ollamaModels, settings = {}, apiKeys = {}, { includeHidden = false, cliFound = [] } = {}) {
   const hidden = new Set(settings.hiddenModels ?? []);

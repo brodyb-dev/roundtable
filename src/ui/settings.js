@@ -7,7 +7,7 @@ import { state, on, emit, saveSettings, setExperiment, savePersonas, deleteChats
 import { exportAll, listBody } from "./sidebar.js";
 import { openModelsFolderDialog } from "./modelsFolder.js";
 import { set } from "../lib/storage.js";
-import { CLOUD_MODELS, unloadAll, CLI_MODELS, OTHER_PLANS, openSignIn, planUsage, PROVIDERS, providerById, modelLabel } from "../lib/providers/index.js";
+import { CLOUD_MODELS, unloadAll, CLI_MODELS, OTHER_PLANS, openSignIn, planUsage, PROVIDERS, providerById } from "../lib/providers/index.js";
 import { agentsPage } from "./agentsPage.js";
 import { openServiceSetup } from "./addAi.js";
 import { SERVICES } from "../lib/keys.js";

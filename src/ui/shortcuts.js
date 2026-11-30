@@ -4,7 +4,7 @@ import { h } from "./dom.js";
 import { state, setMode } from "../state.js";
 import { infoDialog, isPopoverOpen, closePopover } from "./focus.js";
 import { toggleSidebar, newChat, isOverlayOpen } from "./sidebar.js";
-import { openComposerModelPicker, isComposerFocused, snapIntoComposer } from "./composer.js";
+import { openComposerModelPicker, snapIntoComposer } from "./composer.js";
 import { openDisagree } from "./compareView.js";
 import { isDisagreeOpen, closeDisagreePanel } from "./disagreePanel.js";
 import { openQuickCapture } from "./todayView.js";
@@ -24,12 +24,6 @@ export const SHORTCUTS = [
   ["Esc", "Stop the answer being written; otherwise close the open popover or panel"],
   ["Ctrl+/", "Show this list"],
 ];
-
-/** Is the user typing in some text field? (Then single-letter keys must type, not act.) */
-function typingSomewhere() {
-  const el = document.activeElement;
-  return el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
-}
 
 export function showShortcutList() {
   infoDialog({

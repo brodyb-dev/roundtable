@@ -1,7 +1,7 @@
 // Tests for agent looks (v0.99.6): icons, accent colors and their contrast.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio, AGENT_PORTRAITS, portraitSvg, boardColumns, layoutForWidth, cardTone, arrowStyle, ARROW_COLORS } from "../src/lib/agentLook.js";
+import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio, portraitSvg, boardColumns, layoutForWidth, cardTone, arrowStyle, ARROW_COLORS } from "../src/lib/agentLook.js";
 import { readFileSync } from "node:fs";
 
 test("14 icons (the first 8 unchanged) and 6 colors, with unique ids", () => {
@@ -116,12 +116,7 @@ test("the Agreed badge text reaches 4.5:1 on its own green tint, in both themes"
 
 // ---------- v0.99.8: detailed portraits ----------
 
-test("every sketch has a detailed portrait; portraitSvg sizes it and thickens the line when small", () => {
-  for (const i of AGENT_ICONS.filter((x) => AGENT_PORTRAITS[x.id])) { // the 8 original sketches (the 6 newer ones are pixel people only)
-    assert.ok(AGENT_PORTRAITS[i.id], `${i.id} has a portrait`);
-    assert.ok((AGENT_PORTRAITS[i.id].match(/M[\d.]|<circle/g) ?? []).length >= 15, `${i.id} is detailed (15+ strokes)`);
-    assert.doesNotMatch(AGENT_PORTRAITS[i.id], /<script|on\w+=|href/i, `${i.id} is plain drawing commands`);
-  }
+test("portraitSvg draws each agent as a pixel person, sized to fit", () => {
   // Since 2026-11-29 the pictures are pixel people (lib/pixelPerson.js), sized to fit.
   const at = (size) => portraitSvg("king", size);
   assert.match(at(48), /width="48" height="48"/);

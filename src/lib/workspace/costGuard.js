@@ -14,10 +14,22 @@ export const OUT_TOKENS = { plan: 600, build: 2500, research: 900, review: 400, 
 
 /** Cost of one call in dollars (0 for free and plan AIs; null when the price is unknown). */
 export function callCost(modelId, promptText, kind = "chat", overrides = {}) {
+  return costForTokens(modelId, estimateTokens(promptText), kind, overrides);
+}
+
+/**
+ * The same as callCost, for a prompt of `chars` characters (about 4 per token, like estimateTokens).
+ * For estimates: no need to build a long dummy string just to measure it.
+ */
+export function callCostChars(modelId, chars, kind = "chat", overrides = {}) {
+  return costForTokens(modelId, Math.ceil(Math.max(0, chars) / 4), kind, overrides);
+}
+
+/** Dollars for `inTok` prompt tokens plus a typical answer of this kind (0 = free, null = price unknown). */
+function costForTokens(modelId, inTok, kind, overrides) {
   if (!modelId) return 0;
   const price = priceFor(modelId, overrides);
   if (!price) return null;
-  const inTok = estimateTokens(promptText);
   const outTok = OUT_TOKENS[kind] ?? OUT_TOKENS.chat;
   return (inTok * price.input + outTok * price.output) / 1_000_000;
 }
@@ -29,12 +41,11 @@ export function callCost(modelId, promptText, kind = "chat", overrides = {}) {
  * @returns {{ low: number, high: number, unknown: boolean }}  unknown = some model has no known price
  */
 export function estimateRun({ tasks, seats, promptChars = 4000, cap = 3, overrides = {}, asks = false, fixRound = false }) {
-  const prompt = "x".repeat(promptChars);
   let low = 0;
   let high = 0;
   let unknown = false;
   const add = (modelId, kind, times) => {
-    const c = callCost(modelId, prompt, kind, overrides);
+    const c = callCostChars(modelId, promptChars, kind, overrides);
     if (c === null) unknown = true;
     return (c ?? 0) * times;
   };

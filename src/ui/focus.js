@@ -72,11 +72,13 @@ export function openPopover({ anchor, content, label, className = "", focusFirst
     if (!box.contains(e.target) && !anchor?.contains(e.target)) close(false);
   };
   box.addEventListener("keydown", onKey);
-  setTimeout(() => document.addEventListener("mousedown", onOutside), 0);
+  // Kept so close() can cancel it: a popover closed before the timer fires never adds the listener.
+  const outsideTimer = setTimeout(() => document.addEventListener("mousedown", onOutside), 0);
   window.addEventListener("resize", close);
 
   function close(returnFocus = true) {
     if (!box.isConnected) return;
+    clearTimeout(outsideTimer);
     untrap();
     document.removeEventListener("mousedown", onOutside);
     window.removeEventListener("resize", close);

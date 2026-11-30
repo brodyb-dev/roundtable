@@ -69,7 +69,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: min(var(--br-left, 260px), 30vw) minmax(0, 1fr) min(var(--br-right, 340px), 35vw);
+  grid-template-columns: min(260px, 30vw) minmax(0, 1fr) min(var(--br-right, 340px), 35vw);
   position: relative; /* the column dividers are placed in here */
 }
 .brain-cols-one { grid-template-columns: minmax(0, 1fr); }

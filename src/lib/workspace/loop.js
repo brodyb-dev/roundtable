@@ -19,7 +19,8 @@
 //
 // Everything outside (AIs, files, approvals, the Brain) comes in through `deps`:
 //   ask({ seat, modelId, system, prompt, kind }) -> { text, costUsd }
-//   runAgent?({ seat, modelId, prompt }) -> { text, costUsd }   (subscription apps in agent mode)
+//   runAgent?({ seat, modelId, prompt, system }) -> { text, costUsd }   (subscription apps in agent mode;
+//     `system` is sent as standing instructions at the top of the app's prompt)
 //   isAgent?(modelId) -> boolean
 //   canEdit(modelId) -> boolean                                 (seats.canEditFiles for that model)
 //   files: { list(), read(path), write(path, text), remove(path), checkpoint(label, paths|null), run(program, args) }
@@ -231,6 +232,17 @@ export function oneOffBlocked(project, deps, modelId, promptText, kind) {
 /** Pure: a seat's instructions with the person's chosen Agent added (the seat keeps its job and limits). */
 export function withAgent(system, agent) {
   return agent?.instructions ? `${system}\n\nYou work as the person's agent "${agent.name}". Its instructions: ${agent.instructions}` : system;
+}
+
+/**
+ * The standing instructions for a subscription app working as the Builder in agent mode: its job,
+ * its slice of the Brain (the person's rules, corrections and notes) and its Agent, like any other
+ * seat. No ACTIONS_HOW (the app edits the files itself) and no look-up or learn tags (nothing reads
+ * the app's answer for them).
+ */
+async function agentSystem(deps, seat, question) {
+  const system = await seatSystem(ROLE_HOW.builder, { deps, seat, question, systemWithBrain, learn: false, lookups: false });
+  return seat.agentId ? withAgent(system, deps.agent?.(seat.agentId)) : system;
 }
 
 async function askSeat(project, deps, seat, { system, prompt, kind }) {
@@ -1007,10 +1019,11 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown, teammates, manyAsks: left > 1, editsFirst }) + earlierAnswer + earlierLookups + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
   const kind = seat.role === "builder" ? "build" : "research";
   const base = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
-  // Every seat gets its own small slice of the Brain (agent mode runs its own tools, so it doesn't).
+  // Every seat gets its own small slice of the Brain (an app in agent mode too, without the tags it can't use).
   // The slice is picked by what stays the same all task long (not the Reviewer's feedback), so rounds 2
   // and 3 send word-for-word the same instructions and providers can reuse them more cheaply.
-  const system = agentMode ? base : await seatSystem(base, { deps, seat, question: `${project.name} ${project.goal} ${task.title} ${task.checks.join(" ")}`, systemWithBrain });
+  const question = `${project.name} ${project.goal} ${task.title} ${task.checks.join(" ")}`;
+  const system = agentMode ? await agentSystem(deps, seat, question) : await seatSystem(base, { deps, seat, question, systemWithBrain });
   if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };
   const before = await fileSnapshot(deps.files);
   let wrote = 0;
@@ -1021,7 +1034,7 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
     if (seat.role === "builder" && deps.isAgent?.(seat.modelId)) {
       // A subscription app edits the files itself (files only). Checkpoint the whole project first.
       await deps.files.checkpoint(`${seat.name}: task ${task.n} (before ${deps.labelOf?.(seat.modelId) ?? "the app"} ran)`, null);
-      const res = await deps.runAgent({ seat, modelId: seat.modelId, prompt });
+      const res = await deps.runAgent({ seat, modelId: seat.modelId, prompt, system });
       cost = countCall(project, seat.modelId, res);
       project.run.spent += cost;
       text = String(res.text ?? "");
@@ -1355,7 +1368,8 @@ export async function messageSeat(project, deps, seat, text, { viaOffice = false
   // What stays the same (project, goal, files) first, so providers can reuse it more cheaply; the conversation last.
   const prompt = `Project: ${project.name}\nGoal: ${project.goal}\n\n${files}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}${notes.text}`;
   const base = builder ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
-  const system = builder && deps.isAgent?.(seat.modelId) ? base : await seatSystem(base, { deps, seat, question: `${project.name} ${project.goal} ${text}`, systemWithBrain, learn: false, lookups: false });
+  const question = `${project.name} ${project.goal} ${text}`;
+  const system = builder && deps.isAgent?.(seat.modelId) ? await agentSystem(deps, seat, question) : await seatSystem(base, { deps, seat, question, systemWithBrain, learn: false, lookups: false });
   // Over the limit (or an unknown price): say so, but don't pause the run (a message isn't part of the plan's run).
   const blocked = oneOffBlocked(project, deps, seat.modelId, system + prompt, builder ? "build" : "chat");
   if (blocked) {
@@ -1368,7 +1382,7 @@ export async function messageSeat(project, deps, seat, text, { viaOffice = false
     let lines = [];
     if (builder && deps.isAgent?.(seat.modelId)) {
       await deps.files.checkpoint(`${seat.name}: your message (before ${deps.labelOf?.(seat.modelId) ?? "the app"} ran)`, null);
-      const res = await deps.runAgent({ seat, modelId: seat.modelId, prompt });
+      const res = await deps.runAgent({ seat, modelId: seat.modelId, prompt, system });
       cost = countCall(project, seat.modelId, res);
       project.run.spent += cost;
       answer = String(res.text ?? "");

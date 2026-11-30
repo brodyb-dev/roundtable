@@ -10,7 +10,7 @@
 // Everything except the weekly review is free: it only reads what's saved.
 // The thinking is in src/lib/today.js (tested).
 
-import { h, icon, render, renderKeepingFocus, announce } from "./dom.js";
+import { h, icon, renderKeepingFocus, announce } from "./dom.js";
 import { state, usableModels, saveSettings, setMode, refreshModels } from "../state.js";
 import { send, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
@@ -24,7 +24,7 @@ import { progressLine } from "../lib/today.js";
 import { proposeChange } from "../lib/brain/store.js";
 import { morningPrompt, suggestNow, monthGrid } from "../lib/today.js";
 import { infoDialog } from "./focus.js";
-import { yourTasks, nextStep, pickForNow, nudges, inboxItems, captureLine, toIcs, weeklyPrompt, dueText } from "../lib/today.js";
+import { yourTasks, nextStep, nudges, inboxItems, captureLine, toIcs, weeklyPrompt, dueText } from "../lib/today.js";
 import { appendToNote, readNote, listNotes, loadQueue, queueSuggestions } from "../lib/brain/store.js";
 import { takeSuggestions, SUGGEST_HOW } from "../lib/brain/suggest.js";
 import { openWorkspaceProject, workspaceFolder } from "./lazyViews.js";
@@ -410,9 +410,12 @@ function startResize(e, el, title, axes) {
     }
     show();
   };
+  // Ends the drag. "pointercancel" (the system took the pointer, e.g. a touch turned into a
+  // scroll) ends it the same way, so the listeners never stay behind.
   const up = async () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
     badge.remove();
     el.classList.remove("is-resizing");
     if (axes.includes("x") && span !== spanOf(title)) await setSpan(title, span);
@@ -420,6 +423,7 @@ function startResize(e, el, title, axes) {
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
 }
 
 /** Keyboard on the corner handle: Left/Right = narrower/wider, Up/Down = shorter/taller (by 40 px). */

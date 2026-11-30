@@ -171,12 +171,19 @@ test("an approval that changed nothing isn't offered for Undo (it would put back
 });
 
 test("Undo refuses when the approved note was deleted afterwards (it would bring it back)", async () => {
-  const p = await proposeChange({ file: "learnings.md", action: "append", text: "- x", seat: "Lead", why: "w" });
-  await approveChange(p.proposal.id);
-  const { deleteFromBrain } = await import("../src/lib/brain/store.js");
-  await deleteFromBrain("learnings.md").catch(() => {});
+  // learnings.md is a protected note (it can't be deleted), so this uses an ordinary note. Before, the
+  // check only ran "if" the delete worked, so the test passed without checking anything.
+  const { writeNote, deleteFromBrain } = await import("../src/lib/brain/store.js");
+  await writeNote("assets/gone.md", "# Gone\n", { seat: "You", approver: "you" });
+  const p = await proposeChange({ file: "assets/gone.md", action: "append", text: "- x", seat: "Lead", why: "w" });
+  assert.equal((await approveChange(p.proposal.id)).ok, true);
+  assert.equal((await deleteFromBrain("assets/gone.md")).ok, true);
+  assert.equal(await readNote("assets/gone.md"), null);
   const [r] = await recentApprovals();
-  if ((await readNote("learnings.md")) === null) assert.match((await undoApproval(r.id)).error, /isn't in the Brain any more/);
+  assert.equal(r.created, false); // the note was there before the approval
+  const res = await undoApproval(r.id);
+  assert.equal(res.ok, false);
+  assert.match(res.error, /isn't in the Brain any more/);
 });
 
 test("a seat's look-up passes its job, so the agent rules note shows only its own rules", async () => {

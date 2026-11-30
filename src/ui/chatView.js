@@ -85,7 +85,15 @@ export function initChatView(container, pillParent, { onCompareThis }) {
   // Team chats show the board here (chatTeam.js).
   initChatTeam({ readingEl, scrollEl, layoutEl, dockEl, scroller, renderChat });
   on("activeChat", renderChat);
-  on("settings", renderChat); // e.g. token meter turned on
+  // Settings changed (e.g. token meter turned on): redraw now if Chat is showing, else once when it opens
+  // again, so saving settings on another page doesn't rebuild a hidden chat every time.
+  let settingsChanged = false;
+  on("settings", () => (state.mode === "chat" ? renderChat() : (settingsChanged = true)));
+  on("mode", () => {
+    if (state.mode !== "chat" || !settingsChanged) return;
+    settingsChanged = false;
+    queueMicrotask(renderChat); // after the page switch has shown the chat
+  });
   renderChat();
 }
 

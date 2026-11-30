@@ -12,8 +12,10 @@ import { isTauri } from "../lib/http.js";
 import { helperSystem, takeChanges, takeTidy, tidyRequest, helperMessages, STARTERS } from "../lib/brain/helper.js";
 import { listProjects } from "../lib/workspace/projects.js";
 import { readAllNotes, proposeChange, approveChange } from "../lib/brain/store.js";
-import { callCost } from "../lib/workspace/costGuard.js";
-import { estimateTokens } from "../lib/pricing.js";
+import { callCostChars } from "../lib/workspace/costGuard.js";
+
+const NOTES_CHARS = 16000; // about how much of your notes the helper reads per question, at most
+const NOTES_TOKENS = Math.ceil(NOTES_CHARS / 4); // the same in tokens (about 4 characters each)
 
 const chat = {
   history: [], // { role: "user"|"assistant", text, modelId?, cost?, proposals?: [{id, file, action}], problems? }
@@ -39,8 +41,9 @@ export function brainHelper({ selected, onChanged }) {
 
   function updateCost() {
     // The notes it reads are about 16,000 characters at most; the estimate assumes that plus the question.
-    const c = callCost(picker.value, "x".repeat(16000 + box.value.length + chat.history.slice(-8).reduce((n, m) => n + m.text.length, 0)), "chat");
-    cost.textContent = !picker.value ? "Add an AI first (+ Add an AI)." : c === null ? `${modelLabel(picker.value)}: price unknown.` : c === 0 ? `${modelLabel(picker.value)}: free (on this PC or your plan).` : `About $${c < 0.01 ? c.toFixed(4) : c.toFixed(2)} per question with ${modelLabel(picker.value)}. It reads your notes each time (about ${estimateTokens("x".repeat(16000)).toLocaleString()} tokens at most).`;
+    // Counted from lengths (no 16,000-character dummy string on every key press).
+    const c = callCostChars(picker.value, NOTES_CHARS + box.value.length + chat.history.slice(-8).reduce((n, m) => n + m.text.length, 0), "chat");
+    cost.textContent = !picker.value ? "Add an AI first (+ Add an AI)." : c === null ? `${modelLabel(picker.value)}: price unknown.` : c === 0 ? `${modelLabel(picker.value)}: free (on this PC or your plan).` : `About $${c < 0.01 ? c.toFixed(4) : c.toFixed(2)} per question with ${modelLabel(picker.value)}. It reads your notes each time (about ${NOTES_TOKENS.toLocaleString()} tokens at most).`;
   }
   box.addEventListener("input", updateCost);
 
@@ -69,7 +72,7 @@ export function brainHelper({ selected, onChanged }) {
         messages: helperMessages(history, q),
         kind: "chat",
         signal: chat.controller.signal,
-        onToken: (t) => ((chat.live += t), drawLive()),
+        onToken: (t) => ((chat.live += t), drawLiveSoon()),
       });
       const { text, changes, problems } = tidy ? takeTidy(res.text) : takeChanges(res.text);
       const proposals = [];
@@ -92,6 +95,13 @@ export function brainHelper({ selected, onChanged }) {
       chat.controller = null;
       draw();
     }
+  }
+
+  // Tokens can arrive 50+ times a second; the answer is redrawn at most once per screen frame
+  // (requestAnimationFrame, the same idea as streamView.js), so slow PCs keep up.
+  let liveFrame = 0;
+  function drawLiveSoon() {
+    if (!liveFrame) liveFrame = requestAnimationFrame(() => ((liveFrame = 0), drawLive()));
   }
 
   function drawLive() {

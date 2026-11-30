@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { handleFor, mentionTargets, parseMentions, findMentions, mentionAtCursor, mentionMenu } from "../src/lib/mentions.js";
 import { parseCliLine, flatten, looksLikeLogin, CLI_MODELS } from "../src/lib/providers/cli.js";
-import { filterModels, subscriptionModels, findModel } from "../src/lib/providers/index.js";
+import { listPickerModels, subscriptionModels, findModel } from "../src/lib/providers/index.js";
 import { priceFor, costFor } from "../src/lib/pricing.js";
 import { formatStats } from "../src/lib/format.js";
 import { DEFAULT_PERSONAS } from "../src/lib/personas.js";
@@ -87,7 +87,7 @@ test("subscription models: only when installed AND turned on, never in private m
   const on = { subscriptions: { "claude-code": true, codex: true } };
   assert.deepEqual(subscriptionModels(on, ["claude-code"]).map((m) => m.id), ["sub:claude-code"]);
   assert.equal(subscriptionModels({}, ["claude-code"]).length, 0);
-  assert.equal(filterModels([], { ...on, privateMode: true }, {}, ["claude-code"]).length, 0);
+  assert.equal(listPickerModels([], { ...on, privateMode: true }, {}, { cliFound: ["claude-code"] }).filter((m) => !m.disabled).length, 0);
   assert.equal(findModel("sub:codex").app, "Codex CLI");
   assert.equal(CLI_MODELS.length, 3);
 });

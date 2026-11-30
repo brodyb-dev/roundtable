@@ -105,20 +105,4 @@ export function wizardChoices(ramGb) {
     };
   });
 }
-
-/**
- * Should Compare/Blind run the local models one after another instead of
- * all at once? Two different local models at the same time need memory for
- * both, which can freeze a PC with less than 16 GB. (The same model twice
- * shares its memory, so that doesn't count.) Unknown memory: be careful.
- * @param {string[]} modelIds  one per column
- * @param {(id: string) => boolean} isLocal
- * @param {number|null} ramGb
- * @returns {{oneAtATime: boolean, note: string}}
- */
-export function planColumnRuns(modelIds, isLocal, ramGb) {
-  const distinctLocal = new Set(modelIds.filter(isLocal));
-  const smallPc = !Number.isFinite(ramGb) || ramGb <= 0 || Math.round(ramGb) < 16;
-  const oneAtATime = distinctLocal.size >= 2 && smallPc;
-  return { oneAtATime, note: oneAtATime ? "Running one at a time to save memory" : "" };
-}
+// (Compare/Blind decide which local models take turns in lib/lineup.js: planRuns.)

@@ -28,14 +28,19 @@ const canvasUrl = (name) => (navigator.userAgent.includes("Windows") ? `http://r
 
 export { canvasItems } from "../lib/canvasItems.js";
 
-export function closeCanvas() {
-  if (!panel) return;
+/** Take the panel off the page and remove its listeners (no focus change). */
+function dropPanel() {
   untrap?.();
   untrap = null;
   unhook?.();
   unhook = null;
-  panel.remove();
+  panel?.remove();
   panel = null;
+}
+
+export function closeCanvas() {
+  if (!panel) return;
+  dropPanel();
   document.body.classList.remove("canvas-open");
   returnTo?.isConnected && returnTo.focus();
 }
@@ -48,7 +53,7 @@ export function closeCanvas() {
  */
 export async function openCanvas(item, opts = {}) {
   if (!panel) returnTo = document.activeElement;
-  panel?.remove();
+  dropPanel(); // replacing an open canvas: its Esc, page-change and focus-trap listeners go with it
   let tab = item.kind === "page" ? "preview" : "view";
   const body = h("div", { class: "canvas-body" });
   const tabs = item.kind === "page" ? h("div", { class: "segmented", role: "group", "aria-label": "Show" }, tabBtn("preview", "Preview"), tabBtn("code", "Code")) : null;

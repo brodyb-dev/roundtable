@@ -25,7 +25,6 @@ import { newChat } from "./ui/sidebar.js";
 import { showMessage, showBanner } from "./ui/banner.js";
 import { onStorageFull } from "./lib/storage.js";
 import { h } from "./ui/dom.js";
-import { getRamGb } from "./lib/ram.js";
 import { retiringModels, savedModelIds } from "./lib/retired.js";
 import { initAppLog, logEvent } from "./lib/applog.js";
 import { maybeShowWhatsNew } from "./ui/whatsNew.js";
@@ -206,7 +205,6 @@ async function start() {
   });
 
   showView();
-  state.ramGb = await getRamGb(); // used to decide if local models take turns in Compare
   await refreshModels();
   maybeShowWhatsNew(pkg.version); // also remembers the version on a first run, so new installs never see it
   if (!state.settings.wizardDone) openWizard();

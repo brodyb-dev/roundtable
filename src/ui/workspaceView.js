@@ -13,9 +13,9 @@ import { projectFolder } from "../lib/brain/projects.js";
 import { h, icon, render, renderKeepingFocus, announce, svgEl } from "./dom.js";
 import { listBody, refreshAttention } from "./sidebar.js";
 import { noAiNote } from "./noAiNote.js";
-import { state, usableModels, setMode, saveSettings, emit as tell } from "../state.js";
+import { state, usableModels, setMode, saveSettings, emit as tell, on } from "../state.js";
 import { officeFor, stopOffice } from "./officeView.js";
-import { brainAnnex } from "./brainAnnex.js";
+import { brainAnnex, stopAnnex } from "./brainAnnex.js";
 import { send, findModel, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
 import { infoDialog, confirmDialog } from "./focus.js";
@@ -26,7 +26,7 @@ import { intake, runPlan, messageSeat, markYoursDone, simpleAnswer, modeOf, answ
 import { howItWorks, taskFlow, teamLinks } from "../lib/workspace/plan.js";
 import { teamRoutes } from "../lib/workspace/teamRoutes.js";
 import { estimateRun } from "../lib/workspace/costGuard.js";
-import { breakdownPrompt, parseSteps, STEP_SIZES, dueText, progressLine } from "../lib/today.js";
+import { breakdownPrompt, parseSteps, dueText, progressLine } from "../lib/today.js";
 import { proposeChange } from "../lib/brain/store.js";
 import { openFocus } from "./focusSession.js";
 import { columnDivider, applyWidths } from "./splitter.js";
@@ -75,6 +75,16 @@ const ws = {
 
 export function initWorkspace(container) {
   viewEl = container;
+  on("mode", leaveProjectsPage);
+}
+
+/** Another page opened: the office, the Brain annex and the board's size watcher stop until Projects shows again. */
+function leaveProjectsPage() {
+  if (state.mode === "workspace") return;
+  stopOffice();
+  stopAnnex();
+  boardObserver?.disconnect();
+  boardObserver = null;
 }
 
 /** Show the Workspace (called when the page opens). */
@@ -619,8 +629,11 @@ function teamArea(p) {
   const pick = (v, label) => h("button", { type: "button", "aria-pressed": String(show === v), onclick: () => saveSettings({ officeShow: v }).then(draw) }, label);
   const switcher = h("div", { class: "segmented ws-office-show", role: "group", "aria-label": "Show the team as" }, pick("both", "Both"), pick("office", "Office"), pick("boxes", "Boxes"));
   const approvals = p.messages.filter((m) => m.kind === "approval" && m.gate?.state === "waiting" && ws.waiting.has(m.id)).length;
-  if (show === "boxes") stopOffice(); // nothing keeps drawing or listening while the office is off
-  const office = show === "boxes" ? null : officeFor(p, { busy: ws.busy, liveSeat: ws.live?.seat ?? null, approvals, onNote: (seat, text) => deskNote(p, seat, text), onShortenGoal: () => shortenBoardGoal(p), labelOf: modelLabel });
+  // Nothing keeps drawing or listening while the office is off, or while another page shows (a run
+  // still redraws this page in the background; the office comes back when Projects opens again).
+  const noOffice = show === "boxes" || state.mode !== "workspace";
+  if (noOffice) stopOffice();
+  const office = noOffice ? null : officeFor(p, { busy: ws.busy, liveSeat: ws.live?.seat ?? null, approvals, onNote: (seat, text) => deskNote(p, seat, text), onShortenGoal: () => shortenBoardGoal(p), labelOf: modelLabel });
   // The Brain annex sits beside the office: who's who at the table, and lines to the notes they use.
   const annex = brainAnnex(p, { labelOf: modelLabel, redraw: draw });
   return h("div", { class: "ws-team-area" }, switcher, h("div", { class: `ws-office-row${state.settings.brainAnnex === false ? " annex-closed" : ""}` }, office, annex), show === "office" ? null : teamBoard(p));
@@ -1546,11 +1559,12 @@ function deps(p) {
         ws.live = null;
       }
     },
-    runAgent: async ({ seat, modelId, prompt }) => {
+    // system: the seat's job, rules, Brain notes and Agent; the app gets them at the top of its prompt.
+    runAgent: async ({ seat, modelId, prompt, system }) => {
       ws.live = { seat: seat.name, role: seat.role, modelId, text: "" };
       drawSoon();
       try {
-        const res = await send({ modelId, messages: [{ role: "user", content: prompt }], kind: "agent", agentFolder: p.folder, signal: ws.controller?.signal, onToken: (t) => ((ws.live.text += t), updateLive()) });
+        const res = await send({ modelId, system, messages: [{ role: "user", content: prompt }], kind: "agent", agentFolder: p.folder, signal: ws.controller?.signal, onToken: (t) => ((ws.live.text += t), updateLive()) });
         return { text: res.text, costUsd: res.costUsd ?? 0, inTok: res.inputTokens, outTok: res.outputTokens };
       } finally {
         ws.live = null;

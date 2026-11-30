@@ -118,6 +118,7 @@ export async function runAction(action, info = {}) {
       setMode("settings", { settingsSection: "subscriptions" });
       break;
     case "openApiKeys":
+    case "openKeys": // the same: both names are used by banners
       setMode("settings", { settingsSection: "keys" });
       break;
     case "turnOffPrivateMode":
@@ -135,9 +136,6 @@ export async function runAction(action, info = {}) {
       break;
     case "newChat":
       hooks.newChat?.();
-      break;
-    case "openKeys":
-      hooks.openSettings?.("keys");
       break;
     case "undoTrash":
       await hooks.undoTrash?.();

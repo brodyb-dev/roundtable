@@ -14,7 +14,7 @@
 // lib/agentLook.js (tested without a browser).
 
 import { h, icon } from "./dom.js";
-import { state } from "../state.js";
+import { state, on } from "../state.js";
 import { modelLabel } from "../lib/providers/index.js";
 import { agentTitle, statusLine, stepEvent } from "../lib/orchestrator.js";
 import { loopLayout, linkWords, boardColumns, layoutForWidth, lookOf, cardTone, arrowStyle, roundedPath } from "../lib/agentLook.js";
@@ -40,6 +40,10 @@ function stopWatching(board) {
 export function sweepBoards() {
   for (const board of [...watched.keys()]) if (!board.isConnected) stopWatching(board);
 }
+// Switching chat or page can remove a board without drawing a new one. queueMicrotask runs the
+// sweep right after the listeners that redraw the page, so removed boards are already detached.
+on("activeChat", () => queueMicrotask(sweepBoards));
+on("mode", () => queueMicrotask(sweepBoards));
 const openDrawers = new Set(); // cards whose ▾ drawer is open, kept across redraws
 
 /** A step stopped by the run's spending limit shows as paused, not failed (its Retry button says Continue). */
