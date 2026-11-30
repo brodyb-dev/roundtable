@@ -899,11 +899,11 @@ async function fixRound(project, deps) {
   // Ask the Lead for a few fix tasks, aimed at the failing checks only.
   const working = project.seats.filter((s) => s.role !== "lead" && s.modelId);
   const fixGoal = `${project.goal}\n\nThe work so far is done, but these project done checks still fail. Plan only the tasks needed to fix them:\n${verdict.checks.filter((c) => !c.pass).map((c) => `- ${c.check}${c.why ? ` (${c.why})` : ""}`).join("\n")}`;
-  const fixPrompt = intakePrompt({ goal: fixGoal, projectName: project.name, kind: project.kind, files: (await deps.files.list()).map(([p]) => p), seats: working, coach: Boolean(project.coach) });
+  const fixPrompt = intakePrompt({ goal: fixGoal, projectName: project.name, kind: project.kind, files: (await deps.files.list()).map(([p]) => p), seats: working, coach: Boolean(project.coach), noYou: Boolean(project.noYouTasks), links: (project.links ?? []).map((l) => `${seatByKey(project.seats, l.a)?.name ?? l.a} <-> ${seatByKey(project.seats, l.b)?.name ?? l.b}`) });
   if (!(await canSpend(project, deps, lead.modelId, ROLE_HOW.lead + fixPrompt, "plan"))) return "paused";
   try {
     const res = await askSeat(project, deps, lead, { system: ROLE_HOW.lead, prompt: fixPrompt, kind: "plan" });
-    const parsed = parseIntake(res.text, working.map((s) => seatKey(s)));
+    const parsed = parseIntake(res.text, working.map((s) => seatKey(s)), [], { noYou: Boolean(project.noYouTasks) }); // fix tasks respect "Don't give me tasks" too
     if (!parsed.tasks?.length) return false;
     const start = run.plan.tasks.length;
     for (const t of parsed.tasks.slice(0, 4)) run.plan.tasks.push({ ...t, n: start + t.n, uses: (t.uses ?? []).map((u) => start + u), fix: true });
