@@ -321,14 +321,19 @@ export async function readVersion(path, id) {
  * "Put this version back": the note gets the earlier text again. The text it had
  * until now is kept as a version too, so this can be undone the same way.
  */
-export async function restoreVersion(path, id, { expect } = {}) {
+export function restoreVersion(path, id, { expect } = {}) {
+  return oneAtATime(() => restoreNow(path, id, { expect }));
+}
+
+// The work of restoreVersion, for callers already in the oneAtATime queue (it would wait on itself).
+async function restoreNow(path, id, { expect } = {}) {
   let text;
   try {
     text = await readVersion(path, id);
   } catch (err) {
     return { ok: false, error: errorText(err, "That earlier version couldn't be read.") };
   }
-  return writeNote(path, text, { seat: "You", approver: "you", action: "restore", expect });
+  return writeNow(path, () => text, { seat: "You", approver: "you", action: "restore", expect });
 }
 
 // ---------- The review queue ----------
@@ -449,19 +454,23 @@ export async function recentApprovals() {
  * Undo one approval.
  * @returns {Promise<{ ok: true } | { ok: false, error }>}
  */
-export async function undoApproval(id) {
-  const e = (await get("brainApproved", [])).find((x) => x.id === id);
-  if (!e) return { ok: false, error: "That approval can't be undone any more." };
-  const now = await readNote(e.file);
-  if (now === null && !e.created) return { ok: false, error: `${e.file} isn't in the Brain any more, so there's nothing to put back.` };
-  if (now !== null && textPrint(now) !== e.after) return { ok: false, error: `${e.file} has changed since it was approved, so Undo would lose that change. Open the note and use Earlier versions instead.` };
-  let r;
-  if (e.created) r = now === null ? { ok: true } : await deleteFromBrain(e.file, { seat: "You", approver: "you (undo)" });
-  else if (e.versionId) r = await restoreVersion(e.file, e.versionId, { expect: now }); // refused if it changes in between
-  else r = { ok: false, error: `No earlier version of ${e.file} was kept, so it can't be put back. Open the note to change it.` };
-  // Read the list again: an approval made meanwhile (Growth mode, during a run) must not be dropped.
-  if (r.ok) await set("brainApproved", (await get("brainApproved", [])).filter((x) => x.id !== id));
-  return r.ok ? { ok: true } : r;
+export function undoApproval(id) {
+  // In the same queue as every Brain write, so an approval or save at the same moment (Growth Mode
+  // during a run) can't slip in between the checks below and the undo itself.
+  return oneAtATime(async () => {
+    const e = (await get("brainApproved", [])).find((x) => x.id === id);
+    if (!e) return { ok: false, error: "That approval can't be undone any more." };
+    const now = await readNote(e.file);
+    if (now === null && !e.created) return { ok: false, error: `${e.file} isn't in the Brain any more, so there's nothing to put back.` };
+    if (now !== null && textPrint(now) !== e.after) return { ok: false, error: `${e.file} has changed since it was approved, so Undo would lose that change. Open the note and use Earlier versions instead.` };
+    let r;
+    // removeNow / restoreNow, not deleteFromBrain / restoreVersion: those wait for this queue, which is busy with this undo.
+    if (e.created) r = now === null ? { ok: true } : await removeNow(e.file, { seat: "You", approver: "you (undo)" });
+    else if (e.versionId) r = await restoreNow(e.file, e.versionId, { expect: now }); // refused if it changes in between
+    else r = { ok: false, error: `No earlier version of ${e.file} was kept, so it can't be put back. Open the note to change it.` };
+    if (r.ok) await set("brainApproved", (await get("brainApproved", [])).filter((x) => x.id !== id));
+    return r.ok ? { ok: true } : r;
+  });
 }
 
 /** "Reject": drop it. The note is never touched. */

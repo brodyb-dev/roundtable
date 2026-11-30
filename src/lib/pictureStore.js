@@ -15,6 +15,7 @@
 import { isTauri } from "./http.js";
 import { newId } from "./chats.js";
 import { PICTURE_FILE, pictureFileName, pictureFilesIn } from "./files.js";
+import { get } from "./storage.js";
 
 // Recently used pictures, so showing a chat and then sending it reads each file once.
 // Kept small on purpose (memory): about 12 pictures of ~300 KB each.
@@ -114,16 +115,51 @@ export async function withPictureData(messages) {
   return out;
 }
 
+/** Pure: the picture files of these messages that no other chat or comparison uses (`keep`). */
+export function picturesToDelete(messages, keep = new Set()) {
+  return pictureFilesIn(messages).filter((file) => !keep.has(file));
+}
+
+/**
+ * The picture files that chats and comparisons NOT being deleted still use. A picture file can be
+ * shared (the * repeat shortcut points a new message at the same file, and a saved comparison keeps
+ * the files of its question), so deleting one chat must not delete a picture another one shows.
+ * @param {{id: string, messages?: object[]}[]} chats  the chats that stay (open ones have their messages loaded)
+ * @param {{id: string}[]} compares  the saved comparisons that stay
+ * @returns {Promise<Set<string>>}
+ */
+export async function picturesStillUsed(chats = [], compares = []) {
+  const used = new Set();
+  if (!isTauri()) return used; // only the desktop app keeps pictures as shared files
+  const addAll = (messages) => pictureFilesIn(messages).forEach((f) => used.add(f));
+  for (const chat of chats) {
+    try {
+      addAll(chat.messages ?? (await get(`chat:${chat.id}`, [])));
+    } catch {
+      /* a chat that can't be read doesn't stop the delete */
+    }
+  }
+  for (const c of compares) {
+    try {
+      addAll([{ images: (await get(`compare:${c.id}`, null))?.images ?? [] }]);
+    } catch {
+      /* the same */
+    }
+  }
+  return used;
+}
+
 /**
  * Delete the picture files of these messages (when a chat is deleted).
  * Missing files are fine. Problems are returned, never thrown, so deleting a
  * chat always works even if a picture file can't be removed.
+ * keep: picture files another chat or comparison still shows (see picturesStillUsed); they stay.
  * @returns {Promise<number>} how many files couldn't be deleted
  */
-export async function deletePicturesIn(messages) {
+export async function deletePicturesIn(messages, { keep = new Set() } = {}) {
   if (!isTauri()) return 0;
   let failed = 0;
-  for (const file of pictureFilesIn(messages)) {
+  for (const file of picturesToDelete(messages, keep)) {
     recent.delete(file);
     try {
       await invoke("delete_picture", { file });

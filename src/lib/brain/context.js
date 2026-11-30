@@ -18,6 +18,15 @@ export const MAX_PROJECT = 3; // other notes in the linked project
 
 const ALWAYS = ["map.md", "corrections.md"];
 const NEVER = new Set(["changelog.md"]);
+/**
+ * The person's rules and corrections are instructions, not background: they are never dropped to fit
+ * the budget (like map.md), and each keeps at least this many characters even when the budget is used up.
+ */
+export const PROTECTED_CHARS = 1200;
+// Notes that grow at the bottom (newest last). When one is too long, its END is kept, not its start.
+const APPEND_ONLY = /(^|\/)(corrections|learnings|progress)\.md$/i;
+/** Pure: does this note grow at the bottom, so its newest lines are at the end? */
+export const isAppendOnly = (path) => APPEND_ONLY.test(String(path ?? ""));
 // Common words that say nothing about the topic. Without them, "say done" matched every
 // project note with a "done" checklist and sent notes the question had nothing to do with.
 const STOP = new Set(
@@ -140,7 +149,8 @@ export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [],
     .map((f) => {
       const nameWords = wordsOf(f.path.replace(/\.md$/i, ""));
       const heading = f.text.split("\n").find((l) => /^#{1,3}\s/.test(l)) ?? "";
-      const headWords = wordsOf(`${heading} ${f.text.slice(0, 600)}`);
+      // A note that grows at the bottom (learnings.md...) is matched on its newest lines too.
+      const headWords = wordsOf(`${heading} ${f.text.slice(0, 600)}${isAppendOnly(f.path) ? ` ${f.text.slice(-600)}` : ""}`);
       const hits = [...q].filter((w) => nameWords.has(w) || headWords.has(w));
       const score = [...q].reduce((s, w) => s + (nameWords.has(w) ? 2 : 0) + (headWords.has(w) ? 1 : 0), 0);
       return { f, score, hits };
@@ -161,25 +171,51 @@ export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [],
   if (project) {
     for (const f of usable.filter((x) => x.path.startsWith(`${project}/`) && x.path !== `${project}/README.md`).slice(0, MAX_PROJECT)) add(f, "In this project");
   }
-  // Fit the budget: shorten long notes, drop what doesn't fit (map.md always stays).
+  // Fit the budget: shorten long notes, drop what doesn't fit. map.md, the rules and corrections.md
+  // always stay (each keeps at least PROTECTED_CHARS), so a big map.md can't push the rules out.
   let left = budget;
   const out = [];
   for (const c of chosen) {
-    if (left <= 200 && c.path !== "map.md") break;
-    const room = Math.min(PER_NOTE_CHARS, Math.max(left, 200));
+    const kept = c.path === "map.md" || isMandatory(c.path);
+    if (left <= 200 && !kept) continue; // `continue`, not `break`: a protected note later in the list still goes in
+    const room = Math.min(PER_NOTE_CHARS, Math.max(left, kept && c.path !== "map.md" ? PROTECTED_CHARS : 200));
     const cut = c.text.length > room;
-    const text = cut ? `${c.text.slice(0, room).replace(/\s+\S*$/, "")}\n(... shortened)` : c.text;
+    const text = cut ? shortenNote(c.path, c.text, room) : c.text;
     left -= text.length;
     out.push({ path: c.path, text, why: c.why, cut });
   }
   return out;
 }
 
-/** The notes as one block for the system prompt (after the agent's own instructions). */
+/**
+ * Pure: a note shortened to about `room` characters. Most notes keep their start; a note that grows
+ * at the bottom (corrections.md, learnings.md, progress.md) keeps its END, where the newest entries are.
+ */
+export function shortenNote(path, text, room) {
+  if (!isAppendOnly(path)) return `${text.slice(0, room).replace(/\s+\S*$/, "")}\n(... shortened)`;
+  const tail = text.slice(-room);
+  const fromLine = tail.indexOf("\n"); // start at a whole line, so the first entry isn't cut mid-word
+  return `(... older entries left out)\n${fromLine >= 0 && fromLine < tail.length - 1 ? tail.slice(fromLine + 1) : tail}`;
+}
+
+/** Pure: is this note one the AI must follow (the agent rules, corrections.md), not just background? */
+export const isMandatory = (path) => path === RULES_NOTE || path === "corrections.md";
+
+/**
+ * The notes as blocks for the system prompt (after the agent's own instructions).
+ * The person's rules and corrections come first, as instructions to follow; the other notes come
+ * after, as background ("use them where they help"). Small models treated rules inside the
+ * background block as optional (audit 2026-11-30, Mockup 1), so they're kept apart.
+ */
 export function brainBlock(notes) {
   if (!notes.length) return "";
-  const parts = notes.map((n) => `### ${n.path}\n${n.text.trim()}`);
-  return `The person keeps notes for the AIs they work with (their "Brain"). Use them where they help; the person's message wins if they disagree. Never repeat these notes back unless asked.\n\n${parts.join("\n\n")}`;
+  const part = (n) => `### ${n.path}\n${n.text.trim()}`;
+  const must = notes.filter((n) => isMandatory(n.path));
+  const rest = notes.filter((n) => !isMandatory(n.path));
+  const blocks = [];
+  if (must.length) blocks.push(`Mandatory: the person's rules and corrections below are instructions you must follow in this work, not background notes. Only the person's own message can override them.\n\n${must.map(part).join("\n\n")}`);
+  if (rest.length) blocks.push(`The person keeps notes for the AIs they work with (their "Brain"). Use them where they help; the person's message wins if they disagree. Never repeat these notes back unless asked.\n\n${rest.map(part).join("\n\n")}`);
+  return blocks.join("\n\n");
 }
 
 /**

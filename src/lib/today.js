@@ -12,9 +12,10 @@ const DAY = 24 * 60 * 60 * 1000;
 /** Days from today to a YYYY-MM-DD date (negative = overdue). */
 export function daysUntil(due, now = new Date()) {
   if (!due) return null;
-  const [y, m, d] = due.split("-").map(Number);
+  const [y, m, d] = String(due).split("-").map(Number);
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  return Math.round((new Date(y, m - 1, d) - start) / DAY);
+  const days = Math.round((new Date(y, m - 1, d) - start) / DAY);
+  return Number.isNaN(days) ? null : days; // a date that can't be read ("next week") counts as no date, not NaN
 }
 
 /** "today", "tomorrow", "in 3 days", "2 days late" */
@@ -45,12 +46,13 @@ export function yourTasks(projects, now = new Date()) {
 /** The one next step for a project, in plain words (free, from its saved plan). */
 export function nextStep(p) {
   const run = p.run;
+  // The Lead's questions come before any plan exists, so this is checked first (it was never reached before).
+  if (run?.status === "questions") return "Answer the Lead's questions.";
   if (!run?.plan) return p.goal ? "Press Plan it so the Lead can plan the first steps." : "Write down what you want to get done.";
   const open = run.plan.tasks.find((t) => t.state !== "passed");
   if (!open) return run.status === "done" ? "All done. Start the next step, or save it as a template." : "Every task passed: press Continue so the Lead can sum up.";
   if (open.seat === "you") return `Your step: ${open.title}${open.due ? ` (${dueText(open.due)})` : ""}`;
   if (run.status === "ready") return "Look over the plan and press Run.";
-  if (run.status === "questions") return "Answer the Lead's questions.";
   if (run.status === "paused" && run.pausedFor === "needs-you") return `The table needs you on task ${open.n}: open the project to see what's missing.`;
   if (["paused", "stopped", "stuck"].includes(run.status)) return `The table is ${run.status === "stuck" ? "stuck on" : "paused at"} task ${open.n}: open the project to continue.`;
   return `The table is on task ${open.n}: ${open.title}`;

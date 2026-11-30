@@ -129,6 +129,8 @@ export function newSeat(seats, role) {
 export function mentionedSeat(text, seats) {
   const m = String(text ?? "").match(/^\s*@([a-z][\w-]*)\b\s*([\s\S]*)$/i);
   if (!m) return null;
-  const seat = seats.find((s) => s.name.toLowerCase() === m[1].toLowerCase() || s.role === m[1].toLowerCase());
+  const want = m[1].toLowerCase();
+  // By key first ("@builder-2" is the second Builder), then by name, then by job (the first seat with it).
+  const seat = seats.find((s) => seatKey(s) === want) ?? seats.find((s) => s.name.toLowerCase() === want) ?? seats.find((s) => s.role === want);
   return seat ? { seat, text: m[2].trim() } : null;
 }

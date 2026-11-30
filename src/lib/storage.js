@@ -26,7 +26,7 @@ const KEYS_FILE = "api-keys.json";
 const BROWSER_PREFIX = "roundtable:";
 
 const memory = new Map(); // used only when there's no Tauri and no localStorage
-const openStores = new Map(); // file name -> loaded Tauri store (load each file once)
+const openStores = new Map(); // file name -> promise of the loaded Tauri store (load each file once)
 
 // Each chat's messages live under their own key, "chat:<id>", so only the
 // open chat has to be loaded into memory. Ids are letters and numbers only.
@@ -39,13 +39,27 @@ function checkKey(key) {
   }
 }
 
-async function tauriStoreFor(key) {
+function tauriStoreFor(key) {
   const file = key === "apiKeys" || key === "apiKeysEnc" ? KEYS_FILE : DATA_FILE; // keys (plain backup or locked) get their own file
+  // The PROMISE of the loaded store is kept, at once: two reads at startup used to both see "not open
+  // yet" and load the file twice, each with its own copy, so a save to one could be lost.
   if (!openStores.has(file)) {
-    const { load } = await import("@tauri-apps/plugin-store");
-    openStores.set(file, await load(file, { autoSave: true }));
+    const opening = import("@tauri-apps/plugin-store").then(({ load }) => load(file, { autoSave: true }));
+    openStores.set(file, opening);
+    opening.catch(() => openStores.delete(file)); // a failed open is tried again next time
   }
   return openStores.get(file);
+}
+
+/** Pure: saved browser text as a value; text that isn't valid JSON (damaged, or edited by hand) gives `fallback`. */
+export function parseSaved(raw, fallback) {
+  if (raw === null || raw === undefined) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    console.warn("Roundtable: a saved value couldn't be read, so its default is used.");
+    return fallback;
+  }
 }
 
 function hasLocalStorage() {
@@ -68,8 +82,7 @@ export async function get(key, fallback = null) {
     return value ?? fallback;
   }
   if (hasLocalStorage()) {
-    const raw = localStorage.getItem(BROWSER_PREFIX + key);
-    return raw === null ? fallback : JSON.parse(raw);
+    return parseSaved(localStorage.getItem(BROWSER_PREFIX + key), fallback);
   }
   // structuredClone gives back a copy, so callers can't change saved data by accident.
   return memory.has(key) ? structuredClone(memory.get(key)) : fallback;

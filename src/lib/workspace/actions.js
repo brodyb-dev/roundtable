@@ -35,8 +35,24 @@ To delete a file: <rt-delete path="name.ext"/>
 To run a command in the project folder (python, py, node, npm, git or openscad only): <rt-run>python main.py</rt-run> (export a 3D model: <rt-run>openscad -o model.stl model.scad</rt-run>)
 Rules: paths are relative to the project folder; never write outside it; no secrets or keys in files; the person approves deletes and commands before they happen. Outside the blocks, say briefly what you changed and why.`;
 
-// One pattern for all three blocks, so they're carried out in the order the AI wrote them.
-const ANY_BLOCK = /<rt-file\s+path\s*=\s*["']([^"'<>]{1,240})["']\s*>([\s\S]*?)<\/rt-file>|<rt-delete\s+path\s*=\s*["']([^"'<>]{1,240})["']\s*\/?>(?:\s*<\/rt-delete>)?|<rt-run>([\s\S]{1,500}?)<\/rt-run>/gi;
+/**
+ * Added to a Builder's prompt on a fix round (after the Reviewer sent the work back). It's in the
+ * prompt, not in ACTIONS_HOW, so the instructions stay word for word the same every round (cheaper).
+ */
+export const FIX_ROUND_HOW = "The files already exist: change only what the fixes need with <rt-edit> (find/replace), instead of rewriting whole files with <rt-file>. Rewrite a whole file only if most of it changes.";
+
+// One pattern for all four blocks, so they're carried out in the order the AI wrote them (a whole
+// file and then a part-of-file edit to it must happen in that order, not the other way round).
+const ANY_BLOCK = /<rt-file\s+path\s*=\s*["']([^"'<>]{1,240})["']\s*>([\s\S]*?)<\/rt-file>|<rt-delete\s+path\s*=\s*["']([^"'<>]{1,240})["']\s*\/?>(?:\s*<\/rt-delete>)?|<rt-run>([\s\S]{1,500}?)<\/rt-run>|<rt-edit\s+path\s*=\s*["']([^"'<>]{1,240})["']\s*>([\s\S]*?)<\/rt-edit>/gi;
+
+// Blocks cut off before their end (Stop, or the answer hit its length limit). Complete blocks are
+// already taken out when these are looked for, so what's left is an unfinished one.
+const CUT_BLOCKS = [
+  [/<rt-file\s+path\s*=\s*["']([^"'<>]{1,240})["'][\s\S]*$/i, (p) => `The answer stopped part-way through ${p}, so that file wasn't written.`],
+  [/<rt-edit\s+path\s*=\s*["']([^"'<>]{1,240})["']?[\s\S]*$/i, (p) => `The answer stopped part-way through a change to ${p}, so that change wasn't made.`],
+  [/<rt-delete\b[\s\S]*$/i, () => "The answer stopped part-way through a delete, so nothing was deleted."],
+  [/<rt-run>[\s\S]*$/i, () => "The answer stopped part-way through a command, so it wasn't run."],
+];
 
 /** A file's text without a surrounding ``` code fence (some models add one), and with one final newline. */
 export function unfence(text) {
@@ -62,10 +78,19 @@ export function parseCommand(line) {
 }
 
 const SCAD_FORMATS = ["stl", "binstl", "asciistl", "off", "amf", "3mf", "png", "svg", "dxf", "pdf"];
-/** A file name inside the project: no drive ("C:"), no leading slash, no "..", no ":" anywhere. */
+/**
+ * True for Windows' reserved device names ("CON", "nul.txt", "COM1"...): never usable as file names.
+ * The same check is in project_fs.rs (is_device_name).
+ */
+export const isDeviceName = (part) => /^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM\d|LPT\d)$/i.test(String(part ?? "").split(".")[0]);
+/**
+ * A file name inside the project: no drive ("C:"), no leading slash, no "..", no ":" anywhere,
+ * no hidden names (".roundtable", ".git", "."), no empty parts and no Windows device names ("NUL").
+ * The same rule is in project_fs.rs (inside_project).
+ */
 const insideProject = (p) => {
   const s = String(p ?? "").replace(/\\/g, "/");
-  return Boolean(s) && !s.startsWith("/") && !s.includes(":") && !s.split("/").includes("..");
+  return Boolean(s) && !s.startsWith("/") && !s.includes(":") && s.split("/").every((part) => part && !part.startsWith(".") && !isDeviceName(part));
 };
 /** "-D width=40" or "-D solid=true": a name and a plain number or true/false (no strings, no paths). */
 const defineOk = (d) => /^[A-Za-z_]\w*=(true|false|-?\d+(\.\d+)?)$/.test(String(d ?? ""));
@@ -160,7 +185,8 @@ export function applySingleEdit(fileText, find, replace) {
 
 /**
  * Take the action blocks out of an answer.
- * @returns {{ text: string, actions: ({type:"write",path,text}|{type:"delete",path}|{type:"run",command,program,args})[], problems: string[] }}
+ * @returns {{ text: string, actions: ({type:"write",path,text}|{type:"edit",path,edits}|{type:"delete",path}|{type:"run",command,program,args})[], problems: string[] }}
+ *   actions are in the order the AI wrote them.
  *   problems: blocks that were refused (bad path, program not allowed, too many), in plain words
  */
 export function takeActions(answer) {
@@ -171,18 +197,16 @@ export function takeActions(answer) {
     if (actions.length >= MAX_ACTIONS) return problems.push(`More than ${MAX_ACTIONS} changes in one answer: the rest were left out.`);
     actions.push(a);
   };
-  // Part-of-file edits first: <rt-edit path="..."><find>...</find><replace>...</replace></rt-edit>
-  text = text.replace(/<rt-edit\s+path\s*=\s*["']([^"'<>]{1,240})["']\s*>([\s\S]*?)<\/rt-edit>/gi, (_, filePath, body) => {
-    const clean = cleanFilePath(filePath);
-    const edits = [...body.matchAll(/<find>([\s\S]*?)<\/find>\s*<replace>([\s\S]*?)<\/replace>/gi)].map((m) => ({ find: m[1], replace: m[2] })).filter((e) => e.find);
-    if (!clean) problems.push(`"${filePath}" isn't a file name inside the project, so it wasn't changed.`);
-    else if (!edits.length) problems.push(`The change to ${clean} had no find/replace pair, so nothing was changed.`);
-    else add({ type: "edit", path: clean, edits });
-    return "";
-  });
   // Each block is removed from the text; the loop reports what happened ("Saved menu.html.").
-  text = text.replace(ANY_BLOCK, (_, filePath, body, deletePath, runLine) => {
-    if (filePath !== undefined) {
+  text = text.replace(ANY_BLOCK, (_, filePath, body, deletePath, runLine, editPath, editBody) => {
+    if (editPath !== undefined) {
+      // A part-of-file edit: <rt-edit path="..."><find>...</find><replace>...</replace></rt-edit>
+      const clean = cleanFilePath(editPath);
+      const edits = [...editBody.matchAll(/<find>([\s\S]*?)<\/find>\s*<replace>([\s\S]*?)<\/replace>/gi)].map((m) => ({ find: m[1], replace: m[2] })).filter((e) => e.find);
+      if (!clean) problems.push(`"${editPath}" isn't a file name inside the project, so it wasn't changed.`);
+      else if (!edits.length) problems.push(`The change to ${clean} had no find/replace pair, so nothing was changed.`);
+      else add({ type: "edit", path: clean, edits });
+    } else if (filePath !== undefined) {
       const clean = cleanFilePath(filePath);
       if (!clean) problems.push(`"${filePath}" isn't a file name inside the project, so it wasn't written.`);
       else add({ type: "write", path: clean, text: unfence(body) });
@@ -205,10 +229,11 @@ export function takeActions(answer) {
     problems.push("A command over 500 characters long wasn't run. Ask for a shorter one.");
     return "";
   });
-  // A file block cut off (Stop, or the answer hit its length limit): drop it, and say so.
-  const cut = text.match(/<rt-file\s+path\s*=\s*["']([^"'<>]{1,240})["'][\s\S]*$/i);
-  if (cut) {
-    problems.push(`The answer stopped part-way through ${cut[1]}, so that file wasn't written.`);
+  // A block cut off (Stop, or the answer hit its length limit): drop it, and say so.
+  for (const [pattern, message] of CUT_BLOCKS) {
+    const cut = text.match(pattern);
+    if (!cut) continue;
+    problems.push(message(cut[1]));
     text = text.slice(0, cut.index);
   }
   return { text: text.replace(/\n{3,}/g, "\n\n").trim(), actions, problems };
