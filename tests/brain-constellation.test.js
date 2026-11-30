@@ -63,10 +63,10 @@ test("agent rules: read, written back, and only the ones that are on and for thi
 });
 
 test("the training guide only has principles with a checked source and a rule to add", () => {
-  assert.equal(TRAINING_INSIGHTS.length, 5);
+  assert.equal(TRAINING_INSIGHTS.length, 7); // 5, then 2 more once their sources were found (2026-11-30)
   for (const t of TRAINING_INSIGHTS) {
     assert.ok(t.title && t.summary && t.rule && t.source, t.id);
-    assert.match(t.url, /^https:\/\/(www\.anthropic\.com|github\.com|gist\.github\.com)\//, t.id);
+    assert.match(t.url, /^https:\/\/(www\.anthropic\.com|github\.com|gist\.github\.com|genai\.owasp\.org)\//, t.id);
     assert.ok(["Every agent", "Builder"].includes(t.who));
   }
 });

@@ -19,7 +19,7 @@
 
 import {
   A, B, WALL, DESKS, LEAD, DOOR, TRAY, TRAY_STAND, BREAK_SPOTS, WALLS, route, along, pathLength, walkable, roomOf,
-  seatPlaces, seatOfDesk, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary, hiddenBehind, whiteboardLines, officePhrase, projectTalk, GUESTS, tokenBoard, failedChecks, BRAIN_SHELF, nodAt, shouldDrawOfficeFrame, lifelineMarks } from "../lib/workspace/office.js";
+  seatPlaces, seatOfDesk, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary, hiddenBehind, whiteboardLines, officePhrase, projectTalk, GUESTS, tokenBoard, failedChecks, BRAIN_SHELF, nodAt, shouldDrawOfficeFrame, lifelineMarks, COUCH_BACK, COUCH_FRONT } from "../lib/workspace/office.js";
 import { seatKey } from "../lib/workspace/seats.js";
 import { state, on } from "../state.js";
 
@@ -193,32 +193,42 @@ function person(c, x, y, z, look, o = {}) {
   const { pose = "stand", facing = "l", frame = 0, carry = false, mug = false, typing = false, reading = false } = o;
   const top = look.jacket ?? look.color, pants = "#3b4254";
   fillPoly(c, floorRect(x - 3, y - 2.5, x + 3, y + 2.5), "rgba(20,24,40,0.12)");
+  // Facing "r" (+x: on the couch, walking right) the body is turned a quarter: shoulders run along y.
+  // (Before 2026-11-30 the chest stayed sideways-on, so the arms went through the chest and the backrest.)
+  const side = facing === "r";
   let bz = z + 5, lx = 0, ly = 0;
   if (pose === "sit") {
     bz = z + 4.5;
     [lx, ly] = LEAN[facing] ?? [0, 0];
-    if (facing === "r") { vbox(c, x, y - 1.5, z + 3.5, 4, 3, 1.5, pants); vbox(c, x + 3, y - 1.5, z, 1.5, 3, 3.5, pants); }
+    // Couch: thighs on the cushion, shins down to the floor (z is the cushion's height there).
+    if (side) { vbox(c, x - 0.5, y - 2, z + 3.5, 4.5, 4, 1.5, pants); vbox(c, x + 3, y - 2, 0, 1.5, 4, z + 3.5, pants); }
     else if (facing === "l") { vbox(c, x - 1.5, y, z + 3.5, 3, 4, 1.5, pants); vbox(c, x - 1.5, y + 3, z, 3, 1.5, 3.5, pants); }
   } else {
     const step = pose === "walk" ? (frame % 2 ? 1 : -1) : 0;
-    vbox(c, x - 2, y - 1, z + (step > 0 ? 0.8 : 0), 1.7, 2, 5, pants);
-    vbox(c, x + 0.3, y - 1, z + (step < 0 ? 0.8 : 0), 1.7, 2, 5, pants);
+    if (side) { vbox(c, x - 1, y - 2, z + (step > 0 ? 0.8 : 0), 2, 1.7, 5, pants); vbox(c, x - 1, y + 0.3, z + (step < 0 ? 0.8 : 0), 2, 1.7, 5, pants); }
+    else { vbox(c, x - 2, y - 1, z + (step > 0 ? 0.8 : 0), 1.7, 2, 5, pants); vbox(c, x + 0.3, y - 1, z + (step < 0 ? 0.8 : 0), 1.7, 2, 5, pants); }
   }
   const up = typing ? frame % 2 : 0;
   const X = x + lx, Y = y + ly; // the chest, arms and head (leaning back when seated)
-  vbox(c, X - 3.6, Y - 1, bz + 0.8 + up, 1.1, 2, 4.6, top);
-  vbox(c, x - 2.5, y - 1.5, bz, 5, 3, 3, top); // the waist stays on the seat
-  vbox(c, x - 2.5 + lx / 2, y - 1.5 + ly / 2, bz + 3, 5, 3, 3, top);
-  if (look.jacket) {
-    if (facing === "l") { fillPoly(c, faceY(X - 0.9, X + 0.9, Y + 1.5, bz + 3, bz + 6), look.color); line(c, P(X, Y + 1.5, bz + 2.4), P(X, Y + 1.5, bz + 5.4), "#1c1f6b"); }
-    if (facing === "r") { fillPoly(c, faceX(X + 2.5, Y - 0.9, Y + 0.9, bz + 3, bz + 6), look.color); line(c, P(X + 2.5, Y, bz + 2.4), P(X + 2.5, Y, bz + 5.4), "#1c1f6b"); }
+  if (side) {
+    vbox(c, X - 1, Y - 3.6, bz + 0.8 + up, 2, 1.1, 4.6, top); // the far arm
+    vbox(c, x - 1.5, y - 2.5, bz, 3, 5, 3, top); // the waist stays on the seat
+    vbox(c, x - 1.5 + lx / 2, y - 2.5 + ly / 2, bz + 3, 3, 5, 3, top);
+    if (look.jacket) { fillPoly(c, faceX(X + 1.5, Y - 0.9, Y + 0.9, bz + 3, bz + 6), look.color); line(c, P(X + 1.5, Y, bz + 2.4), P(X + 1.5, Y, bz + 5.4), "#1c1f6b"); }
+    vbox(c, X - 1, Y + 2.5, bz + 0.8 + (typing ? 1 - up : 0), 2, 1.1, 4.6, top); // the near arm
+  } else {
+    vbox(c, X - 3.6, Y - 1, bz + 0.8 + up, 1.1, 2, 4.6, top);
+    vbox(c, x - 2.5, y - 1.5, bz, 5, 3, 3, top); // the waist stays on the seat
+    vbox(c, x - 2.5 + lx / 2, y - 1.5 + ly / 2, bz + 3, 5, 3, 3, top);
+    if (look.jacket && facing === "l") { fillPoly(c, faceY(X - 0.9, X + 0.9, Y + 1.5, bz + 3, bz + 6), look.color); line(c, P(X, Y + 1.5, bz + 2.4), P(X, Y + 1.5, bz + 5.4), "#1c1f6b"); }
+    vbox(c, X + 2.5, Y - 1, bz + 0.8 + (typing ? 1 - up : 0), 1.1, 2, 4.6, top);
   }
-  vbox(c, X + 2.5, Y - 1, bz + 0.8 + (typing ? 1 - up : 0), 1.1, 2, 4.6, top);
-  if (mug) vbox(c, X + 2.6, Y + 0.4, bz + 1.6, 1.5, 1.5, 1.8, "#f4f4f6");
-  if ((carry || reading) && facing !== "b") { if (facing === "l") vbox(c, X - 1.6, Y + 1.6, bz + 1.2, 3.2, 0.5, 4, "#fbfbfb"); else vbox(c, X + 2.6, Y - 1.6, bz + 1.2, 0.5, 3.2, 4, "#fbfbfb"); }
+  if (mug) side ? vbox(c, X + 0.2, Y + 2.6, bz + 1.6, 1.5, 1.5, 1.8, "#f4f4f6") : vbox(c, X + 2.6, Y + 0.4, bz + 1.6, 1.5, 1.5, 1.8, "#f4f4f6");
+  if ((carry || reading) && facing !== "b") { if (facing === "l") vbox(c, X - 1.6, Y + 1.6, bz + 1.2, 3.2, 0.5, 4, "#fbfbfb"); else vbox(c, X + 1.6, Y - 1.6, bz + 1.2, 0.5, 3.2, 4, "#fbfbfb"); }
   const hz = bz + 6, dark = "#20232c";
+  const sheriff = look.look === "sheriff";
   vbox(c, X - 2.5, Y - 2.5, hz, 5, 5, 5, look.skin);
-  vbox(c, X - 2.7, Y - 2.7, hz + 4, 5.4, 5.4, 1.7, look.hair);
+  if (!sheriff) vbox(c, X - 2.7, Y - 2.7, hz + 4, 5.4, 5.4, 1.7, look.hair); // the sheriff's hat sits on the head itself, no hair band under it
   if (facing === "b") {
     fillPoly(c, faceY(X - 2.5, X + 2.5, Y + 2.5, hz + 0.5, hz + 4), shade(look.hair, 1.05));
     fillPoly(c, faceX(X + 2.5, Y - 2.5, Y + 2.5, hz + 0.5, hz + 4), shade(look.hair, 0.8));
@@ -234,10 +244,15 @@ function person(c, x, y, z, look, o = {}) {
     if (look.look === "glasses") { px(c, "#e3e7ee", e1.x - 1, e1.y); px(c, "#e3e7ee", e2.x + 1, e2.y); }
   }
   if (look.look === "visor") { vbox(c, X - 2.8, Y - 2.8, hz + 2.2, 5.6, 5.6, 1.1, "#d4af37"); const v = facing === "r" ? P(X + 2.8, Y, hz + 2.7) : P(X, Y + 2.8, hz + 2.7); px(c, "#fff3b0", v.x - 1, v.y, 2, 1); }
-  if (look.look === "sheriff") { vbox(c, X - 3.6, Y - 3.6, hz + 5.2, 7.2, 7.2, 0.8, "#b08a55"); vbox(c, X - 2.2, Y - 2.2, hz + 6, 4.4, 4.4, 2.2, "#c8a165"); const st = facing === "r" ? P(X + 2.6, Y - 0.5, bz + 4) : P(X - 0.8, Y + 1.6, bz + 4); px(c, "#ffd23f", st.x, st.y, 2, 2); }
-  if (look.look === "pilot") { vbox(c, X - 0.5, Y - 2.9, hz + 4.6, 1, 5.8, 1.4, "#2b2f3a"); vbox(c, X - 3.3, Y - 1, hz + 1.3, 0.8, 2, 2.6, "#2b2f3a"); vbox(c, X + 2.5, Y - 1, hz + 1.3, 0.8, 2, 2.6, "#2b2f3a"); }
-  if (look.look === "headphones") { vbox(c, X - 0.5, Y - 2.9, hz + 4.6, 1, 5.8, 1.6, "#3b404c"); vbox(c, X - 3.3, Y - 1, hz + 1.3, 0.8, 2, 2.6, "#3b404c"); vbox(c, X + 2.5, Y - 1, hz + 1.3, 0.8, 2, 2.6, "#3b404c"); }
-  if (mug && frame % 12 < 6) { const s = P(X + 3.3, Y + 1.1, bz + 4.5); px(c, "rgba(235,235,240,0.8)", s.x, s.y - 1); }
+  // The brim rests on the top of the head (hz + 5), the crown on the brim; the badge sits on the chest's front.
+  if (sheriff) { vbox(c, X - 3.6, Y - 3.6, hz + 4.4, 7.2, 7.2, 0.8, "#b08a55"); vbox(c, X - 2.2, Y - 2.2, hz + 5.2, 4.4, 4.4, 2.2, "#c8a165"); const st = side ? P(X + 1.5, Y - 0.8, bz + 4) : P(X - 0.8, Y + 1.6, bz + 4); px(c, "#ffd23f", st.x, st.y, 2, 2); }
+  for (const [kind, col, bandH] of [["pilot", "#2b2f3a", 1.4], ["headphones", "#3b404c", 1.6]]) {
+    if (look.look !== kind) continue;
+    // A band over the head and a cup on each ear (the ears are on the y sides when facing right).
+    if (side) { vbox(c, X - 2.9, Y - 0.5, hz + 4.6, 5.8, 1, bandH, col); vbox(c, X - 1, Y - 3.3, hz + 1.3, 2, 0.8, 2.6, col); vbox(c, X - 1, Y + 2.5, hz + 1.3, 2, 0.8, 2.6, col); }
+    else { vbox(c, X - 0.5, Y - 2.9, hz + 4.6, 1, 5.8, bandH, col); vbox(c, X - 3.3, Y - 1, hz + 1.3, 0.8, 2, 2.6, col); vbox(c, X + 2.5, Y - 1, hz + 1.3, 0.8, 2, 2.6, col); }
+  }
+  if (mug && frame % 12 < 6) { const s = side ? P(X + 0.9, Y + 3.3, bz + 4.5) : P(X + 3.3, Y + 1.1, bz + 4.5); px(c, "rgba(235,235,240,0.8)", s.x, s.y - 1); }
 }
 /** The droid: white and blue with a dark outline and a silver dome, so it stands out from the floor. */
 function droid(c, x, y, frame, carry) {
@@ -810,7 +825,8 @@ class Office {
       const spot = place.breakSpot, atBreak = spot && !a.pts && Math.hypot(a.x - spot.x, a.y - spot.y) < 1;
       const look = this.looks[k], reading = this.reading?.key === k;
       const atTable = atBreak && spot.pose === "sit" && spot.face === "b"; // at the dining table: drawn with its chair
-      items.push({ region: roomOf(a), depth: a.x + a.y + (atBreak && spot.pose === "sit" && !atTable ? 12 : 0), draw: () => atTable
+      // On the couch: drawn after its back and cushions (depth COUCH_BACK) and before its front arm (COUCH_FRONT).
+      items.push({ region: roomOf(a), depth: a.x + a.y, draw: () => atTable
         ? (chairSeat(c, a), person(c, a.x, a.y, 0, look, { pose: "sit", facing: "b", reading, frame: f }), chairBack(c, a))
         : atBreak
         ? person(c, a.x, a.y, spot.pose === "sit" ? 1.5 : 0, look, { pose: spot.pose === "sit" ? "sit" : "stand", facing: spot.pose === "sit" ? "r" : "l", mug: spot.pose === "mug", reading, frame: f })
@@ -951,9 +967,11 @@ class Office {
       isoBox(c, 196, 0, 20, 16, 6, 10, "#efe9dc", "#d6caa9", "#c4b690"); line(c, P(204, 6, 21), P(204, 6, 29), "#9c845e");
       { const h1 = P(203, 6, 23), h2 = P(205, 6, 23); px(c, "#5a4a33", h1.x, h1.y); px(c, "#5a4a33", h2.x, h2.y); }
     });
-    add(248, 6, 2, () => { isoBox(c, 240, 0, 0, 16, 12, 32, "#f3f5f8", "#dde1e8", "#c7cdd7"); line(c, P(240, 12, 20), P(256, 12, 20), "#8d94a3"); line(c, P(243, 12, 24), P(243, 12, 30), "#6f7685"); line(c, P(243, 12, 8), P(243, 12, 17), "#6f7685"); const mg = P(250, 12, 26); px(c, "#ffd23f", mg.x, mg.y, 2, 2); px(c, "#ff5fa2", mg.x + 3, mg.y + 4, 2, 2); });
-    // the couch: back, seat cushions, then the two arms (drawn back to front so every outline shows)
-    add(198, 55, 2, () => { isoBox(c, 193, 40, 0, 3, 30, 13, "#7fd0cd", "#62b4b1", "#4a9490"); isoBox(c, 196, 43, 0, 7, 24, 5, "#6cc0bd", "#57a8a5", "#4a9490"); line(c, P(196, 55, 5), P(203, 55, 5), "#3f8784"); isoBox(c, 193, 40, 0, 10, 3, 9, "#7fd0cd", "#62b4b1", "#4a9490"); isoBox(c, 193, 67, 0, 10, 3, 9, "#7fd0cd", "#62b4b1", "#4a9490"); });
+    add(248, 6, 2, () => { isoBox(c, 240, 0, 0, 16, 12, 32, "#e2e7ee", "#c9d1dc", "#aab4c3"); /* a step darker than the cream walls, so it reads as solid steel, not see-through */ line(c, P(240, 12, 20), P(256, 12, 20), "#8d94a3"); line(c, P(243, 12, 24), P(243, 12, 30), "#6f7685"); line(c, P(243, 12, 8), P(243, 12, 17), "#6f7685"); const mg = P(250, 12, 26); px(c, "#ffd23f", mg.x, mg.y, 2, 2); px(c, "#ff5fa2", mg.x + 3, mg.y + 4, 2, 2); });
+    // the couch: back, seat cushions and the far arm first; the near arm is its own item, drawn after
+    // anyone sitting on the couch (one item for the whole couch put it all behind or all in front of them)
+    add(198, 55, 2, () => { isoBox(c, 193, 40, 0, 3, 30, 13, "#7fd0cd", "#62b4b1", "#4a9490"); isoBox(c, 196, 43, 0, 7, 24, 5, "#6cc0bd", "#57a8a5", "#4a9490"); line(c, P(196, 55, 5), P(203, 55, 5), "#3f8784"); isoBox(c, 193, 40, 0, 10, 3, 9, "#7fd0cd", "#62b4b1", "#4a9490"); }, COUCH_BACK);
+    add(198, 68, 2, () => isoBox(c, 193, 67, 0, 10, 3, 9, "#7fd0cd", "#62b4b1", "#4a9490"), COUCH_FRONT);
     add(218, 56, 2, () => { isoBox(c, 212, 49, 0, 12, 14, 5, "#f2cf8f", "#e0b974", "#c9a05c"); const m = P(217, 55, 5); px(c, "#e9e9ee", m.x, m.y - 2, 2, 2); });
     // the dining table, and its chairs while nobody sits on them
     add(239, 104, 2, () => { for (const [x, y] of [[229, 99], [248, 99], [229, 108], [248, 108]]) isoBox(c, x, y, 0, 1.5, 1.5, 7, "#8d94a3", "#6f7685", "#6f7685", null); isoBox(c, 228, 98, 7, 22, 12, 2, "#f2cf8f", "#e0b974", "#c9a05c"); const b2 = P(239, 104, 9); px(c, "#e9e9ee", b2.x - 3, b2.y - 1, 6, 2); px(c, "#e2574c", b2.x - 2, b2.y - 2, 2, 1); px(c, "#f2c94c", b2.x, b2.y - 2, 2, 1); });
@@ -961,7 +979,7 @@ class Office {
     add(197, 88, 2, () => this.arcade(c, t)); // against the wall, its screen facing the kitchen
     add(254, 34, 2, () => plant(c, 250, 30, t));
     add(199, 135, 2, () => this.policeBox(c, 192, 128));
-    add(198, 44, 2, () => this.towel(c), 1 + 198 + 55); // on the couch's back arm, after the couch
+    add(198, 44, 2, () => this.towel(c), COUCH_BACK + 1); // on the couch's far arm: after the couch, before anyone sitting
     add(246, 101, 2, () => this.oldTerminal(c), 1 + 239 + 104); // on the dining table, after it
     return items;
   }

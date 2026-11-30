@@ -21,6 +21,7 @@ import { loadApiKeys, saveApiKeysLocked } from "./lib/secrets.js";
 
 export const DEFAULT_SETTINGS = {
   privateMode: false,
+  captureFolders: { sources: true, assets: true, learnings: true }, // Train: which kinds of finds seats may record at all
   growthMode: "manual", // what seats learn for later projects: "manual" (all wait for your OK), "guided", "auto"
   calmOffice: false, // Settings > Appearance: fewer office frames, no surprise visits (slower PCs)
   defaultModelId: null,
@@ -72,7 +73,7 @@ export const state = {
   personas: [],
   insights: [],
   // what's on screen
-  mode: "chat", // "chat" | "compare" (second opinions) | "history" | "brain" | "usage" | "settings"
+  mode: "chat", // "chat" | "compare" (second opinions) | "history" | "brain" | "train" | "usage" | "settings"
   settingsSection: "models",
   activeChatId: null,
   activeCompareId: null, // the saved comparison on the Compare screen, if any

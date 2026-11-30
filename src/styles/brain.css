@@ -1056,7 +1056,6 @@
 .brain-swatches i { flex: 1; }
 
 /* ---------- Train agents ---------- */
-.train { display: flex; flex-direction: column; gap: var(--s5); padding: var(--s4); overflow: auto; }
 .train-modes { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
 .train-modes legend { font-weight: 600; margin-bottom: var(--s2); }
 .train-modes > p { grid-column: 1 / -1; margin: 0; }
@@ -1082,3 +1081,28 @@
 .train-insight p { margin: var(--s1) 0; }
 .train-rule-preview { font-family: var(--mono); font-size: 12px; background: var(--bg); padding: var(--s2); border-radius: var(--r-sm); }
 @media (max-width: 760px) { .train-modes { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- The Train page (its own place on the rail since 2026-11-30, trainView.js) ---------- */
+.trp { display: grid; gap: var(--s4); padding: var(--s5) 16px 48px; max-width: 1200px; }
+.trp-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s3); }
+.trp-head h1 { margin: 0; font-size: 28px; font-weight: 500; }
+.trp-head p { margin: 4px 0 0; }
+.trp-pill { font-size: 13px; }
+.trp-grid { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: var(--s5); align-items: start; }
+@media (max-width: 860px) { .trp-grid { grid-template-columns: 1fr; } }
+.trp-side { display: grid; gap: var(--s4); }
+.trp-main { display: grid; gap: var(--s5); min-width: 0; }
+.trp-h { margin: 0 0 var(--s2); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.trp-jobs { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s1); }
+.trp-job { width: 100%; display: grid; gap: 2px; text-align: left; padding: var(--s2) var(--s3); border: 1px solid var(--divider); border-left: 3px solid transparent; border-radius: var(--r-md); background: var(--surface); color: var(--text); cursor: pointer; font: inherit; }
+.trp-job:hover { background: var(--raised); }
+.trp-job.is-on { border-color: var(--accent); border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); } /* blue = selection */
+.trp-job:focus-visible { outline: none; box-shadow: var(--focus); }
+.trp-job .faint { font-size: 12px; }
+.trp-job-meta { font-size: 12px; color: var(--synapse); font-variant-numeric: tabular-nums; } /* violet = Brain (the rules live there) */
+.trp-box { margin: 0; padding: var(--s3); border: 1px solid var(--divider); border-radius: var(--r-md); background: var(--raised); }
+.trp-box p { margin: 0; }
+.trp-capture { display: grid; gap: var(--s3); }
+.trp-capture legend { float: left; width: 100%; padding: 0; }
+.trp-cap { display: flex; gap: var(--s3); align-items: flex-start; }
+.trp-cap p { font-size: 12px; }

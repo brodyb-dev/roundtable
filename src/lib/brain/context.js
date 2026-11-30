@@ -47,7 +47,7 @@ function isStarterOnly(text) {
   return body.length <= 1 && /^(\(|Your preferences|One folder per|Reusable instructions|What worked|Fixes you made)/.test(body[0] ?? "");
 }
 
-// ---------- Agent rules (Brain > Train agents) ----------
+// ---------- Agent rules (the Train page, trainView.js) ----------
 // One note, me/agent-rules.md, one rule per line, so the person can read and edit it anywhere:
 //   - [x] (Every agent) Use metric units; give imperial in brackets.
 //   - [ ] (Builder) Make small, surgical changes.      ([ ] = off for now)

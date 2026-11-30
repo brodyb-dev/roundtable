@@ -41,6 +41,7 @@ const VIEWS = {
   history: { el: $("view-history"), show: renderHistory },
   brain: { el: $("view-brain"), show: () => loadBrain().then((m) => state.mode === "brain" && m.renderBrain()).catch(() => {}) }, // loaded on first open
   usage: { el: $("view-usage"), show: () => showUsage() }, // loaded the first time it opens (charts and tables)
+  train: { el: $("view-train"), show: () => showTrain() }, // loaded the first time it opens
   settings: { el: $("view-settings"), show: renderSettings },
 };
 
@@ -54,6 +55,19 @@ async function showUsage() {
   } catch {
     usageLoad = null;
     showMessage("The Usage page couldn't open. Try again, or restart Roundtable.");
+  }
+}
+
+/** Train (rules, Growth mode, what agents may record) is loaded only when it's first opened. */
+let trainLoad = null;
+async function showTrain() {
+  trainLoad ??= import("./ui/trainView.js").then((m) => (m.initTrain($("view-train")), m));
+  try {
+    const m = await trainLoad;
+    if (state.mode === "train") await m.renderTrain();
+  } catch {
+    trainLoad = null;
+    showMessage("The Train page couldn't open. Try again, or restart Roundtable.");
   }
 }
 

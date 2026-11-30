@@ -188,3 +188,18 @@ export const HOME_STARTERS = [
   { id: "document", title: "Make a document or sheet", text: "A report to start; Spreadsheet is in the same list.", icon: "note" },
   { id: "blank", title: "Plan or research", text: "Say what to compare; the team plans it and writes it up.", icon: "search" },
 ];
+
+/**
+ * Pure: what Home does when a 5-second Ollama check answers. null = nothing changed.
+ * Any change reloads the AI list (local models appear or go away; the "models" event redraws Home).
+ * @param {boolean|"checking"|undefined} before  what the Connections card shows now
+ */
+export function ollamaStep(before, running) {
+  if (before === running) return null;
+  return { refreshModels: true, redraw: true };
+}
+
+/** Pure: did the usage log change since the chart was drawn (new events, or a different last one)? */
+export function usageChanged(before = [], after = []) {
+  return before.length !== after.length || before.at(-1)?.at !== after.at(-1)?.at;
+}
