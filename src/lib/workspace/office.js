@@ -55,6 +55,7 @@ export const OBSTACLES = [
   { x: 180, y: 88, w: 8, d: 8 }, // the water cooler, by the kitchen doorway
   { x: 172, y: 130, w: 14, d: 14 }, // the copier, at the end of the wall
   { x: 4, y: 82, w: 8, d: 8 }, // the approvals tray
+  { x: 66, y: 22, w: 7, d: 8 }, // the pile of failed checks, by the Lead's door
   { x: 196, y: 0, w: 40, d: 10 }, { x: 240, y: 0, w: 16, d: 12 }, // kitchen counter, fridge
   { x: 193, y: 40, w: 10, d: 30 }, { x: 212, y: 49, w: 12, d: 14 }, // couch, coffee table (a gap before the arcade)
   { x: 228, y: 98, w: 22, d: 12 }, // dining table
@@ -452,4 +453,32 @@ export function projectTalk(project, key, rand = Math.random) {
 export function officePhrase(tone, rand = Math.random) {
   const list = OFFICE_PHRASES[tone] ?? OFFICE_PHRASES.wait;
   return list[Math.min(list.length - 1, Math.floor(rand() * list.length))];
+}
+
+// ---------- the token board and the pile of failed checks ----------
+
+/**
+ * Pure: the numbers for the office's stock-market-style token board, from a project's per-AI usage
+ * ({ modelId: { inTok, outTok, cost } }). Rows are sorted by tokens, biggest first.
+ * @returns {{ total: number, cost: number, rows: {label: string, tokens: number}[] }}
+ */
+export function tokenBoard(usage = {}, labelOf = (id) => id) {
+  const rows = Object.entries(usage ?? {}).map(([id, u]) => ({ label: labelOf(id) ?? id, tokens: (u?.inTok ?? 0) + (u?.outTok ?? 0), cost: u?.cost ?? 0 })).filter((r) => r.tokens > 0).sort((a, b) => b.tokens - a.tokens);
+  return { total: rows.reduce((n, r) => n + r.tokens, 0), cost: rows.reduce((n, r) => n + r.cost, 0), rows };
+}
+
+/**
+ * Pure: the checks that are failing right now, for the pile by the Lead's door: each task that isn't
+ * passed and whose last review failed something, or that is stuck or waiting on the person.
+ * @returns {{ n: number, title: string, check: string, why: string }[]}
+ */
+export function failedChecks(project) {
+  const out = [];
+  for (const t of project?.run?.plan?.tasks ?? []) {
+    if (t.state === "passed") continue;
+    const failing = (t.lastReview ?? []).filter((c) => !c.pass);
+    if (failing.length) for (const c of failing) out.push({ n: t.n, title: t.title, check: c.check, why: c.why ?? "" });
+    else if (t.state === "failed" || t.state === "needs-you") out.push({ n: t.n, title: t.title, check: t.state === "failed" ? "Still failing after the last round" : "Waiting on you", why: "" });
+  }
+  return out;
 }

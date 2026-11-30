@@ -242,3 +242,19 @@ test("office talk about the project comes from its plan; visitors have their own
   for (const g of GUESTS) assert.ok(g.name && g.look.look);
   assert.ok(OFFICE_PHRASES.guest.length >= 4 && OFFICE_PHRASES.wait.some((p) => /rain|weather|cold|sun/i.test(p)));
 });
+
+import { tokenBoard, failedChecks } from "../src/lib/workspace/office.js";
+
+test("token board totals tokens and cost per AI, biggest first; the pile lists failing checks of unfinished tasks", () => {
+  const b = tokenBoard({ a: { inTok: 100, outTok: 50, cost: 0.01 }, b: { inTok: 1000, outTok: 500, cost: 0.002 }, c: { inTok: 0, outTok: 0 } }, (id) => id.toUpperCase());
+  assert.equal(b.total, 1650);
+  assert.equal(b.rows[0].label, "B");
+  assert.equal(b.rows.length, 2);
+  const p = { run: { plan: { tasks: [
+    { n: 1, title: "A", state: "passed", lastReview: [{ check: "x", pass: false }] },
+    { n: 2, title: "B", state: "working", lastReview: [{ check: "has a menu", pass: false, why: "missing" }, { check: "ok", pass: true }] },
+    { n: 3, title: "C", state: "failed" },
+  ] } } };
+  assert.deepEqual(failedChecks(p).map((f) => `${f.n}:${f.check}`), ["2:has a menu", "3:Still failing after the last round"]);
+  assert.deepEqual(failedChecks({}), []);
+});

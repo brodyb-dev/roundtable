@@ -600,7 +600,7 @@ function teamArea(p) {
   const switcher = h("div", { class: "segmented ws-office-show", role: "group", "aria-label": "Show the team as" }, pick("both", "Both"), pick("office", "Office"), pick("boxes", "Boxes"));
   const approvals = p.messages.filter((m) => m.kind === "approval" && m.gate?.state === "waiting" && ws.waiting.has(m.id)).length;
   if (show === "boxes") stopOffice(); // nothing keeps drawing or listening while the office is off
-  const office = show === "boxes" ? null : officeFor(p, { busy: ws.busy, liveSeat: ws.live?.seat ?? null, approvals, onNote: (seat, text) => deskNote(p, seat, text), onShortenGoal: () => shortenBoardGoal(p) });
+  const office = show === "boxes" ? null : officeFor(p, { busy: ws.busy, liveSeat: ws.live?.seat ?? null, approvals, onNote: (seat, text) => deskNote(p, seat, text), onShortenGoal: () => shortenBoardGoal(p), labelOf: modelLabel });
   return h("div", { class: "ws-team-area" }, switcher, office, show === "office" ? null : teamBoard(p));
 }
 
