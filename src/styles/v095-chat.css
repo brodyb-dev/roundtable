@@ -1,7 +1,7 @@
 /* v0.95 styles for the chat area. Loaded after app.css (see index.html). */
 
 .thinking-none {
-  margin: 0 0 var(--space-2, 8px);
+  margin: 0 0 var(--s2);
   font-size: 0.85em;
   opacity: 0.7;
 }

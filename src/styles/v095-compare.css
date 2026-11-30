@@ -20,10 +20,6 @@
   padding: 4px; /* room for the keyboard focus ring, which a scrolling box would cut off */
   margin: -4px;
 }
-/* app.css hid every column without .tab-active under 1000px; tabs are gone, so show them all. */
-.compare.cols-3 .col:not(.tab-active) {
-  display: flex;
-}
 
 /* ---------- Strips inside a column ---------- */
 /* "Show thinking" above the answer; hidden while empty. */

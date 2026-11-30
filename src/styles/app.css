@@ -577,18 +577,6 @@ textarea.input {
 .topbar-spacer {
   flex: 1;
 }
-.cost-btn {
-  border: none;
-  background: none;
-  color: var(--muted);
-  min-height: 32px;
-  padding: 0 var(--s2);
-  border-radius: var(--r-sm);
-}
-.cost-btn:hover {
-  background: var(--hover);
-  color: var(--text);
-}
 
 /* ---------- Error banner ---------- */
 .banner {
@@ -1359,18 +1347,6 @@ kbd {
   flex-wrap: wrap;
   gap: var(--s3);
 }
-.tabs {
-  display: none;
-}
-@media (max-width: 999px) {
-  .compare.cols-3 .tabs {
-    display: inline-flex;
-    align-self: center;
-  }
-  .compare.cols-3 .col:not(.tab-active) {
-    display: none;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .popover,
   .panel {
@@ -2027,29 +2003,6 @@ body.is-resizing {
   font: var(--t-sm) var(--font);
 }
 
-/* ---------- Plan ring (top right) ---------- */
-.cost-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-}
-.plan-ring {
-  width: 20px;
-  height: 20px;
-  transform: rotate(-90deg); /* start filling at 12 o'clock */
-}
-.plan-ring circle {
-  fill: none;
-  stroke-width: 4;
-}
-.plan-ring-track {
-  stroke: var(--raised);
-}
-.plan-ring-fill {
-  stroke: var(--accent);
-  stroke-linecap: round;
-}
-
 /* ---------- Question type chip ---------- */
 /* The question type under your message: quiet 12px text (no pill), still a button. */
 .cat-chip {
@@ -2201,10 +2154,6 @@ body.is-resizing {
   height: 10px;
   border-radius: 50%;
   flex: none;
-}
-.plan-name {
-  font-weight: 600;
-  color: var(--text);
 }
 
 /* ---------- Pictures in chat ---------- */

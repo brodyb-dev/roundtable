@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PROVIDERS, apiModelId, parseApiModelId, chatModelsOnly, sizeClass } from "../src/lib/providers/catalog.js";
-import { addedModels, filterModels, findModel, listPickerModels } from "../src/lib/providers/index.js";
+import { addedModels, findModel, listPickerModels } from "../src/lib/providers/index.js";
 import { priceFor } from "../src/lib/pricing.js";
 
 test("the catalog has the AI Hub services", () => {
@@ -44,7 +44,7 @@ test("added models show only when the service is connected; LM Studio needs no k
   assert.equal(lm.kind, "local");
   assert.equal(findModel("api:groq/llama-3.1-8b-instant").label, "Groq llama-3.1-8b-instant");
   // Private mode keeps local ones (LM Studio) and turns cloud ones off.
-  assert.deepEqual(filterModels([], { ...settings, privateMode: true }, { groq: "gsk_x" }).map((m) => m.id), ["api:lmstudio/qwen3-4b"]);
+  assert.deepEqual(listPickerModels([], { ...settings, privateMode: true }, { groq: "gsk_x" }).filter((m) => !m.disabled).map((m) => m.id), ["api:lmstudio/qwen3-4b"]);
   const picker = listPickerModels([], { ...settings, privateMode: true }, { groq: "gsk_x" });
   assert.ok(picker.find((m) => m.id === "api:groq/llama-3.1-8b-instant").disabled);
   assert.equal(priceFor("api:lmstudio/qwen3-4b").input, 0);

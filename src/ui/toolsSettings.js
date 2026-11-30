@@ -2,7 +2,7 @@
 // image makers, databases...). Any AI in Roundtable can then ask to use their tools;
 // you approve each use in the chat.
 
-import { h, icon, render, toggle, announce } from "./dom.js";
+import { h, icon, toggle, announce } from "./dom.js";
 import { state, saveSettings, saveApiKeys } from "../state.js";
 import { infoDialog, confirmDialog } from "./focus.js";
 import { newId } from "../lib/chats.js";

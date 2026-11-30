@@ -185,13 +185,6 @@ export function perDay(events, period, now = new Date()) {
   return days;
 }
 
-// ---------- Used by the top bar ----------
-
-/** Total spent this calendar month in US dollars. */
-export async function thisMonthTotal(now = new Date()) {
-  return summarize(filterPeriod(await loadUsage(), "month", now)).totalUsd;
-}
-
 /**
  * Format dollars: "$0.43"; "<$0.01" for tiny amounts. With `precise`,
  * amounts from $0.001 to $0.01 show three decimals ("$0.003"). Never uses

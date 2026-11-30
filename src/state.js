@@ -86,7 +86,6 @@ export const state = {
   ollamaRunning: false,
   ollamaError: null,
   cliFound: [], // subscription apps installed on this PC, e.g. ["claude-code"]
-  ramGb: null, // this PC's memory, for "run local models one at a time"
   // streaming
   streaming: false,
   stopAll: null, // function that stops whatever is streaming

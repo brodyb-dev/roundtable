@@ -4,7 +4,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { costFor, priceFor, estimateStoppedCost } from "../src/lib/pricing.js";
-import { monthKey, recordUsage, thisMonthTotal, formatUsd } from "../src/lib/costs.js";
+import { monthKey, recordUsage, formatUsd, loadUsage, filterPeriod, summarize } from "../src/lib/costs.js";
+
+/** Total spent in the calendar month of `now` (how the Usage page adds up a month). */
+const thisMonthTotal = async (now) => summarize(filterPeriod(await loadUsage(), "month", now)).totalUsd;
 
 // Money math with decimals isn't exact in JS (0.1 + 0.2 = 0.30000000000000004),
 // so compare to within a tiny tolerance.

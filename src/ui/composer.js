@@ -29,7 +29,7 @@ import { openPopover, closePopover } from "./focus.js";
 import { findModel } from "../lib/providers/index.js";
 import { estimateTokens, priceFor } from "../lib/pricing.js";
 import { formatCount, formatCost } from "../lib/format.js";
-import { get, set } from "../lib/storage.js";
+import { set } from "../lib/storage.js";
 import { loadSkills, writeNote, notesFor } from "../lib/brain/store.js";
 import { projectFolder } from "../lib/brain/projects.js";
 import { toApiMessages } from "../lib/chats.js";

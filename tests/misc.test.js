@@ -5,7 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { suggestModel } from "../src/lib/ram.js";
 import { buildDisagreePrompt, SECTIONS } from "../src/lib/disagree.js";
 import { AppError, friendlyError } from "../src/lib/errors.js";
-import { filterModels, findModel, send } from "../src/lib/providers/index.js";
+import { listPickerModels, findModel, send } from "../src/lib/providers/index.js";
 import { toAppError, loadSdk } from "../src/lib/providers/claude.js";
 import { set } from "../src/lib/storage.js";
 
@@ -65,18 +65,20 @@ test("Claude SDK errors become friendly AppErrors", async () => {
 test("registry: cloud models need a key; private mode hides them", () => {
   const local = [{ name: "qwen3:8b", sizeGb: 5.2 }];
   const ids = (list) => list.map((m) => m.id);
+  // The models that can answer: the picker's list without the turned-off ones (as usableModels() in state.js).
+  const usable = (...args) => listPickerModels(...args).filter((m) => !m.disabled);
 
-  assert.deepEqual(ids(filterModels(local, {}, {})), ["ollama:qwen3:8b"]);
-  assert.deepEqual(ids(filterModels(local, {}, { claude: "   " })), ["ollama:qwen3:8b"]); // blank key doesn't count
-  assert.deepEqual(ids(filterModels(local, {}, { claude: "sk-x" })), [
+  assert.deepEqual(ids(usable(local, {}, {})), ["ollama:qwen3:8b"]);
+  assert.deepEqual(ids(usable(local, {}, { claude: "   " })), ["ollama:qwen3:8b"]); // blank key doesn't count
+  assert.deepEqual(ids(usable(local, {}, { claude: "sk-x" })), [
     "ollama:qwen3:8b",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
     "claude-fable-5-2",
   ]);
-  assert.deepEqual(ids(filterModels(local, { privateMode: true }, { claude: "k", deepseek: "k" })), ["ollama:qwen3:8b"]);
-  assert.deepEqual(ids(filterModels([], {}, { deepseek: "k" })), ["deepseek-chat", "deepseek-v4-pro"]);
+  assert.deepEqual(ids(usable(local, { privateMode: true }, { claude: "k", deepseek: "k" })), ["ollama:qwen3:8b"]);
+  assert.deepEqual(ids(usable([], {}, { deepseek: "k" })), ["deepseek-chat", "deepseek-v4-pro"]);
 });
 
 test("findModel knows cloud ids and any ollama: id", () => {
