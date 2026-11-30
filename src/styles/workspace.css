@@ -1180,21 +1180,25 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-board.is-cards > .ws-node-end { background: var(--surface); }
 .ws-lines { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: visible; }
 .ws-line { fill: none; stroke-width: 1.5; stroke: color-mix(in srgb, var(--text) 28%, transparent); }
-.ws-line.k-lead { stroke-opacity: 0.55; }
+.ws-line.k-lead { stroke: color-mix(in srgb, var(--text) 40%, transparent); stroke-width: 1; }
 .ws-line.k-hands { stroke: color-mix(in srgb, var(--text) 45%, transparent); }
 .ws-line.k-checks { stroke: color-mix(in srgb, var(--warn) 70%, transparent); stroke-dasharray: 5 4; }
-.ws-line.k-talks { stroke: var(--accent); stroke-width: 2; }
+.ws-line.k-talks { stroke: var(--synapse, var(--accent)); stroke-width: 2; stroke-dasharray: 1 4; stroke-linecap: round; }
 .ws-line.is-on { stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: none; }
 .ws-card { position: relative; width: min(240px, 100%); }
 .ws-card > .ws-node { width: 100%; border-left-color: var(--job); background: linear-gradient(color-mix(in srgb, var(--job) 10%, transparent), color-mix(in srgb, var(--job) 10%, transparent)), var(--surface); /* solid, so the lines run between the cards, not over them */ border-color: color-mix(in srgb, var(--job) 35%, var(--divider)); border-left: 3px solid var(--job); }
 .ws-card > .ws-node .ws-node-ava { border-color: var(--job); color: var(--job); }
-.ws-link-handle { position: absolute; top: -10px; right: 10px; z-index: 2; min-width: 28px; height: 22px; padding: 0 6px; border-radius: var(--r-pill); border: 1px solid color-mix(in srgb, var(--job) 60%, var(--divider)); background: var(--card-bg); color: var(--text); font-size: 13px; line-height: 1; cursor: grab; touch-action: none; }
+.ws-link-handle { position: absolute; top: -10px; right: 10px; z-index: 2; min-width: 28px; height: 24px; padding: 0 7px; border-radius: var(--r-pill); border: 1px solid color-mix(in srgb, var(--job) 60%, var(--divider)); background: var(--card-bg); color: var(--text); font-size: 13px; line-height: 1; cursor: grab; touch-action: none; }
 .ws-link-handle:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-link-handle.is-dragging { cursor: grabbing; border-color: var(--accent); }
 .ws-lines-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: center; font-size: 12px; color: var(--muted); max-width: 720px; text-align: center; }
 .ws-lines-legend i { display: inline-block; width: 22px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--accent); }
 .ws-lines-legend i.k-hands { border-top-color: color-mix(in srgb, var(--text) 45%, transparent); }
 .ws-lines-legend i.k-checks { border-top: 2px dashed color-mix(in srgb, var(--warn) 70%, transparent); }
+.ws-lines-legend i { border-top-color: var(--synapse, var(--accent)); border-top-style: dotted; }
+.ws-lines-legend i.k-lead { border-top: 1px solid color-mix(in srgb, var(--text) 40%, transparent); }
+.ws-lines-legend i.k-on { border-top: 3px solid var(--accent); }
+.ws-lines-legend i.k-hands { border-top-style: solid; }
 .ws-works-with { border: 1px solid var(--divider); border-radius: var(--r-sm); padding: 8px 10px; display: grid; gap: 4px; margin-top: var(--s2); }
 .ws-works-with legend { font-weight: 600; padding: 0 4px; }
 .ws-plan-you { padding: 4px 0; }

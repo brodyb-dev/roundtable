@@ -664,6 +664,8 @@ function deskNote(p, seat, text) {
   return true;
 }
 
+let boardObserver = null;
+
 /** Each job's color on the Team board: cards are tinted with it (owner request 2026-11-29). */
 const JOB_HUE = { lead: "#fbbf24", builder: "#38bdf8", reviewer: "#f472b6", researcher: "#a78bfa", you: "#94a3b8" };
 
@@ -692,11 +694,10 @@ function teamBoard(p) {
     linksLegend(p, tasks),
   );
   const redraw = () => drawTeamLines(board, svg, p, tasks, working, lead ? seatKey(lead) : null);
-  requestAnimationFrame(redraw);
-  if (typeof ResizeObserver === "function") {
-    const ro = new ResizeObserver(() => (board.isConnected ? redraw() : ro.disconnect()));
-    ro.observe(board);
-  }
+  // One observer for whichever board is on screen (the board is rebuilt on every redraw during a run).
+  boardObserver?.disconnect();
+  boardObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => board.isConnected && redraw()) : null;
+  boardObserver ? boardObserver.observe(board) : requestAnimationFrame(redraw); // observe() draws once by itself
   return board;
 }
 
@@ -736,19 +737,22 @@ function linksLegend(p, tasks) {
     h("span", {}, h("i", { class: "k-talks", "aria-hidden": "true" }), "talks to (you drew it)"),
     h("span", {}, h("i", { class: "k-hands", "aria-hidden": "true" }), "hands work to"),
     h("span", {}, h("i", { class: "k-checks", "aria-hidden": "true" }), "checks"),
-    h("span", { class: "faint" }, `Drag the ⟷ on a card onto another card to connect or disconnect them, or open a card to pick who it works with.${mine ? "" : tasks.length ? "" : " The Lead plans around the lines you draw."}`),
+    h("span", {}, h("i", { class: "k-lead", "aria-hidden": "true" }), "the Lead hands out tasks"),
+    h("span", {}, h("i", { class: "k-on", "aria-hidden": "true" }), "working now"),
+    h("span", { class: "faint" }, `Drag the ⟷ on a card onto another card to connect or disconnect them, or press it to choose. Connected seats can ask each other a question (not along the Lead's lines).${mine || tasks.length ? "" : " The Lead plans around the lines you draw."}`),
   );
 }
 
 /** The ⟷ on a card: drag it onto another card to add or remove a line. Clicking it opens the card. */
 function linkHandle(p, seat) {
-  const handle = h("button", { type: "button", class: "ws-link-handle", "aria-label": `Connect the ${seat.name} with another seat`, title: "Drag onto another card to connect them" }, "⟷");
+  const handle = h("button", { type: "button", class: "ws-link-handle", "aria-label": `Choose who the ${seat.name} works with (or drag onto another card)`, title: "Drag onto another card to connect them, or click to choose" }, "⟷");
   let start = null;
   handle.addEventListener("pointerdown", (e) => {
     start = { x: e.clientX, y: e.clientY };
     handle.setPointerCapture(e.pointerId);
     handle.classList.add("is-dragging");
   });
+  handle.addEventListener("pointercancel", () => ((start = null), handle.classList.remove("is-dragging")));
   handle.addEventListener("pointerup", (e) => {
     handle.classList.remove("is-dragging");
     const moved = start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8;
@@ -775,6 +779,11 @@ async function toggleLink(p, a, b) {
   announce(has ? `The ${name(a)} and the ${name(b)} are no longer connected` : `Connected the ${name(a)} and the ${name(b)}`);
 }
 
+/** What a seat's panel holds: a note while the Lead plans, its Agent and AI, and who it works with. */
+function seatPanel(p, seat) {
+  return [seatLocked(p, seat) && p.run?.status === "planning" ? h("p", { class: "faint" }, "The Lead is planning right now. You can change its Agent and AI when the plan is ready.") : null, seatCard(p, seat), worksWith(p, seat)].filter(Boolean);
+}
+
 /** In a seat's panel: which seats it works with (the keyboard way to draw lines). */
 function worksWith(p, seat) {
   const others = p.seats.filter((s) => s !== seat);
@@ -787,7 +796,7 @@ function worksWith(p, seat) {
     others.map((o) => {
       const k = seatKey(o);
       const on = (p.links ?? []).some((l) => (l.a === me && l.b === k) || (l.a === k && l.b === me));
-      const box = h("input", { type: "checkbox", checked: on ? true : null });
+      const box = h("input", { type: "checkbox", checked: on ? true : null, "aria-label": `${seatTitle(seat)} works with ${seatTitle(o)}` });
       box.addEventListener("change", () => toggleLink(p, me, k));
       return h("label", { class: "ws-check" }, box, ` ${seatTitle(o)}`);
     }),
@@ -855,7 +864,7 @@ function liveTail(text) {
 /** A seat's Agent and AI, in a side panel (the same controls the seat cards had). */
 function editSeat(p, seat) {
   const done = h("button", { type: "button", class: "btn btn-primary" }, "Done");
-  const box = h("div", { class: "ws-seat-edit" }, seatLocked(p, seat) && p.run?.status === "planning" ? h("p", { class: "faint" }, "The Lead is planning right now. You can change its Agent and AI when the plan is ready.") : null, seatCard(p, seat), worksWith(p, seat));
+  const box = h("div", { class: "ws-seat-edit" }, ...seatPanel(p, seat));
   const close = infoDialog({ title: seatTitle(seat), content: box, actions: [done] });
   ws.editing = { seat, box, close };
   done.addEventListener("click", () => close());
@@ -870,7 +879,7 @@ function refreshSeatPanel(p) {
   if (!e || !e.box.isConnected) return;
   if (!p || !p.seats.includes(e.seat)) return e.close();
   const focusedLabel = e.box.contains(document.activeElement) ? document.activeElement.getAttribute("aria-label") : null;
-  e.box.replaceChildren(seatCard(p, e.seat));
+  e.box.replaceChildren(...seatPanel(p, e.seat));
   if (focusedLabel) e.box.querySelector(`[aria-label="${CSS.escape(focusedLabel)}"]`)?.focus();
 }
 
@@ -1588,8 +1597,13 @@ function runSettings(p) {
     check("Run to the end", "After the last task, the Lead checks the project's done checks and adds up to 3 fix rounds if any fail. It still stops for your OK and at the spending limit.", Boolean(p.runToEnd), async (on) => ((p.runToEnd = on), await saveProject(p), draw())),
     check("Coach mode", "The Lead gives you the parts worth learning (a first draft, a decision) and the AIs coach and check instead of doing it all.", Boolean(p.coach), async (on) => ((p.coach = on), await saveProject(p), draw())),
     check("Don't give me tasks", "The Lead gives every task to an AI seat, never to you.", Boolean(p.noYouTasks), async (on) => ((p.noYouTasks = on), await saveProject(p), draw())),
-    check("Let teammates ask each other", "A seat may ask one short question to a seat it's connected to on the Team board before it works (an extra call, counted in the estimate).", Boolean(p.allowAsk), async (on) => ((p.allowAsk = on), await saveProject(p), draw())),
-    check("Ask before each file change", "Every file the AIs save waits for your OK first (deletes, commands and installs always ask).", Boolean(p.askWrites), async (on) => ((p.askWrites = on), await saveProject(p), draw())),
+    check("Let teammates ask each other", "A seat may ask one short question to a seat it's connected to on the Team board before it works (an extra call, counted in the estimate).", Boolean(p.allowAsk), async (on) => {
+      p.allowAsk = on;
+      if (p.run?.plan) p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: on }); // the possible extra calls are in the price
+      await saveProject(p);
+      draw();
+    }),
+    check("Ask before each file change", "Every file a Builder saves waits for your OK first. Researcher notes, and edits by Claude Code in agent mode, aren't asked. Deletes, commands and installs always ask.", Boolean(p.askWrites), async (on) => ((p.askWrites = on), await saveProject(p), draw())),
     h("p", { class: "faint" }, "The limit applies to the next plan and to each Continue; rounds apply to the next plan. Local AIs and your subscription plans cost nothing here; AIs with no known price aren't counted."),
   );
 }
@@ -1633,7 +1647,7 @@ function planTab(p) {
 function filesTab(p) {
   const io = projectIO();
   const list = ws.files.length
-    ? h("ul", { class: "ws-files" }, ws.files.map(([path, bytes]) => h("li", {}, h("button", { type: "button", class: `ws-file${ws.openFile?.path === path ? " is-on" : ""}`, onclick: () => openFile(p, path) }, path, h("span", { class: "faint" }, ` ${formatBytes(bytes)}`), bytes > FILE_BUDGET ? h("span", { class: "ws-file-long", title: "The Reviewer only reads the first part of a file this long. Ask the Builder to split or shorten it so its checks can be judged fully." }, " too long to check whole") : null))))
+    ? h("ul", { class: "ws-files" }, ws.files.map(([path, bytes]) => h("li", {}, h("button", { type: "button", class: `ws-file${ws.openFile?.path === path ? " is-on" : ""}`, onclick: () => openFile(p, path) }, path, h("span", { class: "faint" }, ` ${formatBytes(bytes)}`), bytes > FILE_BUDGET ? h("span", { class: "ws-file-long", title: "The Reviewer only reads the first part of a file this long. Ask the Builder to split or shorten it so its checks can be judged fully." }, " too long for the Reviewer to read in full") : null))))
     : h("p", { class: "faint ws-pad" }, "No files yet. Drag files onto this page, or press Add files.");
   const viewer = ws.openFile
     ? h("div", { class: "ws-viewer" }, h("div", { class: "ws-viewer-head" }, h("b", {}, ws.openFile.path), h("span", { class: "faint" }, " · read only")), h("pre", { class: "ws-code" }, ws.openFile.text.split("\n").map((line, i) => h("span", { class: "ws-line" }, h("span", { class: "ws-ln", "aria-hidden": "true" }, String(i + 1)), line, "\n"))))

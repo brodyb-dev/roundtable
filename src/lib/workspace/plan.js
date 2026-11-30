@@ -203,7 +203,7 @@ export function takeHandoff(text) {
   const t = String(text ?? "");
   const m = HANDOFF.exec(t);
   if (!m) return { text: t, handoff: "" };
-  return { text: t.replace(HANDOFF, "").trim(), handoff: shorten(m[1].replace(/\s+/g, " ").trim(), 400) };
+  return { text: t.replace(new RegExp(HANDOFF.source, "gi"), "").replace(/<\/?rt-ask[^>]*>/gi, "").trim(), handoff: shorten(m[1].replace(/\s+/g, " ").trim(), 400) };
 }
 
 /** Pure: a question to a teammate in an answer (<rt-ask to="Researcher">...</rt-ask>), or null. */
@@ -214,5 +214,10 @@ export function takeAsk(text) {
 
 /** Pure: does a Reviewer's feedback say it couldn't see the work (rather than judging it)? */
 export function reviewerCantSee(text) {
-  return /\b(provide|attach|share|paste|send)\b.{0,40}\b(file|readme|content|it)\b|\b(can(no|')t|could(n't| not)|unable to)\s+(see|view|read|access|verify)|\bnot (shown|provided|visible|included)\b/i.test(String(text ?? ""));
+  // Only phrases about the Reviewer itself not seeing the work ("I can't see the file", "provide the
+  // README for review"), not judgments like "the total is not shown in the table".
+  const t = String(text ?? "");
+  return /\b(I|we)\s+(can(no|')t|could(n't| not)|am unable to|was unable to|did(n't| not))\s+(see|view|read|access|open|find)\b/i.test(t) ||
+    /\b(provide|attach|paste|include)\b.{0,30}\b(the|existing)\s+(file|readme(\.md)?|contents?|text of)\b.{0,30}\b(review|to check|to verify)\b/i.test(t) ||
+    /\b(no|not given|wasn't given|weren't given)\s+(file|content|access)\b.{0,20}\b(to review|was shown|were shown|to check)\b/i.test(t);
 }

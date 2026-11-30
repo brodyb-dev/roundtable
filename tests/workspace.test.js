@@ -434,6 +434,7 @@ test("a Reviewer that can't see the work is told apart from one that judges it",
   assert.equal(reviewerCantSee("I can't see the file contents"), true);
   assert.equal(reviewerCantSee("The heading is missing and the prices don't add up"), false);
   assert.equal(reviewerCantSee("Add alt text to the logo image"), false);
+  for (const ok of ["Utilities are not included in the monthly total", "The total is not shown in the table", "Please share a source for it", "Send it to the person as a PDF instead"]) assert.equal(reviewerCantSee(ok), false, ok);
 });
 
 test("Ask before each file change: saves wait for a click only when the switch is on", () => {
