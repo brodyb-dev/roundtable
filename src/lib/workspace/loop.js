@@ -38,6 +38,7 @@ import { gateFor } from "./gates.js";
 import { callCost, overLimit, estimateRun, DEFAULT_LIMIT } from "./costGuard.js";
 import { systemWithBrain } from "../brain/context.js";
 import { takeSuggestions, SUGGEST_HOW } from "../brain/suggest.js";
+import { seatSystem, takeBrainLookups, runLookups, takeBrainLearnings, processLearnings, lifelinesRemaining, PAID_LIFELINES } from "./seatBrain.js";
 import { friendlyError } from "../errors.js";
 
 export const DEFAULT_CAP = 3;
@@ -366,7 +367,7 @@ export async function runPlan(project, deps) {
   if (run.status === "stuck" || run.pausedFor === "needs-you") {
     // Try again (or Continue after the person added what a seat asked for): a fresh set of rounds
     const t = run.plan.tasks[run.taskIndex];
-    if (t) (t.round = 0), (t.state = "todo"), (t.asked = false), (t.askReply = undefined), (t.rescued = false);
+    if (t) (t.round = 0), (t.state = "todo"), (t.asked = false), (t.lifelinesUsed = 0), (t.paidAsks = 0), (t.askReply = undefined), (t.lookedUp = undefined), (t.rescued = false);
   }
   run.status = "running";
   run.pausedFor = undefined;
@@ -439,12 +440,13 @@ async function doTask(project, deps, task) {
     // Work
     task.state = resumed ? "review" : "working";
     deps.emit?.({ type: "task", task });
-    const work = resumed ? { status: "done", text: resumed.text, changed: true, answer: resumed.text, note: resumed.note } : await workOn(project, deps, seat, task);
+    const work = resumed ? { status: "done", text: resumed.text, changed: true, answer: resumed.text, note: resumed.note, handoff: resumed.handoff } : await workOn(project, deps, seat, task);
     resumed = null;
     if (work.status !== "done") return work.status;
     // Review
     if (!reviewer?.modelId) {
       task.state = "passed";
+      await learnFrom(project, deps, seat, task);
       say(project, deps, { from: "app", kind: "note", text: `Task ${task.n} done. (${task.checker === "none" ? "The plan has no checker for it" : "Its checker's seat has no AI"}, so it wasn't checked.)` });
       return "passed";
     }
@@ -456,7 +458,7 @@ async function doTask(project, deps, task) {
     // A Researcher's whole answer is in its note, which the Reviewer sees below: don't send it twice.
     const note = shownNote(work.note, shown);
     const notes = pendingNotes(project, reviewer);
-    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: note ? `Its whole result is saved in ${note} (shown below).` : work.text }) + notes.text;
+    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: note ? `Its whole result is saved in ${note} (shown below).` : work.text, workerHandoff: work.handoff }) + notes.text;
     if (!(await canSpend(project, deps, reviewer.modelId, ROLE_HOW.reviewer + prompt, "review"))) return "paused";
     let res;
     try {
@@ -473,6 +475,11 @@ async function doTask(project, deps, task) {
     notes.markRead();
     const verdict = parseReview(res.text, task);
     task.reviewPending = false;
+    if (verdict.handoff) {
+      // The Reviewer's caveat goes to the later tasks with the worker's own note.
+      const r = (run.results ?? []).find((x) => x.n === task.n);
+      if (r) r.reviewNote = verdict.handoff;
+    }
     task.round++;
     task.lastReview = verdict.checks;
     const roundText = `round ${task.round} of ${run.cap}`;
@@ -480,6 +487,7 @@ async function doTask(project, deps, task) {
     if (verdict.pass) {
       task.state = "passed";
       task.feedback = undefined;
+      await learnFrom(project, deps, seat, task);
       deps.emit?.({ type: "task", task });
       return "passed";
     }
@@ -665,6 +673,7 @@ async function compareBuilders(project, deps, task, seatA, reviewer) {
   });
   if (verdict.pass) {
     task.state = "passed";
+    task.learned = undefined; // two Builders ran: whose learnings are kept is unclear, so neither is saved
     deps.emit?.({ type: "task", task });
     await saveNow(project, deps);
     return "passed";
@@ -792,13 +801,16 @@ function wantedTasks(project, task) {
   return new Set([...(task.uses ?? []), ...(project.run.results ?? []).slice(-3).map((r) => r.n)]);
 }
 
-function workPrompt(project, task, files, { savesFor = false, shown = null, teammates = [] } = {}) {
+function workPrompt(project, task, files, { savesFor = false, shown = null, teammates = [], manyAsks = false } = {}) {
   const results = project.run.results ?? [];
   const wanted = wantedTasks(project, task);
   // Teamwork (owner request 2026-11-29): each seat leaves a short note for the next, and reads the notes left for it.
-  const handoffs = results.filter((r) => wanted.has(r.n) && r.handoff && r.n !== task.n).map((r) => `- The ${r.seat} (task ${r.n}): ${r.handoff}`);
+  const handoffs = results
+    .filter((r) => wanted.has(r.n) && r.n !== task.n)
+    .flatMap((r) => [r.handoff ? `- The ${r.seat} (task ${r.n}): ${r.handoff}` : null, r.reviewNote ? `- The Reviewer of task ${r.n}: ${r.reviewNote}` : null])
+    .filter(Boolean);
   const teamwork = `${handoffs.length ? `\nNotes from your teammates (take them into account, and say so briefly if one changes what you do):\n${handoffs.join("\n")}\n` : ""}
-At the very end of your answer, leave a short note for your teammates: <handoff>2 or 3 lines: what you assumed, and what the next person should check or watch out for</handoff>${teammates.length ? `\nIf you truly need something from a teammate first (${teammates.join(", ")}), you may ask ONE short question instead of doing the task: <rt-ask to="NAME">your question</rt-ask>. You'll get their answer and then do the task.` : ""}`;
+At the very end of your answer, leave a short note for your teammates: <handoff>2 or 3 lines: what you assumed, and what the next person should check or watch out for</handoff>${teammates.length ? `\nIf you truly need something from a teammate first (${teammates.join(", ")}), you may ask ${manyAsks ? "a short question" : "ONE short question"} instead of doing the task: <rt-ask to="NAME">your question</rt-ask>. You'll get their answer and then do the task.` : ""}`;
   const earlier = results
     .filter((r) => wanted.has(r.n))
     .map((r) => (shownNote(r.note, shown) ? `Task ${r.n} (${r.seat}): its result is saved in ${r.note} (shown below).` : `Task ${r.n} (${r.seat}): ${r.text}`))
@@ -824,17 +836,39 @@ function passing(task) {
   return ok.length ? `\nThese checks already pass; keep them passing:\n${ok.map((c) => `- ${c}`).join("\n")}\n` : "";
 }
 
+/** A passed task's learnings (seatBrain.js): saved or suggested now, then dropped from the task. */
+async function learnFrom(project, deps, seat, task) {
+  if (!task.learned?.length) return;
+  const items = task.learned;
+  task.learned = undefined;
+  await processLearnings(project, deps, seat, items);
+}
+
+/** Pure: may `seat` ask `target` during `task`? Along a line on the Team board, always the Lead,
+ * and the seats whose earlier tasks this one builds on (task.uses), with no line needed. */
+export function mayAsk(project, task, seat, target) {
+  const tasks = project.run?.plan?.tasks ?? [];
+  if (target.role === "lead") return true;
+  if ((task.uses ?? []).some((u) => tasks.find((t) => t.n === u)?.seat === seatKey(target))) return true;
+  return canTalk(tasks, project.links ?? [], seatKey(seat), seatKey(target));
+}
+
 /**
- * One question to a teammate (the person's "Let teammates ask each other" switch): only along a
- * line on the Team board, at most once per task. The teammate answers briefly; returns
+ * One question to a teammate (the person's "Let teammates ask each other" switch): the Lead, a seat
+ * whose task this one uses, or one with a line on the Team board; Lifelines per task (seatBrain.js). The teammate answers briefly; returns
  * { text, name }, null when it can't be asked, or { status } when the run had to stop.
  */
-async function askTeammate(project, deps, seat, task, ask) {
+/** The teammate a question is for ("Researcher", "the Lead", a seat key), or undefined. */
+function findTeammate(project, seat, ask) {
   const want = ask.to.toLowerCase().replace(/^the\s+/, "");
-  const target = project.seats.find((s) => s !== seat && s.modelId && (s.name.toLowerCase() === want || seatKey(s) === want));
-  const tasks = project.run.plan?.tasks ?? [];
-  if (!target || !canTalk(tasks, project.links ?? [], seatKey(seat), seatKey(target))) {
-    say(project, deps, { from: "app", kind: "note", task: task.n, text: `The ${seat.name} wanted to ask "${ask.to}", but there's no line between them on the Team board, so it carried on without asking.` });
+  return project.seats.find((s) => s !== seat && s.modelId && (s.name.toLowerCase() === want || seatKey(s) === want));
+}
+
+async function askTeammate(project, deps, seat, task, ask) {
+  const target = findTeammate(project, seat, ask);
+  if (!target || !mayAsk(project, task, seat, target)) {
+    const why = target ? "there's no line between them on the Team board" : "no seat at the table has that name";
+    say(project, deps, { from: "app", kind: "note", task: task.n, text: `The ${seat.name} wanted to ask "${ask.to}", but ${why}, so it carried on without asking.` });
     return null;
   }
   const prompt = `Today is ${today()}.
@@ -872,12 +906,18 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const { text: files, shown } = await fileContext(deps.files, seat.role === "builder" ? BUILDER_BUDGET : FILE_BUDGET, about, { tasks: relevant, skipTeamLog: true });
   const notes = pendingNotes(project, seat);
   const agentMode = seat.role === "builder" && deps.isAgent?.(seat.modelId);
-  const tasks = project.run.plan?.tasks ?? [];
-  const teammates = project.allowAsk && !agentMode && !task.asked ? project.seats.filter((s) => s !== seat && s.modelId && canTalk(tasks, project.links ?? [], seatKey(seat), seatKey(s))).map((s) => s.name) : [];
+  // Lifelines: a paid AI may ask a teammate 1 question per task, a free local one up to 5 (seatBrain.js).
+  const isLocal = Boolean(deps.isLocal?.(seat.modelId));
+  const left = project.allowAsk && !agentMode ? lifelinesRemaining(task, { isLocal }) : 0;
+  const teammates = left ? project.seats.filter((s) => s !== seat && s.modelId && mayAsk(project, task, seat, s)).map((s) => s.name) : [];
   const earlierAnswer = task.askReply ? `\n\nYou asked the ${task.askReply.name} earlier; their answer: ${task.askReply.text}` : ""; // paid for before a pause: reused, not asked again
-  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown, teammates }) + earlierAnswer + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
+  // The same for Brain look-ups (once per task): found before a pause or an earlier round, not looked up again.
+  const earlierLookups = task.lookedUp ? `\n\nWhat you looked up in the Brain earlier:\n${task.lookedUp}\nYou already looked things up; don't look anything up again.` : "";
+  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown, teammates, manyAsks: left > 1 }) + earlierAnswer + earlierLookups + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
   const kind = seat.role === "builder" ? "build" : "research";
-  const system = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
+  const base = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
+  // Every seat gets its own small slice of the Brain (agent mode runs its own tools, so it doesn't).
+  const system = agentMode ? base : await seatSystem(base, { deps, seat, question: `${project.name} ${project.goal} ${about}`, systemWithBrain });
   if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };
   const before = await fileSnapshot(deps.files);
   let wrote = 0;
@@ -894,20 +934,54 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
       text = String(res.text ?? "");
     } else {
       ({ text, cost } = await askSeat(project, deps, seat, { system, prompt, kind }));
-      // A question to a teammate first? Ask it, then the seat does the task with the answer (once per task).
-      const ask = teammates.length ? takeAsk(text) : null;
-      if (ask) {
-        const reply = task.askReply ?? (await askTeammate(project, deps, seat, task, ask)); // a Continue reuses an answer already paid for
+      // Each follow-up call repeats the first prompt word for word and adds to its end, so providers
+      // that reuse the start of a prompt charge less for the repeated part.
+      let sofar = prompt;
+      const followUp = async (added) => {
+        sofar = `${sofar}\n\n${added}`;
+        if (!(await canSpend(project, deps, seat.modelId, system + sofar, kind))) return false;
+        const next = await askSeat(project, deps, seat, { system, prompt: sofar, kind });
+        text = next.text;
+        cost += next.cost;
+        return true;
+      };
+      // Brain look-ups first (free, on this PC), then the seat does the task with what they found (once).
+      const looked = deps.brainSearch && !task.lookedUp ? takeBrainLookups(text) : { lookups: [] };
+      if (looked.lookups.length) {
+        task.lookedUp = await runLookups(deps, seat, looked.lookups); // kept, so a pause doesn't buy the look-ups again
+        if (deps.stopped?.()) return { status: (await stopRun(project, deps), "stopped") };
+        if (!(await followUp(`What you looked up in the Brain:\n${task.lookedUp}\n\nNow do the task. Don't look anything up again.`))) return { status: "paused" };
+      }
+      // Questions to a teammate: ask, then the seat does the task with the answer, while Lifelines are left.
+      let ask = teammates.length ? takeAsk(text) : null;
+      while (ask) {
+        if (deps.stopped?.()) return { status: (await stopRun(project, deps), "stopped") }; // no new paid question after Stop
+        const reuse = task.askReply?.question === ask.question ? task.askReply : null; // a Continue reuses an answer already paid for
+        // More questions are free only when the one answering is free too: a paid teammate answers at most once per task.
+        const target = findTeammate(project, seat, ask);
+        const paidTarget = target && !deps.isLocal?.(target.modelId);
+        if (!reuse && paidTarget && (task.paidAsks ?? 0) >= PAID_LIFELINES) {
+          say(project, deps, { from: "app", kind: "note", task: task.n, text: `The ${seat.name} wanted to ask the ${target.name} again, but a paid AI answers one question per task, so it carried on without asking.` });
+          if (!(await followUp("That question can't be asked: the teammate already answered one. Now do the task. Don't ask again."))) return { status: "paused" };
+          break;
+        }
+        const reply = reuse ?? (await askTeammate(project, deps, seat, task, ask));
         if (reply?.status) return reply;
         task.asked = true;
-        if (reply) task.askReply = reply;
+        task.lifelinesUsed = (task.lifelinesUsed ?? 0) + (reuse ? 0 : 1);
+        if (!reuse && reply && paidTarget) task.paidAsks = (task.paidAsks ?? 0) + 1;
+        if (reply) task.askReply = { ...reply, question: ask.question };
         if (deps.stopped?.()) return { status: (await stopRun(project, deps), "stopped") }; // Stop pressed after the answer: no more calls
-        const again = `${prompt}\n\n${reply ? `You asked the ${reply.name}: ${ask.question}\nTheir answer: ${reply.text}` : "Your question couldn't be asked."}\n\nNow do the task. Don't ask again.`;
-        if (!(await canSpend(project, deps, seat.modelId, system + again, kind))) return { status: "paused" };
-        const second = await askSeat(project, deps, seat, { system, prompt: again, kind });
-        text = second.text;
-        cost += second.cost;
+        const more = lifelinesRemaining(task, { isLocal }) > 0;
+        const answerText = reply ? `You asked the ${reply.name}: ${ask.question}\nTheir answer: ${reply.text}` : "Your question couldn't be asked.";
+        if (!(await followUp(`${answerText}\n\nNow do the task.${more ? " Ask again only if you truly must." : " Don't ask again."}`))) return { status: "paused" };
+        ask = more ? takeAsk(text) : null;
       }
+      // Something reusable for future projects? Kept with the result and saved or suggested (as the
+      // Growth Mode says) only when the task passes, so work that fails review teaches nothing.
+      const learned = takeBrainLearnings(text);
+      text = takeBrainLookups(learned.text, Infinity).text; // look-up tags left in a later answer aren't part of the result
+      task.learned = learned.items;
       if (seat.role === "builder") {
         const taken = takeActions(text);
         text = taken.text;
@@ -950,7 +1024,7 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   // it only holds the answer, which is judged by its words.) answer: the AI's own words.
   const changed = wrote > 0 || filesChanged(before, await fileSnapshot(deps.files), seat.role === "builder" ? "" : notesPath(task));
   if (handoff) await addToTeamLog(deps, `- Task ${task.n}, ${seat.name}: ${handoff}`); // after the check above: the log isn't "work"
-  return { status: "done", text: said, changed, answer: text ?? "", note: saved };
+  return { status: "done", text: said, changed, answer: text ?? "", note: saved, handoff };
 }
 
 /** The team log (notes/team-log.md): the last 8 hand-off notes, newest last, cleared with each new plan. Every seat reads it. */
@@ -1107,9 +1181,10 @@ async function fixRound(project, deps) {
   const working = project.seats.filter((s) => s.role !== "lead" && s.modelId);
   const fixGoal = `${project.goal}\n\nThe work so far is done, but these project done checks still fail. Plan only the tasks needed to fix them:\n${verdict.checks.filter((c) => !c.pass).map((c) => `- ${c.check}${c.why ? ` (${c.why})` : ""}`).join("\n")}`;
   const fixPrompt = intakePrompt({ goal: fixGoal, projectName: project.name, kind: project.kind, files: (await deps.files.list()).map(([p]) => p), seats: working, coach: Boolean(project.coach), noYou: Boolean(project.noYouTasks), links: (project.links ?? []).map((l) => `${seatByKey(project.seats, l.a)?.name ?? l.a} <-> ${seatByKey(project.seats, l.b)?.name ?? l.b}`) });
-  if (!(await canSpend(project, deps, lead.modelId, ROLE_HOW.lead + fixPrompt, "plan"))) return "paused";
+  const leadSystem = await seatSystem(ROLE_HOW.lead, { deps, seat: lead, question: fixGoal, systemWithBrain, learn: false, lookups: false }); // the Lead plans with its Brain slice (code mode, the seat budget)
+  if (!(await canSpend(project, deps, lead.modelId, leadSystem + fixPrompt, "plan"))) return "paused";
   try {
-    const res = await askSeat(project, deps, lead, { system: ROLE_HOW.lead, prompt: fixPrompt, kind: "plan" });
+    const res = await askSeat(project, deps, lead, { system: leadSystem, prompt: fixPrompt, kind: "plan" });
     const parsed = parseIntake(res.text, working.map((s) => seatKey(s)), [], { noYou: Boolean(project.noYouTasks) }); // fix tasks respect "Don't give me tasks" too
     if (!parsed.tasks?.length) return false;
     const start = run.plan.tasks.length;
@@ -1176,7 +1251,8 @@ export async function messageSeat(project, deps, seat, text, { viaOffice = false
   const notes = pendingNotes(project, seat); // notes left on this seat's desk while the team worked
   // What stays the same (project, goal, files) first, so providers can reuse it more cheaply; the conversation last.
   const prompt = `Project: ${project.name}\nGoal: ${project.goal}\n\n${files}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}${notes.text}`;
-  const system = builder ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
+  const base = builder ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
+  const system = builder && deps.isAgent?.(seat.modelId) ? base : await seatSystem(base, { deps, seat, question: `${project.name} ${project.goal} ${text}`, systemWithBrain, learn: false, lookups: false });
   // Over the limit: say so, but don't pause the run (a message isn't part of the plan's run).
   const next = callCost(seat.modelId, system + prompt, builder ? "build" : "chat") ?? 0;
   const limit = Math.max(project.run.limit ?? 0, project.limit ?? DEFAULT_LIMIT); // raising it on the Plan tab counts right away

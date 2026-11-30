@@ -21,6 +21,7 @@ import { loadApiKeys, saveApiKeysLocked } from "./lib/secrets.js";
 
 export const DEFAULT_SETTINGS = {
   privateMode: false,
+  growthMode: "manual", // what seats learn for later projects: "manual" (all wait for your OK), "guided", "auto"
   defaultModelId: null,
   hiddenModels: [], // ids hidden from the picker (Settings > Models)
   thinkModels: {}, // { "ollama:qwen3:8b": true } = let it think first
@@ -100,9 +101,9 @@ export function on(event, fn) {
   return () => listeners.get(event)?.delete(fn); // call to stop listening
 }
 
-/** Tell every listener of `event` that something changed. */
-export function emit(event) {
-  for (const fn of listeners.get(event) ?? []) fn();
+/** Tell every listener of `event` that something changed (`detail`, optional, is passed on). */
+export function emit(event, detail) {
+  for (const fn of listeners.get(event) ?? []) fn(detail);
 }
 
 /** Load everything saved on this computer. Call once at startup. */

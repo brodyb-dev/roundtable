@@ -526,6 +526,35 @@ export async function notesFor(question, { project = null, budget, mode = "chat"
   }
 }
 
+/**
+ * The notes a project's seats may look at (search, read one, reusable assets): the same ones a chat
+ * may be sent, so private, archived and key-like notes never reach a seat. Empty when the Brain is off.
+ */
+export async function notesForSeats() {
+  if (!brainOn()) return [];
+  try {
+    return (await readAll()).files;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Save a seat's learning straight away (Growth Mode "guided" or "auto"). It goes through the
+ * suggestion queue and is approved at once, so the changelog and the note's versions record it
+ * and it can be undone like any approved change.
+ * @returns {Promise<{ ok: true } | { ok: false, error }>}
+ */
+export async function saveLearning(file, text, { seat, seatId, modelId, from, why }) {
+  // Only a NEW note is saved straight away: adding to a note that's already there (maybe the person's
+  // own, or the same learning from an earlier round) waits in Brain suggestions instead.
+  if ((await readNote(file)) !== null) return { ok: false, error: `${file} is already in the Brain, so the addition waits for your OK.` };
+  const r = await proposeChange({ file, action: "append", text, seat, seatId, modelId, from, why });
+  if (!r.ok) return r;
+  if (r.duplicate) return { ok: false, error: "The same addition is already waiting in Brain suggestions." };
+  return approveChange(r.proposal.id, { approver: "Growth Mode" });
+}
+
 /** Skills (/commands) from skills/*.md (a skill that looks like it holds a key is left out). */
 export async function loadSkills() {
   try {
