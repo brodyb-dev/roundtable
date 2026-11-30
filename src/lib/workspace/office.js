@@ -56,6 +56,7 @@ export const OBSTACLES = [
   { x: 172, y: 130, w: 14, d: 14 }, // the copier, at the end of the wall
   { x: 4, y: 82, w: 8, d: 8 }, // the approvals tray
   { x: 66, y: 22, w: 7, d: 8 }, // the pile of failed checks, by the Lead's door
+  { x: 67, y: 1, w: 6, d: 5 }, // the laser sword stand, against the back wall
   { x: 196, y: 0, w: 40, d: 10 }, { x: 240, y: 0, w: 16, d: 12 }, // kitchen counter, fridge
   { x: 193, y: 40, w: 10, d: 30 }, { x: 212, y: 49, w: 12, d: 14 }, // couch, coffee table (a gap before the arcade)
   { x: 228, y: 98, w: 22, d: 12 }, // dining table

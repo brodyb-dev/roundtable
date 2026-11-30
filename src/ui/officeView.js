@@ -29,7 +29,7 @@ const P = (x, y, z = 0) => ({ x: OX + (x - y), y: OY + (x + y) / 2 - z });
 // One window in the Lead's office, two over the desk row, one over the kitchen sink.
 // (The team floor's second window is the token board now.)
 const WINDOWS = [{ x1: 16, x2: 44 }, { x1: 80, x2: 124 }, { x1: 214, x2: 234 }];
-const BOARD = { x1: 136, x2: 182, z1: 12, z2: 30 };
+const BOARD = { x1: 136, x2: 182, z1: 18, z2: 33 }; // above the monitors, so no page text sits on them
 const WIN_Z = [12, 29];
 const PIE = { x: 232, y: 5 };
 const EVENT_LEN = { box: 7, ghost: 9, thump: 0.9 };
@@ -168,12 +168,12 @@ function drawShell(c, day) {
   { const hd = P(0, 69, 9); px(c, day ? "#4a4f60" : "#c9ced8", hd.x, hd.y - 6, 1, 6); const hd2 = P(0, 65, 9); px(c, day ? "#4a4f60" : "#c9ced8", hd2.x, hd2.y - 6, 1, 6); }
   // the round striped shield: clean rings on the wall, and a five-point star in the exact middle
   const ring = (r, col) => fillPoly(c, Array.from({ length: 28 }, (_, i) => P(0, 84 + Math.cos((i / 28) * 2 * Math.PI) * r, 17 + Math.sin((i / 28) * 2 * Math.PI) * r)), col);
-  ring(6.4, "#b03024"); ring(5, "#eceff3"); ring(3.7, "#b03024"); ring(2.5, "#2a4f9e");
+  ring(7, "#b03024"); ring(5, "#eceff3"); ring(3, "#2a4f9e"); // three wide bands read cleanly
   fillPoly(c, Array.from({ length: 10 }, (_, i) => { const a = Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 0.9 : 2.2; return P(0, 84 - Math.cos(a) * r, 17 + Math.sin(a) * r); }), "#ffffff");
   // floor: a mat inside the door, rugs under the meeting table and the dining table
-  fillPoly(c, floorRect(2, 59, 12, 75), day ? "#9aa3b5" : "#2b303b");
+  fillPoly(c, floorRect(2, 59, 12, 75), day ? "#c3cad6" : "#2b303b");
   fillPoly(c, floorRect(100, 95, 152, 127), day ? "#c9d3e6" : "#323a4c"); line(c, P(102, 97), P(150, 97), day ? "#b3bfd6" : "#3d4659"); line(c, P(102, 125), P(150, 125), day ? "#b3bfd6" : "#3d4659");
-  fillPoly(c, floorRect(223, 93, 255, 123), day ? "#d8b48a" : "#4e3c2b");
+  fillPoly(c, floorRect(223, 93, 255, 123), day ? "#b9c4d6" : "#3a4256");
   // the token board: a dark stock-market-style screen on the back wall (its numbers are page text on top)
   fillPoly(c, onBackWall(BOARD.x1 - 1.5, BOARD.x2 + 1.5, BOARD.z1 - 1.5, BOARD.z2 + 1.5), "#2b2f3a");
   fillPoly(c, onBackWall(BOARD.x1, BOARD.x2, BOARD.z1, BOARD.z2), "#070b10");
@@ -846,9 +846,10 @@ class Office {
 
   /** The clock between the team windows, drawn flat on the wall, showing the real time. */
   wallClock(c) {
-    const cx = 130, cz = 22, r = 3.4;
-    fillPoly(c, onBackWall(cx - r - 1, cx + r + 1, cz - r - 1, cz + r + 1), "#3a3f4c"); // a dark rim, so it reads on a light wall
-    fillPoly(c, onBackWall(cx - r, cx + r, cz - r, cz + r), "#fbfbfd");
+    const cx = 130, cz = 24, r = 3;
+    const disc = (rad, col) => fillPoly(c, Array.from({ length: 12 }, (_, i) => P(cx + Math.cos((i / 12) * 2 * Math.PI) * rad, 0, cz + Math.sin((i / 12) * 2 * Math.PI) * rad)), col); // round, on the wall
+    disc(r + 0.8, "#3a3f4c"); // a dark rim, so it reads on a light wall
+    disc(r, "#fbfbfd");
     for (const [dx, dz] of [[0, r - 0.6], [r - 0.6, 0], [0, -(r - 0.6)], [-(r - 0.6), 0]]) { const q = P(cx + dx, 0, cz + dz); px(c, "#8d94a3", q.x, q.y); } // 12, 3, 6, 9
     const now = new Date(), min = now.getMinutes() + now.getSeconds() / 60, hr = (now.getHours() % 12) + min / 60;
     const hand = (turns, len, col) => line(c, P(cx, 0, cz), P(cx + Math.sin(turns * 2 * Math.PI) * len, 0, cz + Math.cos(turns * 2 * Math.PI) * len), col);
@@ -915,8 +916,8 @@ class Office {
     // the water cooler by the kitchen doorway, the copier at the end of the kitchen wall
     add(184, 92, 1, () => { isoBox(c, 181, 89, 0, 6, 6, 11, "#e9ecf1", "#cfd5df", "#b9c0cc"); isoBox(c, 182, 90, 11, 4, 4, 6, "#8fcbff", "#64aef0", "#4f97da"); const p = P(187, 91, 7); px(c, "#c0392b", p.x, p.y); px(c, "#2a4f9e", p.x, p.y + 2); });
     add(179, 137, 1, () => { isoBox(c, 172, 130, 0, 14, 14, 8, "#f4f5f8", "#dfe2e8", "#c9ced8"); isoBox(c, 174, 132, 8, 10, 10, 5, "#e3e6ec", "#c9ced8", "#b5bcc8"); if (this.project?.run?.status === "done" && this.frame % 20 < 14) { const p = P(179, 137, 13); paper(c, p.x - 3, p.y - 2, 7, 3); } const l = P(184, 132, 12); px(c, "#4ade80", l.x, l.y); });
-    add(TRAY.x, TRAY.y, 1, () => { const waiting = (this.ctx?.approvals ?? 0) > 0; isoBox(c, 4, 82, 0, 8, 8, 9, "#ffffff", "#e3e6ec", "#ced3dc"); isoBox(c, 5, 83, 9, 6, 6, 1.5, waiting ? "#ffd27a" : "#e9edf3", waiting ? "#e0a030" : "#cfd5df", waiting ? "#c58a20" : "#b9c0cc"); if (waiting) { const p = P(8, 86, 11); paper(c, p.x - 3, p.y - 2, 6, 3); if (this.frame % 10 < 6) fillPoly(c, floorRect(2, 80, 14, 92), "rgba(242,180,90,0.18)"); } });
-    add(5, 145, 1, () => { const p = P(4, 145); px(c, "#cfd5df", p.x - 2, p.y - 8, 5, 8); px(c, "#9aa0ab", p.x, p.y - 12, 1, 4); px(c, "#2f6b3d", p.x - 1, p.y - 24, 3, 12); px(c, "#8dffa4", p.x, p.y - 24, 1, 12); }); // the green laser sword on its stand, at the end of the wall
+    add(TRAY.x, TRAY.y, 1, () => { const waiting = (this.ctx?.approvals ?? 0) > 0; isoBox(c, 4, 82, 0, 8, 8, 5, "#e9ecf1", "#cfd5df", "#b9c0cc"); isoBox(c, 5, 83, 5, 6, 6, 1.2, waiting ? "#ffd27a" : "#e9ecf1", waiting ? "#e0a030" : "#cfd5df", waiting ? "#c58a20" : "#b9c0cc"); { const q = P(8, 86, 6.4); paper(c, q.x - 3, q.y - 2, 6, 3); paper(c, q.x - 2, q.y - 3, 6, 3); } if (waiting) { const p = P(8, 86, 8); paper(c, p.x - 3, p.y - 2, 6, 3); if (this.frame % 10 < 6) fillPoly(c, floorRect(2, 80, 14, 92), "rgba(242,180,90,0.18)"); } });
+    add(70, 3, 1, () => { const p = P(70, 3); px(c, "#cfd5df", p.x - 2, p.y - 8, 5, 8); px(c, "#9aa0ab", p.x, p.y - 12, 1, 4); px(c, "#2f6b3d", p.x - 1, p.y - 24, 3, 12); px(c, "#8dffa4", p.x, p.y - 24, 1, 12); }); // the green laser sword on its stand, at the end of the wall
     add(70, 140, 1, () => plant(c, 66, 136, t, 1.1));
     // the kitchen: cabinets and counter (sink, coffee maker, microwave, the pie), upper cabinets, the fridge
     add(216, 5, 2, () => {
@@ -926,7 +927,7 @@ class Office {
       isoBox(c, 195.5, -0.5, 9, 41, 11, 1.5, "#f4f5f8", "#d9dde4", "#c9ced8");
       fillPoly(c, [P(218, 2, 10.6), P(228, 2, 10.6), P(228, 8, 10.6), P(218, 8, 10.6)], "#9aa3b5");
       { const f2 = P(223, 1.5, 11); px(c, "#c9ced8", f2.x, f2.y - 4, 1, 4); px(c, "#c9ced8", f2.x, f2.y - 4, 3, 1); }
-      isoBox(c, 198, 2, 10.5, 7, 6, 9, "#3a3f4c", "#2b2f3a", "#22252e");
+      isoBox(c, 198, 2, 10.5, 7, 6, 9, "#3a4052", "#2b3040", "#232838");
       const m = P(201, 8, 12); px(c, "#e9e9ee", m.x, m.y, 2, 2);
       isoBox(c, 206, 1, 10.5, 9, 7, 5, "#d9dde4", "#bfc5cf", "#aab1bd"); fillPoly(c, faceY(207, 213, 8, 11.5, 14.5), "#2b2f3a");
       const pie = P(PIE.x, PIE.y, 10.5); px(c, "#d9a05b", pie.x - 3, pie.y - 2, 7, 3); px(c, "#f2c77e", pie.x - 3, pie.y - 2, 7, 1); px(c, "#8e2a3a", pie.x - 2, pie.y - 1, 2, 1); px(c, "#8e2a3a", pie.x + 1, pie.y - 1, 2, 1);
@@ -972,7 +973,9 @@ class Office {
     const e = 84 + Math.round((Math.sin(t * 2.4) + 1) * 3.5);
     fillPoly(c, [P(202, 83, 20), P(202, 93, 20), P(202, 93, 22), P(202, 83, 22)], "#0a0a0c");
     fillPoly(c, [P(202, e, 20), P(202, e + 2, 20), P(202, e + 2, 22), P(202, e, 22)], "#ff2a2a");
-    for (let z = 4, i = 0; z < 18; z += 4, i++) { const p = P(202, 91, z); px(c, (Math.floor(t * 3) + i) % 3 ? "#4ade80" : "#1f3a28", p.x, p.y); }
+    fillPoly(c, [P(202, 83, 21.5), P(202, 93, 21.5), P(202, 93, 23.5), P(202, 83, 23.5)], "#ff3d7f"); // the marquee
+    isoBox(c, 202, 83, 10, 3, 10, 1.2, "#4a5060", "#3b404c", "#3b404c"); // the control ledge
+    { const b1 = P(204, 86, 11.4), b2 = P(204, 89, 11.4); px(c, "#ffd23f", b1.x, b1.y, 2, 1); px(c, "#4ade80", b2.x, b2.y, 2, 1); }
   }
 
   /** A desk whose person faces the back wall (the row under the windows, and the pod's back row). */
@@ -980,7 +983,7 @@ class Office {
     isoBox(c, d.x, d.y, 0, 2, 12, 8, C.leg, C.legS, C.legS); isoBox(c, d.x + 22, d.y, 0, 2, 12, 8, C.leg, C.legS, C.legS);
     isoBox(c, d.x, d.y, 8, 24, 12, 2, C.deskTop, C.deskTopR, "#c9a05c");
     isoBox(c, d.x + 11, d.y + 2, 10, 2, 1, 1, "#3a3f4c", "#2b2f3a", "#2b2f3a", null);
-    isoBox(c, d.x + 5, d.y + 1.5, 11, 14, 1.5, 9, "#3a3f4c", "#2b2f3a", "#22252e");
+    isoBox(c, d.x + 5, d.y + 1.5, 11, 14, 1.5, 9, "#3a4052", "#2b3040", "#232838");
     fillPoly(c, [P(d.x + 7, d.y + 6.5, 10), P(d.x + 17, d.y + 6.5, 10), P(d.x + 17, d.y + 8.5, 10), P(d.x + 7, d.y + 8.5, 10)], "#4a5060");
     this.screen(c, d, k);
     if (!k) return;
@@ -994,7 +997,7 @@ class Office {
     isoBox(c, d.x, d.y, 8, 24, 12, 2, C.deskTop, C.deskTopR, "#c9a05c");
     fillPoly(c, [P(d.x + 7, d.y + 2, 10), P(d.x + 17, d.y + 2, 10), P(d.x + 17, d.y + 4, 10), P(d.x + 7, d.y + 4, 10)], "#4a5060");
     isoBox(c, d.x + 11, d.y + 8, 10, 2, 1, 1, "#3a3f4c", "#2b2f3a", "#2b2f3a", null);
-    isoBox(c, d.x + 5, d.y + 8.5, 11, 14, 1.5, 9, "#3a3f4c", "#2b2f3a", "#22252e");
+    isoBox(c, d.x + 5, d.y + 8.5, 11, 14, 1.5, 9, "#3a4052", "#2b3040", "#232838");
     const a = k ? this.activity[k] : null, led = P(d.x + 12, d.y + 10, 13);
     px(c, !a ? "#4a5060" : a.tone === "ok" ? "#4ade80" : a.tone === "back" ? "#ff6b6b" : a.atWork && a.tone === "run" ? this.looks[k].color : "#6b7385", led.x, led.y, 2, 1);
     isoBox(c, d.x, d.y + 11.5, 10, 24, 1, 7, "#8a93a6", "#6f788b", "#636b7d"); // the pod's divider
@@ -1072,7 +1075,7 @@ class Office {
     const d = LEAD.desk;
     isoBox(c, d.x, d.y, 0, d.w, d.d, 10, "#7a5236", "#5e3e28", "#4e3322");
     fillPoly(c, [P(d.x + 10, d.y + d.d, 4), P(d.x + 22, d.y + d.d, 4), P(d.x + 22, d.y + d.d, 7), P(d.x + 10, d.y + d.d, 7)], C.gold);
-    isoBox(c, d.x + 20, d.y + 2, 10, 10, 1.5, 8, "#3a3f4c", "#2b2f3a", "#22252e");
+    isoBox(c, d.x + 20, d.y + 2, 10, 10, 1.5, 8, "#3a4052", "#2b3040", "#232838");
     const ph = Math.floor(t * 2.6) % 4, b = P(d.x + 7, d.y + 5, 10); // Newton's cradle
     px(c, C.gold, b.x - 6, b.y - 8, 13, 1); px(c, C.gold, b.x - 6, b.y - 8, 1, 8); px(c, C.gold, b.x + 6, b.y - 8, 1, 8);
     [-4, -2, 0, 2].forEach((o, i) => { let x = b.x + o, y = b.y - 3; if (ph === 0 && i === 0) { x -= 2; y -= 1; } if (ph === 2 && i === 3) { x += 2; y -= 1; } px(c, "#8a8a92", b.x + o, b.y - 7, 1, Math.max(1, y - (b.y - 7))); px(c, "#e6e8ee", x, y, 2, 2); });
@@ -1084,11 +1087,11 @@ class Office {
     const [x0, y0, w, d, h] = [1, 4, 6, 24, 28];
     isoBox(c, x0, y0, 0, w, d, h, "#efe9dc", "#d9cfbb", "#e5dccb", null);
     fillPoly(c, faceX(x0 + w, y0 + 1, y0 + d - 1, 1, h - 1), "#6b5a45"); // the dark inside, seen between the books
-    const books = [["#b44a3c", 3], ["#3c6db4", 2], ["#3c9a5f", 3], [C.gold, 2], ["#8e75ff", 3], ["#e07a5f", 2], ["#3c6db4", 3]];
+    const books = [["#4a6fa5", 3], ["#b5523b", 2], ["#5a8f6a", 3], [null, 2], ["#c9a24a", 2], ["#4a6fa5", 3], [null, 1.5], ["#b5523b", 2]]; // muted, with gaps (null)
     for (const z of [2, 10, 18]) {
       fillPoly(c, faceX(x0 + w, y0 + 1, y0 + d - 1, z - 1, z), "#e5dccb"); // the shelf board
       let y = y0 + 2;
-      for (const [col, bw] of books) { if (y + bw > y0 + d - 1) break; fillPoly(c, faceX(x0 + w, y, y + bw, z, z + 6 - (bw === 2 ? 1 : 0)), col); y += bw + 0.5; }
+      for (const [col, bw] of books) { if (y + bw > y0 + d - 1) break; if (col) fillPoly(c, faceX(x0 + w, y, y + bw, z, z + 6 - (bw === 2 ? 1 : 0)), col); y += bw + 0.5; }
     }
     fillPoly(c, faceX(x0 + w, y0 + 1, y0 + d - 1, h - 2, h - 1), "#e5dccb");
     const o = OUTL, t = (yy, zz) => P(x0 + w, yy, zz);
@@ -1102,7 +1105,7 @@ class Office {
   policeBox(c, bx, by) {
     const e = this.events.box;
     let a = 1;
-    if (e.t >= 0) { const t = e.t; a = t < 2 ? 1 - t / 2 : t < 5 ? 0 : (t - 5) / 2; a = Math.max(0, Math.min(1, a)) * (0.7 + 0.3 * Math.sin(t * 16)); }
+    if (e.t >= 0) { const t = e.t; a = t < 2 ? 1 - t / 2 : t < 5 ? 0 : (t - 5) / 2; a = Math.max(0.3, Math.min(1, a)) * (0.7 + 0.3 * Math.sin(t * 16)); }
     if (a <= 0.03) return;
     c.globalAlpha = a;
     isoBox(c, bx, by, 0, 14, 14, 30, "#2a55b8", "#1f449a", "#183a85");
@@ -1174,7 +1177,7 @@ class Office {
     if (d.beep > 0) this.place(this.beep, P(d.x, d.y, d.carry ? 22 : 16));
     const say = this.chatSay, sa = say ? (say.key === "guest" ? this.guest : this.actors[say.key]) : null;
     this.chat.hidden = !sa || Boolean(this.reading);
-    if (sa) { this.chat.textContent = say.key === "guest" ? `${this.guest.name}: ${say.text}` : say.text; this.chat.style.setProperty("--c", say.key === "guest" ? this.guest.look.color : this.looks[say.key]?.color ?? "#7aa7ff"); this.place(this.chat, P(sa.x, sa.y, 33)); }
+    if (sa) { this.chat.textContent = say.key === "guest" ? `${this.guest.name}: ${say.text}` : say.text; this.chat.style.setProperty("--c", say.key === "guest" ? this.guest.look.color : this.looks[say.key]?.color ?? "#7aa7ff"); this.place(this.chat, P(sa.x, sa.y, sa.y < 40 && sa.x > 110 && sa.x < 190 ? 48 : 33)); } // near the token board: higher, so it doesn't cover it
     this.nom.hidden = !eating;
     if (eating) this.place(this.nom, { x: Math.min(W - 30, eating.x), y: eating.y - 8 });
     const r = this.reading, ra = r ? this.actors[r.key] : null;
