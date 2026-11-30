@@ -1205,3 +1205,24 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-file-long { color: var(--warn); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .ws-line { transition: none; } }
 .ws-handsoff { margin: 0; padding: 6px 10px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--text); font-size: 13px; }
+
+/* The office token board: a dark stock-ticker screen on the back wall (skewed to sit on it). */
+.ws-office-board { position: absolute; display: grid; align-content: start; gap: 0; height: calc(var(--s) * 18px); padding: calc(var(--s) * 1px) calc(var(--s) * 1.4px); transform: skewY(26.565deg); transform-origin: 0 0; overflow: hidden; font-family: ui-monospace, Consolas, monospace; color: #4ade80; line-height: 1.15; }
+.ws-board-title { font-size: calc(var(--s) * 2.1px); color: #8fd3a8; letter-spacing: 0.06em; }
+.ws-board-big { font-size: calc(var(--s) * 4.6px); font-weight: 700; color: #7dffa8; }
+.ws-board-delta { font-size: calc(var(--s) * 2.2px); color: #9aa3b5; }
+.ws-board-delta.is-up { color: #4ade80; }
+.ws-board-cost { font-size: calc(var(--s) * 2.2px); color: #fbbf24; }
+.ws-board-ticker { display: block; overflow: hidden; white-space: nowrap; font-size: calc(var(--s) * 2.1px); color: #b5f5c8; margin-top: calc(var(--s) * 0.6px); }
+.ws-board-track { display: inline-block; animation: ws-ticker 18s linear infinite; }
+@keyframes ws-ticker { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) { .ws-board-track { animation: none; } }
+/* The pile of failed checks: hover, focus or click to see them. */
+.ws-office-pile { position: absolute; z-index: 3; transform: translate(-50%, -100%); }
+.ws-office-pile[hidden] { display: none; }
+.ws-office-pile-btn { min-width: 30px; height: 24px; padding: 0 7px; border-radius: var(--r-pill); border: 1px solid var(--danger); background: color-mix(in srgb, var(--surface) 92%, transparent); color: var(--danger); font-weight: 700; font-size: 12px; cursor: pointer; }
+.ws-office-pile-btn:focus-visible { outline: none; box-shadow: var(--focus); }
+.ws-office-pile-panel { display: none; position: absolute; left: 0; top: calc(100% + 4px); width: 260px; padding: 8px 10px; border-radius: var(--r-md); border: 1px solid var(--danger); background: var(--surface); color: var(--text); font-size: 12px; box-shadow: var(--shadow, 0 4px 16px rgba(0,0,0,.3)); }
+.ws-office-pile-panel ul { margin: 4px 0; padding-left: 16px; }
+.ws-office-pile-panel p { margin: 4px 0 6px; color: var(--muted); }
+.ws-office-pile:hover .ws-office-pile-panel, .ws-office-pile:focus-within .ws-office-pile-panel, .ws-office-pile.is-open .ws-office-pile-panel { display: block; }

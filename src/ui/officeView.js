@@ -19,7 +19,7 @@
 
 import {
   A, B, WALL, DESKS, LEAD, DOOR, TRAY, TRAY_STAND, BREAK_SPOTS, WALLS, route, along, pathLength, walkable, roomOf,
-  seatPlaces, seatOfDesk, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary, hiddenBehind, whiteboardLines, officePhrase, projectTalk, GUESTS,
+  seatPlaces, seatOfDesk, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary, hiddenBehind, whiteboardLines, officePhrase, projectTalk, GUESTS, tokenBoard, failedChecks,
 } from "../lib/workspace/office.js";
 import { seatKey } from "../lib/workspace/seats.js";
 
@@ -27,7 +27,9 @@ const W = 432, H = 243;
 const OX = 11 + B, OY = 36;
 const P = (x, y, z = 0) => ({ x: OX + (x - y), y: OY + (x + y) / 2 - z });
 // One window in the Lead's office, two over the desk row, one over the kitchen sink.
-const WINDOWS = [{ x1: 16, x2: 44 }, { x1: 80, x2: 124 }, { x1: 136, x2: 180 }, { x1: 214, x2: 234 }];
+// (The team floor's second window is the token board now.)
+const WINDOWS = [{ x1: 16, x2: 44 }, { x1: 80, x2: 124 }, { x1: 214, x2: 234 }];
+const BOARD = { x1: 136, x2: 182, z1: 12, z2: 30 };
 const WIN_Z = [12, 29];
 const PIE = { x: 232, y: 5 };
 const EVENT_LEN = { box: 7, ghost: 9, thump: 0.9 };
@@ -150,26 +152,33 @@ function drawShell(c, day) {
   }
   // the Lead's office: a starship poster on the side wall, next to the bookshelf
   fillPoly(c, onLeftWall(28, 46, 13, 28), "#3a4152"); fillPoly(c, onLeftWall(29, 45, 14, 27), "#0d1430");
-  for (const [y, z] of [[31, 25], [43, 24], [33, 16], [42, 17], [37, 26]]) { const p = P(0, y, z); px(c, "#9fb3e6", p.x, p.y); }
-  { const s = P(0, 39, 21); px(c, "#d7dce5", s.x - 4, s.y - 1, 9, 3); px(c, "#eef1f6", s.x - 2, s.y - 2, 5, 1); px(c, "#b9c0cc", s.x + 3, s.y + 2, 6, 1); px(c, "#b9c0cc", s.x + 3, s.y + 5, 6, 1); px(c, "#b9c0cc", s.x + 2, s.y + 1, 2, 4); px(c, "#ff6a5a", s.x + 9, s.y + 2); px(c, "#ff6a5a", s.x + 9, s.y + 5); }
+  for (const [y, z] of [[30, 26], [44, 25], [31, 15], [43, 16], [41, 26.5]]) { const p = P(0, y, z); px(c, "#9fb3e6", p.x, p.y); }
+  // the ship, drawn on the wall itself (so it tilts with the poster) and centered on it: saucer, neck, hull, two engines
+  fillPoly(c, onLeftWall(37.5, 44, 21, 23), "#d7dce5"); fillPoly(c, onLeftWall(38.5, 43, 22.6, 23.4), "#eef1f6");
+  fillPoly(c, onLeftWall(37, 38.5, 19.5, 21), "#b9c0cc");
+  fillPoly(c, onLeftWall(33, 39, 18.2, 19.6), "#c7cdd7");
+  fillPoly(c, onLeftWall(30, 35.5, 23.6, 24.6), "#b9c0cc"); fillPoly(c, onLeftWall(30, 35.5, 15.4, 16.4), "#b9c0cc");
+  fillPoly(c, onLeftWall(34, 35, 16.4, 23.6), "#9aa3b5");
+  fillPoly(c, onLeftWall(30, 31, 23.6, 24.6), "#ff6a5a"); fillPoly(c, onLeftWall(30, 31, 15.4, 16.4), "#ff6a5a");
   // left wall: a modern front door (metal frame, frosted glass, a bar handle), a round striped shield, the whiteboard
   fillPoly(c, onLeftWall(57, 77, 0, 26), day ? "#8d97ab" : "#5f687c");
   fillPoly(c, onLeftWall(58.5, 75.5, 0, 24.5), day ? "rgba(200,222,240,0.9)" : "rgba(70,96,126,0.9)");
   fillPoly(c, onLeftWall(58.5, 75.5, 16, 17), day ? "rgba(255,255,255,0.55)" : "rgba(160,190,220,0.35)"); // a frosted band
   line(c, P(0, 67, 0), P(0, 67, 24.5), day ? "#8d97ab" : "#5f687c"); // the two door leaves
   { const hd = P(0, 69, 9); px(c, day ? "#4a4f60" : "#c9ced8", hd.x, hd.y - 6, 1, 6); const hd2 = P(0, 65, 9); px(c, day ? "#4a4f60" : "#c9ced8", hd2.x, hd2.y - 6, 1, 6); }
-  for (let dy = -6; dy <= 6; dy++) for (let dz = -6; dz <= 6; dz++) {
-    const r = Math.hypot(dy, dz);
-    if (r > 6.3) continue;
-    const p = P(0, 84 + dy, 17 + dz);
-    px(c, r > 4.8 ? "#c0392b" : r > 3.5 ? "#eceff3" : r > 2.3 ? "#c0392b" : "#2a4f9e", p.x, p.y, 1, 2);
-  }
-  { const p = P(0, 84, 17); px(c, "#fff", p.x, p.y - 1, 1, 3); px(c, "#fff", p.x - 1, p.y, 3, 1); }
-  // a big whiteboard (the goal or the plan is written on it by the page)
+  // the round striped shield: clean rings on the wall, and a five-point star in the exact middle
+  const ring = (r, col) => fillPoly(c, Array.from({ length: 28 }, (_, i) => P(0, 84 + Math.cos((i / 28) * 2 * Math.PI) * r, 17 + Math.sin((i / 28) * 2 * Math.PI) * r)), col);
+  ring(6.4, "#b03024"); ring(5, "#eceff3"); ring(3.7, "#b03024"); ring(2.5, "#2a4f9e");
+  fillPoly(c, Array.from({ length: 10 }, (_, i) => { const a = Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 0.9 : 2.2; return P(0, 84 - Math.cos(a) * r, 17 + Math.sin(a) * r); }), "#ffffff");
   // floor: a mat inside the door, rugs under the meeting table and the dining table
   fillPoly(c, floorRect(2, 59, 12, 75), day ? "#9aa3b5" : "#2b303b");
   fillPoly(c, floorRect(100, 95, 152, 127), day ? "#c9d3e6" : "#323a4c"); line(c, P(102, 97), P(150, 97), day ? "#b3bfd6" : "#3d4659"); line(c, P(102, 125), P(150, 125), day ? "#b3bfd6" : "#3d4659");
   fillPoly(c, floorRect(223, 93, 255, 123), day ? "#d8b48a" : "#4e3c2b");
+  // the token board: a dark stock-market-style screen on the back wall (its numbers are page text on top)
+  fillPoly(c, onBackWall(BOARD.x1 - 1.5, BOARD.x2 + 1.5, BOARD.z1 - 1.5, BOARD.z2 + 1.5), "#2b2f3a");
+  fillPoly(c, onBackWall(BOARD.x1, BOARD.x2, BOARD.z1, BOARD.z2), "#070b10");
+  line(c, P(BOARD.x1, 0, BOARD.z1 - 1.5), P(BOARD.x2, 0, BOARD.z1 - 1.5), "#4a5060");
+  // a big whiteboard (the goal or the plan is written on it by the page)
   fillPoly(c, onLeftWall(92, 142, 6, 32), "#8d97ab"); fillPoly(c, onLeftWall(93, 141, 7, 31), "#fbfbfd");
   fillPoly(c, onLeftWall(96, 138, 5, 6), "#6f788b");
   { const p = P(1, 100, 6); px(c, "#c0392b", p.x, p.y - 1, 3, 1); px(c, "#2a4f9e", p.x - 4, p.y + 1, 3, 1); }
@@ -394,6 +403,26 @@ class Office {
     this.trayBub = add("ws-office-bub is-warn", "Needs your OK");
     this.place(this.trayBub, P(8, 86, 14));
     this.extraTag = add("ws-office-extra");
+    // The token board's text (on the wall screen), like a stock ticker.
+    this.board = add("ws-office-board");
+    this.board.hidden = false;
+    this.place(this.board, P(BOARD.x1, 0, BOARD.z2));
+    this.board.style.width = `${((BOARD.x2 - BOARD.x1) / W) * 100}%`;
+    // The pile of failed checks by the Lead's door: hover or focus it to see them, and send the Lead a note.
+    this.pile = document.createElement("div");
+    this.pile.className = "ws-office-pile";
+    this.pile.hidden = true;
+    this.pileBtn = document.createElement("button");
+    this.pileBtn.type = "button";
+    this.pileBtn.className = "ws-office-pile-btn";
+    this.pilePanel = document.createElement("div");
+    this.pilePanel.className = "ws-office-pile-panel";
+    this.pilePanel.id = `ws-pile-${Math.random().toString(36).slice(2, 8)}`;
+    this.pileBtn.setAttribute("aria-describedby", this.pilePanel.id);
+    this.pileBtn.addEventListener("click", () => this.pile.classList.toggle("is-open"));
+    this.pile.append(this.pileBtn, this.pilePanel);
+    this.zoomer.append(this.pile);
+    this.place(this.pile, P(69, 26, 9));
     this.place(this.extraTag, P(186, 92, 0));
     // state
     this.seats = [];
@@ -882,6 +911,7 @@ class Office {
       }
     });
     add(126, 111, 1, () => this.meetingTable(c));
+    add(69, 26, 1, () => this.failPile(c));
     // the water cooler by the kitchen doorway, the copier at the end of the kitchen wall
     add(184, 92, 1, () => { isoBox(c, 181, 89, 0, 6, 6, 11, "#e9ecf1", "#cfd5df", "#b9c0cc"); isoBox(c, 182, 90, 11, 4, 4, 6, "#8fcbff", "#64aef0", "#4f97da"); const p = P(187, 91, 7); px(c, "#c0392b", p.x, p.y); px(c, "#2a4f9e", p.x, p.y + 2); });
     add(179, 137, 1, () => { isoBox(c, 172, 130, 0, 14, 14, 8, "#f4f5f8", "#dfe2e8", "#c9ced8"); isoBox(c, 174, 132, 8, 10, 10, 5, "#e3e6ec", "#c9ced8", "#b5bcc8"); if (this.project?.run?.status === "done" && this.frame % 20 < 14) { const p = P(179, 137, 13); paper(c, p.x - 3, p.y - 2, 7, 3); } const l = P(184, 132, 12); px(c, "#4ade80", l.x, l.y); });
@@ -915,6 +945,16 @@ class Office {
     add(254, 34, 2, () => plant(c, 250, 30, t));
     add(199, 135, 2, () => this.policeBox(c, 192, 128));
     return items;
+  }
+
+  /** The pile of failed checks: a paper tray, with one crumpled page per failing check (up to 6). */
+  failPile(c) {
+    const n = Math.min(6, failedChecks(this.project).length);
+    isoBox(c, 66, 22, 0, 7, 8, 3, "#cfd5df", "#b5bcc8", "#a3abb9");
+    for (let i = 0; i < n; i++) {
+      const p = P(68 + (i % 3) * 1.6, 24 + (i % 2) * 2, 3 + Math.floor(i / 2) * 1.6);
+      px(c, "#f4f4f6", p.x - 1, p.y - 2, 3, 2); px(c, "#c0392b", p.x, p.y - 2, 1, 1); px(c, "#c9ced8", p.x - 1, p.y, 3, 1);
+    }
   }
 
   /** The meeting table at the front of the team floor, with three chairs on each side. */
@@ -1141,6 +1181,45 @@ class Office {
     this.noteBub.hidden = !ra;
     if (ra) { this.noteBub.textContent = `"${r.text.length > 70 ? `${r.text.slice(0, 67)}...` : r.text}"`; this.place(this.noteBub, P(Math.max(30, ra.x), ra.y, 34)); }
     this.extraTag.hidden = !this.extra;
+    // the token board
+    const tb = tokenBoard(this.project?.usage, this.ctx?.labelOf);
+    const boardKey = `${tb.total}|${tb.cost}|${tb.rows.map((r) => r.label + r.tokens).join(",")}`;
+    if (boardKey !== this.boardKey) {
+      const up = this.lastTotal !== undefined && tb.total > this.lastTotal ? tb.total - this.lastTotal : 0;
+      this.lastTotal = tb.total;
+      this.boardKey = boardKey;
+      const span = (cls, text) => Object.assign(document.createElement("span"), { className: cls, textContent: text });
+      const fmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1)}k` : n.toLocaleString());
+      const track = document.createElement("span");
+      track.className = "ws-board-track";
+      const items = tb.rows.length ? tb.rows.map((r) => `${r.label} ${fmt(r.tokens)} ▲`) : ["No tokens yet"];
+      track.textContent = `${items.join("   ·   ")}   ·   ${items.join("   ·   ")}`;
+      this.board.replaceChildren(span("ws-board-title", "TOKENS BURNED"), span("ws-board-big", fmt(tb.total)), span(`ws-board-delta${up ? " is-up" : ""}`, up ? `▲ +${fmt(up)}` : "▬ steady"), span("ws-board-cost", `$${tb.cost.toFixed(4)} spent`), Object.assign(document.createElement("span"), { className: "ws-board-ticker" }));
+      this.board.lastChild.append(track);
+    }
+    // the pile of failed checks
+    const fails = failedChecks(this.project);
+    const pileKey = fails.map((f) => `${f.n}:${f.check}`).join("|");
+    if (pileKey !== this.pileKey) {
+      this.pileKey = pileKey;
+      this.pile.hidden = !fails.length;
+      this.pileBtn.textContent = `${fails.length} failing`;
+      this.pileBtn.setAttribute("aria-label", `${fails.length} failing ${fails.length === 1 ? "check" : "checks"}: show them`);
+      const send = document.createElement("button");
+      send.type = "button";
+      send.className = "btn btn-primary";
+      send.textContent = "Send the Lead a note";
+      send.addEventListener("click", () => {
+        this.noteTo = this.leadKey;
+        this.syncTo();
+        this.noteInput.value = this.noteInput.value || "About the failing checks: ";
+        this.pile.classList.remove("is-open");
+        this.noteInput.focus();
+      });
+      const list = document.createElement("ul");
+      for (const f of fails.slice(0, 8)) list.append(Object.assign(document.createElement("li"), { textContent: `Task ${f.n}: ${f.check}${f.why ? ` (${f.why})` : ""}` }));
+      this.pilePanel.replaceChildren(Object.assign(document.createElement("b"), { textContent: "Failing checks" }), list, Object.assign(document.createElement("p"), { textContent: "The team keeps working on these. If you know something that would help, tell the Lead." }), this.leadKey ? send : document.createTextNode(""));
+    }
     if (this.extra) this.extraTag.textContent = `+${this.extra} more at the team table`;
   }
 

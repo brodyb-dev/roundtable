@@ -267,7 +267,7 @@ export async function intake(project, deps, { answers = "" } = {}) {
   const prev = project.run;
   const base = project.limit ?? DEFAULT_LIMIT;
   const continuing = prev?.status === "paused" && prev.pausedFor === "limit" && !prev.plan;
-  const priceOk = Boolean(prev?.unknownOk) || (prev?.status === "paused" && prev.pausedFor === "price" && !prev.plan); // Continue after "price unknown"
+  const priceOk = prev?.status === "paused" && prev.pausedFor === "price" && !prev.plan; // Continue after "price unknown" while planning (only then; a new plan asks again)
   project.run = {
     status: "planning",
     plan: null,
