@@ -31,6 +31,16 @@ Agree the list with the owner first; keep code changes minimal; reviewer before 
 10. Office: the Lead added a separate "check the page" task in the Autopilot test, duplicating the Reviewer; consider telling the Lead not to plan review-only tasks (plan.js intakePrompt).
 11. Tests still missing: resume after a stop at review (task.reviewPending), a blocked plan retry staying paused, the token board and pile in the UI smoke test.
 12. Test projects "Home budget" and "Autopilot test" can be deleted when the owner says so.
+13. Office arcade cabinet (the red scanner-eye nod): move the moving red "eye" lower on the cabinet face, and add a few more small nods to it (owner's words: "give it a little more nods"). officeView.js arcade().
+14. Office clock still looks broken on the wall (owner, after the round-clock change). Zoom-screenshot it in both themes, compare against the wall angle, and fix (officeView.js wallClock).
+15. Token board and whiteboard are almost impossible to read. Make the text bigger and fill the board: use the space for one big rotating line that flips between AIs ("DeepSeek 50k", "ChatGPT 30k", ...) and a separate part of the screen for the price/cost. Same readability pass for the whiteboard (bigger text, fewer lines). officeView.js overlay(), workspace.css .ws-office-board / .ws-office-wb.
+16. Hand-off audit (verify, then fix only real misfires), with a live run on DeepSeek Flash and the prompts captured:
+    - Lead -> Builder -> Reviewer -> Researcher (and any extra seat): does each seat receive what the earlier seats made and said (results, hand-off notes, team log, files)?
+    - Files: does a file one seat writes reach the next seat's prompt (and the Reviewer's)?
+    - Brain: do seats get the matching Brain notes (systemWithBrain / deps.notes) and can they suggest Brain changes?
+    - Is every seat on the board actually used/spoken to, or are some idle while they could help?
+    - Look for misfires: notes sent twice, notes missing, wrong seat names, teammate questions going nowhere.
+17. Token audit for paid models, alongside 16: measure input/output tokens per call (Usage events) and find savings so users don't burn tokens on things they could do themselves, for example: don't resend whole files a seat already saw; send diffs or file lists instead of full text to the Reviewer when possible; shorter system/role text; cap hand-off and team-log text; use part-of-file edits by default; skip the Lead summary on tiny runs; suggest a free local model for drafting. Report the before/after tokens per call before changing defaults.
 
 ## 2. Stack and languages
 
