@@ -123,3 +123,61 @@ test("a named file bigger than the file budget is shortened, not skipped (the Re
   assert.doesNotMatch(text, /Not shown here/);
   assert.ok(text.length < 25000, "stays inside the budget");
 });
+
+// ---------- 2026-11-30 token leak guards (Phase 1) ----------
+import { messageSeat } from "../src/lib/workspace/loop.js";
+import { pickNotes } from "../src/lib/brain/context.js";
+
+test("token audit: the team log isn't sent to a working seat (its hand-off notes are in the prompt already)", async () => {
+  const project = await createProject({ name: "Audit", kind: "research", goal: "Compare three laptops", seats: structuredClone(SEATS) });
+  const ais = researchAis(3);
+  const plain = ais.ask;
+  // Each answer leaves a hand-off note with a marker we can count.
+  ais.ask = async (args) => {
+    const res = await plain(args);
+    if (args.kind === "research") res.text += `\n<handoff>HANDOFF-${args.prompt.match(/Your task \((\d+)/)?.[1]} check the prices.</handoff>`;
+    return res;
+  };
+  const deps = depsFor(project, ais);
+  await intake(project, deps);
+  await runPlan(project, deps);
+  const work = ais.calls.filter((c) => c.kind === "research");
+  assert.equal(work.length, 3);
+  for (const c of work) {
+    assert.ok(!c.prompt.includes("--- notes/team-log.md ---"), "the team log file isn't in a worker's prompt");
+    for (const n of [1, 2]) assert.ok((c.prompt.match(new RegExp(`HANDOFF-${n}\\b`, "g")) ?? []).length <= 1, `task ${n}'s hand-off note is sent at most once`);
+  }
+  assert.ok(work[2].prompt.includes("HANDOFF-2"), "the note still reaches the next task (through the prompt)");
+});
+
+test("token audit: an old task's note outside task.uses isn't sent to a later task", async () => {
+  const { calls } = await researchRun(5);
+  const fifth = calls.find((c) => c.kind === "research" && /Your task \(5 /.test(c.prompt));
+  assert.ok(fifth, "task 5 ran");
+  assert.ok(!fifth.prompt.includes("MARK-1 "), "task 1's note (not used by task 5, older than the last 3 results) isn't in the prompt");
+  assert.ok(fifth.prompt.includes("--- notes/task-4-"), "the task before still is");
+});
+
+test("token audit: project work (mode code) leaves out personal me/ notes that don't fit the task", () => {
+  const files = [
+    { path: "map.md", text: "# Map\nThe front door." },
+    { path: "me/bio.md", text: "# About me\nI grew up near the river and like hiking." },
+    { path: "me/preferences.md", text: "# Preferences\nPlain readable code, no clever tricks." },
+  ];
+  const code = pickNotes("Build the menu page", files, { mode: "code" }).map((n) => n.path);
+  assert.ok(!code.includes("me/bio.md"), "the bio stays out of a Builder's prompt");
+  assert.ok(code.includes("me/preferences.md"), "preferences still go with code work");
+  const chat = pickNotes("Build the menu page", files).map((n) => n.path);
+  assert.ok(chat.includes("me/bio.md"), "a chat still gets every note about you");
+});
+
+test("token audit: a message to one seat puts the files before the conversation (cache-friendly order)", async () => {
+  const project = await createProject({ name: "Audit", kind: "research", goal: "Compare three laptops", seats: structuredClone(SEATS) });
+  await filesFor(project.folder).write("notes.md", "FILE-MARKER laptops list");
+  const ais = researchAis();
+  const deps = depsFor(project, ais);
+  await messageSeat(project, deps, project.seats.find((s) => s.role === "researcher"), "MSG-MARKER which is lighter?");
+  const p = ais.calls.at(-1).prompt;
+  assert.ok(p.indexOf("FILE-MARKER") >= 0 && p.indexOf("FILE-MARKER") < p.indexOf("Recent conversation"), "files come before the conversation");
+  assert.ok(p.indexOf("MSG-MARKER") > p.indexOf("Recent conversation"), "the person's message comes last");
+});

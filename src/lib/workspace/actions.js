@@ -100,6 +100,26 @@ export function isPush({ program, args }) {
 }
 
 /**
+ * Pure: one find/replace inside a file's text, for <rt-edit>. The "find" must be there exactly once.
+ * Windows files often end lines with "\r\n" while the AI writes "\n": when the exact text isn't found,
+ * both sides are compared with "\n" line endings, and the file keeps its own style afterwards.
+ * @returns {{ ok: true, text: string } | { ok: false, reason: string }}
+ */
+export function applySingleEdit(fileText, find, replace) {
+  const raw = String(fileText ?? "");
+  // The new text gets the file's line endings (CRLF when the file uses them), so lines don't mix.
+  const lf = String(replace ?? "").replace(/\r\n/g, "\n");
+  const fitted = raw.includes("\r\n") ? lf.replace(/\n/g, "\r\n") : lf;
+  // Each line break in "find" matches "\n" or "\r\n" in the file; only the matched part changes.
+  const escaped = String(find ?? "").replace(/\r\n/g, "\n").split("\n").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const matches = [...raw.matchAll(new RegExp(escaped.join("\\r?\\n"), "g"))];
+  if (!matches.length || !String(find ?? "")) return { ok: false, reason: "not found" };
+  if (matches.length > 1) return { ok: false, reason: "found more than once" };
+  const { index, 0: hit } = matches[0];
+  return { ok: true, text: raw.slice(0, index) + fitted + raw.slice(index + hit.length) };
+}
+
+/**
  * Take the action blocks out of an answer.
  * @returns {{ text: string, actions: ({type:"write",path,text}|{type:"delete",path}|{type:"run",command,program,args})[], problems: string[] }}
  *   problems: blocks that were refused (bad path, program not allowed, too many), in plain words

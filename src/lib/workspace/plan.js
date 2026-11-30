@@ -199,20 +199,44 @@ export function canTalk(tasks, links, from, to) {
 }
 
 const HANDOFF = /<handoff>([\s\S]*?)<\/handoff>/i;
-const ASK = /<rt-ask\s+to="([^"]+)"\s*>([\s\S]*?)<\/rt-ask>/i;
+// The answer was cut off before </handoff>: only a tag that starts a line near the end counts,
+// so a mention of "<handoff>" mid-answer (e.g. explaining the format) doesn't swallow the rest.
+const HANDOFF_UNCLOSED = /(?:^|\n)[ \t]*<handoff>([\s\S]{1,1200})$/i;
+// A model that forgot the tag: "## Handoff" alone on its line, or "**Handoff:**" / "**Note for the team:**"
+// with the colon, at the end. ("## Handoff procedure" or "**Handoff** happens at noon" are real text.)
+const HANDOFF_MD = /(?:^|\n)(?:#{1,3}[ \t]*Handoff:?[ \t]*\n|\*\*(?:Handoff|Note for (?:the )?team(?:mates)?)(?::\*\*|\*\*:))[ \t]*([\s\S]{10,900})$/i;
+const ASK = /<rt-ask\s+to\s*=\s*(["'])(.+?)\1\s*>([\s\S]*?)<\/rt-ask>/i; // to="X" or to='X' (to="O'Brien" works too)
 
-/** Pure: take the hand-off note out of an answer. Returns the answer without it, and the note (short). */
-export function takeHandoff(text) {
-  const t = String(text ?? "");
-  const m = HANDOFF.exec(t);
-  if (!m) return { text: t.replace(/<rt-ask[^>]*>[\s\S]*?<\/rt-ask>|<\/?rt-ask[^>]*>/gi, "").trim(), handoff: "" };
-  return { text: t.replace(new RegExp(HANDOFF.source, "gi"), "").replace(/<\/?rt-ask[^>]*>/gi, "").trim(), handoff: shorten(m[1].replace(/\s+/g, " ").trim(), 700) };
+/**
+ * Pure: take the hand-off note out of an answer. Returns the answer without it, and the note (short).
+ * Reads, in order: <handoff>...</handoff>, a <handoff> cut off at the end, a "## Handoff" heading at the end.
+ * With `fallbackFiles` (the files the seat changed), a seat that wrote no note still passes one on
+ * (the files plus its first real line), so the chain of notes never goes blank.
+ */
+export function takeHandoff(text, { fallbackFiles = null } = {}) {
+  const raw = String(text ?? "");
+  let clean = raw;
+  let handoff = "";
+  const xml = HANDOFF.exec(raw);
+  const unclosed = !xml && HANDOFF_UNCLOSED.exec(raw);
+  const md = !xml && !unclosed && HANDOFF_MD.exec(raw);
+  if (xml) (handoff = xml[1]), (clean = raw.replace(new RegExp(HANDOFF.source, "gi"), ""));
+  else if (unclosed) (handoff = unclosed[1]), (clean = raw.slice(0, unclosed.index));
+  else if (md) (handoff = md[1]), (clean = raw.slice(0, md.index));
+  clean = clean.replace(/<rt-ask[^>]*>[\s\S]*?<\/rt-ask>|<\/?rt-ask[^>]*>/gi, "").trim();
+  handoff = shorten(handoff, 700);
+  if (!handoff && fallbackFiles && (clean || fallbackFiles.length)) {
+    const first = clean.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 15) ?? "";
+    const touched = fallbackFiles.length ? `Files touched: ${fallbackFiles.slice(0, 5).join(", ")}. ` : "";
+    handoff = shorten(`${touched}${first}`, 300);
+  }
+  return { text: clean, handoff };
 }
 
 /** Pure: a question to a teammate in an answer (<rt-ask to="Researcher">...</rt-ask>), or null. */
 export function takeAsk(text) {
   const m = ASK.exec(String(text ?? ""));
-  return m ? { to: m[1].trim(), question: shorten(m[2].replace(/\s+/g, " ").trim(), 500) } : null;
+  return m ? { to: m[2].trim(), question: shorten(m[3].replace(/\s+/g, " ").trim(), 500) } : null;
 }
 
 /** Pure: does a Reviewer's feedback say it couldn't see the work (rather than judging it)? */

@@ -48,12 +48,24 @@ function isStarterOnly(text) {
 }
 
 /**
+ * Pure: does a note about you (me/) go with this question? In a chat, always. For project work
+ * (mode "code") only your preferences, style and setup notes, or one whose name the question
+ * mentions, so a Builder isn't sent your whole bio on every call (tokens cost money).
+ */
+export function meNoteFits(file, questionWords, mode = "chat") {
+  if (mode !== "code") return true;
+  const name = String(file.path ?? "").toLowerCase().replace(/^me\//, "").replace(/\.md$/, "");
+  if (/pref|style|code|setup|tools|stack|hardware|rules/.test(name)) return true;
+  return [...questionWords].some((w) => w.length > 2 && name.includes(w));
+}
+
+/**
  * Pick the notes for one question.
  * @param {string} question
  * @param {{path, text}[]} files  brain notes (text already read)
  * @returns {{path, text, why, cut}[]}  in the order they're sent; `cut` = shortened to fit
  */
-export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [], project = null } = {}) {
+export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [], project = null, mode = "chat" } = {}) {
   const q = wordsOf(question);
   const usable = files.filter((f) => !NEVER.has(f.path) && topFolder(f.path) !== "skills" && f.text?.trim() && !isStarterOnly(f.text));
   const chosen = [];
@@ -67,7 +79,7 @@ export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [],
     const brief = usable.find((x) => x.path === `${project}/README.md`);
     if (brief) add(brief, "Project brief (pinned)");
   }
-  for (const f of usable) if (topFolder(f.path) === "me") add(f, "About you");
+  for (const f of usable) if (topFolder(f.path) === "me" && meNoteFits(f, q, mode)) add(f, "About you");
   // Notes closest in meaning (meaning.js, when "Find notes by meaning" is on), before word matches.
   for (const path of prefer) {
     const f = usable.find((x) => x.path === path);

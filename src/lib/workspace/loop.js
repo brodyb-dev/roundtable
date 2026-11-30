@@ -33,7 +33,7 @@ import { seatByKey, seatKey } from "./seats.js";
 import { teamLinks, canTalk, takeHandoff, takeAsk, reviewerCantSee, today } from "./plan.js";
 import { intakePrompt, parseIntake, reviewPrompt, parseReview, stuckMessage } from "./plan.js";
 import { readJson, shorten } from "../orchestrator.js";
-import { takeActions, ACTIONS_HOW } from "./actions.js";
+import { takeActions, applySingleEdit, ACTIONS_HOW } from "./actions.js";
 import { gateFor } from "./gates.js";
 import { callCost, overLimit, estimateRun, DEFAULT_LIMIT } from "./costGuard.js";
 import { systemWithBrain } from "../brain/context.js";
@@ -73,10 +73,13 @@ export function resumeState(project) {
 /**
  * The project's files as prompt text: every name, plus the text of text files up to a budget.
  * Files named in `about` (the task and its checks) come first, then the smallest.
+ * Options (token savers for a task's seat, see workOn):
+ *   tasks: the task numbers whose notes (notes/task-N-....md) matter here; other task notes aren't sent
+ *   skipTeamLog: leave out notes/team-log.md (the prompt already carries the teammates' notes)
  * @returns {{ text: string, shown: Set<string> }}  shown = files whose whole text was included
  *   (an AI may only replace a file it was shown; see applyActions)
  */
-export async function fileContext(files, budget = FILE_BUDGET, about = "") {
+export async function fileContext(files, budget = FILE_BUDGET, about = "", { tasks = null, skipTeamLog = false } = {}) {
   // Files the task names get the full budget; every other file shares a small part of it,
   // so a one-file task doesn't send the whole project on every call (it costs the person tokens).
   const othersBudget = Math.min(OTHERS_BUDGET, budget);
@@ -91,7 +94,14 @@ export async function fileContext(files, budget = FILE_BUDGET, about = "") {
   const base = (path) => path.replace(/\.(pdf|docx)\.txt$/i, ".$1");
   const mentioned = (path) => (own(path) || about.includes(path) || about.includes(path.split("/").pop()) || about.includes(base(path).split("/").pop()) ? 0 : 1);
   const partial = new Set(); // named files too big for what's left: their start is shown
+  // Left out on purpose (not for lack of room): their text is already in the prompt, or is about other tasks.
+  const leftOut = (path) => {
+    if (skipTeamLog && path === TEAM_LOG) return true;
+    const n = tasks && /^notes\/task-(\d+)(-[^/]*)?\.md$/i.exec(path); // notesPath(): notes/task-3-compare-prices.md
+    return Boolean(n) && !tasks.has(Number(n[1])) && !about.includes(path) && !about.includes(path.split("/").pop());
+  };
   for (const [path, bytes] of [...rows].sort((a, b) => mentioned(a[0]) - mentioned(b[0]) || a[1] - b[1])) {
+    if (leftOut(path)) continue;
     const named = mentioned(path) === 0;
     if (!TEXT_FILE.test(path) || (!named && bytes > othersLeft)) continue;
     // A named file bigger than the room left (e.g. a long README.md) used to be skipped, so the Reviewer
@@ -117,7 +127,7 @@ export async function fileContext(files, budget = FILE_BUDGET, about = "") {
     lines.push(`\n--- ${path} ---\n${text}`);
   }
   if (partial.size) lines.push(`\nShortened here: ${[...partial].join(", ")}. Judge what you can see; don't replace these whole files, because you've only seen their start.`);
-  const hidden = rows.map(([p]) => p).filter((p) => !shown.has(p) && !partial.has(p));
+  const hidden = rows.map(([p]) => p).filter((p) => !shown.has(p) && !partial.has(p) && !leftOut(p)); // left out on purpose isn't "no room"
   if (hidden.length) lines.push(`\nNot shown here (no room left, or not text): ${hidden.join(", ")}. Don't replace these files: you haven't seen their text. If the task needs one, say so and the person can ask for it.`);
   return { text: lines.join("\n"), shown };
 }
@@ -140,15 +150,30 @@ async function saveNow(project, deps) {
 }
 
 /**
+ * Pure: has the person said "go on" for this AI although its price is unknown? Per AI, so saying yes
+ * for one doesn't let another unknown-price AI spend. (`unknownOk: true` is from runs saved before.)
+ */
+export function unknownPriceOk(run, modelId) {
+  return run?.unknownOk === true || (run?.unknownOkModels ?? []).includes(modelId);
+}
+
+/** Remember that the person said "go on" for this unknown-price AI (this run only). */
+export function approveUnknownPrice(run, modelId) {
+  const list = run.unknownOkModels ?? [];
+  if (!list.includes(modelId)) run.unknownOkModels = [...list, modelId];
+}
+
+/**
  * Check the cost guard before a call. Returns false (and pauses the run) when the call could go over the limit.
  */
 async function canSpend(project, deps, modelId, prompt, kind) {
   const run = project.run;
   const price = callCost(modelId, prompt, kind);
-  if (price === null && !run.unknownOk) {
+  if (price === null && !unknownPriceOk(run, modelId)) {
     run.status = "paused";
     run.pausedFor = "price";
-    say(project, deps, { from: "app", kind: "note", text: `Paused: Roundtable doesn't know the price of ${deps.labelOf?.(modelId) ?? modelId}, so it can't keep this run under its limit. Press Continue to go on anyway (it won't ask again this run), or pick an AI with a known price.` });
+    run.pausedModel = modelId; // Continue approves this AI only, not every AI with an unknown price
+    say(project, deps, { from: "app", kind: "note", text: `Paused: Roundtable doesn't know the price of ${deps.labelOf?.(modelId) ?? modelId}, so it can't keep this run under its limit. Press Continue to go on anyway (it won't ask again about this AI this run), or pick an AI with a known price.` });
     await saveNow(project, deps);
     return false;
   }
@@ -277,11 +302,11 @@ export async function intake(project, deps, { answers = "" } = {}) {
     cap: project.cap ?? DEFAULT_CAP,
     answers: answers || (prev?.status === "questions" || continuing ? prev?.answers : "") || "",
     results: [],
-    ...(priceOk ? { unknownOk: true } : {}),
+    ...(priceOk ? (prev.pausedModel ? { unknownOkModels: [...(prev.unknownOkModels ?? []), prev.pausedModel] } : { unknownOk: true }) : {}),
   };
   const cap = project.run.cap;
   await saveNow(project, deps);
-  if (!continuing && (await deps.files.list()).some(([p]) => p === TEAM_LOG)) await deps.files.write(TEAM_LOG, "# Team log\n\nWhat each teammate decided and passed on (newest last).\n\n").catch(() => {}); // a new plan starts a new log
+  if (!continuing) await clearTeamLog(deps); // a new plan starts a new log
   const { notes = [] } = (await deps.notes?.(`${project.name} ${project.goal}`)) ?? {};
   const working = project.seats.filter((s) => s.role !== "lead" && s.modelId);
   const files = (await deps.files.list()).map(([p]) => p);
@@ -333,7 +358,11 @@ export async function runPlan(project, deps) {
   const run = project.run;
   if (!run?.plan) return intake(project, deps); // paused while planning: Continue plans again
   if (run.status === "paused" && run.pausedFor === "limit") run.limit += project.limit ?? DEFAULT_LIMIT; // Continue: one more limit's worth
-  if (run.pausedFor === "price") run.unknownOk = true; // the person said go on with an AI whose price is unknown
+  if (run.pausedFor === "price") {
+    // The person said go on with this AI whose price is unknown. (A run paused before this was per AI has no pausedModel.)
+    if (run.pausedModel) approveUnknownPrice(run, run.pausedModel);
+    else run.unknownOk = true;
+  }
   if (run.status === "stuck" || run.pausedFor === "needs-you") {
     // Try again (or Continue after the person added what a seat asked for): a fresh set of rounds
     const t = run.plan.tasks[run.taskIndex];
@@ -714,6 +743,13 @@ async function fileSnapshot(files) {
   return new Set((await files.list()).map(([p, bytes]) => `${p}:${bytes}`));
 }
 
+/** Pure: the paths that appeared, went away or changed size between two snapshots. */
+export function changedPaths(before, after) {
+  const path = (e) => e.slice(0, e.lastIndexOf(":"));
+  const diff = [...[...before].filter((e) => !after.has(e)), ...[...after].filter((e) => !before.has(e))];
+  return [...new Set(diff.map(path))];
+}
+
 /** Pure: did any file appear, go away or change size between two snapshots? `ignore` = a path not to count. */
 export function filesChanged(before, after, ignore = "") {
   const counted = (s) => [...s].filter((e) => !ignore || !e.startsWith(`${ignore}:`));
@@ -751,9 +787,14 @@ export function shownNote(note, shown) {
   return note && shown?.has(note) ? note : null;
 }
 
+/** The earlier tasks a task hears about: the ones it uses, and the last 3 results. */
+function wantedTasks(project, task) {
+  return new Set([...(task.uses ?? []), ...(project.run.results ?? []).slice(-3).map((r) => r.n)]);
+}
+
 function workPrompt(project, task, files, { savesFor = false, shown = null, teammates = [] } = {}) {
   const results = project.run.results ?? [];
-  const wanted = new Set([...(task.uses ?? []), ...results.slice(-3).map((r) => r.n)]);
+  const wanted = wantedTasks(project, task);
   // Teamwork (owner request 2026-11-29): each seat leaves a short note for the next, and reads the notes left for it.
   const handoffs = results.filter((r) => wanted.has(r.n) && r.handoff && r.n !== task.n).map((r) => `- The ${r.seat} (task ${r.n}): ${r.handoff}`);
   const teamwork = `${handoffs.length ? `\nNotes from your teammates (take them into account, and say so briefly if one changes what you do):\n${handoffs.join("\n")}\n` : ""}
@@ -824,7 +865,11 @@ Answer in a few sentences (under 150 words), in plain words. You don't change fi
  */
 async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const about = `${task.title} ${task.checks.join(" ")} ${task.feedback ?? ""}`;
-  const { text: files, shown } = await fileContext(deps.files, seat.role === "builder" ? BUILDER_BUDGET : FILE_BUDGET, about);
+  // Only the task notes this task builds on are sent (the ones workPrompt points to: its "uses" and the
+  // last 3 results, plus its own last round), and not the team log: workPrompt already carries the
+  // teammates' notes, so it would be paid for twice.
+  const relevant = new Set([...wantedTasks(project, task), task.n]);
+  const { text: files, shown } = await fileContext(deps.files, seat.role === "builder" ? BUILDER_BUDGET : FILE_BUDGET, about, { tasks: relevant, skipTeamLog: true });
   const notes = pendingNotes(project, seat);
   const agentMode = seat.role === "builder" && deps.isAgent?.(seat.modelId);
   const tasks = project.run.plan?.tasks ?? [];
@@ -880,7 +925,10 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   }
   notes.markRead(); // only now: a failed or stopped call keeps the notes for the next try
   let handoff = "";
-  ({ text, handoff } = takeHandoff(text)); // the note for teammates, kept apart from the answer
+  // The note for teammates, kept apart from the answer. A Builder that wrote none: the files it changed
+  // stand in. (Not for other seats: their whole answer is saved as a note already, so it'd be sent twice.)
+  const fallbackFiles = seat.role === "builder" ? changedPaths(before, await fileSnapshot(deps.files)) : null;
+  ({ text, handoff } = takeHandoff(text, { fallbackFiles }));
   // A seat that can't change files (Researcher...): its result is saved as a note in the project,
   // so the work is kept and the Reviewer can check it (before, such tasks could never pass).
   let saved = null; // the note this round's answer went to (later prompts point to it instead of repeating it)
@@ -907,7 +955,23 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
 
 /** The team log (notes/team-log.md): the last 8 hand-off notes, newest last, cleared with each new plan. Every seat reads it. */
 export const TEAM_LOG = "notes/team-log.md";
-async function addToTeamLog(deps, line) {
+// Writes to a project's log wait their turn, so two seats can't overwrite each other's line.
+// One queue per project's files (a WeakMap forgets it when the project is closed).
+const teamLogQueues = new WeakMap();
+function inTeamLogQueue(deps, job) {
+  const next = (teamLogQueues.get(deps.files) ?? Promise.resolve()).then(job).catch(() => {}); // never rejects
+  teamLogQueues.set(deps.files, next);
+  return next;
+}
+function addToTeamLog(deps, line) {
+  return inTeamLogQueue(deps, () => writeTeamLog(deps, line));
+}
+function clearTeamLog(deps) {
+  return inTeamLogQueue(deps, async () => {
+    if ((await deps.files.list()).some(([p]) => p === TEAM_LOG)) await deps.files.write(TEAM_LOG, "# Team log\n\nWhat each teammate decided and passed on (newest last).\n\n");
+  });
+}
+async function writeTeamLog(deps, line) {
   try {
     const old = (await deps.files.list()).some(([p]) => p === TEAM_LOG) ? await deps.files.read(TEAM_LOG) : "";
     const entries = old.split("\n").filter((l) => l.startsWith("- ")).concat(line.slice(0, 320)).slice(-8); // short: every seat reads it
@@ -979,9 +1043,9 @@ export async function applyActions(project, deps, actions, label, seatName = "An
         let text = await deps.files.read(a.path);
         const missed = [];
         for (const e of a.edits) {
-          const at = text.indexOf(e.find);
-          if (at < 0 || text.indexOf(e.find, at + 1) >= 0) missed.push(e.find.slice(0, 40));
-          else text = text.slice(0, at) + e.replace + text.slice(at + e.find.length);
+          const done = applySingleEdit(text, e.find, e.replace); // also matches when only the line endings differ
+          if (done.ok) text = done.text;
+          else missed.push(e.find.slice(0, 40));
         }
         if (missed.length === a.edits.length) {
           lines.push(`${a.path} wasn't changed: the text to replace wasn't found exactly once ("${missed[0]}..."). Send the whole file instead.`);
@@ -1110,7 +1174,8 @@ export async function messageSeat(project, deps, seat, text, { viaOffice = false
   const { text: files, shown } = await fileContext(deps.files, builder ? BUILDER_BUDGET : FILE_BUDGET, text);
   const recent = project.messages.slice(-8, -1).map((m) => `${m.from === "you" ? "Person" : m.seat ?? "App"}: ${String(m.text ?? "").slice(0, 600)}`).join("\n");
   const notes = pendingNotes(project, seat); // notes left on this seat's desk while the team worked
-  const prompt = `Project: ${project.name}\nGoal: ${project.goal}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}${notes.text}\n\n${files}`;
+  // What stays the same (project, goal, files) first, so providers can reuse it more cheaply; the conversation last.
+  const prompt = `Project: ${project.name}\nGoal: ${project.goal}\n\n${files}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}${notes.text}`;
   const system = builder ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   // Over the limit: say so, but don't pause the run (a message isn't part of the plan's run).
   const next = callCost(seat.modelId, system + prompt, builder ? "build" : "chat") ?? 0;
