@@ -193,7 +193,9 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 
 - [ ] **Autopilot (Plan tab):** turning it on also ticks Run to the end, Don't give me tasks and Let teammates ask. Plan and Run: the team finishes without asking you, then checks the whole project.
 - [ ] **The Lead steps in:** if a task keeps failing, a message "I stepped in on task N: ..." appears before the run ever stops for you.
-- [ ] **Office:** a glass front door, no hanging light over the couch or in the office, a wall clock showing the real time, rugs, a visitor in the break room who chats, and people talking about the project.
+- [ ] **Office:** a glass front door, no hanging light over the couch or in the office, a round wall clock showing the real time, rugs, a visitor in the break room who chats, and people talking about the project.
+- [ ] **Token board:** the dark screen on the back wall shows TOKENS BURNED, the cost, and a scrolling list per AI; the number jumps (with "+") after each call.
+- [ ] **Failed checks pile:** when a review fails, a red "N failing" badge appears by the Lead's door. Hover or tab to it: the failing checks are listed, and "Send the Lead a note" puts the cursor in the note box addressed to the Lead.
 
 ## 5. Cost tracker vs the real bill
 

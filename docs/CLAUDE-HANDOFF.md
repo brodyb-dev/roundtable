@@ -4,12 +4,16 @@ Written 2026-11-29 for the next Claude session. It replaces the stale parts of `
 
 ## 1. Status right now
 
-- Version **1.0.3**, `master`. Last pushed: `eb4ee69` (origin = github.com/brodyb-dev/roundtable, **private**). **Not pushed:** the 2026-11-29 evening commits `1d154a6..HEAD` (owner fixes list, `docs/FIX-LIST.md`). **Ask before pushing.**
-- Installed build: 1.0.3 at `bb70432`+docs, a **clean install on 2026-11-29 16:44**: the owner asked to wipe all Roundtable data (app data Roaming + Local, Documents\Round Table Brain, Documents\Round Table Projects) and start fresh; they add their API keys back themselves. Backup of everything before the wipe: scratchpad `roundtable-backup-before-wipe` (temporary; gone after a reboot).
-- 2026-11-29 late: teamwork + QoL built (board cards and lines, hands-off planning, hand-off notes, teammate questions, Connections card); devil's-advocate suggestions in docs/FIX-LIST.md section F.
-- Tests: **556 JS** (`npm test`), **40 Rust** + 1 ignored (`cargo test`), **117 UI checks** (`npm run test:ui`). Run `npm run build` after every UI commit: `npm test` doesn't load every UI file (a duplicate name in teamBoard.js broke the build once and only the build caught it).
-- Waiting on the owner: TESTING-CHECKLIST 4l (newest), 4k, 4j, 4i; open decisions A3 and A6 in `docs/FIX-LIST.md`.
-- Open leftovers: `docs/FIX-LIST.md` (A3, A6, A7, B4, C, D), `docs/KNOWN_ISSUES.md`, unticked items in `ROADMAP.md`.
+- Version **1.0.3**, `master`, pushed to github.com/brodyb-dev/roundtable (**private**) on 2026-11-29 night. **Ask before pushing.**
+- Installed: a fresh install (uninstall + install, app data kept) of the newest build, 2026-11-29 night, to A:\Program Files\Roundtable.
+- Tests: **565 JS** (`npm test`), **40 Rust** + 1 ignored, **117 UI checks** (`npm run test:ui`). **Always `npm run build` after a UI change:** `npm test` doesn't load every UI file, and twice a broken file only showed up in the build.
+- Built 2026-11-29 (see `docs/FIX-LIST.md` sections E, F, G and ROADMAP):
+  - Hands-off Projects: the user is the CEO (plan.js intakePrompt), "Don't give me tasks" (project.noYouTasks), Remove task, Autopilot (project.autopilot turns on runToEnd + noYouTasks + allowAsk; the Lead writes project done checks).
+  - Teamwork: `<handoff>` notes (takeHandoff) passed to later seats and kept in notes/team-log.md (8 entries, cleared per plan); optional `<rt-ask to="...">` one question to a seat connected on the board (project.allowAsk, project.links, canTalk); the Lead steps in once per stuck task (leadRescue: retry, reassign to a same-job seat, rewrite checks).
+  - Builders may send `<rt-edit path><find>..</find><replace>..</replace></rt-edit>` (exactly-once find); prompts put files before the task; one JSON retry for Reviewer and Lead; task.reviewPending avoids paying twice after a stop; unknown prices pause once per run (pausedFor "price").
+  - Office: real layout, night palette, solid fading walls, desk items by job, glass doors, real-time clock, token board (tokenBoard), failed-checks pile (failedChecks), project/weather talk (projectTalk), a visitor (GUESTS). Home: Connections card.
+- Live checks with DeepSeek Flash: home-budget goal planned with zero user tasks ($0.0185); Autopilot website project done in round 1 with the whole-project check ($0.0159).
+- Open: owner hand checks (TESTING-CHECKLIST 4n, 4m, 4l, 4k); not done on purpose: Anthropic prompt caching, one budget per project for Autopilot, renaming the Researcher seat, CRLF line endings in `<rt-edit>` finds.
 
 ## 2. Stack and languages
 
@@ -57,6 +61,7 @@ Minor fixes keep the version number; the owner decides bumps (package.json, taur
 - **The AI never changes files by itself.** Brain changes are proposals (`proposeChange`) until `approveChange`. Text blocks are parsed from answers: `<brain-change>`, `<brain-tidy>`, and in the Workspace `<rt-file>`, `<rt-delete>`, `<rt-run>` (no native tool calls).
 - **Every path is checked twice**: JS (`src/lib/brain/paths.js`) and Rust (`safe_join` / `safe_parts`). Keep the two in step (e.g. `isProtectedPath` <-> `is_protected`).
 - **Cost first:** any paid call shows its price before running; unknown prices ask. Never spend tokens automatically (idle clean-up is local-only).
+- **No emoji anywhere** in src/, docs/ or the README (tests/rework-phase1.test.js checks it).
 - **Tests use fakes:** `memoryIO()` stands in for the Brain folder (`setBrainIO`), `tests/fakes/` for providers. Pure logic lives in `src/lib` so it can be tested without a DOM.
 - **Browser preview vs desktop:** `isTauri()` decides. The preview has no file system; write UI text that's true in both (e.g. "Recycle Bin" only when `isTauri()`).
 - **Errors:** plain English plus a next step (`friendlyError`, `errorText`). Comments explain new concepts briefly (the owner is learning JS/Rust).

@@ -1,6 +1,6 @@
 # Start here (for Claude, or anyone picking this up)
 
-> **Newest (2026-11-29): read `docs/CLAUDE-HANDOFF.md` first** (current status, stack, commands, pitfalls), then `docs/FIX-LIST.md` (open work). The owner's guide is `READ.md`. Everything below is the 2026-11-08 history.
+> **Newest (2026-11-29 night): read `docs/CLAUDE-HANDOFF.md` first** (current status, stack, commands, pitfalls), then `docs/FIX-LIST.md` (open work). The owner's guide is `READ.md`. Everything below is the 2026-11-08 history.
 
 ## Status (2026-11-11): v0.95 built, v0.98 version built. Waiting on the owner's tests.
 
