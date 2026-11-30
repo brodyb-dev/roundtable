@@ -30,7 +30,9 @@ import { findModel } from "../lib/providers/index.js";
 import { estimateTokens, priceFor } from "../lib/pricing.js";
 import { formatCount, formatCost } from "../lib/format.js";
 import { get, set } from "../lib/storage.js";
-import { loadSkills, writeNote } from "../lib/brain/store.js";
+import { loadSkills, writeNote, notesFor } from "../lib/brain/store.js";
+import { projectFolder } from "../lib/brain/projects.js";
+import { toApiMessages } from "../lib/chats.js";
 import { expandSkill, matchSkills, skillFileText } from "../lib/brain/skills.js";
 import { slug } from "../lib/brain/paths.js";
 
@@ -43,7 +45,9 @@ const SYMBOL_HELP = [
 
 let hintLine; // the "Press Enter to send" line
 let textarea, sendBtn, modelBtn, personaSelect, helpBtn, promptsBtn, attachBtn, fileInput, toRow, toLabel, routeEl, hint, form, wrap;
-let snapBtn, picBtn, sendCostEl;
+let snapBtn, picBtn, sendCostEl, brainLine;
+let brainTimer = null;
+let brainAsked = ""; // chat id + text the shown notes were picked for (a newer answer for older text is dropped)
 let attachRow; // the thumbnails and file cards waiting to be sent
 let planCheck, planCheckLabel; // Team mode: "Show the plan first" (the same setting as in Settings > Agents)
 let pending = []; // pictures waiting to be sent: [{ name, mediaType, data }]
@@ -192,7 +196,9 @@ export function initComposer(container, onSend) {
     "Press ", h("b", {}, "Enter"), " to send · ", h("b", {}, "Shift+Enter"), " for a new line · Type ", h("b", {}, "@"), " to ask a specific AI or agent",
   );
   skillRow = h("div", { class: "skill-row", role: "group", "aria-label": "Skills", hidden: true });
-  render(container, hint, toRow, attachRow, skillRow, form, hintLine);
+  // Before sending: which Brain notes will go with this message (quiet; opens a list).
+  brainLine = h("div", { class: "composer-brain", hidden: true });
+  render(container, hint, toRow, attachRow, skillRow, brainLine, form, hintLine);
   on("brain", () => (skillsLoaded = false)); // a skill may have been added or changed
 
   form.addEventListener("submit", (e) => {
@@ -587,6 +593,8 @@ function refresh() {
     sendCostEl.title = sendCostEl.textContent ? "Estimate for this message: your text plus a typical answer" : "";
   }
 
+  scheduleBrainPreview(empty);
+
   // Token meter: warn about long messages (rough estimate: 4 characters per token).
   // Attached text files are sent too, so they count.
   const tokens = estimateTokens([textarea.value, filesBlock(pendingFiles)].join("\n\n"));
@@ -871,4 +879,54 @@ export function setComposerText(text) {
 
 export function isComposerFocused() {
   return document.activeElement === textarea;
+}
+
+// ---------- "Going with this message": the Brain notes, before you press Send ----------
+// The same choice the chat makes when it sends (notesFor with the last messages and this text),
+// worked out half a second after typing stops. Free: it only reads the notes on this PC.
+
+/** What the preview is for: the open chat and the text (nothing else changes which notes go). */
+const previewKey = () => `${activeChat()?.id ?? ""}\n${textarea.value.trim()}`;
+
+function scheduleBrainPreview(empty) {
+  if (!brainLine) return;
+  // A Team chat sends notes per step (orchestrationRun.js), not these, so no preview there.
+  if (empty || state.mode !== "chat" || teamCheck()) {
+    clearTimeout(brainTimer);
+    brainAsked = "";
+    return void (brainLine.hidden = true);
+  }
+  // refresh() also runs on other events (settings, models...): only check again when the text or chat changed.
+  if (previewKey() === brainAsked) return;
+  clearTimeout(brainTimer);
+  brainTimer = setTimeout(updateBrainPreview, 600);
+}
+
+async function updateBrainPreview() {
+  const chat = activeChat();
+  const key = previewKey();
+  const text = textarea.value.trim();
+  // The same recent messages the chat sends with (errors and refusals left out), so the notes match.
+  const recent = toApiMessages(chat?.messages ?? []).slice(-2).map((m) => (typeof m.content === "string" ? m.content : "")).join(" ");
+  brainAsked = key;
+  // meaning: false, so typing never wakes Ollama (Send still adds up to 2 notes by meaning, if that's on).
+  const { notes } = await notesFor(`${recent} ${text}`, { project: chat?.projectName ? projectFolder(chat.projectName) : null, meaning: false });
+  if (brainAsked !== key || previewKey() !== key) return; // typed more, or another chat: a newer check is coming
+  if (!notes.length) return void (brainLine.hidden = true);
+  const tokens = Math.round(notes.reduce((n, x) => n + String(x.text ?? "").length, 0) / 4);
+  const btn = h("button", { type: "button", class: "composer-brain-btn", "aria-haspopup": "dialog" }, icon("brain"), `Brain: ${notes.length} ${notes.length === 1 ? "note" : "notes"}, about ${formatCount(tokens)} tokens`);
+  btn.addEventListener("click", () =>
+    openPopover({
+      anchor: btn,
+      label: "Brain notes going with this message",
+      content: h(
+        "div",
+        { class: "composer-brain-pop" },
+        h("p", { class: "faint" }, "These notes go with your message, so the AI knows your context.", state.settings.brainMeaning ? " When you send, up to 2 more may be added by meaning." : "", " Turn the Brain off on the Brain page (Options) if you don't want this."),
+        h("ul", {}, notes.map((n) => h("li", {}, h("span", { class: "mono" }, n.path), h("span", { class: "faint" }, ` ${n.why ?? ""}${n.cut ? " (shortened)" : ""}`)))),
+      ),
+    }),
+  );
+  render(brainLine, h("span", { class: "faint" }, "Going with this message: "), btn);
+  brainLine.hidden = false;
 }

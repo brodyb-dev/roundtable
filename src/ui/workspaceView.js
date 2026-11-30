@@ -287,16 +287,24 @@ async function refreshFiles() {
   }
 }
 
-function newProjectDialog() {
+/** Home's starters: open Projects with the New project form, that kind already picked. */
+export function startNewProject(kindId) {
+  setMode("workspace");
+  newProjectDialog(kindId);
+}
+
+/** The New project form. `kind` (a template id) is picked first; a click handler passes an event, which is ignored. */
+function newProjectDialog(kind = null) {
+  const picked = typeof kind === "string" && TEMPLATES.some((t) => t.id === kind) ? kind : TEMPLATES[0].id;
   const name = h("input", { class: "input", type: "text", placeholder: "e.g. Bakery website", "aria-label": "Project name" });
   const kinds = h(
     "div",
     { class: "ws-kinds", role: "radiogroup", "aria-label": "Start from a template" },
-    TEMPLATES.map((t, i) =>
+    TEMPLATES.map((t) =>
       h(
         "label",
         { class: "ws-kind" },
-        h("input", { type: "radio", name: "ws-kind", value: t.id, checked: i === 0 }),
+        h("input", { type: "radio", name: "ws-kind", value: t.id, checked: t.id === picked }),
         h("span", { class: "ws-kind-text" }, h("b", {}, t.name), h("span", { class: "faint" }, t.brief), h("span", { class: "faint" }, `${t.checks.length} done checks`)),
       ),
     ),
@@ -330,6 +338,8 @@ function newProjectDialog() {
     ),
     actions: [make, cancel],
   });
+  // The kind picked from Home may be below the fold: show it.
+  requestAnimationFrame(() => kinds.querySelector("input:checked")?.closest("label")?.scrollIntoView({ block: "nearest" }));
   setTimeout(() => name.focus(), 0);
   cancel.addEventListener("click", () => close());
   make.addEventListener("click", async () => {

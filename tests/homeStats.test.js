@@ -163,3 +163,29 @@ test("spreadLabels: names at least 14px apart, inside the plot, in the original 
   assert.deepEqual(spreadLabels([-5], 14, 10, 200), [10], "clamped to the top");
   assert.deepEqual(spreadLabels([]), []);
 });
+
+// ---------- Phase 5: the still spend pill and the Home starters ----------
+import { spendPill, HOME_STARTERS } from "../src/lib/homeStats.js";
+import { TEMPLATES as ALL_TEMPLATES } from "../src/lib/workspace/templates.js";
+
+test("spend pill: today's spend per AI (most first) and this month's total, from the usage log", () => {
+  const now = new Date(2026, 10, 30, 15, 0);
+  const at = (d, h = 10) => new Date(2026, 10, d, h).toISOString();
+  const events = [
+    { at: at(30), modelId: "claude-sonnet-5-5", costUsd: 0.31 },
+    { at: at(30), modelId: "deepseek-chat", servedBy: "deepseek-chat", costUsd: 0.09 },
+    { at: at(30, 11), modelId: "claude-sonnet-5-5", costUsd: 0.02 },
+    { at: at(12), modelId: "claude-sonnet-5-5", costUsd: 5 },
+    { at: new Date(2026, 9, 30).toISOString(), modelId: "x", costUsd: 100 }, // last month
+  ];
+  const s = spendPill(events, now);
+  assert.ok(Math.abs(s.today - 0.42) < 1e-9);
+  assert.ok(Math.abs(s.month - 5.42) < 1e-9);
+  assert.deepEqual(s.rows.map((r) => r.modelId), ["claude-sonnet-5-5", "deepseek-chat"]);
+  assert.deepEqual(spendPill([], now), { today: 0, month: 0, rows: [] });
+});
+
+test("Home starters open real project kinds", () => {
+  assert.equal(HOME_STARTERS.length, 4);
+  for (const s of HOME_STARTERS) assert.ok(ALL_TEMPLATES.some((t) => t.id === s.id), s.id);
+});

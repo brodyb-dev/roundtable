@@ -157,3 +157,34 @@ export function spreadLabels(ys, gap = 14, lo = -Infinity, hi = Infinity) {
   order.forEach(([, i], k) => (result[i] = out[k]));
   return result;
 }
+
+/**
+ * Pure: the Home spend pill (Phase 5): today's and this month's spend, and today's spend per AI
+ * (most first), from the usage log. A still pill, not a moving ticker.
+ * @returns {{ today: number, month: number, rows: { modelId: string, costUsd: number }[] }}
+ */
+export function spendPill(events = [], now = new Date()) {
+  const day = dayKey(now);
+  const month = day.slice(0, 7);
+  const rows = new Map();
+  let today = 0;
+  let monthTotal = 0;
+  for (const e of events) {
+    const k = dayKey(new Date(e.at));
+    const usd = Number(e.costUsd) || 0;
+    if (k.startsWith(month)) monthTotal += usd;
+    if (k !== day) continue;
+    today += usd;
+    const id = e.servedBy ?? e.modelId ?? "unknown";
+    rows.set(id, (rows.get(id) ?? 0) + usd);
+  }
+  return { today, month: monthTotal, rows: [...rows].map(([modelId, costUsd]) => ({ modelId, costUsd })).sort((a, b) => b.costUsd - a.costUsd || a.modelId.localeCompare(b.modelId)) };
+}
+
+/** The four one-click starts on Home when there are no projects yet: { id (template), title, text, icon }. */
+export const HOME_STARTERS = [
+  { id: "game", title: "Build an app or game", text: "A browser game to start; Website and Desktop app are in the same list.", icon: "app" },
+  { id: "print3d", title: "Design a 3D print", text: "An OpenSCAD model you can export as STL.", icon: "box" },
+  { id: "document", title: "Make a document or sheet", text: "A report to start; Spreadsheet is in the same list.", icon: "note" },
+  { id: "blank", title: "Plan or research", text: "Say what to compare; the team plans it and writes it up.", icon: "search" },
+];

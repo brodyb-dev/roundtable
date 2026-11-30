@@ -44,5 +44,7 @@ export const ICONS = {
   flag: svg('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'),
   // Two people: the Agents link and the Team plan card.
   table: svg('<circle cx="12" cy="12" r="6"/><circle cx="12" cy="3.5" r="1.6"/><circle cx="20.5" cy="14" r="1.6"/><circle cx="3.5" cy="14" r="1.6"/><circle cx="12" cy="20.5" r="1.6"/>'),
+  app: svg('<rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 8h18M8 21h8M12 18v3"/>'),
+  box: svg('<path d="M12 3 21 7.5v9L12 21 3 16.5v-9z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/>'),
   people: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5a5 5 0 0 1 4.5 5.5"/>'),
 };

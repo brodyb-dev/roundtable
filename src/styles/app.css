@@ -18,6 +18,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font: 400 var(--t-base) var(--font);
+  font-variant-numeric: tabular-nums; /* every digit the same width, so costs, token counts and timers do not jiggle as they change */
   color-scheme: dark;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
@@ -2547,3 +2548,10 @@ body.canvas-open .main-col { margin-right: min(48vw, 820px); }
   body.canvas-open .chat-layout { grid-template-columns: minmax(0, 1fr) !important; }
   body.canvas-open .team-dock { display: none; }
 }
+
+/* Before sending: the Brain notes going with this message (composer.js) */
+.composer-brain { display: flex; align-items: center; gap: var(--s1); font-size: 12px; padding: 0 var(--s1) var(--s1); }
+.composer-brain-btn { display: inline-flex; align-items: center; gap: var(--s1); border: 0; border-radius: var(--r-pill); padding: 2px 10px; background: var(--synapse-tint); color: var(--synapse); font: 500 12px/18px var(--font); cursor: pointer; }
+.composer-brain-btn svg { width: 14px; height: 14px; }
+.composer-brain-pop { max-width: 380px; }
+.composer-brain-pop ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 13px; }

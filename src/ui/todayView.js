@@ -32,8 +32,9 @@ import { friendlyError } from "../lib/errors.js";
 import { on } from "../state.js";
 import { openFocus } from "./focusSession.js";
 import { showInBrain } from "./lazyViews.js";
-import { projectProgress, progressWord } from "../lib/homeStats.js";
-import { loadUsage } from "../lib/costs.js";
+import { projectProgress, progressWord, spendPill, HOME_STARTERS } from "../lib/homeStats.js";
+import { startNewProject } from "./lazyViews.js";
+import { loadUsage, formatUsd } from "../lib/costs.js";
 import { noAiNote } from "./noAiNote.js";
 import { isRunning as ollamaRunning } from "../lib/providers/ollama.js";
 import { PROVIDERS } from "../lib/providers/catalog.js";
@@ -119,10 +120,11 @@ function draw() {
         "header",
         { class: "td-head" },
         h("div", {}, h("p", { class: "td-kick" }, "HOME"), h("h1", {}, hello), h("p", { class: "muted" }, new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }))),
-        h("div", { class: "td-head-right" }, customizeButton(), h("div", { class: "td-head-stats" }, stat(tv.tasks.length, tv.tasks.length === 1 ? "task for you" : "tasks for you"), stat(tv.tasks.filter((t) => t.days !== null && t.days <= 0).length, "due or late"), stat(tv.projects.length, tv.projects.length === 1 ? "project" : "projects"))),
+        h("div", { class: "td-head-right" }, spendButton(), customizeButton(), h("div", { class: "td-head-stats" }, stat(tv.tasks.length, tv.tasks.length === 1 ? "task for you" : "tasks for you"), stat(tv.tasks.filter((t) => t.days !== null && t.days <= 0).length, "due or late"), stat(tv.projects.length, tv.projects.length === 1 ? "project" : "projects"))),
       ),
       Array.isArray(state.settings.homeHidden) ? null : h("p", { class: "faint td-calm-note" }, 'Some cards are hidden to keep Home calm. Press "Customize" to choose what Home shows.'),
       hiddenCards().includes(CAPTURE) ? null : capture(),
+      startersBlock(),
       cards(),
       settingsRow(),
     ),
@@ -515,6 +517,45 @@ function whatNow() {
           : [];
   const result = s ? h("div", { class: "td-pick", tabindex: "-1" }, h("p", {}, "Try this: ", h("b", {}, s.title)), h("p", { class: "faint" }, s.detail), h("div", { class: "td-task-btns" }, buttons)) : null;
   return block("What should I do now?", h("p", { class: "muted" }, "Say how much time and energy you have, and get one thing to do."), h("div", { class: "td-row" }, minutes, energy, h("button", { type: "button", class: "btn", onclick: pick }, "Pick one for me")), result);
+}
+
+// ---------- Spend pill and starters (Phase 5) ----------
+
+/**
+ * A still pill with today's spend (no moving ticker). Click: today's spend per AI, the month,
+ * and a way to the Usage page. It reads the same usage log as the token chart.
+ */
+function spendButton() {
+  if (tokens.state === "idle") loadTokens();
+  if (tokens.state !== "ready") return null;
+  const s = spendPill(tokens.events);
+  // The name starts with the words on it ("Today $0.42"), so voice control ("click Today") finds it.
+  const btn = h("button", { type: "button", class: "td-spend", "aria-haspopup": "dialog", "aria-label": `Today ${formatUsd(s.today, { precise: true })} spent. Show per AI` }, icon("chart"), `Today ${formatUsd(s.today, { precise: true })}`);
+  btn.addEventListener("click", () =>
+    openPopover({
+      anchor: btn,
+      label: "Spending today",
+      content: h(
+        "div",
+        { class: "td-spend-pop" },
+        h("div", { class: "td-spend-row" }, h("b", {}, "Spent today"), h("b", {}, formatUsd(s.today, { precise: true }))),
+        s.rows.length ? s.rows.map((r) => h("div", { class: "td-spend-row" }, h("span", {}, modelLabel(r.modelId)), h("span", {}, formatUsd(r.costUsd, { precise: true })))) : h("p", { class: "faint" }, "Nothing spent today."),
+        h("div", { class: "td-spend-row faint" }, h("span", {}, "This month"), h("span", {}, formatUsd(s.month, { precise: true }))),
+        h("button", { type: "button", class: "btn-text", onclick: () => (closePopover(), setMode("usage")) }, "Open Usage"),
+      ),
+    }),
+  );
+  return btn;
+}
+
+/** No projects yet: four one-click starts (each opens New project with that kind picked). */
+function startersBlock() {
+  if (tv.projects.length) return null;
+  return h(
+    "section",
+    { class: "td-starters", "aria-label": "Start something" },
+    HOME_STARTERS.map((s) => h("button", { type: "button", class: "td-start", onclick: () => startNewProject(s.id) }, icon(s.icon), h("b", {}, s.title), h("span", { class: "faint" }, s.text))),
+  );
 }
 
 // ---------- Projects and reminders ----------
