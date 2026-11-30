@@ -1,9 +1,9 @@
 # Roundtable idea backlog
 
-Every idea collected so far. The **build queue with full specs is in `docs/HANDOFF.md`**. This file is the wider list, ranked, with a short note on each.
+Every idea collected so far. The **build queue with full specs is in `docs/archive/HANDOFF.md` (history)**. This file is the wider list, ranked, with a short note on each.
 **Value:** H/M/L. **Effort:** S/M/L.
 **Low-RAM safe** means it adds little or no RAM before an Ollama model loads; the target is under 1 GB.
-Owner sources: `README.md`/`ROADMAP.md` (the Claude ideas), `docs/ideas/ollama-ideas.md`, `docs/ideas/more-ideas.md`, owner requests rounds 2–4 (in `HANDOFF.md`) and the old app (`docs/reference/ai-hub-v0.2.zip`).
+Owner sources: `README.md`/`ROADMAP.md` (the Claude ideas), `docs/archive/ollama-ideas.md`, `docs/archive/more-ideas.md`, owner requests rounds 2–4 (in `HANDOFF.md`) and the old app (`docs/reference/ai-hub-v0.2.zip`).
 
 ## A. Owner-requested (already queued in HANDOFF.md, listed here so nothing is lost)
 | # | Idea | Value | Effort | Notes |
@@ -85,7 +85,7 @@ Small fixes from the same day are in `ROADMAP.md` under v0.95. Overlaps with old
 | E5 | **Cost preview before Send:** an estimate per selected AI ("Claude ~$0.02, Qwen free") next to Send | M | S | Uses the existing token meter and prices |
 | E6 | **Prompt A/B test:** the same AI, two versions of your prompt, side by side, with a vote | M | S | Teaches users to write better prompts |
 
-## C. Considered and parked (see `idea-picks.md` for the reasons)
+## C. Considered and parked (see `docs/archive/idea-picks.md` for the reasons)
 Real-time multi-user collaboration, Jira sync, an embedded Monaco code editor, an auto-switching UI layout, a drag-and-drop prompt builder: too heavy or confusing for the audience, or they need servers.
 
 ## Suggested order once the HANDOFF queue is done

@@ -2,7 +2,7 @@
 
 > 2026-11-29 evening: A1, A2, A4, A5, B1-B3 and all of E were built (commits b765a6a..df815a2) after the owner said "implement everything". Still open: A3 and A6 (owner decisions), A7 (research), B4 (price check against official pages), and C/D (owner tests, Mac build).
 
-Pulled from `docs/CLAUDE-HANDOFF.md`, `docs/KNOWN_ISSUES.md`, `docs/TOMORROW.md` and `ROADMAP.md`.
+Pulled from `docs/CLAUDE-HANDOFF.md`, `docs/KNOWN_ISSUES.md`, `docs/archive/TOMORROW.md` and `ROADMAP.md`.
 Per `CLAUDE.md`: the owner OKs this list before any code changes. Mockup first for anything visual.
 
 ## A. Bugs and small fixes (code)
@@ -17,7 +17,7 @@ Per `CLAUDE.md`: the owner OKs this list before any code changes. Mockup first f
 ## B. Clean-up and bookkeeping (no behavior change)
 - [x] B1. ROADMAP v0.99 to v0.99.8 has ~50 unticked items that were built, then replaced (Team tab removed, etc.). Tick them or mark "superseded".
 - [x] B2. `START-HERE.md` and `docs/HANDOFF.md` are stale (2026-11-08). Point them to `CLAUDE-HANDOFF.md`.
-- [x] B3. `docs/TOMORROW.md` items are done; mark it finished or archive it.
+- [x] B3. `docs/archive/TOMORROW.md` items are done; mark it finished or archive it.
 - [ ] B4. Check the Usage "Price unknown" / DeepSeek prices against official pricing (they were estimates).
 
 ## C. Owner hand tests (Brody)
