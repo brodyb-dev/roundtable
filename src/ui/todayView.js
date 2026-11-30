@@ -35,6 +35,8 @@ import { showInBrain } from "./lazyViews.js";
 import { projectProgress, progressWord } from "../lib/homeStats.js";
 import { loadUsage } from "../lib/costs.js";
 import { noAiNote } from "./noAiNote.js";
+import { isRunning as ollamaRunning } from "../lib/providers/ollama.js";
+import { PROVIDERS } from "../lib/providers/catalog.js";
 
 let viewEl;
 const tv = { projects: [], rows: [], tasks: [], notes: [], waitingOk: 0, inbox: 0, pick: null, review: null, busy: false, month: null, day: null };
@@ -100,6 +102,7 @@ async function load() {
 export async function renderToday() {
   await load();
   tokens.state = "idle"; // read the usage log again each time Home opens
+  tv.ollama = undefined; // checked again each time Home opens
   draw();
 }
 
@@ -130,7 +133,7 @@ function draw() {
 function cards() {
   const hidden = hiddenCards();
   // Hidden cards aren't built at all, so they cost nothing (the token chart's data isn't even read).
-  const makers = { Calendar: calendar, "Your tasks": tasksBlock, "What should I do now?": whatNow, "Morning note": morning, "Next step per project": projectsBlock, "Gentle reminders": reminders, "Weekly review": weekly, "Projects progress": progressBlock, "Tokens per day": tokensBlock };
+  const makers = { Calendar: calendar, "Your tasks": tasksBlock, "What should I do now?": whatNow, "Morning note": morning, "Next step per project": projectsBlock, "Gentle reminders": reminders, "Weekly review": weekly, "Projects progress": progressBlock, "Tokens per day": tokensBlock, Connections: connections };
   const built = Object.entries(makers).filter(([title]) => !hidden.includes(title)).map(([, make]) => make()).filter(Boolean);
   if (!built.length) return h("p", { class: "muted td-none" }, 'Every card is hidden. Press "Customize" at the top to show some.');
   const byTitle = new Map(built.map((el) => [el.dataset.widget, el]));
@@ -206,7 +209,7 @@ const COLS = 12;
 const MIN_SPAN = 3;
 const MIN_HEIGHT = 110;
 const DEFAULT_SPAN = { "Your tasks": 8, Calendar: 4, "Next step per project": 8, "What should I do now?": 4, "Gentle reminders": 8, "Morning note": 4, "Weekly review": 12, "Projects progress": 6, "Tokens per day": 6 };
-const DEFAULT_ORDER = ["Your tasks", "Calendar", "Next step per project", "What should I do now?", "Gentle reminders", "Morning note", "Weekly review", "Projects progress", "Tokens per day"];
+const DEFAULT_ORDER = ["Connections", "Your tasks", "Calendar", "Next step per project", "What should I do now?", "Gentle reminders", "Morning note", "Weekly review", "Projects progress", "Tokens per day"];
 const CAPTURE = "Quick capture box";
 // A calmer first look (owner, 2026-11-28: "seems cluttered, let the user select"). Everything can be ticked back on.
 const DEFAULT_HIDDEN = ["What should I do now?", "Gentle reminders", "Morning note", "Weekly review", "Projects progress"];
@@ -675,6 +678,34 @@ function weekly() {
     noAiNote("td-reason"),
     tv.review ? body : null,
     tv.review?.queued?.length ? h("p", { class: "faint" }, `Suggested for your Brain (waiting for your OK): ${tv.review.queued.join(", ")}`) : null,
+  );
+}
+
+// ---------- Connections: which AIs are ready (keys, sign-ins, Ollama) ----------
+// Owner request 2026-11-29. Keys are never shown: only whether one is saved. Checking Ollama asks
+// the program on this PC if it's running (no AI call, nothing leaves the PC).
+
+function connections() {
+  if (tv.ollama === undefined && !state.settings.cloudOnly) {
+    tv.ollama = "checking";
+    ollamaRunning().then((ok) => ((tv.ollama = Boolean(ok)), draw()), () => ((tv.ollama = false), draw()));
+  }
+  const names = { claude: "Claude (Anthropic)", deepseek: "DeepSeek", openai: "OpenAI (ChatGPT)", ...Object.fromEntries(PROVIDERS.map((p) => [p.id, p.name])) };
+  const keys = Object.entries(state.apiKeys ?? {}).filter(([, v]) => v).map(([k]) => names[k] ?? k);
+  const models = usableModels();
+  const plans = [...new Set(models.filter((m) => m.subscription).map((m) => m.label))];
+  const local = models.filter((m) => m.kind === "local").length;
+  const row = (name, ok, text) => h("div", { class: "td-conn" }, h("span", { class: "td-conn-name" }, name), h("span", { class: `td-conn-bar${ok === true ? " is-ok" : ok === "checking" ? " is-wait" : ""}`, role: "img", "aria-label": ok === true ? "ready" : ok === "checking" ? "checking" : "not ready" }, h("span", {})), h("span", { class: "faint td-conn-text" }, text));
+  const ollama = state.settings.cloudOnly
+    ? row("Ollama (this PC)", false, "Off: you chose cloud AIs only")
+    : row("Ollama (this PC)", tv.ollama, tv.ollama === "checking" ? "Checking..." : tv.ollama ? `Running · ${local} ${local === 1 ? "model" : "models"} on this PC` : "Not running. Start it in Settings > Models (free AIs on this PC).");
+  return block(
+    "Connections",
+    h("p", { class: "muted" }, "Which AIs are ready to use. Keys stay on this PC and are never shown."),
+    ollama,
+    keys.length ? keys.map((k) => row(k, true, "API key saved")) : row("API keys", false, "None yet. Add one in Settings > API keys."),
+    plans.map((label) => row(label, true, "Signed in (uses your plan)")),
+    h("div", { class: "td-row" }, h("button", { type: "button", class: "btn", onclick: () => setMode("settings") }, "Open Settings")),
   );
 }
 
