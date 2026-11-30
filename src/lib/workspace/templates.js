@@ -41,6 +41,23 @@ const STARTERS = {
     "game.js": "// The table will write the game here.\n",
   }),
   document: (name) => ({ "report.md": `# ${name}\n\n## Summary\n\n(The table will write this.)\n` }),
+  // 3D printing: OpenSCAD is free and text-based, so every seat can read and change the model.
+  // With OpenSCAD installed, the Builder can export the STL itself: <rt-run>openscad -o model.stl model.scad</rt-run>
+  print3d: (name) => ({
+    "model.scad": `// ${name.replace(/[\r\n]/g, " ")}\n// Every size in millimetres. Change these, then export: openscad -o model.stl model.scad\n\nwidth = 40;\ndepth = 30;\nheight = 10;\nwall = 2;\n\n// The table will build the part here.\ncube([width, depth, height]);\n`,
+    "printing.md": "# Printing checklist\n\n- Printer and bed size:\n- Material (PLA, PETG...):\n- Which way up it prints, and whether it needs supports:\n- Exported STL checked as one closed solid (no holes or loose pieces):\n",
+  }),
+  sheet: () => ({
+    "data.csv": "item,quantity,unit_price_usd,total_usd\n",
+    "sheet-notes.md": "# Sheet notes\n\n## Columns\n\n## Where the numbers came from\n\n## Checks done by hand\n\nFor an Excel file (.xlsx), the Builder can write a Python script with openpyxl (it asks before installing it).\n",
+  }),
+  pictures: () => ({
+    "brief.md": "# Picture brief\n\n## What each picture is for\n\n## Size and format\n\n## Style (colors, mood, what to avoid)\n",
+    "prompts.md": "# Prompts tried\n\nOne line per try: the prompt, the picture tool, what changed, keep or not.\n",
+  }),
+  desktop: (name) => ({
+    "app.py": `"""${name.replace(/["\\\r\n]/g, "")}: a small desktop app (tkinter comes with Python)."""\n\nimport tkinter as tk\n\n\ndef main():\n    window = tk.Tk()\n    window.title("${name.replace(/["\\\r\n]/g, "")}")\n    tk.Label(window, text="The table will build this app.", padx=24, pady=24).pack()\n    window.mainloop()\n\n\nif __name__ == "__main__":\n    main()\n`,
+  }),
   blank: () => ({}),
 };
 

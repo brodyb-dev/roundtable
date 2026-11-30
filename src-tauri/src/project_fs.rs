@@ -656,7 +656,7 @@ pub fn content_type(path: &str) -> &'static str {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "ico" => "image/x-icon",
-        "txt" | "md" | "csv" | "py" => "text/plain; charset=utf-8",
+        "txt" | "md" | "csv" | "py" | "scad" => "text/plain; charset=utf-8",
         "woff2" => "font/woff2",
         "woff" => "font/woff",
         _ => "application/octet-stream",
@@ -776,7 +776,7 @@ pub fn canvas_write(app: tauri::AppHandle, name: String, html: String) -> Result
 // the project folder, with a time limit. The JavaScript side shows the exact
 // command and waits for the person's Approve click before calling this.
 
-pub const ALLOWED_PROGRAMS: &[&str] = &["python", "py", "node", "npm", "git"];
+pub const ALLOWED_PROGRAMS: &[&str] = &["python", "py", "node", "npm", "git", "openscad"];
 
 /// Read a program's output, keeping only the first MAX_OUTPUT bytes (the rest is read and dropped,
 /// so a chatty program can't fill the PC's memory, and it never blocks on a full pipe).
@@ -914,6 +914,56 @@ pub fn git_config_problem(config: &str) -> Option<String> {
     None
 }
 
+/// A file name inside the project: no drive ("C:"), no leading slash, no "..", no ":" anywhere.
+fn inside_project(path: &str) -> bool {
+    let p = path.replace('\\', "/");
+    !p.is_empty() && !p.starts_with('/') && !p.contains(':') && !p.split('/').any(|part| part == "..")
+}
+
+/// OpenSCAD is only run in one shape: `openscad -o out.stl [--export-format stl] [-D name=number] model.scad`.
+/// Every other option is refused (some start other programs or write elsewhere), so the files it
+/// reads and writes are named inside the project. The same rule is in actions.js (openscadArgsProblem).
+pub fn openscad_args_problem(args: &[String]) -> Option<String> {
+    const FORMATS: &[&str] = &["stl", "binstl", "asciistl", "off", "amf", "3mf", "png", "svg", "dxf", "pdf"];
+    let refuse = |what: &str| Some(format!("Roundtable runs openscad only as \"openscad -o out.stl model.scad\" (with --export-format or -D name=number if needed), with files inside the project. Not allowed: \"{what}\"."));
+    let (mut out, mut input) = (false, false);
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let next = args.get(i + 1).map(String::as_str);
+        match a {
+            "-o" => match next {
+                Some(p) if inside_project(p) => { out = true; i += 1; }
+                _ => return refuse(next.unwrap_or(a)),
+            },
+            "--export-format" => match next {
+                Some(f) if FORMATS.contains(&f.to_ascii_lowercase().as_str()) => i += 1,
+                _ => return refuse(next.unwrap_or(a)),
+            },
+            "-D" => match next {
+                Some(d) if define_ok(d) => i += 1,
+                _ => return refuse(next.unwrap_or(a)),
+            },
+            _ if a.starts_with('-') => return refuse(a),
+            _ if a.to_ascii_lowercase().ends_with(".scad") && inside_project(a) => input = true,
+            _ => return refuse(a),
+        }
+        i += 1;
+    }
+    if !out || !input {
+        return refuse("a command without both -o and a .scad file");
+    }
+    None
+}
+
+/// `-D width=40`, `-D solid=true`: a name and a plain number or true/false (no strings, no paths).
+fn define_ok(d: &str) -> bool {
+    let Some((name, value)) = d.split_once('=') else { return false };
+    let name_ok = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let value_ok = value == "true" || value == "false" || value.parse::<f64>().is_ok_and(|v| v.is_finite());
+    name_ok && value_ok
+}
+
 /// Git commands Roundtable won't run, and why (in plain words). `args` are the
 /// person-approved arguments, without Roundtable's own.
 pub fn git_args_problem(args: &[String]) -> Option<String> {
@@ -1012,11 +1062,21 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
     if !project.is_dir() {
         return Err("That project folder isn't there any more.".to_string());
     }
+    // A refused command says why, even on a PC without OpenSCAD.
+    if program == "openscad" {
+        if let Some(problem) = openscad_args_problem(&args) {
+            return Err(problem);
+        }
+    }
     let exe = crate::cli::find_program(&program).ok_or_else(|| match program.as_str() {
         "git" => "Git isn't installed. Install it from git-scm.com (or run: winget install Git.Git), then try again.".to_string(),
         "python" | "py" => "Python isn't installed. Install it from python.org (or run: winget install Python.Python.3.12), then try again.".to_string(),
+        "openscad" => "OpenSCAD isn't installed. Install it from openscad.org (or run: winget install OpenSCAD.OpenSCAD), then try again.".to_string(),
         _ => "Node.js isn't installed. Install it from nodejs.org, then try again.".to_string(),
     })?;
+    // On Windows openscad.exe is the window app; openscad.com next to it is the console one, whose
+    // messages Roundtable can read. Use it when it's there.
+    let exe = if program == "openscad" && exe.with_extension("com").is_file() { exe.with_extension("com") } else { exe };
     let mut cmd = Command::new(exe);
     if program == "git" {
         let data = app.path().app_data_dir().map_err(|_| "Couldn't find Roundtable's data folder.".to_string())?;
@@ -1132,6 +1192,33 @@ mod tests {
         assert!(!canvas_name_ok("../x.html"));
         assert!(!canvas_name_ok("x.js"));
         assert!(!canvas_name_ok(".html"));
+    }
+
+    #[test]
+    fn openscad_stays_in_the_project() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(openscad_args_problem(&v(&["-o", "model.stl", "model.scad"])).is_none());
+        assert!(openscad_args_problem(&v(&["-o", "out/part.stl", "parts/part.scad"])).is_none());
+        assert!(openscad_args_problem(&v(&["-o", "C:\\Windows\\x.stl", "model.scad"])).is_some());
+        assert!(openscad_args_problem(&v(&["-o", "/etc/x.stl", "model.scad"])).is_some());
+        assert!(openscad_args_problem(&v(&["-o", "..\\x.stl", "model.scad"])).is_some());
+        assert!(openscad_args_problem(&v(&["-D", "f=../secret", "-o", "m.stl", "model.scad"])).is_some());
+        assert!(openscad_args_problem(&v(&["-o", "m.stl", "--export-format", "binstl", "-D", "width=40.5", "-D", "solid=true", "model.scad"])).is_none());
+        // The forms the first guard let through: attached paths, long options, strings, other programs.
+        for bad in [
+            vec!["-oC:\\Windows\\x.stl", "model.scad"],
+            vec!["--o=C:/x.stl", "model.scad"],
+            vec!["-o", "m.stl", "-D", "f=\"../secret.stl\"", "model.scad"],
+            vec!["-o", "m.stl", "-m", "calc", "model.scad"],
+            vec!["-o", "\\\\server\\share\\x.stl", "model.scad"],
+            vec!["-o", "C:deps.stl", "model.scad"],
+            vec!["model.scad"],
+            vec!["-o", "m.stl"],
+            vec!["-o", "m.stl", "-p", "x", "model.scad"],
+        ] {
+            assert!(openscad_args_problem(&v(&bad)).is_some(), "{bad:?}");
+        }
+        assert!(program_allowed("openscad"));
     }
 
     fn temp(name: &str) -> PathBuf {
