@@ -47,22 +47,32 @@ pub fn saved_dir() -> Option<String> {
 }
 
 /// Total size in bytes of everything inside a folder (0 if it doesn't exist).
+/// Links inside it are not followed (a link back up would loop forever), and the
+/// folder is walked with a list instead of calling itself, so a very deep folder
+/// can't overflow the stack.
 fn folder_size(dir: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
-    entries
-        .flatten()
-        .map(|e| match e.metadata() {
-            Ok(m) if m.is_dir() => folder_size(&e.path()),
-            Ok(m) => m.len(),
-            Err(_) => 0,
-        })
-        .sum()
+    let mut total = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else { continue };
+        for e in entries.flatten() {
+            // symlink_metadata: a link is seen as a link, never followed.
+            match std::fs::symlink_metadata(e.path()) {
+                Ok(m) if m.file_type().is_symlink() => {}
+                Ok(m) if m.is_dir() => stack.push(e.path()),
+                Ok(m) => total += m.len(),
+                Err(_) => {}
+            }
+        }
+    }
+    total
 }
 
 /// Everything the "Where should models be stored?" screen shows:
 /// (saved folder or null, Ollama's default folder, the folder in use now,
 ///  bytes of models in the folder in use, [(drive, free bytes, total bytes)]).
-#[tauri::command]
+/// `async`: adding up a big models folder takes a while, so it runs off the window's thread.
+#[tauri::command(async)]
 pub fn ollama_models_info() -> (Option<String>, String, String, u64, Vec<(String, u64, u64)>) {
     let saved = saved_dir();
     let default = default_dir().to_string_lossy().to_string();
@@ -107,11 +117,18 @@ pub fn set_ollama_models_dir(path: String) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let status = if clear {
-            // Removing it: delete the registry value, then let setx tell programs the environment changed.
-            let _ = Command::new("reg")
+            // Removing it: delete the registry value, then tell running programs the environment changed
+            // (setx does that itself when saving; reg doesn't). "reg delete" also fails when the value
+            // was never there, which is fine: then there's nothing to remove.
+            let deleted = Command::new("reg")
                 .args(["delete", r"HKCU\Environment", "/v", "OLLAMA_MODELS", "/f"])
                 .creation_flags(CREATE_NO_WINDOW)
-                .status();
+                .status()
+                .is_ok_and(|s| s.success());
+            if !deleted && saved_dir().is_some() {
+                return Err("Couldn't remove the setting. Remove OLLAMA_MODELS yourself: search Windows for \"environment variables for your account\".".to_string());
+            }
+            announce_environment_change();
             Ok(std::process::ExitStatus::default())
         } else {
             Command::new("setx").args(["OLLAMA_MODELS", path.trim()]).creation_flags(CREATE_NO_WINDOW).status()
@@ -132,6 +149,19 @@ pub fn set_ollama_models_dir(path: String) -> Result<(), String> {
             Ok(s) if s.success() => Ok(()),
             _ => Err("Couldn't save the setting. Run: launchctl setenv OLLAMA_MODELS \"<folder>\" in Terminal.".to_string()),
         }
+    }
+}
+
+/// Tell every open window (Explorer, and so the next Ollama it starts) that the user's
+/// environment variables changed, the same message setx sends. Waits at most 5 s.
+#[cfg(windows)]
+fn announce_environment_change() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE};
+    let area: Vec<u16> = "Environment".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut result: usize = 0;
+    // SAFETY: `area` is a zero-terminated wide string that lives until the call returns.
+    unsafe {
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, area.as_ptr() as isize, SMTO_ABORTIFHUNG, 5000, &mut result);
     }
 }
 
