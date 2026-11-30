@@ -24,8 +24,9 @@
 //   canEdit(modelId) -> boolean                                 (seats.canEditFiles for that model)
 //   files: { list(), read(path), write(path, text), remove(path), checkpoint(label, paths|null), run(program, args) }
 //   approve(gate) -> Promise<boolean>                           (the approval card)
-//   notes?(question) -> { notes: {path, text}[] }               (the Brain)
+//   notes?(question, {role, mode, budget}) -> { notes: {path, text}[] }  (the Brain; role = whose agent rules)
 //   queueSuggestions?(suggestions, info)                        (Brain suggestions -> review queue)
+//   priceOverrides?() -> { [modelId]: {input, output} }          (the person's own prices, Settings)
 //   save(project), emit?(event), stopped?() -> boolean, labelOf?(modelId), now?() -> Date
 
 import { countCall } from "./usage.js";
@@ -33,9 +34,9 @@ import { seatByKey, seatKey } from "./seats.js";
 import { teamLinks, canTalk, takeHandoff, takeAsk, reviewerCantSee, today } from "./plan.js";
 import { intakePrompt, parseIntake, reviewPrompt, parseReview, stuckMessage } from "./plan.js";
 import { readJson, shorten } from "../orchestrator.js";
-import { takeActions, applySingleEdit, ACTIONS_HOW } from "./actions.js";
+import { takeActions, applySingleEdit, ACTIONS_HOW, FIX_ROUND_HOW } from "./actions.js";
 import { gateFor } from "./gates.js";
-import { callCost, overLimit, estimateRun, DEFAULT_LIMIT } from "./costGuard.js";
+import { callCost, overLimit, estimateRun, dollars, DEFAULT_LIMIT } from "./costGuard.js";
 import { systemWithBrain } from "../brain/context.js";
 import { takeSuggestions, SUGGEST_HOW } from "../brain/suggest.js";
 import { seatSystem, takeBrainLookups, runLookups, takeBrainLearnings, processLearnings, lifelinesRemaining, PAID_LIFELINES } from "./seatBrain.js";
@@ -56,6 +57,20 @@ const ROLE_HOW = {
   researcher: "You are the Researcher of a small AI team in the Roundtable app. You find facts, compare options and write short, clear notes. Say when you're not sure. You don't change files.",
 };
 
+/** At most this much of a Builder's own words goes to its Reviewer (the Reviewer reads the files themselves). */
+export const WORKER_TEXT_CHARS = 1200;
+
+/**
+ * Pure: text cut to about `max` characters, keeping its start and its end (where a Builder's answer
+ * lists what was saved and its note for the team), with a marker where the middle was left out.
+ */
+export function clip(text, max) {
+  const t = String(text ?? "");
+  if (t.length <= max) return t;
+  const tail = Math.floor(max / 4);
+  return `${t.slice(0, max - tail)}\n(... shortened ...)\n${t.slice(-tail)}`;
+}
+
 /** A fresh project record (saved as .roundtable/project.json). */
 export function newProject({ folder, name, kind, goal = "", checks = [], seats = [] }) {
   return { v: 1, folder, name, kind, goal, checks, seats, messages: [], run: null, spentTotal: 0, created: new Date().toISOString() };
@@ -73,7 +88,7 @@ export function resumeState(project) {
 
 /**
  * The project's files as prompt text: every name, plus the text of text files up to a budget.
- * Files named in `about` (the task and its checks) come first, then the smallest.
+ * Files named in `about` (the task and its checks) get room first, then the smallest; they're sent A-Z.
  * Options (token savers for a task's seat, see workOn):
  *   tasks: the task numbers whose notes (notes/task-N-....md) matter here; other task notes aren't sent
  *   skipTeamLog: leave out notes/team-log.md (the prompt already carries the teammates' notes)
@@ -88,6 +103,7 @@ export async function fileContext(files, budget = FILE_BUDGET, about = "", { tas
   const shown = new Set();
   if (!rows.length) return { text: "The project has no files yet.", shown };
   const lines = [`Files in the project (${rows.length}): ${rows.map(([p]) => p).join(", ")}`];
+  const blocks = []; // [path, text block]: picked in priority order, sent in A-Z order (see below)
   let left = budget;
   let othersLeft = othersBudget;
   const own = (path) => path.startsWith("notes/") || /^(plan|readme)\.md$/i.test(path); // the project's own notes and plan
@@ -119,14 +135,19 @@ export async function fileContext(files, budget = FILE_BUDGET, about = "", { tas
       const part = text.slice(0, left);
       left = 0;
       partial.add(path);
-      lines.push(`\n--- ${path} (only the first ${part.length} of ${text.length} characters fit here) ---\n${part}`);
+      blocks.push([path, `\n--- ${path} (only the first ${part.length} of ${text.length} characters fit here) ---\n${part}`]);
       continue;
     }
     left -= text.length;
     if (!named) othersLeft -= text.length;
     shown.add(path);
-    lines.push(`\n--- ${path} ---\n${text}`);
+    blocks.push([path, `\n--- ${path} ---\n${text}`]);
   }
+  // Which files fit is decided above (named first, then the smallest). They're SENT in A-Z order, so
+  // the prompt's start stays the same from round to round even when a file grows (providers that
+  // reuse the start of a prompt, like DeepSeek and OpenAI, then charge less for it).
+  blocks.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  for (const [, block] of blocks) lines.push(block);
   if (partial.size) lines.push(`\nShortened here: ${[...partial].join(", ")}. Judge what you can see; don't replace these whole files, because you've only seen their start.`);
   const hidden = rows.map(([p]) => p).filter((p) => !shown.has(p) && !partial.has(p) && !leftOut(p)); // left out on purpose isn't "no room"
   if (hidden.length) lines.push(`\nNot shown here (no room left, or not text): ${hidden.join(", ")}. Don't replace these files: you haven't seen their text. If the task needs one, say so and the person can ask for it.`);
@@ -169,7 +190,7 @@ export function approveUnknownPrice(run, modelId) {
  */
 async function canSpend(project, deps, modelId, prompt, kind) {
   const run = project.run;
-  const price = callCost(modelId, prompt, kind);
+  const price = callCost(modelId, prompt, kind, deps.priceOverrides?.() ?? {}); // the person's own prices (Settings) count too
   if (price === null && !unknownPriceOk(run, modelId)) {
     run.status = "paused";
     run.pausedFor = "price";
@@ -183,9 +204,28 @@ async function canSpend(project, deps, modelId, prompt, kind) {
   run.status = "paused";
   run.pausedFor = "limit";
   const more = project.limit ?? DEFAULT_LIMIT;
-  say(project, deps, { from: "app", kind: "note", text: `Paused: the next step could take this run past its limit of $${run.limit.toFixed(2)} (spent so far: $${run.spent.toFixed(2)}). Press Continue to allow another $${more.toFixed(2)}, or leave it here. Nothing is lost.` });
+  say(project, deps, { from: "app", kind: "note", text: `Paused: the next step could take this run past its limit of ${dollars(run.limit)} (spent so far: ${dollars(run.spent)}). Press Continue to allow another ${dollars(more)}, or leave it here. Nothing is lost.` });
   await saveNow(project, deps);
   return false;
+}
+
+/**
+ * Before a one-off call (a message to one seat, a simple-mode answer): why it can't be sent, or "".
+ * Unlike canSpend it never pauses the run, because these calls aren't part of a plan's run.
+ * An AI with an unknown price is stopped once; sending again goes on (remembered for this run).
+ */
+export function oneOffBlocked(project, deps, modelId, promptText, kind) {
+  const run = project.run;
+  const price = callCost(modelId, promptText, kind, deps.priceOverrides?.() ?? {});
+  if (price === null && !unknownPriceOk(run, modelId)) {
+    approveUnknownPrice(run, modelId); // the person was told: a second send means "go on anyway"
+    return `Not sent: Roundtable doesn't know the price of ${deps.labelOf?.(modelId) ?? modelId}, so it can't keep this project under its limit. Send it again to go on anyway (it won't ask again about this AI), add its price in Settings, or pick an AI with a known price.`;
+  }
+  // With no plan running, the project's limit as it is now counts (lowering it works at once). During a
+  // plan's run, that run's own limit counts (Continue raises it), or the project's if it was raised since.
+  const limit = run.plan ? Math.max(run.limit ?? 0, project.limit ?? DEFAULT_LIMIT) : project.limit ?? DEFAULT_LIMIT;
+  if (!overLimit(run.spent, price ?? 0, limit)) return "";
+  return `Not sent: this message could take the run past its limit of ${dollars(limit)} (spent so far: ${dollars(run.spent)}). Raise "Stop and ask past" on the Plan tab, then send it again.`;
 }
 
 /** Pure: a seat's instructions with the person's chosen Agent added (the seat keeps its job and limits). */
@@ -257,9 +297,19 @@ export async function simpleAnswer(project, deps, text) {
   }
   project.run ??= { status: "idle", plan: null, taskIndex: 0, spent: 0, limit: project.limit ?? DEFAULT_LIMIT, cap: project.cap ?? DEFAULT_CAP, results: [] };
   const { text: files } = await fileContext(deps.files, SIMPLE_FILES_CHARS, text);
-  const prompt = `Today is ${today()}.\nProject: ${project.name}\nGoal: ${project.goal || "(not written yet)"}\n\n${history ? `The conversation so far:\n${history}\n\n` : ""}${files}\n\nThe person says: ${text}`;
+  // What stays the same (project, goal, files) comes first and the growing conversation after it, so
+  // providers that reuse the start of a prompt (DeepSeek, OpenAI) charge less on every next turn.
+  const prompt = `Today is ${today()}.\nProject: ${project.name}\nGoal: ${project.goal || "(not written yet)"}\n\n${files}\n\n${history ? `The conversation so far:\n${history}\n\n` : ""}The person says: ${text}`;
   try {
-    const system = agent?.instructions ? `${SIMPLE_HOW}\n\nYour role (from the person's Agents): ${agent.instructions}` : SIMPLE_HOW;
+    const base = agent?.instructions ? `${SIMPLE_HOW}\n\nYour role (from the person's Agents): ${agent.instructions}` : SIMPLE_HOW;
+    // The person's rules and corrections (Brain) reach this helper too, like every seat.
+    const system = await seatSystem(base, { deps, seat, question: `${project.name} ${project.goal}`, systemWithBrain, learn: false, lookups: false });
+    // The spending limit counts here too (it never pauses the project: a simple answer isn't a plan's run).
+    const blocked = oneOffBlocked(project, deps, seat.modelId, system + prompt, "chat");
+    if (blocked) {
+      say(project, deps, { from: "app", kind: "note", text: blocked });
+      return saveNow(project, deps);
+    }
     const { text: answer, cost } = await askSeat(project, deps, seat, { system, prompt, kind: "chat" });
     say(project, deps, { from: "helper", seat: seat.name, modelId: seat.modelId, kind: "answer", text: answer || "(no answer)", cost });
   } catch (err) {
@@ -294,6 +344,10 @@ export async function intake(project, deps, { answers = "" } = {}) {
   const base = project.limit ?? DEFAULT_LIMIT;
   const continuing = prev?.status === "paused" && prev.pausedFor === "limit" && !prev.plan;
   const priceOk = prev?.status === "paused" && prev.pausedFor === "price" && !prev.plan; // Continue after "price unknown" while planning (only then; a new plan asks again)
+  // AIs the person already said "go on" for (unknown price) while planning stay approved when the limit
+  // pauses planning afterwards, so Continue doesn't ask about the same AI again.
+  const okModels = continuing || priceOk ? [...(prev.unknownOkModels ?? []), ...(priceOk && prev.pausedModel ? [prev.pausedModel] : [])] : [];
+  const okAll = (priceOk && !prev.pausedModel) || (continuing && prev.unknownOk === true); // runs saved before approvals were per AI
   project.run = {
     status: "planning",
     plan: null,
@@ -303,12 +357,16 @@ export async function intake(project, deps, { answers = "" } = {}) {
     cap: project.cap ?? DEFAULT_CAP,
     answers: answers || (prev?.status === "questions" || continuing ? prev?.answers : "") || "",
     results: [],
-    ...(priceOk ? (prev.pausedModel ? { unknownOkModels: [...(prev.unknownOkModels ?? []), prev.pausedModel] } : { unknownOk: true }) : {}),
+    ...(okModels.length ? { unknownOkModels: [...new Set(okModels)] } : {}),
+    ...(okAll ? { unknownOk: true } : {}),
   };
   const cap = project.run.cap;
   await saveNow(project, deps);
-  if (!continuing) await clearTeamLog(deps); // a new plan starts a new log
-  const { notes = [] } = (await deps.notes?.(`${project.name} ${project.goal}`)) ?? {};
+  if (!continuing) await clearTeamLog(project, deps); // a new plan starts a new log
+  // The Lead's own rules (Train agents, "(Lead)") come with the notes. (Still the chat mode: planning a
+  // life project can need the notes about the person.)
+  const { notes = [] } = (await deps.notes?.(`${project.name} ${project.goal}`, { role: "lead" })) ?? {};
+  if (notes.length) deps.emit?.({ type: "brain-beam", direction: "pull", seat: lead.name, role: "lead", path: notes[0].path, paths: notes.map((n) => n.path) }); // the Brain map shows the Lead reading, like every seat
   const working = project.seats.filter((s) => s.role !== "lead" && s.modelId);
   const files = (await deps.files.list()).map(([p]) => p);
   const nameOf = (k) => seatByKey(project.seats, k)?.name ?? k;
@@ -346,7 +404,7 @@ export async function intake(project, deps, { answers = "" } = {}) {
       say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "note", text: `Autopilot: I wrote the project's done checks (change them on the Plan tab):\n${parsed.projectChecks.map((c) => `- ${c}`).join("\n")}` });
     }
     project.run.promptChars = Math.max(system.length + 6000, (await deps.files.list()).reduce((n, [, b]) => n + Math.min(b, 20000), 4000)); // the real prompt size, for every estimate
-    project.run.estimate = estimateRun({ tasks: parsed.tasks, seats: project.seats, promptChars: project.run.promptChars, cap, asks: Boolean(project.allowAsk), fixRound: Boolean(project.runToEnd) });
+    project.run.estimate = estimateRun({ tasks: parsed.tasks, seats: project.seats, promptChars: project.run.promptChars, cap, asks: Boolean(project.allowAsk), fixRound: Boolean(project.runToEnd), overrides: deps.priceOverrides?.() ?? {} });
     say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "plan", text: parsed.summary || "Here's the plan.", chips: parsed.notesUsed, cost: res.cost });
   }
   return saveNow(project, deps);
@@ -458,14 +516,20 @@ async function doTask(project, deps, task) {
     // A Researcher's whole answer is in its note, which the Reviewer sees below: don't send it twice.
     const note = shownNote(work.note, shown);
     const notes = pendingNotes(project, reviewer);
-    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: note ? `Its whole result is saved in ${note} (shown below).` : work.text, workerHandoff: work.handoff }) + notes.text;
-    if (!(await canSpend(project, deps, reviewer.modelId, ROLE_HOW.reviewer + prompt, "review"))) return "paused";
+    // A Builder's files are shown to the Reviewer, so its long explanation is clipped (it'd be paid for twice).
+    const said = note ? `Its whole result is saved in ${note} (shown below).` : seat.role === "builder" ? clip(work.text, WORKER_TEXT_CHARS) : work.text;
+    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: said, workerHandoff: work.handoff }) + notes.text;
+    // The Reviewer gets the person's rules ("(Reviewer)" and "(Every agent)"), corrections and its Brain slice
+    // too; before, it judged with none of them and passed work that broke a rule. The question stays the same
+    // every round, so the instructions do too (cheaper on rounds 2 and 3).
+    const reviewSystem = await seatSystem(ROLE_HOW.reviewer, { deps, seat: reviewer, question: `${project.name} ${project.goal} ${task.title}`, systemWithBrain, learn: false, lookups: false });
+    if (!(await canSpend(project, deps, reviewer.modelId, reviewSystem + prompt, "review"))) return "paused";
     let res;
     try {
-      res = await askSeat(project, deps, reviewer, { system: ROLE_HOW.reviewer, prompt, kind: "review" });
+      res = await askSeat(project, deps, reviewer, { system: reviewSystem, prompt, kind: "review" });
       // An answer that can't be read would fail every check and cost a whole Builder round: ask once more first.
-      if (!readJson(res.text)?.checks && (await canSpend(project, deps, reviewer.modelId, ROLE_HOW.reviewer + prompt, "review"))) {
-        const again = await askSeat(project, deps, reviewer, { system: ROLE_HOW.reviewer, prompt: `${prompt}\n\nYour last answer couldn't be read. Reply with the JSON only.`, kind: "review" });
+      if (!readJson(res.text)?.checks && (await canSpend(project, deps, reviewer.modelId, reviewSystem + prompt, "review"))) {
+        const again = await askSeat(project, deps, reviewer, { system: reviewSystem, prompt: `${prompt}\n\nYour last answer couldn't be read. Reply with the JSON only.`, kind: "review" });
         res = { text: again.text, cost: res.cost + again.cost };
       }
     } catch (err) {
@@ -552,11 +616,13 @@ The person is the boss and shouldn't have to step in if the team can fix this. P
 - "rewrite": the checks can't be met as written (e.g. they need the web); give better ones in "checks"
 - "person": only if it truly can't be done without the person
 Answer with JSON only: {"action": "retry", "seat": "", "checks": [], "note": "one short instruction"}`;
-  if (!(await canSpend(project, deps, lead.modelId, ROLE_HOW.lead + prompt, "plan"))) return "paused";
+  // The Lead steps in with its rules, corrections and Brain slice (before, it had none of them).
+  const system = await seatSystem(ROLE_HOW.lead, { deps, seat: lead, question: `${project.name} ${project.goal} ${task.title}`, systemWithBrain, learn: false, lookups: false });
+  if (!(await canSpend(project, deps, lead.modelId, system + prompt, "plan"))) return "paused";
   task.rescued = true; // only now: a pause above leaves the rescue for Continue
   let data;
   try {
-    const res = await askSeat(project, deps, lead, { system: ROLE_HOW.lead, prompt, kind: "plan" });
+    const res = await askSeat(project, deps, lead, { system, prompt, kind: "plan" });
     data = readJson(res.text) ?? {};
     const action = String(data.action ?? "").toLowerCase();
     if (!["retry", "reassign", "rewrite"].includes(action)) {
@@ -566,12 +632,16 @@ Answer with JSON only: {"action": "retry", "seat": "", "checks": [], "note": "on
     const to = doers.find((s) => seatKey(s) === String(data.seat ?? "").toLowerCase());
     if (action === "reassign" && to) task.seat = seatKey(to);
     const checks = (Array.isArray(data.checks) ? data.checks : []).map((c) => shorten(c, 200)).filter(Boolean).slice(0, 5);
-    if (action === "rewrite" && checks.length) task.checks = checks;
-    task.feedback = data.note ? `The Lead says: ${shorten(data.note, 300)}` : task.feedback;
+    const rewritten = action === "rewrite" && checks.length > 0;
+    if (rewritten) task.checks = checks;
+    // The Lead's note is ADDED to what the checker said (before, it replaced the list of failing checks).
+    // Only rewritten checks start clean: the old failures and passes were about checks that are gone.
+    const leadNote = data.note ? `The Lead says: ${shorten(data.note, 300)}` : "";
+    task.feedback = [rewritten ? "" : task.feedback, leadNote].filter(Boolean).join("\n") || undefined;
     task.round = 0;
     task.state = "todo";
     task.cantSee = 0;
-    task.lastReview = undefined;
+    if (rewritten) task.lastReview = undefined; // else kept, so "these checks already pass" still reaches the worker
     const did = action === "reassign" && to ? `the ${to.name} takes it over` : action === "rewrite" && checks.length ? `the checks were rewritten so they can be met: ${checks.join("; ")}` : "trying again with a clearer instruction";
     say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "note", task: task.n, text: `I stepped in on task ${task.n}: ${did}.${data.note ? ` ${shorten(data.note, 300)}` : ""}`, cost: res.cost });
     await saveNow(project, deps);
@@ -631,17 +701,18 @@ async function compareBuilders(project, deps, task, seatA, reviewer) {
     deps.emit?.({ type: "task", task });
     const work = await workOn(project, deps, seat, task, { attemptDir: attemptFolder(seat) });
     if (work.status !== "done") return work.status;
-    results.push(work.text);
+    results.push(work);
   }
   task.state = "review";
   deps.emit?.({ type: "task", task });
   const dirs = pair.map(attemptFolder);
   const files = (await fileContext(deps.files, BUILDER_BUDGET, `${dirs.join(" ")} ${(await deps.files.list()).map(([p]) => p).filter((p) => dirs.some((d) => p.startsWith(d))).join(" ")}`)).text;
   const prompt = comparePrompt({ goal: project.goal, task, files, a: { name: seatA.name, dir: dirs[0] }, b: { name: seatB.name, dir: dirs[1] } });
-  if (!(await canSpend(project, deps, reviewer.modelId, ROLE_HOW.reviewer + prompt, "review"))) return "paused";
+  const system = await seatSystem(ROLE_HOW.reviewer, { deps, seat: reviewer, question: `${project.name} ${project.goal} ${task.title}`, systemWithBrain, learn: false, lookups: false });
+  if (!(await canSpend(project, deps, reviewer.modelId, system + prompt, "review"))) return "paused";
   let res;
   try {
-    res = await askSeat(project, deps, reviewer, { system: ROLE_HOW.reviewer, prompt, kind: "review" });
+    res = await askSeat(project, deps, reviewer, { system, prompt, kind: "review" });
   } catch (err) {
     return failed(project, deps, err);
   }
@@ -654,8 +725,9 @@ async function compareBuilders(project, deps, task, seatA, reviewer) {
   for (const path of theirs) copies.push({ type: "write", path: path.slice(winDir.length), text: await deps.files.read(path) });
   const lines = copies.length ? await applyActions(project, deps, copies, `${winner.name} won task ${task.n}`, winner.name) : [];
   // What later tasks and the Lead's summary read: the WINNER's work, now in the project itself.
-  const winText = results[verdict.winner === "B" ? 1 : 0] ?? "";
-  project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== task.n), { n: task.n, seat: winner.name, text: `${winner.name} won the comparison; its files were copied to the project (${copies.map((c) => c.path).join(", ") || "none"}). ${winText}`.slice(0, 1500) }];
+  const win = results[verdict.winner === "B" ? 1 : 0] ?? {};
+  // The winner's note for the team goes on with its result (before, it was lost here).
+  project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== task.n), { n: task.n, seat: winner.name, text: `${winner.name} won the comparison; its files were copied to the project (${copies.map((c) => c.path).join(", ") || "none"}). ${win.text ?? ""}`.slice(0, 1500), ...(win.handoff ? { handoff: win.handoff } : {}) }];
   task.round++;
   task.lastReview = verdict.checks;
   task.seat = seatKey(winner); // the winner owns the task from here
@@ -796,12 +868,20 @@ export function shownNote(note, shown) {
   return note && shown?.has(note) ? note : null;
 }
 
+/** Notes from earlier tasks outside wantedTasks: at most this many, each cut to OLDER_NOTE_CHARS. */
+export const OLDER_NOTES = 5;
+export const OLDER_NOTE_CHARS = 160;
+
 /** The earlier tasks a task hears about: the ones it uses, and the last 3 results. */
 function wantedTasks(project, task) {
   return new Set([...(task.uses ?? []), ...(project.run.results ?? []).slice(-3).map((r) => r.n)]);
 }
 
-function workPrompt(project, task, files, { savesFor = false, shown = null, teammates = [], manyAsks = false } = {}) {
+/**
+ * The worker's prompt. editsFirst: a seat that changes files is told, on a fix round, to change only the
+ * parts that need it (<rt-edit>), which costs far fewer output tokens than rewriting whole files.
+ */
+function workPrompt(project, task, files, { savesFor = false, shown = null, teammates = [], manyAsks = false, editsFirst = false } = {}) {
   const results = project.run.results ?? [];
   const wanted = wantedTasks(project, task);
   // Teamwork (owner request 2026-11-29): each seat leaves a short note for the next, and reads the notes left for it.
@@ -809,6 +889,13 @@ function workPrompt(project, task, files, { savesFor = false, shown = null, team
     .filter((r) => wanted.has(r.n) && r.n !== task.n)
     .flatMap((r) => [r.handoff ? `- The ${r.seat} (task ${r.n}): ${r.handoff}` : null, r.reviewNote ? `- The Reviewer of task ${r.n}: ${r.reviewNote}` : null])
     .filter(Boolean);
+  // Older notes (tasks this one doesn't build on, before the last 3) used to be dropped: the team log that
+  // holds them isn't sent (it'd repeat the notes above). One short line each keeps them in view, cheaply.
+  const older = results
+    .filter((r) => !wanted.has(r.n) && r.n !== task.n && r.handoff)
+    .slice(-OLDER_NOTES)
+    .map((r) => `- Earlier, the ${r.seat} (task ${r.n}), in short: ${shorten(r.handoff, OLDER_NOTE_CHARS)}`);
+  if (older.length) handoffs.unshift(...older);
   const teamwork = `${handoffs.length ? `\nNotes from your teammates (take them into account, and say so briefly if one changes what you do):\n${handoffs.join("\n")}\n` : ""}
 At the very end of your answer, leave a short note for your teammates: <handoff>2 or 3 lines: what you assumed, and what the next person should check or watch out for</handoff>${teammates.length ? `\nIf you truly need something from a teammate first (${teammates.join(", ")}), you may ask ${manyAsks ? "a short question" : "ONE short question"} instead of doing the task: <rt-ask to="NAME">your question</rt-ask>. You'll get their answer and then do the task.` : ""}`;
   const earlier = results
@@ -827,7 +914,7 @@ ${files}
 Your task (${task.n} of ${project.run.plan.tasks.length}): ${task.title}${savesFor ? `\nYou don't change files: write your whole result as your answer. Roundtable saves it to ${notesPath(task)} for you, and that counts as saved in the project. Keep it short (about 500 words at most; put comparisons in a small table): every extra word costs the person money.` : ""}
 It's done when every check passes:
 ${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
-${task.feedback ? `\nThe Reviewer sent it back. Fix these:\n${task.feedback}\n` : ""}${passing(task)}${earlier ? `\nWhat the team did before:\n${earlier}\n` : ""}${teamwork}`;
+${task.feedback ? `\nThe Reviewer sent it back. Fix these:\n${task.feedback}\n${editsFirst ? `${FIX_ROUND_HOW}\n` : ""}` : ""}${passing(task)}${earlier ? `\nWhat the team did before:\n${earlier}\n` : ""}${teamwork}`;
 }
 
 /** F6: the checks that already passed last round, so a fix doesn't break them. */
@@ -879,7 +966,9 @@ Your teammate, the ${seat.name}, is working on task ${task.n}: ${task.title}
 They ask you: ${ask.question}
 ${(project.run.results ?? []).length ? `\nWhat the team has done so far:\n${project.run.results.slice(-3).map((r) => `- Task ${r.n} (${r.seat}): ${String(r.text).slice(0, 400)}`).join("\n")}\n` : ""}
 Answer in a few sentences (under 150 words), in plain words. You don't change files.`;
-  const system = `You are the ${target.name} of a small AI team in the Roundtable app, answering a teammate's question. Be brief and concrete; say when you're not sure.`;
+  const base = `You are the ${target.name} of a small AI team in the Roundtable app, answering a teammate's question. Be brief and concrete; say when you're not sure.`;
+  // The teammate answers with its own rules, corrections and Brain slice (its job's rules, not the asker's).
+  const system = await seatSystem(base, { deps, seat: target, question: `${project.name} ${project.goal} ${ask.question}`, systemWithBrain, learn: false, lookups: false });
   if (!(await canSpend(project, deps, target.modelId, system + prompt, "research"))) return { status: "paused" };
   // The question shows first (and its "?" in the office) while the teammate answers.
   say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "ask", task: task.n, text: `Question for the ${target.name}: ${ask.question}` });
@@ -914,11 +1003,14 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const earlierAnswer = task.askReply ? `\n\nYou asked the ${task.askReply.name} earlier; their answer: ${task.askReply.text}` : ""; // paid for before a pause: reused, not asked again
   // The same for Brain look-ups (once per task): found before a pause or an earlier round, not looked up again.
   const earlierLookups = task.lookedUp ? `\n\nWhat you looked up in the Brain earlier:\n${task.lookedUp}\nYou already looked things up; don't look anything up again.` : "";
-  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown, teammates, manyAsks: left > 1 }) + earlierAnswer + earlierLookups + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
+  const editsFirst = seat.role === "builder" && !agentMode && !attemptDir; // an app in agent mode edits files its own way; a comparison makes new files
+  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown, teammates, manyAsks: left > 1, editsFirst }) + earlierAnswer + earlierLookups + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
   const kind = seat.role === "builder" ? "build" : "research";
   const base = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   // Every seat gets its own small slice of the Brain (agent mode runs its own tools, so it doesn't).
-  const system = agentMode ? base : await seatSystem(base, { deps, seat, question: `${project.name} ${project.goal} ${about}`, systemWithBrain });
+  // The slice is picked by what stays the same all task long (not the Reviewer's feedback), so rounds 2
+  // and 3 send word-for-word the same instructions and providers can reuse them more cheaply.
+  const system = agentMode ? base : await seatSystem(base, { deps, seat, question: `${project.name} ${project.goal} ${task.title} ${task.checks.join(" ")}`, systemWithBrain });
   if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };
   const before = await fileSnapshot(deps.files);
   let wrote = 0;
@@ -1008,9 +1100,11 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   // A seat that can't change files (Researcher...): its result is saved as a note in the project,
   // so the work is kept and the Reviewer can check it (before, such tasks could never pass).
   let saved = null; // the note this round's answer went to (later prompts point to it instead of repeating it)
-  if (seat.role !== "builder" && text?.trim()) {
+  // A whole answer written inside <handoff> left `text` empty, and the note was skipped: the hand-off is the result then.
+  const result = seat.role !== "builder" ? text?.trim() || handoff : "";
+  if (result) {
     try {
-      await deps.files.write(notesPath(task), `# Task ${task.n}: ${task.title}\n\n_By the ${seat.name}, ${today()}._\n\n${text.trim()}\n`);
+      await deps.files.write(notesPath(task), `# Task ${task.n}: ${task.title}\n\n_By the ${seat.name}, ${today()}._\n\n${result}\n`);
       saved = notesPath(task);
       lines.push(`Saved to ${notesPath(task)}.`);
       noteMade(project, notesPath(task), "saved");
@@ -1025,25 +1119,28 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   // changed: did the round change any file? (A note saved for a Researcher doesn't count:
   // it only holds the answer, which is judged by its words.) answer: the AI's own words.
   const changed = wrote > 0 || filesChanged(before, await fileSnapshot(deps.files), seat.role === "builder" ? "" : notesPath(task));
-  if (handoff) await addToTeamLog(deps, `- Task ${task.n}, ${seat.name}: ${handoff}`); // after the check above: the log isn't "work"
-  return { status: "done", text: said, changed, answer: text ?? "", note: saved, handoff };
+  if (handoff) await addToTeamLog(project, deps, `- Task ${task.n}, ${seat.name}: ${handoff}`); // after the check above: the log isn't "work"
+  return { status: "done", text: said, changed, answer: text || result || "", note: saved, handoff };
 }
 
 /** The team log (notes/team-log.md): the last 8 hand-off notes, newest last, cleared with each new plan. Every seat reads it. */
 export const TEAM_LOG = "notes/team-log.md";
 // Writes to a project's log wait their turn, so two seats can't overwrite each other's line.
-// One queue per project's files (a WeakMap forgets it when the project is closed).
-const teamLogQueues = new WeakMap();
-function inTeamLogQueue(deps, job) {
-  const next = (teamLogQueues.get(deps.files) ?? Promise.resolve()).then(job).catch(() => {}); // never rejects
-  teamLogQueues.set(deps.files, next);
+// One queue per project FOLDER (a name, not the files object: a new files object is made for each
+// run, so keying on it let two runs of the same project write at once). An idle queue is forgotten.
+const teamLogQueues = new Map();
+function inTeamLogQueue(project, deps, job) {
+  const key = project?.folder ?? deps.files; // a project without a folder (tests) falls back to its files object
+  const next = (teamLogQueues.get(key) ?? Promise.resolve()).then(job).catch(() => {}); // never rejects
+  teamLogQueues.set(key, next);
+  next.then(() => teamLogQueues.get(key) === next && teamLogQueues.delete(key));
   return next;
 }
-function addToTeamLog(deps, line) {
-  return inTeamLogQueue(deps, () => writeTeamLog(deps, line));
+function addToTeamLog(project, deps, line) {
+  return inTeamLogQueue(project, deps, () => writeTeamLog(deps, line));
 }
-function clearTeamLog(deps) {
-  return inTeamLogQueue(deps, async () => {
+function clearTeamLog(project, deps) {
+  return inTeamLogQueue(project, deps, async () => {
     if ((await deps.files.list()).some(([p]) => p === TEAM_LOG)) await deps.files.write(TEAM_LOG, "# Team log\n\nWhat each teammate decided and passed on (newest last).\n\n");
   });
 }
@@ -1169,9 +1266,11 @@ async function fixRound(project, deps) {
   const workerText = (run.results ?? []).map((r) => `Task ${r.n} (${r.seat}): ${shownNote(r.note, shown) ? `its result is saved in ${r.note} (shown below).` : r.text}`).join("\n");
   const prompt = reviewPrompt({ goal: project.goal, task: pseudo, files, workerText });
   let verdict = run.finalVerdict ?? null; // checked already, then paused before the fix was planned: don't pay again
-  if (!verdict && !(await canSpend(project, deps, lead.modelId, ROLE_HOW.reviewer + prompt, "review"))) return "paused";
+  // The Lead checks the whole project with its rules, corrections and Brain slice (before, it had none).
+  const checkSystem = verdict ? "" : await seatSystem(ROLE_HOW.reviewer, { deps, seat: lead, question: `${project.name} ${project.goal}`, systemWithBrain, learn: false, lookups: false });
+  if (!verdict && !(await canSpend(project, deps, lead.modelId, checkSystem + prompt, "review"))) return "paused";
   if (!verdict) try {
-    const res = await askSeat(project, deps, lead, { system: ROLE_HOW.reviewer, prompt, kind: "review" });
+    const res = await askSeat(project, deps, lead, { system: checkSystem, prompt, kind: "review" });
     verdict = parseReview(res.text, pseudo);
     say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "review", checks: verdict.checks, text: verdict.pass ? "Every project done check passes." : `Run to the end: ${verdict.failing.length} project ${verdict.failing.length === 1 ? "check still fails" : "checks still fail"}, so I'm adding a fix round (${(run.fixRounds ?? 0) + 1} of ${MAX_FIX_ROUNDS}).`, cost: res.cost });
   } catch (err) {
@@ -1218,7 +1317,8 @@ What really happened to the files in this run (these are facts; trust them over 
 ${madeLines(run.made).join("\n") || "No files were changed."}
 
 Sum up for the person in a few plain sentences: what was made, how to open or use it, and anything they should check themselves. Only mention file changes listed above.`;
-  const system = `${ROLE_HOW.lead}\n\n${SUGGEST_HOW}`;
+  // The Lead sums up with its rules and Brain slice too; how to suggest a Brain note stays last.
+  const system = lead?.modelId ? `${await seatSystem(ROLE_HOW.lead, { deps, seat: lead, question: `${project.name} ${project.goal}`, systemWithBrain, learn: false, lookups: false })}\n\n${SUGGEST_HOW}` : "";
   if (lead?.modelId && (await canSpend(project, deps, lead.modelId, system + summaryPrompt, "summary"))) {
     try {
       const res = await askSeat(project, deps, lead, { system, prompt: summaryPrompt, kind: "summary" });
@@ -1256,11 +1356,10 @@ export async function messageSeat(project, deps, seat, text, { viaOffice = false
   const prompt = `Project: ${project.name}\nGoal: ${project.goal}\n\n${files}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}${notes.text}`;
   const base = builder ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   const system = builder && deps.isAgent?.(seat.modelId) ? base : await seatSystem(base, { deps, seat, question: `${project.name} ${project.goal} ${text}`, systemWithBrain, learn: false, lookups: false });
-  // Over the limit: say so, but don't pause the run (a message isn't part of the plan's run).
-  const next = callCost(seat.modelId, system + prompt, builder ? "build" : "chat") ?? 0;
-  const limit = Math.max(project.run.limit ?? 0, project.limit ?? DEFAULT_LIMIT); // raising it on the Plan tab counts right away
-  if (overLimit(project.run.spent, next, limit)) {
-    say(project, deps, { from: "app", kind: "note", text: `Not sent: this message could take the run past its limit of $${limit.toFixed(2)} (spent so far: $${project.run.spent.toFixed(2)}). Raise "Stop and ask past" on the Plan tab, then send it again.` });
+  // Over the limit (or an unknown price): say so, but don't pause the run (a message isn't part of the plan's run).
+  const blocked = oneOffBlocked(project, deps, seat.modelId, system + prompt, builder ? "build" : "chat");
+  if (blocked) {
+    say(project, deps, { from: "app", kind: "note", text: blocked });
     return saveNow(project, deps);
   }
   try {

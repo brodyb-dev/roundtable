@@ -71,9 +71,13 @@ export function parseIntake(text, roles, sentNotes = [], { noYou = false } = {})
   const can = [...new Set([...roles, ...(noYou ? [] : ["you"])])]; // the person is a seat unless they asked for no tasks
   const fallback = roles.includes("builder") ? "builder" : roles.find((r) => r !== "you") ?? "you";
   const checkers = [...new Set([...roles, "reviewer"])].filter((r) => r !== "you");
-  const tasks = raw
-    .slice(0, MAX_TASKS)
-    .map((t, i) => {
+  // Tasks without a title are dropped BEFORE numbering, so the numbers have no gaps; "uses" written
+  // with the Lead's own numbers are moved to the new ones (a task it used that was dropped is left out).
+  const titleOf = (t) => shorten(t?.title ?? t?.task ?? "", 140);
+  const kept = raw.map((t, at) => ({ t, at })).filter(({ t }) => titleOf(t)).slice(0, MAX_TASKS);
+  const newNumber = new Map(kept.map(({ at }, i) => [at + 1, i + 1])); // the Lead's number -> ours
+  const tasks = kept
+    .map(({ t }, i) => {
       let seat = can.includes(String(t?.seat ?? "").toLowerCase()) ? String(t.seat).toLowerCase() : fallback;
       // Reviewers check work; they never do it (a Reviewer can't change files, so such a task could never pass).
       if (/^reviewer/.test(seat)) seat = fallback;
@@ -86,17 +90,16 @@ export function parseIntake(text, roles, sentNotes = [], { noYou = false } = {})
       const due = /^\d{4}-\d{2}-\d{2}$/.test(String(t?.due ?? "")) ? String(t.due) : "";
       return {
         n: i + 1,
-        title: shorten(t?.title ?? t?.task ?? "", 140),
+        title: titleOf(t),
         seat,
         checker,
-        uses: (Array.isArray(t?.uses) ? t.uses : []).map(Number).filter((u) => Number.isInteger(u) && u >= 1 && u <= i),
+        uses: (Array.isArray(t?.uses) ? t.uses : []).map((u) => newNumber.get(Number(u))).filter((u) => Number.isInteger(u) && u >= 1 && u <= i),
         ...(due ? { due } : {}),
         checks: (Array.isArray(t?.checks) ? t.checks : []).map((c) => shorten(c, 200)).filter(Boolean).slice(0, MAX_CHECKS),
         state: "todo",
         round: 0,
       };
-    })
-    .filter((t) => t.title);
+    });
   if (!tasks.length) return { error: "The Lead didn't write any tasks. Try again with a clearer goal, or pick another model for the Lead." };
   for (const t of tasks) if (!t.checks.length) t.checks = ["The task is done as described"];
   const sent = new Set(sentNotes);

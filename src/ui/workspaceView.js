@@ -33,7 +33,8 @@ import { columnDivider, applyWidths } from "./splitter.js";
 import { progressText } from "../lib/workspace/plan.js";
 import { readAllNotes } from "../lib/brain/store.js";
 import { suggestSeating, seatBadge, canEditFiles, mentionedSeat, AGENT_TOOLS, SEAT_ROLES, seatKey, seatByKey, newSeat } from "../lib/workspace/seats.js";
-import { rangeText, callCost, DEFAULT_LIMIT } from "../lib/workspace/costGuard.js";
+import { rangeText, callCost, dollars, limitFrom, DEFAULT_LIMIT } from "../lib/workspace/costGuard.js";
+import { isLocalModel } from "../lib/pricing.js";
 import { DEFAULT_CAP, FILE_BUDGET } from "../lib/workspace/loop.js";
 import { TEMPLATES } from "../lib/workspace/templates.js";
 import { pushGate } from "../lib/workspace/gates.js";
@@ -395,7 +396,7 @@ function whoAnswers(p) {
     await saveProject(p);
     draw();
   });
-  const price = modelId ? callCost(modelId, "x".repeat(18000), "chat") : null;
+  const price = modelId ? callCost(modelId, "x".repeat(18000), "chat", state.settings.priceOverrides ?? {}) : null;
   return h(
     "div",
     { class: "ws-block ws-who" },
@@ -639,7 +640,7 @@ async function shortenBoardGoal(p) {
   const prompt = `Shorten this project goal to at most 110 characters for a small whiteboard. Keep the most important words. Reply with only the short goal, no quotes.
 
 ${p.goal}`;
-  const cost = callCost(modelId, prompt, "chat");
+  const cost = callCost(modelId, prompt, "chat", state.settings.priceOverrides ?? {});
   const price = findModel(modelId)?.subscription ? "It uses your plan's limits." : cost === null ? "The price for this AI is unknown." : cost === 0 ? "Free: it runs on this PC." : `About $${cost.toFixed(4)}.`;
   const ok = await confirmDialog({ title: "Shorten the goal for the whiteboard?", message: `${modelLabel(modelId)} writes a short version of the goal for the office whiteboard. Your real goal doesn't change. ${price}`, confirmLabel: "Shorten it" });
   if (!ok) return;
@@ -1176,14 +1177,14 @@ function actionBar(p) {
   if (!run || ["idle", "done"].includes(run.status)) {
     if (!p.goal) return null;
     const lead = p.seats.find((s) => s.role === "lead");
-    const cost = callCost(lead?.modelId, "x".repeat(6000 + p.goal.length), "plan");
+    const cost = callCost(lead?.modelId, "x".repeat(6000 + p.goal.length), "plan", state.settings.priceOverrides ?? {});
     return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => intake(p, deps(p))) }, run?.status === "done" ? "Plan the next step" : "Plan it"), h("span", { class: "faint" }, `The Lead plans first: about ${cost === null ? "an unknown amount" : cost < 0.01 ? "under $0.01" : `$${cost.toFixed(2)}`}. Nothing else runs until you press Run.`));
   }
   if (run.status === "ready") {
     return h(
       "div",
       { class: "ws-plan-card" },
-      h("div", { class: "ws-plan-head" }, h("b", {}, `Plan: ${run.plan.tasks.length} ${run.plan.tasks.length === 1 ? "task" : "tasks"}`), h("span", { class: "faint" }, `Estimated ${rangeText(run.estimate ?? { low: 0, high: 0 })} · stops at $${run.limit.toFixed(2)} to ask${run.estimate?.unknown ? " (AIs with no known price aren't counted toward the limit)" : ""}`)),
+      h("div", { class: "ws-plan-head" }, h("b", {}, `Plan: ${run.plan.tasks.length} ${run.plan.tasks.length === 1 ? "task" : "tasks"}`), h("span", { class: "faint" }, `Estimated ${rangeText(run.estimate ?? { low: 0, high: 0 })} · stops at ${dollars(run.limit)} to ask${run.estimate?.unknown ? " (AIs with no known price aren't counted toward the limit)" : ""}`)),
       h("p", { class: "ws-how" }, howItWorks(run.plan.tasks)),
       run.plan.tasks.some((t) => t.seat === "you") ? null : h("p", { class: "ws-handsoff" }, h("b", {}, "Hands-off: "), "the team does every task. You just press Run and check the result."),
       planModels(p),
@@ -1209,7 +1210,7 @@ function actionBar(p) {
   }
   // What the rest of the plan may cost, shown before you press Continue or Try again.
   const left = (run.plan?.tasks ?? []).filter((t) => t.state !== "passed" && t.seat !== "you");
-  const leftCost = left.length ? h("span", { class: "faint" }, `What's left: ${rangeText(estimateRun({ tasks: left, seats: p.seats, cap: run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) }))}`) : null;
+  const leftCost = left.length ? h("span", { class: "faint" }, `What's left: ${rangeText(estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: left, seats: p.seats, cap: run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) }))}`) : null;
   if (["paused", "stopped"].includes(run.status)) return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Continue"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"), leftCost);
   if (run.status === "stuck") return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Try again"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"), leftCost);
   return null;
@@ -1297,7 +1298,7 @@ function compareControl(p, t) {
   );
   sel.addEventListener("change", async () => {
     t.compareWith = sel.value || undefined;
-    p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
+    p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
     await saveProject(p);
     draw();
   });
@@ -1329,7 +1330,7 @@ function planModels(p) {
       );
       sel.addEventListener("change", async () => {
         s.modelId = sel.value || null;
-        p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
+        p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
         await saveProject(p);
         draw();
         announce(`${seatTitle(s)} now uses ${modelLabel(s.modelId)}`);
@@ -1354,7 +1355,7 @@ function planTaskEditor(p, t) {
     const sel = h("select", { class: "input ws-mini-select", "aria-label": `${label} for task ${t.n}` }, all.map((r) => h("option", { value: r, selected: r === value ? true : null }, options.includes(r) ? withModel(r) : `${seatName(p, r)} (needs an AI)`)));
     sel.addEventListener("change", async () => {
       onPick(sel.value);
-      p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
+      p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
       await saveProject(p);
       draw();
     });
@@ -1396,7 +1397,7 @@ async function removeTask(p, t) {
   if (!tasks.length) {
     p.run.plan = null;
     p.run.status = "idle";
-  } else p.run.estimate = estimateRun({ tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
+  } else p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
   await saveProject(p);
   draw();
   announce(`Removed task: ${t.title}`);
@@ -1440,7 +1441,7 @@ function breakDown(p, t) {
   const size = h("select", { class: "input", "aria-label": "How small" }, Object.entries({ few: "A few steps", small: "Small steps", tiny: "Tiny steps (a few minutes each)" }).map(([v, l]) => h("option", { value: v, selected: v === "small" ? true : null }, l)));
   const costLine = h("p", { class: "faint" });
   const showCost = () => {
-    const c = callCost(lead.modelId, breakdownPrompt(t, size.value, p.name), "plan");
+    const c = callCost(lead.modelId, breakdownPrompt(t, size.value, p.name), "plan", state.settings.priceOverrides ?? {});
     costLine.textContent = c === null ? `${modelLabel(lead.modelId)}: price unknown.` : c === 0 ? `${modelLabel(lead.modelId)}: free.` : `About $${c.toFixed(4)} with ${modelLabel(lead.modelId)}.`;
   };
   size.addEventListener("change", showCost);
@@ -1471,7 +1472,7 @@ function breakDown(p, t) {
       newN.set(t.n, at + parts.length);
       for (const x of tasks) x.uses = (x.uses ?? []).map((u) => newN.get(u) ?? u).filter((u) => u < x.n);
       if (p.run.taskIndex > at) p.run.taskIndex += parts.length - 1;
-      p.run.estimate = estimateRun({ tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
+      p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
       p.messages.push({ id: `b${Date.now()}`, from: "app", kind: "note", text: `Broke "${t.title}" into ${parts.length} steps:\n${parts.map((x) => `${x.n}. ${x.title}`).join("\n")}`, at: new Date().toISOString() });
       await saveProject(p);
     });
@@ -1569,7 +1570,10 @@ function deps(p) {
         draw();
         announce(`Needs your OK: ${gate.title}`);
       }),
-    notes: (q, opts = {}) => notesFor(q, { ...opts, project: ws.project ? projectFolder(ws.project.name) : null }), // the project brief is pinned; opts: mode, budget
+    // The project brief is pinned; opts: mode, budget, role. Its Brain notes are under projects/<the project's
+    // real folder> (projects.js), which differs from its name when the name was taken ("bakery-2") or changed.
+    notes: (q, opts = {}) => notesFor(q, { ...opts, project: ws.project ? (p.folder ? `projects/${p.folder}` : projectFolder(p.name)) : null }),
+    priceOverrides: () => state.settings.priceOverrides ?? {}, // the person's own prices count toward the limit
     queueSuggestions,
     // The Brain at every seat (seatBrain.js): look-ups, reusable assets and learnings. Reads only the
     // notes a chat may be sent; saving straight away follows the Growth Mode (AI Agent Training).
@@ -1584,7 +1588,7 @@ function deps(p) {
     saveLearning,
     growthMode: () => (GROWTH_MODES.includes(state.settings.growthMode) ? state.settings.growthMode : DEFAULT_GROWTH_MODE),
     captureFolders: () => state.settings.captureFolders,
-    isLocal: (id) => findModel(id)?.provider === "ollama", // free on this PC: more Lifelines
+    isLocal: (id) => findModel(id)?.provider === "ollama" || isLocalModel(id), // free on this PC (Ollama, LM Studio): more Lifelines
     save: (proj) => saveProject(proj).then(() => refreshAttention()), // the Projects dot follows the run
     emit: (ev) => {
       if (ev.type === "brain-beam") return tell("brain-beam", ev); // a seat read or added a note: the Brain map shows it, no redraw here
@@ -1613,10 +1617,10 @@ function check(label, help, on, onChange) {
 
 /** The project's run settings: when to stop and ask about money, and how many review rounds. */
 function runSettings(p) {
-  const limit = h("input", { class: "input ws-num-input", type: "number", min: "0.05", step: "0.05", value: String(p.limit ?? DEFAULT_LIMIT), "aria-label": "Stop to ask when a run would cost more than this many dollars", disabled: ws.busy ? true : null });
+  // Sub-cent limits work ($0.005): a typed amount keeps 4 decimals and is never rounded down to 0 (limitFrom).
+  const limit = h("input", { class: "input ws-num-input", type: "number", min: "0.001", step: "0.005", value: String(p.limit ?? DEFAULT_LIMIT), "aria-label": "Stop to ask when a run would cost more than this many dollars", disabled: ws.busy ? true : null });
   limit.addEventListener("change", async () => {
-    const v = Number(limit.value);
-    p.limit = Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : DEFAULT_LIMIT;
+    p.limit = limitFrom(limit.value);
     await saveProject(p);
     draw();
   });
@@ -1634,13 +1638,13 @@ function runSettings(p) {
     check("Autopilot (recommended)", "The team runs the whole project like a company: the Lead writes the project's done checks, nobody gives you tasks, teammates can ask each other, and the team keeps going until the checks pass. It still stops at your spending limit.", Boolean(p.autopilot), async (on) => {
       p.autopilot = on;
       if (on) Object.assign(p, { runToEnd: true, noYouTasks: true, allowAsk: true }); // one switch for the hands-off setup; each can still be changed below
-      if (p.run?.plan) p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run.promptChars, fixRound: Boolean(p.runToEnd) });
+      if (p.run?.plan) p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run.promptChars, fixRound: Boolean(p.runToEnd) });
       await saveProject(p);
       draw();
     }),
     check("Run to the end", "After the last task, the Lead checks the project's done checks and adds up to 3 fix rounds if any fail. It still stops for your OK and at the spending limit.", Boolean(p.runToEnd), async (on) => {
       p.runToEnd = on;
-      if (p.run?.plan) p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run.promptChars, fixRound: on });
+      if (p.run?.plan) p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run.promptChars, fixRound: on });
       await saveProject(p);
       draw();
     }),
@@ -1648,7 +1652,7 @@ function runSettings(p) {
     check("Don't give me tasks", "The Lead gives every task to an AI seat, never to you.", Boolean(p.noYouTasks), async (on) => ((p.noYouTasks = on), await saveProject(p), draw())),
     check("Let teammates ask each other", "A seat may ask one short question to a seat it's connected to on the Team board before it works (an extra call, counted in the estimate).", Boolean(p.allowAsk), async (on) => {
       p.allowAsk = on;
-      if (p.run?.plan) p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: on, promptChars: p.run.promptChars, fixRound: Boolean(p.runToEnd) }); // the possible extra calls are in the price
+      if (p.run?.plan) p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: on, promptChars: p.run.promptChars, fixRound: Boolean(p.runToEnd) }); // the possible extra calls are in the price
       await saveProject(p);
       draw();
     }),
@@ -1686,7 +1690,7 @@ function planTab(p) {
           t.round ? h("p", { class: "faint" }, `Round ${t.round} of ${p.run.cap}`) : null,
         ),
       ),
-      p.run?.spent ? h("p", { class: "faint" }, `This run: $${p.run.spent.toFixed(3)} of a $${p.run.limit.toFixed(2)} limit. All runs: $${(p.spentTotal ?? 0).toFixed(3)}.`) : null,
+      p.run?.spent ? h("p", { class: "faint" }, `This run: $${p.run.spent.toFixed(3)} of a ${dollars(p.run.limit)} limit. All runs: $${(p.spentTotal ?? 0).toFixed(3)}.`) : null,
       p.run?.status === "done" ? h("button", { type: "button", class: "btn", onclick: () => saveAsTemplate(p) }, "Save as a template") : null,
     ),
     runSettings(p),

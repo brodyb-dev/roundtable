@@ -15,7 +15,7 @@ import { isTauri } from "./lib/http.js";
 import { TEAM_ID } from "./lib/orchestrator.js";
 import { getAvailableModels } from "./lib/providers/index.js";
 import { searchableText } from "./lib/chats.js";
-import { deletePicturesIn } from "./lib/pictureStore.js";
+import { deletePicturesIn, picturesStillUsed } from "./lib/pictureStore.js";
 import { expiredTrashIds } from "./lib/items.js";
 import { loadApiKeys, saveApiKeysLocked } from "./lib/secrets.js";
 
@@ -250,16 +250,18 @@ export async function saveChats() {
 /** Delete chats (index entries, their messages, and their picture files). */
 export async function deleteChats(ids) {
   let failed = 0; // picture files that couldn't be deleted
+  // Picture files the chats and comparisons that stay still show are kept (a file can be shared).
+  const keep = await picturesStillUsed(state.chats.filter((c) => !ids.includes(c.id)), state.compares.filter((c) => !ids.includes(c.id)));
   for (const id of ids) {
     if (state.compares.some((c) => c.id === id)) {
       // A saved comparison: its pictures are in its data.
       const data = await get(`compare:${id}`, null);
-      failed += await deletePicturesIn([{ images: data?.images ?? [] }]);
+      failed += await deletePicturesIn([{ images: data?.images ?? [] }], { keep });
       await remove(`compare:${id}`);
       continue;
     }
     const open = state.chats.find((c) => c.id === id)?.messages;
-    failed += await deletePicturesIn(open ?? (await get(`chat:${id}`, [])));
+    failed += await deletePicturesIn(open ?? (await get(`chat:${id}`, [])), { keep });
     await remove(`chat:${id}`);
   }
   if (failed) {

@@ -379,3 +379,149 @@ test("office talk tells a seat about a teammate's notes by name, also for custom
   assert.ok([...lines("builder")].includes("Read the Scout's notes. Helpful!"));
   assert.ok(![...lines("researcher")].includes("Read the Scout's notes. Helpful!"), "not about its own notes");
 });
+
+// ---------- P0-1 (audit 2026-11-30): rules and hand-offs reach every seat ----------
+import { pickNotes, brainBlock, PROTECTED_CHARS, RULES_NOTE } from "../src/lib/brain/context.js";
+import { SUGGEST_HOW } from "../src/lib/brain/suggest.js";
+
+const RULES = `# Rules for the agents
+
+- [x] (Every agent) EVERY-RULE use metric units.
+- [x] (Lead) LEAD-RULE keep plans to 3 tasks.
+- [x] (Reviewer) REVIEWER-RULE fail any file without the AUDIT-SEAL-42 comment.
+- [x] (Builder) BUILDER-RULE write BUILT-BY-RULE at the top.
+- [ ] (Reviewer) OFF-RULE this one is switched off.
+`;
+const BRAIN = [
+  { path: "map.md", text: "# Map\n\nBrody makes GIS maps." },
+  { path: "corrections.md", text: "# Corrections\n\n- CORRECTION-1 never use rainbow ramps." },
+  { path: RULES_NOTE, text: RULES },
+];
+/** deps.notes backed by the real pickNotes, so the role filter and budget are the app's own. */
+const realNotes = (files = BRAIN) => async (q, opts = {}) => ({ notes: pickNotes(q, files, opts) });
+
+test("P0-1: the Lead plans with its (Lead) rules; the Reviewer judges with (Reviewer) + (Every agent) rules and corrections", async () => {
+  const { calls } = await run({ deps: { notes: realNotes() } });
+  const plan = calls.find((c) => c.kind === "plan");
+  assert.match(plan.system, /LEAD-RULE/);
+  assert.match(plan.system, /EVERY-RULE/);
+  assert.doesNotMatch(plan.system, /REVIEWER-RULE|BUILDER-RULE/, "only the Lead's own rules");
+  const review = calls.find((c) => c.kind === "review");
+  assert.match(review.system, /REVIEWER-RULE/);
+  assert.match(review.system, /EVERY-RULE/);
+  assert.match(review.system, /CORRECTION-1/);
+  assert.doesNotMatch(review.system, /BUILDER-RULE|LEAD-RULE|OFF-RULE/);
+  const summary = calls.find((c) => c.kind === "summary");
+  assert.match(summary.system, /LEAD-RULE/, "the Lead's summary has its rules too");
+  assert.ok(summary.system.endsWith(SUGGEST_HOW), "how to suggest a Brain note stays last");
+});
+
+test("P0-1: Reviewer and Lead calls show on the Brain map (brain-beam events), like the other seats", async () => {
+  const { events } = await run({ deps: { notes: realNotes() } });
+  const roles = new Set(events.filter((e) => e.type === "brain-beam" && e.direction === "pull").map((e) => e.role));
+  for (const r of ["lead", "researcher", "reviewer"]) assert.ok(roles.has(r), `a beam for the ${r}: ${[...roles].join(", ")}`);
+});
+
+test("P0-1: rules and corrections sit in their own Mandatory block, outside the 'background notes' preamble", () => {
+  const notes = pickNotes("anything", BRAIN, { role: "reviewer", mode: "code" });
+  const block = brainBlock(notes);
+  const must = block.indexOf("Mandatory:");
+  const soft = block.indexOf("Never repeat these notes back");
+  assert.ok(must >= 0 && soft > must, "the mandatory block comes first");
+  const mandatory = block.slice(must, soft);
+  assert.match(mandatory, /REVIEWER-RULE/);
+  assert.match(mandatory, /CORRECTION-1/);
+  assert.doesNotMatch(mandatory, /Brody makes GIS maps/, "map.md is background, not a rule");
+  assert.match(block.slice(soft), /### map\.md/);
+  assert.equal(brainBlock([{ path: "map.md", text: "x" }]).includes("Mandatory"), false, "no empty mandatory block");
+});
+
+test("P0-1: a huge map.md and corrections.md can't push the agent rules out of the seat budget", () => {
+  const files = [
+    { path: "map.md", text: `# Map\n\n${"Map line about the person's work. ".repeat(300)}` },
+    { path: "corrections.md", text: `# Corrections\n\n${"- an old correction about something.\n".repeat(300)}` },
+    { path: RULES_NOTE, text: RULES },
+    { path: "projects/x/README.md", text: "# X\n\nThe brief." },
+  ];
+  const notes = pickNotes("anything", files, { budget: 4000, role: "builder", mode: "code", project: "projects/x" });
+  const rules = notes.find((n) => n.path === RULES_NOTE);
+  assert.ok(rules, `the rules are sent: ${notes.map((n) => n.path).join(", ")}`);
+  assert.match(rules.text, /BUILDER-RULE/);
+  assert.match(rules.text, /EVERY-RULE/);
+  assert.ok(notes.find((n) => n.path === "corrections.md").text.length >= PROTECTED_CHARS - 50, "corrections keep at least the protected room");
+  assert.ok(!notes.some((n) => n.path === "projects/x/README.md"), "a normal note still makes room (the budget holds)");
+});
+
+test("P0-1: a long corrections.md keeps its NEWEST entries (the end), and they count for matching", () => {
+  const lines = Array.from({ length: 200 }, (_, i) => `- Correction number ${i + 1}: keep labels readable.`);
+  const files = [{ path: "map.md", text: "# Map\nhi" }, { path: "corrections.md", text: `# Corrections\n\n${lines.join("\n")}` }];
+  const c = pickNotes("anything", files).find((n) => n.path === "corrections.md");
+  assert.equal(c.cut, true);
+  assert.match(c.text, /Correction number 200:/, "the newest entry is kept");
+  assert.doesNotMatch(c.text, /Correction number 1:/, "the oldest is what's left out");
+  assert.match(c.text, /^\(\.\.\. older entries left out\)\n- Correction number \d+:/, "starts at a whole line");
+  // learnings.md matched on a word that only appears in its newest lines
+  const learn = { path: "learnings.md", text: `# Learnings\n\n${"- an old lesson.\n".repeat(100)}- Use hillshade under the flood layer.` };
+  assert.ok(pickNotes("hillshade", [learn]).some((n) => n.path === "learnings.md"));
+});
+
+test("P0-1: a Lead step-in ADDS its note to the checker's list and keeps the passing checks", async () => {
+  const project = await createProject({ name: "Rescue", kind: "research", goal: "Compare two maps", seats: structuredClone(SEATS) });
+  project.cap = 1;
+  const calls = [];
+  let reviews = 0;
+  const ask = async ({ seat, system = "", prompt, kind }) => {
+    calls.push({ role: seat.role, kind, system, prompt });
+    const reply = (text) => ({ text, costUsd: 0, inTok: 1, outTok: 1 });
+    if (kind === "plan" && /is stuck/.test(prompt)) return reply(JSON.stringify({ action: "retry", note: "LEAD-NOTE add two sources" }));
+    if (kind === "plan") return reply(JSON.stringify({ summary: "s", tasks: [{ title: "Compare maps", seat: "researcher", checks: ["has a table", "has sources"] }] }));
+    if (kind === "review") return reply(JSON.stringify({ checks: [{ pass: true, why: "ok" }, { pass: ++reviews >= 2, why: "REVIEWER-FAIL no sources" }], summary: "s" }));
+    if (seat.role === "lead") return reply("Done.");
+    return reply("Here is the comparison table, with what I know.");
+  };
+  const deps = { ask, canEdit: () => true, files: filesFor(project.folder), approve: async () => true, notes: realNotes(), queueSuggestions: async () => [], save: (p) => saveProject(p) };
+  await intake(project, deps);
+  await runPlan(project, deps);
+  const rescue = calls.find((c) => /is stuck/.test(c.prompt));
+  assert.ok(rescue, "the Lead stepped in");
+  assert.match(rescue.system, /LEAD-RULE/, "the Lead steps in with its rules");
+  const second = calls.filter((c) => c.role === "researcher").at(-1);
+  assert.match(second.prompt, /REVIEWER-FAIL no sources/, "the checker's failing check is still there");
+  assert.match(second.prompt, /LEAD-NOTE add two sources/, "and the Lead's note is added");
+  assert.match(second.prompt, /These checks already pass; keep them passing:\n- has a table/);
+  assert.equal(project.run.status, "done");
+});
+
+test("P0-1: a Researcher whose whole answer is inside <handoff> still gets its note saved", async () => {
+  const { project } = await run({ work: () => "<handoff>ALL-IN-HANDOFF: blues ramp, 7 classes.</handoff>" });
+  const files = filesFor(project.folder);
+  assert.ok((await files.list()).some(([p]) => p === "notes/task-1-step-1.md"), "the note was saved");
+  assert.match(await files.read("notes/task-1-step-1.md"), /ALL-IN-HANDOFF/);
+  assert.equal(project.run.results[0].note, "notes/task-1-step-1.md");
+});
+
+test("P0-1: hand-offs older than the last 3 tasks still reach a later task, as one short line each", async () => {
+  const { calls } = await run({ tasks: 5, work: (prompt, n) => `Step done.\n<handoff>NOTE-${n} ${"detail ".repeat(60)}</handoff>` });
+  const fifth = calls.filter((c) => c.kind === "research")[4].prompt;
+  assert.match(fifth, /Earlier, the Researcher \(task 1\), in short: NOTE-1 detail/);
+  assert.ok(fifth.split("NOTE-1 ")[1].split("\n")[0].length < 200, "kept short");
+  assert.match(fifth, /The Researcher \(task 4\): NOTE-4/, "recent ones are in full");
+});
+
+test("P0-1: the winner of a two-Builder comparison keeps its hand-off note", async () => {
+  const seats = [...structuredClone(SEATS), { role: "builder", key: "builder-2", name: "Builder 2", modelId: "deepseek-chat" }];
+  const project = await createProject({ name: "Cmp2", kind: "website", goal: "Make a page", seats });
+  const files = filesFor(project.folder);
+  const ask = async ({ seat, kind }) => {
+    const r = (text) => ({ text, costUsd: 0, inTok: 1, outTok: 1 });
+    if (kind === "plan") return r(JSON.stringify({ summary: "s", tasks: [{ title: "Make a page", seat: "builder", checks: ["page exists"] }] }));
+    if (kind === "review") return r(JSON.stringify({ winner: "B", why: "fine", checks: [{ pass: true, why: "ok" }], summary: "ok" }));
+    if (seat.role === "builder") return r(`<rt-file path="index.html">\n<h1>${seat.name}</h1>\n</rt-file>Done.\n<handoff>HANDOFF-${seat.name}</handoff>`);
+    return r("All done.");
+  };
+  const deps = { ask, canEdit: () => true, files, approve: async () => true, notes: async () => ({ notes: [] }), queueSuggestions: async () => [], save: (p) => saveProject(p) };
+  await intake(project, deps);
+  project.run.plan.tasks[0].compareWith = "builder-2";
+  await runPlan(project, deps);
+  assert.equal(project.run.results.find((r) => r.n === 1).handoff, "HANDOFF-Builder 2");
+});

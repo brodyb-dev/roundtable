@@ -85,6 +85,20 @@ export function shownErrorText(info, err) {
  */
 export const isHarmlessNoise = (message) => /^ResizeObserver loop/.test(String(message ?? ""));
 
+/**
+ * Pure: one console.error argument as log text. Never throws: an object that can't be turned into
+ * JSON (it points back to itself, or holds a BigInt) is logged by its type instead of crashing the log.
+ */
+export function consoleArgText(a) {
+  if (a instanceof Error) return describe(a);
+  if (a === null || typeof a !== "object") return String(a);
+  try {
+    return JSON.stringify(a)?.slice(0, 500) ?? String(a);
+  } catch {
+    return `[${a?.constructor?.name ?? "object"} that can't be shown as text]`;
+  }
+}
+
 /** Start catching (once, at startup). */
 export function initAppLog(version = "") {
   window.addEventListener("error", (e) => {
@@ -94,7 +108,7 @@ export function initAppLog(version = "") {
   window.addEventListener("unhandledrejection", (e) => logEvent("error", "promise", describe(e.reason)));
   const original = console.error.bind(console);
   console.error = (...args) => {
-    logEvent("error", "console", args.map((a) => (a instanceof Error ? describe(a) : typeof a === "object" ? JSON.stringify(a)?.slice(0, 500) : String(a))).join(" "));
+    logEvent("error", "console", args.map(consoleArgText).join(" "));
     original(...args);
   };
   window.addEventListener("beforeunload", () => void flush());

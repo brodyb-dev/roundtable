@@ -83,10 +83,21 @@ export async function deleteProject(folder) {
   return projectIO().removeProject(folder);
 }
 
+// Saves of one project wait their turn (one queue per folder), so an older save that finishes
+// late can't overwrite a newer one. Another project's saves don't wait on these.
+const saveQueues = new Map();
+
 /** Save a project's record. The conversation is trimmed to the newest 400 messages. */
 export async function saveProject(project) {
+  // The text is made now (not when its turn comes), so the save holds the project as it is at this call.
   const keep = { ...project, messages: (project.messages ?? []).slice(-400) };
-  await projectIO().writeMeta(project.folder, JSON.stringify(keep, null, 1));
+  const text = JSON.stringify(keep, null, 1);
+  const folder = project.folder;
+  const run = (saveQueues.get(folder) ?? Promise.resolve()).then(() => projectIO().writeMeta(folder, text));
+  const settled = run.catch(() => {}); // the queue goes on after a failed save; the caller still sees the error
+  saveQueues.set(folder, settled);
+  settled.then(() => saveQueues.get(folder) === settled && saveQueues.delete(folder)); // forget an idle queue
+  return run;
 }
 
 /** Commands running now (run ids), so Stop can end them. */

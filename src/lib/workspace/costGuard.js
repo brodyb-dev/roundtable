@@ -50,12 +50,25 @@ export function estimateRun({ tasks, seats, promptChars = 4000, cap = 3, overrid
     if (asks) high += add(worker, "research", 1) + add(worker, kind, 1); // a possible question to a teammate: their answer, then the task again
   }
   const summary = add(seatOf("lead"), "summary", 1);
-  // "Run to the end" may add a fix round: a whole-project check, a plan, and about one task's work and review.
-  // Up to 3 fix rounds (MAX_FIX_ROUNDS in loop.js) of up to a few tasks each, plus a Lead step-in per task.
-  if (fixRound && tasks.length) high += 3 * (add(seatOf("lead"), "review", 1) + add(seatOf("lead"), "plan", 1) + (2 * high) / tasks.length);
-  const perTask = (high - (fixRound ? 0 : 0)) / Math.max(1, tasks.length);
-  high += tasks.length * add(seatOf("lead"), "plan", 1) + perTask; // a possible Lead step-in, and the extra rounds it can start (about one more task's worth)
+  // One task's worth (at most rounds), worked out BEFORE the fix rounds are added: before, it was
+  // worked out after, so the fix rounds were counted twice in the high end.
+  const perTask = high / Math.max(1, tasks.length);
+  // "Run to the end" may add a fix round: a whole-project check, a plan, and about two tasks' work and review.
+  // Up to 3 fix rounds (MAX_FIX_ROUNDS in loop.js).
+  if (fixRound && tasks.length) high += 3 * (add(seatOf("lead"), "review", 1) + add(seatOf("lead"), "plan", 1) + 2 * perTask);
+  high += tasks.length * add(seatOf("lead"), "plan", 1) + perTask; // a possible Lead step-in per task, and the extra rounds it can start (about one more task's worth)
   return { low: low + summary, high: high + summary, unknown };
+}
+
+/**
+ * Pure: a typed "Stop and ask past" amount as a run limit. Keeps up to 4 decimals (so $0.005 works)
+ * and never rounds a positive amount down to 0, because 0 would mean "no limit" in overLimit.
+ * Not a positive number: the default limit.
+ */
+export function limitFrom(value) {
+  const v = Number(value);
+  if (!Number.isFinite(v) || v <= 0) return DEFAULT_LIMIT;
+  return Math.max(0.0001, Math.round(v * 10000) / 10000);
 }
 
 /** Should the run pause before a call that may cost `next`? */
@@ -63,9 +76,19 @@ export function overLimit(spent, next, limit = DEFAULT_LIMIT) {
   return limit > 0 && spent + (next ?? 0) > limit + 1e-9;
 }
 
-/** "$0.04 to $0.12" (or "Free" when it costs nothing). */
+/**
+ * Pure: dollars as text. Amounts under a cent keep up to 4 decimals ("$0.005", "$0.0029"), so a
+ * half-cent limit doesn't show as "$0.01" or "$0.00".
+ */
+export function dollars(n) {
+  const v = Number(n) || 0;
+  if (v > 0 && v < 0.0001) return "under $0.0001";
+  if (v > 0 && v < 0.01) return `$${v.toFixed(4).replace(/0+$/, "")}`;
+  return `$${v.toFixed(2)}`;
+}
+
+/** "$0.04 to $0.12" (or "Free" when it costs nothing). Under a cent shows as "$0.004". */
 export function rangeText({ low, high, unknown }) {
-  const f = (n) => (n < 0.01 && n > 0 ? "under $0.01" : `$${n.toFixed(2)}`);
   if (!high && !unknown) return "Free (local AIs or your plan)";
-  return `${f(low)} to ${f(high)}${unknown ? ", plus AIs with no known price" : ""}`;
+  return `${dollars(low)} to ${dollars(high)}${unknown ? ", plus AIs with no known price" : ""}`;
 }
