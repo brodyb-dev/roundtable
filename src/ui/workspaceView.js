@@ -113,7 +113,7 @@ function panelKey(p) {
   const run = p.run;
   const tasks = run?.plan?.tasks?.map((t) => [t.state, t.round, t.lastReview?.map((c) => c.pass)]);
   const byTab = {
-    plan: [ws.busy, p.limit, p.cap, p.spentTotal, p.checks, run?.status, run?.spent, run?.limit, tasks, p.seats.map((s) => [seatKey(s), s.modelId, s.agentId]), run?.plan?.tasks?.map((t) => [t.seat, t.checker, t.compareWith])],
+    plan: [ws.busy, p.limit, p.cap, p.spentTotal, p.checks, p.autopilot, p.runToEnd, p.coach, p.noYouTasks, p.allowAsk, p.askWrites, run?.status, run?.spent, run?.limit, tasks, p.seats.map((s) => [seatKey(s), s.modelId, s.agentId]), run?.plan?.tasks?.map((t) => [t.seat, t.checker, t.compareWith])], // the switches redraw the tab too (Autopilot turns on three of them)
     files: [ws.busy, ws.files, ws.checkpoints.map((c) => c[0]), ws.openFile?.path, ws.openFile?.text, p.undone],
     preview: [ws.files, ws.previewPage, ws.previewBump],
   };
