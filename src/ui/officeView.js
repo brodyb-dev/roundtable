@@ -755,6 +755,7 @@ class Office {
     c.clearRect(0, 0, W, H);
     if (this.shell) c.drawImage(this.shell, 0, 0);
     this.windowLife(c, f, t);
+    this.wallClock(c); // on the wall, under everything that stands in front of it
     if (this.mail && (this.mail.phase === "toDoor" || this.mail.phase === "pickup")) { const p = P(4, 67, 0); envelope(c, p.x - 3, p.y - 4); }
     this.taken = new Set();
     for (const s of this.seats) { const k = seatKey(s), a = this.actors[k], spot = this.places[k]?.breakSpot; if (a && spot && !a.pts && Math.hypot(a.x - spot.x, a.y - spot.y) < 1) this.taken.add(spot); }
@@ -783,8 +784,7 @@ class Office {
       if (reg === 0) { solidWall(c, WALLS[0], this.wallA[0], this.day); solidWall(c, WALLS[1], this.wallA[1], this.day); }
       if (reg === 1) solidWall(c, WALLS[2], this.wallA[2], this.day); // (the car poster that hung here read as a ceiling light: removed)
     }
-    // the clock with the real time, paper planes, the hungry ghost
-    this.wallClock(c);
+    // paper planes, the hungry ghost
     let plane = null;
     for (const x of this.transfers) {
       const q = (t - x.start) / x.dur, a = this.actors[x.from], b = this.places[x.to]?.seat;

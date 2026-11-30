@@ -92,7 +92,7 @@ export function suggestSeating(models) {
   const reviewer = cheapest(capable.filter((m) => builder && family(m) !== family(builder))) ?? cheapest(capable.filter((m) => m !== builder)) ?? byStrength.find((m) => m !== builder) ?? byStrength[0];
   // A local Researcher only if it's big enough to be useful (7B or more); tiny ones guess too much.
   const local = usable.filter((m) => m.kind === "local" && canEditFiles(m)).sort((a, b) => strength(b) - strength(a))[0];
-  const researcher = local ?? [...usable].sort((a, b) => strength(a) - strength(b))[0];
+  const researcher = local ?? [...usable].filter((m) => m.kind !== "local" || canEditFiles(m)).sort((a, b) => strength(a) - strength(b))[0] ?? [...usable].sort((a, b) => strength(a) - strength(b))[0];
   const ids = { lead: lead.id, builder: builder?.id ?? null, reviewer: reviewer.id, researcher: researcher.id };
   const label = (m) => m?.label ?? "nobody";
   const parts = [`${label(lead)} leads`, builder ? `${label(builder)} builds` : "no AI here can change files yet, so nobody builds"];
