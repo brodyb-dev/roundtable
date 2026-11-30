@@ -313,7 +313,7 @@ export async function runPlan(project, deps) {
   if (run.status === "stuck" || run.pausedFor === "needs-you") {
     // Try again (or Continue after the person added what a seat asked for): a fresh set of rounds
     const t = run.plan.tasks[run.taskIndex];
-    if (t) (t.round = 0), (t.state = "todo");
+    if (t) (t.round = 0), (t.state = "todo"), (t.asked = false), (t.askReply = undefined);
   }
   run.status = "running";
   run.pausedFor = undefined;
@@ -424,7 +424,7 @@ async function doTask(project, deps, task) {
     if (!work.changed && (!work.answer.trim() || asksForSomething(work.answer))) return needsPerson(project, deps, task, seat, work.answer);
     // The Reviewer keeps saying it can't see the work (not that the work is wrong): two rounds of
     // that and the run stops, instead of paying for rounds that can't end differently.
-    task.cantSee = reviewerCantSee(`${verdict.summary} ${task.feedback}`) ? (task.cantSee ?? 0) + 1 : 0;
+    task.cantSee = reviewerCantSee([verdict.summary, ...verdict.checks.map((c) => c.why ?? "")].join(" ")) ? (task.cantSee ?? 0) + 1 : 0; // the Reviewer's own words, not the check text
     if (task.cantSee >= 2) {
       task.cantSee = 0;
       task.state = "needs-you";
@@ -692,9 +692,9 @@ Goal: ${project.goal}
 
 Your teammate, the ${seat.name}, is working on task ${task.n}: ${task.title}
 They ask you: ${ask.question}
-
-Answer in a few sentences (under 150 words), from what you know and what the team has done. You don't change files.`;
-  const system = ROLE_HOW[target.role] ?? ROLE_HOW.researcher;
+${(project.run.results ?? []).length ? `\nWhat the team has done so far:\n${project.run.results.slice(-3).map((r) => `- Task ${r.n} (${r.seat}): ${String(r.text).slice(0, 400)}`).join("\n")}\n` : ""}
+Answer in a few sentences (under 150 words), in plain words. You don't change files.`;
+  const system = `You are the ${target.name} of a small AI team in the Roundtable app, answering a teammate's question. Be brief and concrete; say when you're not sure.`;
   if (!(await canSpend(project, deps, target.modelId, system + prompt, "research"))) return { status: "paused" };
   let res;
   try {
@@ -741,9 +741,11 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
       // A question to a teammate first? Ask it, then the seat does the task with the answer (once per task).
       const ask = teammates.length ? takeAsk(text) : null;
       if (ask) {
-        task.asked = true;
-        const reply = await askTeammate(project, deps, seat, task, ask);
+        const reply = task.askReply ?? (await askTeammate(project, deps, seat, task, ask)); // a Continue reuses an answer already paid for
         if (reply?.status) return reply;
+        task.asked = true;
+        if (reply) task.askReply = reply;
+        if (deps.stopped?.()) return { status: (await stopRun(project, deps), "stopped") }; // Stop pressed after the answer: no more calls
         const again = `${prompt}\n\n${reply ? `You asked the ${reply.name}: ${ask.question}\nTheir answer: ${reply.text}` : "Your question couldn't be asked."}\n\nNow do the task. Don't ask again.`;
         if (!(await canSpend(project, deps, seat.modelId, system + again, kind))) return { status: "paused" };
         const second = await askSeat(project, deps, seat, { system, prompt: again, kind });
