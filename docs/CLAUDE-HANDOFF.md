@@ -15,6 +15,23 @@ Written 2026-11-29 for the next Claude session. It replaces the stale parts of `
 - Live checks with DeepSeek Flash: home-budget goal planned with zero user tasks ($0.0185); Autopilot website project done in round 1 with the whole-project check ($0.0159).
 - Open: owner hand checks (TESTING-CHECKLIST 4n, 4m, 4l, 4k); not done on purpose: Anthropic prompt caching, one budget per project for Autopilot, renaming the Researcher seat, CRLF line endings in `<rt-edit>` finds.
 
+## Next session: fixes for tomorrow (written 2026-11-29 night; nothing below is built yet)
+
+Agree the list with the owner first; keep code changes minimal; reviewer before calling anything done.
+
+1. Owner hand checks first: docs/TESTING-CHECKLIST.md 4n, 4m, 4l, 4k. Fix whatever they find before anything else.
+2. `<rt-edit>` on Windows files: a file saved with CRLF line endings won't match a `<find>` written with plain newlines (loop.js, the "edit" branch of applyActions). Normalize line endings before matching.
+3. `<rt-edit>` in a comparison: edit paths are moved into `attempts/<seat>/` where the file doesn't exist yet. Copy the file there first, or skip edits in comparisons.
+4. Estimates: the "up to" figure still under-counts when the Lead steps in and the task gets new rounds (costGuard.js estimateRun). Spending is still capped by the limit.
+5. Autopilot "one budget per project" (devil's-advocate F7): today each Continue adds one more limit; owner to decide if Autopilot should use a single project budget.
+6. Anthropic prompt caching (F3 only reordered prompts): look it up with the claude-api skill before changing providers/claude.js.
+7. Researcher seat name: it can't browse the web; owner to decide whether to rename it (e.g. "Drafter").
+8. Office talk: projectTalk compares seat names with seat keys, so the "read the X's notes" line can misfire for custom seat names (office.js).
+9. Office: the visitor doesn't make inside walls see-through like team members do; long visitor/project bubbles may clip near the right edge (check at 1100 px and full screen).
+10. Office: the Lead added a separate "check the page" task in the Autopilot test, duplicating the Reviewer; consider telling the Lead not to plan review-only tasks (plan.js intakePrompt).
+11. Tests still missing: resume after a stop at review (task.reviewPending), a blocked plan retry staying paused, the token board and pile in the UI smoke test.
+12. Test projects "Home budget" and "Autopilot test" can be deleted when the owner says so.
+
 ## 2. Stack and languages
 
 | Layer | What | Notes |
