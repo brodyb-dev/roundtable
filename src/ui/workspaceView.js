@@ -1597,10 +1597,16 @@ function runSettings(p) {
     check("Autopilot (recommended)", "The team runs the whole project like a company: the Lead writes the project's done checks, nobody gives you tasks, teammates can ask each other, and the team keeps going until the checks pass. It still stops at your spending limit.", Boolean(p.autopilot), async (on) => {
       p.autopilot = on;
       if (on) Object.assign(p, { runToEnd: true, noYouTasks: true, allowAsk: true }); // one switch for the hands-off setup; each can still be changed below
+      if (p.run?.plan) p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run.promptChars, fixRound: Boolean(p.runToEnd) });
       await saveProject(p);
       draw();
     }),
-    check("Run to the end", "After the last task, the Lead checks the project's done checks and adds up to 3 fix rounds if any fail. It still stops for your OK and at the spending limit.", Boolean(p.runToEnd), async (on) => ((p.runToEnd = on), await saveProject(p), draw())),
+    check("Run to the end", "After the last task, the Lead checks the project's done checks and adds up to 3 fix rounds if any fail. It still stops for your OK and at the spending limit.", Boolean(p.runToEnd), async (on) => {
+      p.runToEnd = on;
+      if (p.run?.plan) p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run.promptChars, fixRound: on });
+      await saveProject(p);
+      draw();
+    }),
     check("Coach mode", "The Lead gives you the parts worth learning (a first draft, a decision) and the AIs coach and check instead of doing it all.", Boolean(p.coach), async (on) => ((p.coach = on), await saveProject(p), draw())),
     check("Don't give me tasks", "The Lead gives every task to an AI seat, never to you.", Boolean(p.noYouTasks), async (on) => ((p.noYouTasks = on), await saveProject(p), draw())),
     check("Let teammates ask each other", "A seat may ask one short question to a seat it's connected to on the Team board before it works (an extra call, counted in the estimate).", Boolean(p.allowAsk), async (on) => {

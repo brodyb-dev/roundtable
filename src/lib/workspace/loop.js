@@ -267,6 +267,7 @@ export async function intake(project, deps, { answers = "" } = {}) {
   const prev = project.run;
   const base = project.limit ?? DEFAULT_LIMIT;
   const continuing = prev?.status === "paused" && prev.pausedFor === "limit" && !prev.plan;
+  const priceOk = Boolean(prev?.unknownOk) || (prev?.status === "paused" && prev.pausedFor === "price" && !prev.plan); // Continue after "price unknown"
   project.run = {
     status: "planning",
     plan: null,
@@ -276,9 +277,11 @@ export async function intake(project, deps, { answers = "" } = {}) {
     cap: project.cap ?? DEFAULT_CAP,
     answers: answers || (prev?.status === "questions" || continuing ? prev?.answers : "") || "",
     results: [],
+    ...(priceOk ? { unknownOk: true } : {}),
   };
   const cap = project.run.cap;
   await saveNow(project, deps);
+  if (!continuing && (await deps.files.list()).some(([p]) => p === TEAM_LOG)) await deps.files.write(TEAM_LOG, "# Team log\n\nWhat each teammate decided and passed on (newest last).\n\n").catch(() => {}); // a new plan starts a new log
   const { notes = [] } = (await deps.notes?.(`${project.name} ${project.goal}`)) ?? {};
   const working = project.seats.filter((s) => s.role !== "lead" && s.modelId);
   const files = (await deps.files.list()).map(([p]) => p);
@@ -295,6 +298,7 @@ export async function intake(project, deps, { answers = "" } = {}) {
       const again = await askSeat(project, deps, lead, { system, prompt: `${prompt}\n\nYour last answer couldn't be read. Reply with the JSON only.`, kind: "plan" });
       res = { text: again.text, cost: res.cost + again.cost };
     }
+    if (project.run.status === "paused") return saveNow(project, deps); // the retry hit the limit: Continue picks it up
   } catch (err) {
     project.run.status = "idle";
     say(project, deps, { from: "app", kind: "error", text: errorText(err) });
@@ -311,7 +315,10 @@ export async function intake(project, deps, { answers = "" } = {}) {
     project.run.plan = parsed;
     project.run.status = "ready";
     // Autopilot: the Lead writes the project's done checks, so "run to the end" has something to check.
-    if (project.autopilot && !project.checks?.length && parsed.projectChecks) project.checks = parsed.projectChecks;
+    if (project.autopilot && !project.checks?.length && parsed.projectChecks) {
+      project.checks = parsed.projectChecks;
+      say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "note", text: `Autopilot: I wrote the project's done checks (change them on the Plan tab):\n${parsed.projectChecks.map((c) => `- ${c}`).join("\n")}` });
+    }
     project.run.promptChars = Math.max(system.length + 6000, (await deps.files.list()).reduce((n, [, b]) => n + Math.min(b, 20000), 4000)); // the real prompt size, for every estimate
     project.run.estimate = estimateRun({ tasks: parsed.tasks, seats: project.seats, promptChars: project.run.promptChars, cap, asks: Boolean(project.allowAsk), fixRound: Boolean(project.runToEnd) });
     say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "plan", text: parsed.summary || "Here's the plan.", chips: parsed.notesUsed, cost: res.cost });
@@ -394,7 +401,7 @@ async function doTask(project, deps, task) {
     return doTask(project, deps, task); // the winner carries on (only if the checks didn't all pass)
   }
   // Stopped or closed while the Reviewer was about to check: the work is saved, so it isn't bought again.
-  let resumed = task.state === "review" ? (run.results ?? []).find((r) => r.n === task.n) : null;
+  let resumed = task.reviewPending ? (run.results ?? []).find((r) => r.n === task.n) : null;
   while (task.round < run.cap) {
     if (deps.stopped?.()) {
       await stopRun(project, deps);
@@ -413,6 +420,8 @@ async function doTask(project, deps, task) {
       return "passed";
     }
     task.state = "review";
+    task.reviewPending = true; // the work is saved; if the run stops before the verdict, Continue reviews it instead of redoing it
+    await saveNow(project, deps);
     deps.emit?.({ type: "task", task });
     const { text: files, shown } = await fileContext(deps.files, FILE_BUDGET, `${task.title} ${task.checks.join(" ")} ${work.text}`);
     // A Researcher's whole answer is in its note, which the Reviewer sees below: don't send it twice.
@@ -434,6 +443,7 @@ async function doTask(project, deps, task) {
     if (run.status === "paused") return "paused";
     notes.markRead();
     const verdict = parseReview(res.text, task);
+    task.reviewPending = false;
     task.round++;
     task.lastReview = verdict.checks;
     const roundText = `round ${task.round} of ${run.cap}`;
@@ -491,8 +501,9 @@ async function doTask(project, deps, task) {
 async function leadRescue(project, deps, task, why, workerAnswer = "") {
   const lead = seatFor(project, "lead");
   if (!lead?.modelId || task.rescued) return null;
-  task.rescued = true;
-  const doers = project.seats.filter((s) => s.role !== "lead" && s.role !== "reviewer" && s.modelId);
+  const current = seatByKey(project.seats, task.seat);
+  // Only seats with the same job, and not the task's checker (a Researcher can't build files; nobody checks their own work).
+  const doers = project.seats.filter((s) => s.modelId && s.role === (current?.role ?? "builder") && seatKey(s) !== (task.checker ?? "reviewer"));
   const prompt = `You lead the team. Task ${task.n} ("${task.title}") is stuck: ${why}
 Done checks now:
 ${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
@@ -505,12 +516,16 @@ The person is the boss and shouldn't have to step in if the team can fix this. P
 - "person": only if it truly can't be done without the person
 Answer with JSON only: {"action": "retry", "seat": "", "checks": [], "note": "one short instruction"}`;
   if (!(await canSpend(project, deps, lead.modelId, ROLE_HOW.lead + prompt, "plan"))) return "paused";
+  task.rescued = true; // only now: a pause above leaves the rescue for Continue
   let data;
   try {
     const res = await askSeat(project, deps, lead, { system: ROLE_HOW.lead, prompt, kind: "plan" });
     data = readJson(res.text) ?? {};
     const action = String(data.action ?? "").toLowerCase();
-    if (!["retry", "reassign", "rewrite"].includes(action)) return null;
+    if (!["retry", "reassign", "rewrite"].includes(action)) {
+      say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "note", task: task.n, text: `I looked at task ${task.n}, and I think you're needed for it.${data.note ? ` ${shorten(data.note, 300)}` : ""}`, cost: res.cost });
+      return null;
+    }
     const to = doers.find((s) => seatKey(s) === String(data.seat ?? "").toLowerCase());
     if (action === "reassign" && to) task.seat = seatKey(to);
     const checks = (Array.isArray(data.checks) ? data.checks : []).map((c) => shorten(c, 200)).filter(Boolean).slice(0, 5);
@@ -520,7 +535,8 @@ Answer with JSON only: {"action": "retry", "seat": "", "checks": [], "note": "on
     task.state = "todo";
     task.cantSee = 0;
     task.lastReview = undefined;
-    say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "note", task: task.n, text: `I stepped in on task ${task.n}: ${action === "reassign" && to ? `the ${to.name} takes it over` : action === "rewrite" && checks.length ? "the checks were rewritten so they can be met" : "trying again with a clearer instruction"}.${data.note ? ` ${shorten(data.note, 300)}` : ""}`, cost: res.cost });
+    const did = action === "reassign" && to ? `the ${to.name} takes it over` : action === "rewrite" && checks.length ? `the checks were rewritten so they can be met: ${checks.join("; ")}` : "trying again with a clearer instruction";
+    say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "note", task: task.n, text: `I stepped in on task ${task.n}: ${did}.${data.note ? ` ${shorten(data.note, 300)}` : ""}`, cost: res.cost });
     await saveNow(project, deps);
     return "retry";
   } catch {
@@ -881,20 +897,20 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const said = [text, ...lines, handoff ? `Note for the team: ${handoff}` : ""].filter(Boolean).join("\n\n");
   say(project, deps, { from: seat.role, seat: seat.name, modelId: seat.modelId, kind: "work", task: task.n, text: said || "(no answer)", cost });
   project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== task.n), { n: task.n, seat: seat.name, text: (text || lines.join(" ")).slice(0, 1500), ...(saved ? { note: saved } : {}), ...(handoff ? { handoff } : {}) }];
-  if (handoff) await addToTeamLog(deps, `- Task ${task.n}, ${seat.name}: ${handoff}`);
   await saveNow(project, deps);
   // changed: did the round change any file? (A note saved for a Researcher doesn't count:
   // it only holds the answer, which is judged by its words.) answer: the AI's own words.
   const changed = wrote > 0 || filesChanged(before, await fileSnapshot(deps.files), seat.role === "builder" ? "" : notesPath(task));
+  if (handoff) await addToTeamLog(deps, `- Task ${task.n}, ${seat.name}: ${handoff}`); // after the check above: the log isn't "work"
   return { status: "done", text: said, changed, answer: text ?? "", note: saved };
 }
 
-/** The team log (notes/team-log.md): every hand-off note, newest last, kept short (the last 20). Every seat reads it. */
+/** The team log (notes/team-log.md): the last 8 hand-off notes, newest last, cleared with each new plan. Every seat reads it. */
 export const TEAM_LOG = "notes/team-log.md";
 async function addToTeamLog(deps, line) {
   try {
     const old = (await deps.files.list()).some(([p]) => p === TEAM_LOG) ? await deps.files.read(TEAM_LOG) : "";
-    const entries = old.split("\n").filter((l) => l.startsWith("- ")).concat(line).slice(-20);
+    const entries = old.split("\n").filter((l) => l.startsWith("- ")).concat(line.slice(0, 320)).slice(-8); // short: every seat reads it
     await deps.files.write(TEAM_LOG, `# Team log\n\nWhat each teammate decided and passed on (newest last).\n\n${entries.join("\n")}\n`);
   } catch {
     /* the log is a help, never a reason to stop the run */
@@ -1021,8 +1037,8 @@ async function fixRound(project, deps) {
     say(project, deps, { from: "app", kind: "error", text: `Couldn't check the project's done checks: ${errorText(err)}` });
     return false;
   }
-  if (verdict.pass) return false;
   run.finalVerdict = verdict;
+  if (verdict.pass) return false;
   // Ask the Lead for a few fix tasks, aimed at the failing checks only.
   const working = project.seats.filter((s) => s.role !== "lead" && s.modelId);
   const fixGoal = `${project.goal}\n\nThe work so far is done, but these project done checks still fail. Plan only the tasks needed to fix them:\n${verdict.checks.filter((c) => !c.pass).map((c) => `- ${c.check}${c.why ? ` (${c.why})` : ""}`).join("\n")}`;

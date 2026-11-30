@@ -51,7 +51,9 @@ export function estimateRun({ tasks, seats, promptChars = 4000, cap = 3, overrid
   }
   const summary = add(seatOf("lead"), "summary", 1);
   // "Run to the end" may add a fix round: a whole-project check, a plan, and about one task's work and review.
-  if (fixRound && tasks.length) high += add(seatOf("lead"), "review", 1) + add(seatOf("lead"), "plan", 1) + high / Math.max(1, tasks.length) / Math.max(1, cap);
+  // Up to 3 fix rounds (MAX_FIX_ROUNDS in loop.js) of up to a few tasks each, plus a Lead step-in per task.
+  if (fixRound && tasks.length) high += 3 * (add(seatOf("lead"), "review", 1) + add(seatOf("lead"), "plan", 1) + (2 * high) / tasks.length);
+  high += tasks.length * add(seatOf("lead"), "plan", 1); // a possible Lead step-in on each task
   return { low: low + summary, high: high + summary, unknown };
 }
 

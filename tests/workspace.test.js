@@ -501,3 +501,32 @@ test("the Lead steps in on a stuck task (rewrites the checks) instead of stoppin
   assert.ok(project.messages.some((m) => m.from === "lead" && /I stepped in on task 1/.test(m.text ?? "")));
   assert.notEqual(project.run.status, "stuck");
 });
+
+test("a hand-off note (team log) doesn't count as work: a seat that only asks still stops for the person", async () => {
+  const project = await newSite();
+  const ais = fakeAis({ reviewPasses: false, builder: () => "Please share the note first.\n<handoff>I need the menu note.</handoff>" });
+  const deps = depsFor(project, ais);
+  await intake(project, deps);
+  await runPlan(project, deps);
+  assert.equal(project.run.pausedFor, "needs-you", "stopped after one round, not three");
+});
+
+test("Continue after an unknown-price pause while planning really plans", async () => {
+  const project = await newSite();
+  project.seats.find((s) => s.role === "lead").modelId = "mystery-model-x";
+  const ais = fakeAis();
+  const deps = depsFor(project, ais);
+  await intake(project, deps);
+  assert.equal(project.run.pausedFor, "price");
+  await runPlan(project, deps);
+  assert.equal(project.run.status, "ready", "planned after the OK");
+});
+
+test("a tiny local model never gets the Researcher seat, even as the fallback", () => {
+  const models = [
+    { id: "claude-sonnet-5-5", provider: "claude", kind: "cloud", label: "Sonnet" },
+    { id: "ollama:qwen2.5:1.5b", name: "qwen2.5:1.5b", provider: "ollama", kind: "local", label: "Qwen 1.5B", sizeGb: 1 },
+  ];
+  const by = Object.fromEntries(suggestSeating(models).seats.map((s) => [s.role, s.modelId]));
+  assert.notEqual(by.researcher, "ollama:qwen2.5:1.5b");
+});
