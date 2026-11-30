@@ -16,6 +16,15 @@ const headers = (apiKey) => ({ "Content-Type": "application/json", ...(apiKey ? 
 // Only kept in memory: a restart tries pictures again (the service may have changed).
 const refusesPictures = new Set();
 
+// Services that refused `stream_options` earlier in this session (by service id). They're asked without it.
+const noUsageOption = new Set();
+
+/** OpenRouter's price text ("0.000002" dollars per token) as dollars per million, or null if it isn't a real price ("-1", "abc"). */
+export function perMillion(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n * 1e6 : null;
+}
+
 /**
  * The "too much to send" error, or null if the answer isn't about size.
  * Pictures are blamed only when the service's text is about a picture
@@ -84,19 +93,26 @@ export async function listModels(p, apiKey) {
   const prices = new Map();
   for (const m of rows) {
     const pr = m.pricing; // OpenRouter: dollars per token, as text
-    if (pr && pr.prompt !== undefined) prices.set(String(m.id), { input: Number(pr.prompt) * 1e6, output: Number(pr.completion) * 1e6 });
+    // A negative or unreadable price (OpenRouter uses "-1" for "varies") means "unknown", never a refund.
+    const input = pr && pr.prompt !== undefined ? perMillion(pr.prompt) : null;
+    const output = pr && pr.completion !== undefined ? perMillion(pr.completion) : null;
+    if (input !== null && output !== null) prices.set(String(m.id), { input, output });
   }
   return chatModelsOnly(rows.map((m) => m.id ?? m.name)).map((id) => ({ id, price: prices.get(id) }));
 }
 
-/** POST one chat request. Split out so chatStream can ask again without pictures. */
-async function postChat(p, apiKey, model, messages, system, signal) {
+/**
+ * POST one chat request. Split out so chatStream can ask again without pictures.
+ * `withUsage`: ask for token counts at the end (stream_options); a few services refuse that field.
+ */
+async function postChat(p, apiKey, model, messages, system, signal, withUsage = true) {
   const all = toOpenAiMessages(system ? [{ role: "system", content: system }, ...messages] : messages);
+  const body = { model, messages: all, stream: true, ...(withUsage ? { stream_options: { include_usage: true } } : {}) };
   try {
     return await httpFetch(`${p.baseUrl}/chat/completions`, {
       method: "POST",
       headers: headers(apiKey),
-      body: JSON.stringify({ model, messages: all, stream: true, stream_options: { include_usage: true } }),
+      body: JSON.stringify(body),
       signal,
     });
   } catch (err) {
@@ -125,24 +141,40 @@ export async function chatStream({ p, apiKey, model, messages, system, onToken, 
     messages = stripImages(messages);
     imagesDropped = latest;
   }
-  let res = await postChat(p, apiKey, model, messages, system, signal);
+  let withUsage = !noUsageOption.has(p.id);
+  let res = await postChat(p, apiKey, model, messages, system, signal, withUsage);
+  let detail = null; // the service's error text, once read (a body can only be read once)
+  if (withUsage && [400, 422].includes(res.status)) {
+    detail = await errorText(res);
+    if (/stream_options|include_usage/i.test(detail)) {
+      // This service doesn't know `stream_options`: ask again without it (tokens are then estimated).
+      noUsageOption.add(p.id);
+      withUsage = false;
+      res = await postChat(p, apiKey, model, messages, system, signal, withUsage);
+      detail = null;
+    }
+  }
   if ([400, 413, 422].includes(res.status) && hasImages(messages)) {
     // Read the refusal (this also frees the first connection) before asking again.
-    const detail = await errorText(res);
+    detail ??= await errorText(res);
     // The chat itself is too long (not the pictures' fault): say so, don't retry or remember.
     if (isContextTooLong(detail) && !isImageTooLarge(detail)) throw contextTooLongError(p.name, p.id);
     const tooBig = res.status === 413 || isImageTooLarge(detail);
-    if (!tooBig) refusesPictures.add(modelKey); // can't see pictures, rather than "too big this time"
     messages = stripImages(messages);
     imagesDropped = latest ? (tooBig ? "too-large" : true) : false;
-    res = await postChat(p, apiKey, model, messages, system, signal);
+    res = await postChat(p, apiKey, model, messages, system, signal, withUsage);
+    detail = null;
+    // Remember "can't see pictures" only when the text-only try worked: an error that has
+    // nothing to do with pictures fails again here, and must not switch pictures off for the session.
+    if (!tooBig && res.ok) refusesPictures.add(modelKey);
   }
-  if (!res.ok) throw statusError(res.status, p, await errorText(res), hasImages(messages));
+  if (!res.ok) throw statusError(res.status, p, detail ?? (await errorText(res)), hasImages(messages));
 
   let text = "";
   let thinking = "";
   let inputTokens = 0;
   let outputTokens = 0;
+  let cacheReadTokens = 0;
   try {
     await readLines(res, (line) => {
       let part;
@@ -162,6 +194,7 @@ export async function chatStream({ p, apiKey, model, messages, system, onToken, 
       }
       if (part.inputTokens !== undefined) inputTokens = part.inputTokens;
       if (part.outputTokens !== undefined) outputTokens = part.outputTokens;
+      if (part.cacheReadTokens !== undefined) cacheReadTokens = part.cacheReadTokens;
     });
   } catch (err) {
     if (signal?.aborted) throw new AppError("ABORTED", "", { cause: err, provider: p.id });
@@ -169,8 +202,9 @@ export async function chatStream({ p, apiKey, model, messages, system, onToken, 
   }
   // Some services don't report tokens; estimate (about 4 characters per token) and say so.
   const tokensEstimated = !outputTokens || !inputTokens;
-  if (!outputTokens) outputTokens = Math.max(1, Math.round(text.length / 4));
+  // Thinking is paid output too, so it counts in the estimate.
+  if (!outputTokens) outputTokens = Math.max(1, Math.round((text.length + thinking.length) / 4));
   // Only the words count here: a picture's base64 letters aren't text.
   if (!inputTokens) inputTokens = Math.max(1, Math.round([system ?? "", ...messages.map((m) => contentText(m.content))].join(" ").length / 4));
-  return { text, thinking, inputTokens, outputTokens, tokensEstimated, ms: Math.round(performance.now() - started), imagesDropped };
+  return { text, thinking, inputTokens, outputTokens, cacheReadTokens, tokensEstimated, ms: Math.round(performance.now() - started), imagesDropped };
 }

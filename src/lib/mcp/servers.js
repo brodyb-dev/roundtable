@@ -9,7 +9,8 @@
 // stop when Roundtable closes. Each tool use is approved by the person (chat side).
 
 import { isTauri, httpFetch } from "../http.js";
-import { request, httpHeaders, answerFrom, looksLegacy, splitCommand } from "./protocol.js";
+import { request, httpHeaders, answerFrom, looksLegacy, splitCommand, sseLine, replyTo } from "./protocol.js";
+import { splitLines } from "../stream.js";
 import { state } from "../../state.js";
 
 /**
@@ -101,6 +102,12 @@ async function startStdio(server, conn) {
       if (live.get(server.id) === conn) live.delete(server.id); // never drop a newer connection
       return;
     }
+    // The server asking US something (it has a method and an id): answer, so it never waits forever.
+    const reply = replyTo(msg);
+    if (reply) {
+      invoke("mcp_send", { id: server.id, line: JSON.stringify(reply) }).catch(() => {});
+      return;
+    }
     const p = msg.id != null && conn.pending.get(msg.id);
     if (p && ("result" in msg || "error" in msg)) {
       conn.pending.delete(msg.id);
@@ -109,11 +116,13 @@ async function startStdio(server, conn) {
   };
   const { command, args } = splitCommand(server.command);
   await invoke("mcp_start", { id: server.id, command, args, env: envFor(server, state.apiKeys), onLine: channel });
-  conn.send = (msg, timeoutMs) =>
-    new Promise((resolve, reject) => {
-      const timer = setTimeout(() => (conn.pending.delete(msg.id), reject(new Error(`${server.name} didn't answer in time.`))), timeoutMs);
+  conn.send = (msg, timeoutMs) => {
+    // A notification (no id) gets no answer: just send it.
+    if (msg.id == null) return invoke("mcp_send", { id: server.id, line: JSON.stringify(msg) }).then(() => null);
+    return new Promise((resolve, reject) => {
+      // `timeout: true` lets connect() tell "no answer" (an older server may ignore new methods) from other errors.
+      const timer = setTimeout(() => (conn.pending.delete(msg.id), reject(Object.assign(new Error(`${server.name} didn't answer in time.`), { timeout: true }))), timeoutMs);
       conn.pending.set(msg.id, { resolve: (m) => (clearTimeout(timer), resolve(m)), reject: (e) => (clearTimeout(timer), reject(e)) });
-      if (msg.id == null) (clearTimeout(timer), conn.pending.delete(msg.id), resolve(null));
       invoke("mcp_send", { id: server.id, line: JSON.stringify(msg) }).catch(async (e) => {
         clearTimeout(timer);
         conn.pending.delete(msg.id);
@@ -122,6 +131,7 @@ async function startStdio(server, conn) {
         reject(conn.closed ?? new Error(String(e)));
       });
     });
+  };
 }
 
 // ---------- remote (Streamable HTTP) ----------
@@ -135,33 +145,97 @@ async function startHttp(server, conn) {
     // A server that stops answering must never hang a chat: give up after the time limit.
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    let res;
+    conn.inflight.add(ctrl); // so disconnect() can stop it
     try {
-      res = await httpFetch(server.url, { method: "POST", headers: httpHeaders(msg, { legacy: conn.legacy, sessionId: conn.sessionId, token: tokenOf(server) }), body: JSON.stringify(msg), signal: ctrl.signal });
-    } catch (err) {
-      clearTimeout(timer);
-      throw new Error(ctrl.signal.aborted ? `${server.name} didn't answer in time. Check the address in Settings > Tools.` : `Couldn't reach ${server.name} (${err?.message ?? err}). Check the address and your internet connection.`);
-    }
-    const sid = res.headers.get("mcp-session-id");
-    if (sid) conn.sessionId = sid;
-    if (res.status === 202 || msg.id == null) return (clearTimeout(timer), null);
-    // The time limit also covers reading the answer (an event stream may stay open).
-    let body;
-    try {
-      body = await res.text();
-    } catch {
-      throw new Error(`${server.name} didn't finish answering in time. Try again, or check the server.`);
+      let res;
+      try {
+        res = await httpFetch(server.url, { method: "POST", headers: httpHeaders(msg, { legacy: conn.legacy, sessionId: conn.sessionId, token: tokenOf(server) }), body: JSON.stringify(msg), signal: ctrl.signal });
+      } catch (err) {
+        if (conn.closed) throw conn.closed;
+        throw new Error(ctrl.signal.aborted ? `${server.name} didn't answer in time. Check the address in Settings > Tools.` : `Couldn't reach ${server.name} (${err?.message ?? err}). Check the address and your internet connection.`);
+      }
+      const sid = res.headers.get("mcp-session-id");
+      if (sid) conn.sessionId = sid;
+      // Notifications and our own replies to the server (no method) get no answer back.
+      if (res.status === 202 || msg.id == null || !msg.method) return null;
+      if (res.status === 401 || res.status === 403) throw new Error(`${server.name} said the key or sign-in isn't right (error ${res.status}). Check the token in Settings > Tools.`);
+      const type = res.headers.get("content-type");
+      // The time limit also covers reading the answer.
+      if (res.ok && res.body && /event-stream/i.test(type ?? "")) {
+        // An event stream may stay open after our answer, so read it line by line and stop at the answer
+        // (waiting for the whole stream to end would hang until the time limit).
+        try {
+          const answer = await readStreamAnswer(res, msg.id, (reply) => conn.send(reply, 10000).catch(() => {}));
+          return answer ?? { error: { code: res.status, message: `No answer (error ${res.status}).` } };
+        } catch {
+          if (conn.closed) throw conn.closed;
+          throw new Error(`${server.name} didn't finish answering in time. Try again, or check the server.`);
+        }
+      }
+      let body;
+      try {
+        body = await res.text();
+      } catch {
+        if (conn.closed) throw conn.closed;
+        throw new Error(`${server.name} didn't finish answering in time. Try again, or check the server.`);
+      }
+      if (!res.ok && !body) throw Object.assign(new Error(`${server.name} answered with error ${res.status}.`), { status: res.status });
+      try {
+        return answerFrom(body, type, msg.id) ?? { error: { code: res.status, message: `No answer (error ${res.status}).` } };
+      } catch {
+        return { error: { code: res.status, message: `Unreadable answer (error ${res.status}).` } };
+      }
     } finally {
       clearTimeout(timer);
-    }
-    if (res.status === 401 || res.status === 403) throw new Error(`${server.name} said the key or sign-in isn't right (error ${res.status}). Check the token in Settings > Tools.`);
-    if (!res.ok && !body) throw Object.assign(new Error(`${server.name} answered with error ${res.status}.`), { status: res.status });
-    try {
-      return answerFrom(body, res.headers.get("content-type"), msg.id) ?? { error: { code: res.status, message: `No answer (error ${res.status}).` } };
-    } catch {
-      return { error: { code: res.status, message: `Unreadable answer (error ${res.status}).` } };
+      conn.inflight.delete(ctrl);
     }
   };
+}
+
+/**
+ * Read a server-sent event stream until the answer to request `id` arrives, then close it.
+ * The server's own requests on the stream (like "ping") are answered with `sendReply`.
+ * Returns the answer, or null if the stream ended without one.
+ */
+async function readStreamAnswer(res, id, sendReply) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const buf = { data: [] };
+  let text = "";
+  const take = (line) => {
+    const data = sseLine(buf, line);
+    if (!data) return null;
+    let msg;
+    try {
+      msg = JSON.parse(data);
+    } catch {
+      return null; // not JSON: skip it
+    }
+    const reply = replyTo(msg);
+    if (reply) sendReply(reply);
+    return msg.id === id && ("result" in msg || "error" in msg) ? msg : null;
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+      const { lines, rest } = splitLines(text);
+      text = rest;
+      for (const line of lines) {
+        const found = take(line);
+        if (found) return found;
+      }
+    }
+    // The stream ended: the last event may have no blank line after it.
+    for (const line of [...(text + decoder.decode()).split(/\r?\n/), ""]) {
+      const found = take(line);
+      if (found) return found;
+    }
+    return null;
+  } finally {
+    reader.cancel().catch(() => {}); // we have what we need: close the connection
+  }
 }
 
 // ---------- shared ----------
@@ -177,7 +251,7 @@ async function rpc(conn, method, params, timeoutMs = 60000) {
 async function connect(server) {
   const have = live.get(server.id);
   if (have) return have.ready.then(() => have);
-  const conn = { legacy: false, sessionId: null, pending: new Map(), nextId: 1, info: null };
+  const conn = { legacy: false, sessionId: null, pending: new Map(), inflight: new Set(), nextId: 1, info: null };
   live.set(server.id, conn);
   conn.ready = (async () => {
     if (server.kind === "stdio") await startStdio(server, conn);
@@ -185,7 +259,10 @@ async function connect(server) {
     try {
       conn.info = await rpc(conn, "server/discover", {}, 15000);
     } catch (err) {
-      if (!looksLegacy(err.rpc ?? { code: err.status })) throw err;
+      // A local program that doesn't answer the new request at all may be an older server that
+      // ignores unknown requests before `initialize`; a remote one that times out is just down.
+      const older = looksLegacy(err.rpc ?? { code: err.status }) || (server.kind === "stdio" && err.timeout && !conn.closed);
+      if (!older) throw err;
       // An older server: the 2025 handshake.
       conn.legacy = true;
       conn.info = await rpc(conn, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Roundtable", version: "1.0" } }, 20000);
@@ -248,8 +325,17 @@ async function stopProgram(server) {
 
 /** Forget a server's connection and tools (after editing or turning it off). */
 export async function disconnect(server) {
+  const conn = live.get(server.id);
   live.delete(server.id);
   toolCache.delete(server.id);
+  if (conn) {
+    // Anything still waiting for this server ends now with a plain message, instead of hanging until its time limit.
+    const err = new Error(`${server.name} was disconnected (its settings changed or it was turned off). Try again.`);
+    conn.closed = err;
+    for (const [, p] of conn.pending) p.reject(err);
+    conn.pending.clear();
+    for (const ctrl of conn.inflight) ctrl.abort();
+  }
   await stopProgram(server);
 }
 

@@ -10,7 +10,7 @@
 
 import { httpFetch } from "../http.js";
 import { readLines } from "../stream.js";
-import { AppError } from "../errors.js";
+import { AppError, isContextTooLong, contextTooLongError } from "../errors.js";
 import { stripImages } from "./vision.js";
 
 export const DEEPSEEK_URL = "https://api.deepseek.com/chat/completions";
@@ -42,14 +42,20 @@ export function apiModelName(id) {
 /**
  * Parse one SSE line. Returns null for lines with no data (blank lines, comments).
  * Exported for tests.
- * @returns {{done: true} | {token: string, thinking: string, inputTokens?: number, outputTokens?: number} | null}
+ * @returns {{done: true} | {token: string, thinking: string, inputTokens?: number, outputTokens?: number, cacheReadTokens?: number} | null}
+ *   cacheReadTokens: input tokens the service had cached from an earlier call (they cost much less)
  */
 export function parseSseLine(line) {
   if (!line.startsWith("data:")) return null; // blank line, ": keep-alive", "event: ..."
   const data = line.slice(5).trim();
   if (data === "[DONE]") return { done: true };
   if (!data) return null;
-  const obj = JSON.parse(data);
+  let obj;
+  try {
+    obj = JSON.parse(data);
+  } catch {
+    return null; // a line that isn't JSON (some services send extras): skip it
+  }
   const delta = obj.choices?.[0]?.delta ?? {};
   return {
     token: delta.content ?? "",
@@ -57,12 +63,28 @@ export function parseSseLine(line) {
     thinking: delta.reasoning_content ?? (typeof delta.reasoning === "string" ? delta.reasoning : ""),
     inputTokens: obj.usage?.prompt_tokens,
     outputTokens: obj.usage?.completion_tokens,
+    // Prompt cache: DeepSeek says prompt_cache_hit_tokens; OpenAI-style services say prompt_tokens_details.cached_tokens.
+    cacheReadTokens: obj.usage ? (obj.usage.prompt_cache_hit_tokens ?? obj.usage.prompt_tokens_details?.cached_tokens) : undefined,
   };
 }
 
-/** Map an HTTP status to a friendly AppError. */
-function statusError(status) {
+/** Read an error answer's text (the first 2000 letters), or "" if it can't be read. */
+async function errorText(res) {
+  try {
+    return (await res.text()).slice(0, 2000);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Map an HTTP status to a friendly AppError.
+ * @param {number} status
+ * @param {string} [detail]  DeepSeek's own error text, if we read it
+ */
+function statusError(status, detail = "") {
   const opts = { provider: "deepseek" };
+  if ([400, 413, 422].includes(status) && isContextTooLong(detail)) return contextTooLongError("DeepSeek", "deepseek");
   if (status === 401) return new AppError("BAD_KEY", "That DeepSeek API key didn't work. Check it in Settings > API keys.", opts);
   if (status === 402) return new AppError("OUT_OF_CREDIT", "Your DeepSeek account is out of credit. Top it up at platform.deepseek.com.", opts);
   if (status === 429) return new AppError("RATE_LIMIT", "DeepSeek is getting too many requests. Wait a minute, then try again.", opts);
@@ -119,12 +141,14 @@ export async function chatStream({ apiKey, model = "deepseek-chat", messages, sy
       provider: "deepseek",
     });
   }
-  if (!res.ok) throw statusError(res.status);
+  // A 400 may say the chat is too long ("context_length_exceeded"): read why, to say so plainly.
+  if (!res.ok) throw statusError(res.status, [400, 413, 422].includes(res.status) ? await errorText(res) : "");
 
   let text = "";
   let thinking = "";
   let inputTokens = 0;
   let outputTokens = 0;
+  let cacheReadTokens = 0;
   try {
     await readLines(res, (line) => {
       const part = parseSseLine(line);
@@ -139,11 +163,12 @@ export async function chatStream({ apiKey, model = "deepseek-chat", messages, sy
       }
       if (part.inputTokens !== undefined) inputTokens = part.inputTokens;
       if (part.outputTokens !== undefined) outputTokens = part.outputTokens;
+      if (part.cacheReadTokens !== undefined) cacheReadTokens = part.cacheReadTokens;
     });
   } catch (err) {
     if (signal?.aborted) throw new AppError("ABORTED", "", { cause: err, provider: "deepseek" });
     throw err;
   }
 
-  return { text, thinking, inputTokens, outputTokens, ms: Math.round(performance.now() - started) };
+  return { text, thinking, inputTokens, outputTokens, cacheReadTokens, ms: Math.round(performance.now() - started) };
 }

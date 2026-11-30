@@ -59,23 +59,27 @@ export function helperSystem({ files, question, selected = "", blocked = [] }) {
   const order = [...first, ...picked.filter((p) => !first.includes(p)), ...files.map((f) => f.path).filter((p) => !first.includes(p) && !picked.includes(p))];
   const sent = [];
   let left = HELPER_BUDGET;
-  const parts = [];
   for (const path of order) {
     const text = byPath.get(path).text.trim();
     if (text.length > left) continue;
     left -= text.length;
     sent.push(path);
-    parts.push(`### ${path}\n${text}`);
   }
-  const names = files.map((f) => f.path);
+  // The notes are written in a fixed order (map.md first, then A to Z), not in the order they
+  // were picked: the same notes then give exactly the same text for every question, so AI
+  // services can re-read it from their prompt cache. What changes per question (the selected
+  // note, what didn't fit) comes last, after the notes.
+  const inOrder = [...sent].sort((a, b) => (a === "map.md" ? -1 : b === "map.md" ? 1 : a.localeCompare(b)));
+  const parts = inOrder.map((path) => `### ${path}\n${byPath.get(path).text.trim()}`);
+  const names = files.map((f) => f.path).sort((a, b) => a.localeCompare(b));
   const notSent = names.filter((p) => !sent.includes(p));
   const system = [
     HOW,
     `Every note in the Brain (${names.length}): ${names.join(", ") || "none yet"}.`,
-    blocked.length ? `Left out because they look like they hold a key or password: ${blocked.join(", ")}.` : "",
-    selected ? `The person has ${selected} selected on the Brain page.` : "",
-    notSent.length ? `Only the names of these notes are included (their text didn't fit): ${notSent.join(", ")}. Ask the person to select one if you need its text.` : "",
+    blocked.length ? `Left out because they look like they hold a key or password: ${[...blocked].sort().join(", ")}.` : "",
     parts.length ? `The notes:\n\n${parts.join("\n\n")}` : "",
+    notSent.length ? `Only the names of these notes are included (their text didn't fit): ${notSent.join(", ")}. Ask the person to select one if you need its text.` : "",
+    selected ? `The person has ${selected} selected on the Brain page.` : "",
   ]
     .filter(Boolean)
     .join("\n\n");

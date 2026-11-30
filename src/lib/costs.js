@@ -11,6 +11,8 @@
 // - estimated: the price is a guess (DeepSeek's unverified price, or an answer
 //   stopped early, where we estimate tokens from the text)
 // - cached + savedUsd: answered from the answer cache, and what that saved
+// - cacheReadTok + promptCacheSavedUsd (only when > 0): input tokens the service read from
+//   its prompt cache, and what that discount saved (see pricing.js cacheRates)
 // - qid: one id per question, so a Compare of 3 models counts as 1 question
 // Dates use the computer's local time, so "this month" matches the user's calendar.
 //
@@ -18,6 +20,7 @@
 // loadUsage() converts that to events once.
 
 import { get, set } from "./storage.js";
+import { isLocalModel } from "./pricing.js";
 
 export const MAX_EVENTS = 5000;
 
@@ -84,8 +87,11 @@ async function recordNow(event) {
   await set("costs", { version: 2, events: events.slice(-MAX_EVENTS) });
 }
 
-export async function resetUsage() {
-  await set("costs", { version: 2, events: [] });
+/** Clear the usage log. It waits in the same queue as recordUsage, so an answer saved at the same moment can't bring old events back. */
+export function resetUsage() {
+  const run = usageQueue.then(() => set("costs", { version: 2, events: [] }));
+  usageQueue = run.catch(() => {});
+  return run;
 }
 
 // ---------- Pure aggregation (tested in tests/usage.test.js) ----------
@@ -118,7 +124,10 @@ export function summarize(events) {
     outTok: sum(events, "outTok"),
     cacheCount: events.filter((e) => e.cached).length,
     cacheSavedUsd: sum(events, "savedUsd"),
-    freeLocal: events.filter((e) => e.servedBy?.startsWith("ollama:") && !e.cached).length,
+    // Prompt cache (the service re-read the start of a prompt at a discount): tokens read and dollars saved.
+    promptCacheTok: sum(events, "cacheReadTok"),
+    promptCacheSavedUsd: sum(events, "promptCacheSavedUsd"),
+    freeLocal: events.filter((e) => isLocalModel(e.servedBy) && !e.cached).length, // Ollama and LM Studio (pricing.js)
   };
 }
 

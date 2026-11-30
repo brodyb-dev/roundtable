@@ -56,33 +56,83 @@ export function toApiMessages(messages, upToIndex = messages.length - 1) {
 /** About 6,000 tokens of earlier conversation per question; older messages are left out. */
 export const HISTORY_CHARS = 24000;
 
+/** When a chat outgrows HISTORY_CHARS, older messages are dropped until it's down to this share of it. */
+export const EVICT_TO = 0.65;
+
 /**
  * Pure: the conversation to send, trimmed so long chats don't cost more and more.
- * - Keeps the newest messages whose text fits HISTORY_CHARS (always the newest question).
- * - Pictures are re-sent only with the last `keepPicturesIn` questions; older ones become a note.
+ * - Keeps the newest messages that fit HISTORY_CHARS (always the newest question).
+ * - Drops older messages in one chunk (down to EVICT_TO of the limit), not one per question.
+ *   AI services give a discount for a prompt that starts exactly like the previous one
+ *   ("prompt cache"); dropping one message every turn would change the start every time,
+ *   while a chunk keeps the start the same for the next several questions.
+ * - Pictures are re-sent only with the last `keepPicturesIn` questions, and attached text
+ *   files only with the last `keepFilesIn`; older ones become a short note.
  * - Starts with a question (some services require it).
  * Returns { messages, dropped } (dropped = how many older messages were left out).
  */
-export function trimForSending(messages, { maxChars = HISTORY_CHARS, keepPicturesIn = 2 } = {}) {
+export function trimForSending(messages, { maxChars = HISTORY_CHARS, keepPicturesIn = 2, keepFilesIn = 2 } = {}) {
   const size = (m) => (typeof m.content === "string" ? m.content.length : 0) + (m.files ?? []).reduce((n, f) => n + (f.text?.length ?? 0), 0);
+  // Replay the chat from the start: each time the kept part grows past the limit, drop the oldest
+  // messages until it's under EVICT_TO of it. The same chat always gives the same start, and the
+  // start only moves now and then, so the questions in between share the same beginning.
+  let start = 0;
   let used = 0;
-  let start = messages.length - 1;
-  for (let i = messages.length - 1; i >= 0; i--) {
+  for (let i = 0; i < messages.length; i++) {
     used += size(messages[i]);
-    if (used > maxChars && i < messages.length - 1) break;
-    start = i;
+    if (used <= maxChars) continue;
+    const target = Math.floor(maxChars * EVICT_TO);
+    while (start < i && used > target) used -= size(messages[start++]); // start++ uses start, then adds 1
   }
   while (start < messages.length - 1 && messages[start].role !== "user") start++;
   let questionsSeen = 0;
   const kept = messages.slice(start).reverse().map((m) => {
     if (m.role !== "user") return m;
     questionsSeen++;
-    if (!m.images?.length || questionsSeen <= keepPicturesIn) return m;
-    const { images, ...rest } = m;
-    return { ...rest, content: `${rest.content ?? ""}
-(${images.length} earlier ${images.length === 1 ? "picture" : "pictures"} not sent again)`.trim() };
+    const dropPictures = m.images?.length && questionsSeen > keepPicturesIn;
+    const dropFiles = m.files?.length && questionsSeen > keepFilesIn;
+    if (!dropPictures && !dropFiles) return m;
+    const { images, files, ...rest } = m;
+    const notes = [];
+    if (dropPictures) notes.push(`(${images.length} earlier ${images.length === 1 ? "picture" : "pictures"} not sent again)`);
+    if (dropFiles) notes.push(`(attached ${files.map((f) => f.name || "file").join(", ")} already discussed earlier, not sent again; ask the person to attach it again if you need its exact text)`);
+    return {
+      ...rest,
+      ...(images?.length && !dropPictures ? { images } : {}),
+      ...(files?.length && !dropFiles ? { files } : {}),
+      content: [rest.content ?? "", ...notes].join("\n").trim(),
+    };
   }).reverse();
   return { messages: kept, dropped: start };
+}
+
+// Brain notes picked the same way for every question in a chat (brain/context.js pickNotes `why`):
+// map.md and corrections.md, the agent rules, the linked project's brief, and the notes about you.
+const STEADY_NOTE = /^(Always read|Your rules|Project brief|About you)/;
+
+/**
+ * Pure: split a chat's Brain notes into the steady ones (the same every question) and the ones
+ * picked for this question. The steady notes go in the system prompt, which then stays exactly
+ * the same all chat long, so AI services can re-read it from their prompt cache at a discount.
+ * @param {{path, text, why}[]} notes
+ * @returns {{ steady: object[], forQuestion: object[] }}
+ */
+export function splitChatNotes(notes) {
+  const steady = (notes ?? []).filter((n) => STEADY_NOTE.test(n.why ?? ""));
+  return { steady, forQuestion: (notes ?? []).filter((n) => !steady.includes(n)) };
+}
+
+/**
+ * Pure: the messages with this question's Brain notes put in front of the newest question
+ * (only in what is sent: the saved chat isn't changed). Earlier questions stay exactly as
+ * they were sent, so the start of the conversation can come from the prompt cache.
+ */
+export function withQuestionNotes(messages, notes) {
+  const last = messages.at(-1);
+  if (!notes?.length || !last || last.role !== "user" || typeof last.content !== "string") return messages;
+  const block = notes.map((n) => `### ${n.path}\n${n.text.trim()}`).join("\n\n");
+  const content = `(Notes from the person's Brain that match this question. Use them where they help; the person's message wins if they disagree. Never repeat them back unless asked.)\n\n${block}\n\n---\n\n${last.content}`;
+  return [...messages.slice(0, -1), { ...last, content }];
 }
 
 /** Text used for sidebar search: the question plus attached file and picture names (never whole files). */
@@ -120,9 +170,10 @@ export function searchChats(chats, query) {
   if (!q) return chats;
   return chats.filter(
     (c) =>
-      c.title.toLowerCase().includes(q) ||
+      // `?? ""`: a message with only pictures or files (or an untitled chat) has no text to search.
+      (c.title ?? "").toLowerCase().includes(q) ||
       (c.snippet ?? "").toLowerCase().includes(q) ||
-      (c.messages ?? []).some((m) => m.content.toLowerCase().includes(q)),
+      (c.messages ?? []).some((m) => (m.content ?? "").toLowerCase().includes(q)),
   );
 }
 

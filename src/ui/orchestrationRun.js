@@ -19,7 +19,7 @@ import { send, modelLabel } from "../lib/providers/index.js";
 import { friendlyError } from "../lib/errors.js";
 import { newId, createChat, titleFromPrompt } from "../lib/chats.js";
 import { categorize } from "../lib/categories.js";
-import { managerAgent, teamAgents, agentModelId } from "../lib/personas.js";
+import { managerAgent, teamAgents, agentModelId, roleOf } from "../lib/personas.js";
 import { managerPrompt, parsePlan, stepPrompt, finalPrompt, statusLine, needsConfirm, planGoalTokens, recordCall, legacyCalls } from "../lib/orchestrator.js";
 // Used by the spending-limit checks in a run (see runLimitReached in lib/orchestrator.js).
 const LIMIT_SKIP_NOTE = "A fix was asked for, but the run reached its spending limit, so no fix round ran.";
@@ -42,7 +42,8 @@ import { systemWithBrain, promptPicture } from "../lib/brain/context.js";
 async function brainFor(goal, step, agent, task, attachments, { suggest = false } = {}) {
   // Each helper gets half the usual notes: a Team run has several steps, and the same notes
   // sent to every one of them would multiply the cost.
-  const { notes, blocked } = await notesFor(`${goal ?? ""} ${step.task ?? ""}`, { budget: 3000 });
+  // role: the agent rules for this agent's job ("(Reviewer) ...") come too, not only "(Every agent)".
+  const { notes, blocked } = await notesFor(`${goal ?? ""} ${step.task ?? ""}`, { budget: 3000, role: roleOf(agent) });
   suggest = suggest && brainOn();
   return {
     suggest,
@@ -96,7 +97,7 @@ function questionOf(chat, msg) {
   return chat.messages.slice(0, i).findLast((m) => m.role === "user" && !m.reworkOf) ?? null;
 }
 
-/** `{ images, files }` of the question, sent along with every step. */
+/** `{ images, files }` of the question (see attachmentsForStep for which steps get them). */
 function attachmentsOf(question) {
   return {
     ...(question?.images?.length ? { images: question.images } : {}),
@@ -104,10 +105,25 @@ function attachmentsOf(question) {
   };
 }
 
+/**
+ * Pure: the attachments one step is sent. The first step always gets them; a later step only
+ * when its task asks for them (names a file, or says "attached"). Sending every file and
+ * picture again to every Reviewer and Editor step paid for the same tokens over and over.
+ * @param {{images?: object[], files?: object[]}} attachments  everything the person attached
+ * @param {{task?: string}} step
+ * @param {number} index  the step's place in the plan (0 = first)
+ */
+export function attachmentsForStep(attachments, step, index) {
+  if (index === 0) return attachments;
+  const task = String(step?.task ?? "").toLowerCase();
+  const names = [...(attachments.files ?? []), ...(attachments.images ?? [])].map((f) => String(f.name ?? "").toLowerCase()).filter(Boolean);
+  return /attach/.test(task) || names.some((n) => task.includes(n)) ? attachments : {};
+}
+
 /** The goal as the Manager sees it: the question, plus the names of any attached files. */
 function goalForPlanning(goal, question) {
   const names = [...(question?.files ?? []), ...(question?.images ?? [])].map((f) => f.name);
-  return names.length ? `${goal}\n\n(The person attached: ${names.join(", ")}. Each agent gets these too.)` : goal;
+  return names.length ? `${goal}\n\n(The person attached: ${names.join(", ")}. The first agent gets these; a later agent gets them only if its task names the file or says "attached".)` : goal;
 }
 
 /**
@@ -449,11 +465,12 @@ export async function runPlan(chat, msg) {
         // The Brain: notes matching the goal and this step's task, and a record of what this agent was sent.
         const task = promptFor(step, i, target);
         // Checking steps answer with a VERDICT line, so only the working steps may suggest Brain changes.
-        const brain = await brainFor(msg.goal, step, agent, task, attachments, { suggest: !target && !step.loopReviewer });
+        const sent = attachmentsForStep(attachments, step, i); // only the steps that need the files and pictures get them
+        const brain = await brainFor(msg.goal, step, agent, task, sent, { suggest: !target && !step.loopReviewer });
         step.saw = brain.saw;
         const result = await send({
           modelId: step.modelId,
-          messages: [{ role: "user", content: task, ...attachments }],
+          messages: [{ role: "user", content: task, ...sent }],
           system: brain.system,
           onToken: (t) => {
             partial += t;
@@ -593,11 +610,12 @@ export async function runPlan(chat, msg) {
     try {
       const agent = state.personas.find((p) => p.id === reviewer.agentId);
       const task = loopCheckPrompt(msg.goal, reviewer, msg.steps.slice(0, i), agentName);
-      const brain = await brainFor(msg.goal, reviewer, agent, task, attachments);
+      const sent = attachmentsForStep(attachments, reviewer, i);
+      const brain = await brainFor(msg.goal, reviewer, agent, task, sent);
       reviewer.saw = brain.saw;
       const result = await send({
         modelId: reviewer.modelId,
-        messages: [{ role: "user", content: task, ...attachments }],
+        messages: [{ role: "user", content: task, ...sent }],
         system: brain.system,
         onToken: (t) => {
           partial += t;
@@ -662,11 +680,12 @@ export async function runPlan(chat, msg) {
     let partial = "";
     try {
       const task = revisionPrompt(msg.goal, target, notes, msg.steps.slice(0, j), agentName, agentTitle(agentName(checker.agentId)));
-      const brain = await brainFor(msg.goal, target, agent, task, attachments, { suggest: true });
+      const sent = attachmentsForStep(attachments, target, j);
+      const brain = await brainFor(msg.goal, target, agent, task, sent, { suggest: true });
       target.saw = brain.saw; // "What it saw" now shows this new version's input
       const result = await send({
         modelId: target.modelId,
-        messages: [{ role: "user", content: task, ...attachments }],
+        messages: [{ role: "user", content: task, ...sent }],
         system: brain.system,
         onToken: (t) => {
           partial += t;
