@@ -9,6 +9,9 @@
   --g-skills: var(--synapse);
   --g-learnings: #f472b6;
   --g-other: #8a92a0;
+  /* Not amber (a note being read), green (saved/done), blue or violet: each color keeps one meaning. */
+  --g-assets: #e8794a; /* burnt orange: palettes, templates, values agents found for later projects */
+  --g-sources: #d4d4d8; /* pale grey-white: data sources (lighter than "other") */
   --saw-instructions: #a78bfa;
   --saw-brain: #4fd1c5;
   --saw-history: #8a92a0;
@@ -26,6 +29,8 @@
   --g-skills: var(--synapse);
   --g-learnings: #be185d;
   --g-other: #596172;
+  --g-assets: #c2410c;
+  --g-sources: #111827; /* near-black: clearly darker than "other" */
   --saw-instructions: #6d28d9;
   --saw-brain: #0f766e;
   --saw-history: #8a92a0;
@@ -186,6 +191,8 @@
 .g-skills { --g: var(--g-skills); }
 .g-learnings { --g: var(--g-learnings); }
 .g-other { --g: var(--g-other); }
+.g-assets { --g: var(--g-assets); }
+.g-sources { --g: var(--g-sources); }
 .brain-dot[class*="g-"] {
   background: var(--g);
 }
@@ -1013,3 +1020,65 @@
 .brain-pick-count {
   flex-basis: 100%;
 }
+
+/* ---------- Constellation: drag to move, lines from a project's seats (synapseBeams.js) ---------- */
+.brain-node { touch-action: none; } /* a drag moves the note instead of scrolling the page */
+.brain-map-help { margin: 0; }
+.beam-line {
+  fill: none;
+  stroke-width: 1.8;
+  stroke-dasharray: 6 6;
+  animation: beam-flow 1.4s linear infinite;
+}
+.beam-end { fill: none; stroke-width: 2; }
+.beam-pull .beam-line, .beam-pull .beam-end { stroke: var(--spark); } /* reading a note */
+.beam-write .beam-line, .beam-write .beam-end { stroke: var(--ok); } /* saved a new note */
+.beam-suggest .beam-line, .beam-suggest .beam-end { stroke: var(--synapse); } /* waits for your OK */
+.beam-chip { fill: var(--raised); stroke: var(--control-border); }
+.beam-chip-text { fill: var(--text); font: 500 12px var(--font); }
+.beam-card { fill: var(--surface); stroke: var(--control-border); }
+.beam-card-verb { font: 500 12px var(--font); }
+.beam-pull .beam-card-verb { fill: var(--spark); }
+.beam-write .beam-card-verb { fill: var(--ok); }
+.beam-suggest .beam-card-verb { fill: var(--synapse); }
+.beam-card-path { fill: var(--text); font: 400 11px var(--mono); }
+.beam-ghost { fill: none; stroke: var(--synapse); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.beam-ghost-text { fill: var(--synapse); font: 500 11px var(--font); }
+@keyframes beam-flow { to { stroke-dashoffset: -24; } }
+@media (prefers-reduced-motion: reduce) { .beam-line { animation: none; stroke-dasharray: none; } }
+
+/* ---------- Suggestions: tabs, Recently approved, color swatches ---------- */
+.brain-tabs { display: flex; gap: var(--s4); padding: 0 var(--s3); border-bottom: 1px solid var(--divider); }
+.brain-tab { border: 0; background: none; color: var(--muted); font: 500 13px/20px var(--font); padding: var(--s2) 0; border-bottom: 2px solid transparent; cursor: pointer; }
+.brain-tab[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--accent); } /* blue = selection */
+.brain-recent { list-style: none; margin: 0; padding: 0; }
+.brain-swatches { display: flex; height: 20px; border-radius: var(--r-sm); overflow: hidden; margin: var(--s2) 0; }
+.brain-swatches i { flex: 1; }
+
+/* ---------- Train agents ---------- */
+.train { display: flex; flex-direction: column; gap: var(--s5); padding: var(--s4); overflow: auto; }
+.train-modes { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
+.train-modes legend { font-weight: 600; margin-bottom: var(--s2); }
+.train-modes > p { grid-column: 1 / -1; margin: 0; }
+.train-mode { position: relative; display: flex; flex-direction: column; gap: 2px; padding: var(--s3); border: 1px solid var(--control-border); border-radius: var(--r-md); background: var(--raised); cursor: pointer; }
+.train-mode.is-on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); } /* blue = selection, plus the "Selected" mark */
+.train-mode input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.train-mode:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.train-mode .train-picked { display: inline-flex; align-items: center; gap: 2px; color: var(--accent); font-size: 12px; font-weight: 500; }
+.train-picked svg { width: 14px; height: 14px; }
+.train-warn { color: var(--danger); font-size: 12px; }
+.train-mode span { font-size: 13px; color: var(--muted); }
+.train-rules h3 { margin: 0 0 var(--s2); }
+.train-rules ul { list-style: none; margin: 0; padding: 0; }
+.train-rule { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) 0; border-bottom: 1px solid var(--divider); flex-wrap: wrap; }
+.train-rule.is-off .grow { color: var(--faint); }
+.train-chip { margin-left: var(--s1); background: var(--synapse-tint); color: var(--synapse); border-color: transparent; }
+.train-add { display: flex; gap: var(--s2); margin-top: var(--s3); flex-wrap: wrap; }
+.train-add .grow, .train-rule .grow { flex: 1; min-width: 12em; }
+.train-who { width: auto; }
+.train-insights { border: 1px solid var(--divider); border-radius: var(--r-md); background: var(--raised); }
+.train-insights summary { padding: var(--s3); cursor: pointer; }
+.train-insight { padding: var(--s3); border-top: 1px solid var(--divider); }
+.train-insight p { margin: var(--s1) 0; }
+.train-rule-preview { font-family: var(--mono); font-size: 12px; background: var(--bg); padding: var(--s2); border-radius: var(--r-sm); }
+@media (max-width: 760px) { .train-modes { grid-template-columns: minmax(0, 1fr); } }

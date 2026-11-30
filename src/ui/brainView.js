@@ -2,10 +2,12 @@
 //
 //   stats strip:  notes, skills, waiting for your OK, last change, folder
 //   01 Notes:     the file list with search
-//   02 3D/Flat/Note: the map (dots per note, grouped by folder, lit-up notes an AI read),
-//                 in 3D (brainMap3d.js) or flat (SVG, every note can be tabbed to),
-//                 or the selected note in a simple editor
-//   03 Waiting for your OK: the review queue (Approve / Edit / Reject with a small diff)
+//   02 3D/Constellation/Note/Ask an AI/Train agents: the map (dots per note, grouped by folder,
+//                 lit-up notes an AI read), in 3D (brainMap3d.js) or as a Constellation (SVG, every
+//                 note can be tabbed to, dragged notes stay put, lines show what a project's seats
+//                 read or add: synapseBeams.js), the selected note in a simple editor, or Train agents
+//                 (Growth mode, the rules in me/agent-rules.md, and how to train agents well)
+//   03 Suggestions: Waiting (Approve / Edit / Reject with a small diff) and Recently approved (Undo)
 //   04 Changelog: the newest changes
 //
 // Matches the approved mockup (docs/REWORK_PLAN.md, "Visual direction").
@@ -15,11 +17,17 @@ import { listBody } from "./sidebar.js";
 import { state, on, saveSettings, emit, setMode } from "../state.js";
 import { listVersions, readVersion, restoreVersion } from "../lib/brain/store.js";
 import { listNotes, readNote, openNote, writeNote, loadQueue, approveChange, rejectChange, editChange, openInNotepad, forgetReads, readAllNotes, loadSkills, deleteFromBrain, isArchived } from "../lib/brain/store.js";
+import { recentApprovals, undoApproval } from "../lib/brain/store.js";
+import { RULES_NOTE, RULE_WHO, parseRules, rulesNoteFrom } from "../lib/brain/context.js";
+import { TRAINING_INSIGHTS } from "../lib/brain/trainingGuide.js";
+import { GROWTH_MODES, DEFAULT_GROWTH_MODE } from "../lib/workspace/seatBrain.js";
+import { beamLayer } from "./synapseBeams.js";
+import { openExternal } from "../actions.js";
 import { isProtectedPath } from "../lib/brain/paths.js";
 import { pickedTargets, notesCovered } from "../lib/brain/select.js";
 import { applyProposal, diffLines } from "../lib/brain/queue.js";
 import { recentChanges } from "../lib/brain/changelog.js";
-import { layoutMap, findLinks, groupOf } from "../lib/brain/mapLayout.js";
+import { layoutConstellation, findLinks, groupOf, GROUPS } from "../lib/brain/mapLayout.js";
 import { layoutMap3d } from "../lib/brain/mapLayout3d.js";
 import { map3d, stopMap3d } from "./brainMap3d.js";
 import { brainHelper } from "./brainHelper.js";
@@ -40,8 +48,11 @@ const ui = {
   queue: [],
   changes: [],
   selected: "map.md",
-  view: "map", // "map" | "note" | "helper" (Ask an AI)
-  mapStyle: "3d", // "3d" | "flat" (which map "map" shows)
+  view: "map", // "map" | "note" | "helper" (Ask an AI) | "train" (Train agents)
+  mapStyle: "3d", // "3d" | "flat" (the Constellation) – which map "map" shows
+  queueTab: "waiting", // Suggestions: "waiting" | "recent"
+  recent: [], // Recently approved: [{ id, file, seat, why, at, created }]
+  ruleEdit: null, // Train agents: the index of the rule being edited
   query: "",
   lit: null, // { paths, label } – the notes one AI read, lit up on the map
   draft: null, // the editor's unsaved text for `selected`, or null
@@ -59,9 +70,17 @@ const ui = {
   error: null,
 };
 
+// The Constellation's beam layer and where each note is drawn (set by mapView, used by brain-beam).
+let beams = null;
+let beamAt = new Map();
+
 export function initBrain(container) {
   viewEl = container;
   brainLinks.show = showInBrain;
+  // A project's seat read, saved or suggested a note: a line fires on the Constellation (if it's showing).
+  on("brain-beam", (ev) => {
+    if (state.mode === "brain" && ui.view === "map" && ui.mapStyle === "flat" && ev) beams?.fire(ev, beamAt);
+  });
   on("brain", () => {
     if (ui.deleting) return; // Select mode's batch delete reloads once at the end
     if (state.mode === "brain") renderBrain({ reload: true });
@@ -117,6 +136,7 @@ async function loadAll() {
   ui.private = new Set(all.private ?? []);
   ui.skills = (await loadSkills()).length;
   ui.queue = await loadQueue();
+  ui.recent = await recentApprovals();
   ui.changes = recentChanges(ui.texts.get("changelog.md") ?? (await readNote("changelog.md")) ?? "", 30);
   if (!ui.files.some((f) => f.path === ui.selected)) {
     // The note is gone (deleted or renamed outside the app). Drop its draft so it can never be saved over map.md.
@@ -157,10 +177,10 @@ function brainHeader() {
   );
 }
 
-/** Redraw the page, then put keyboard focus back on the (new) button that was pressed. */
-async function redrawKeepingFocus(key) {
-  await renderBrain({ reload: false });
-  viewEl.querySelector(`[data-focus="${key}"]`)?.focus();
+/** Redraw the page (reading the notes again with `reload`), then put keyboard focus back on the (new) control. */
+async function redrawKeepingFocus(key, { reload = false } = {}) {
+  await renderBrain({ reload });
+  viewEl.querySelector(`[data-focus="${CSS.escape(key)}"]`)?.focus(); // escaped: a note name may hold quotes
 }
 
 /** The Brain's switches and the folder button, in a small menu. */
@@ -634,18 +654,18 @@ function newNote(start = "") {
 
 function mainColumn() {
   // The three view buttons: 3D map, flat map, or the note's text.
-  const current = ui.view === "note" || ui.view === "helper" ? ui.view : ui.mapStyle;
+  const current = ["note", "helper", "train"].includes(ui.view) ? ui.view : ui.mapStyle;
   const pickView = (id) => {
-    if (id === "note" || id === "helper") ui.view = id;
+    if (id === "note" || id === "helper" || id === "train") ui.view = id;
     else (ui.view = "map"), (ui.mapStyle = id);
     renderBrain({ reload: false });
   };
   const seg = (id, label) => h("button", { type: "button", class: `brain-seg${current === id ? " is-on" : ""}`, "aria-pressed": String(current === id), onclick: () => pickView(id) }, label);
   return h(
     "section",
-    { class: "brain-col brain-main", "aria-label": ui.view === "map" ? "Map of the notes" : ui.view === "helper" ? "Ask an AI about your notes" : `Note ${ui.selected}` },
-    strip("02", ui.view === "map" ? "Map" : ui.view === "helper" ? "Brain helper" : ui.selected, h("span", { class: "brain-segs", role: "group", "aria-label": "View" }, seg("3d", "3D"), seg("flat", "Flat"), seg("note", "Note"), seg("helper", "Ask an AI"))),
-    ui.view === "helper" ? brainHelper({ selected: ui.selected, onChanged: () => renderBrain({ reload: true }) }) : ui.view === "map" ? (ui.mapStyle === "3d" ? map3dView() : mapView()) : noteView(),
+    { class: "brain-col brain-main", "aria-label": ui.view === "map" ? "Map of the notes" : ui.view === "helper" ? "Ask an AI about your notes" : ui.view === "train" ? "Train agents" : `Note ${ui.selected}` },
+    strip("02", ui.view === "map" ? "Map" : ui.view === "helper" ? "Brain helper" : ui.view === "train" ? "Train agents" : ui.selected, h("span", { class: "brain-segs", role: "group", "aria-label": "View" }, seg("3d", "3D"), seg("flat", "Constellation"), seg("note", "Note"), seg("helper", "Ask an AI"), seg("train", "Train agents"))),
+    ui.view === "helper" ? brainHelper({ selected: ui.selected, onChanged: () => renderBrain({ reload: true }) }) : ui.view === "train" ? trainView() : ui.view === "map" ? (ui.mapStyle === "3d" ? map3dView() : mapView()) : noteView(),
   );
 }
 
@@ -680,14 +700,7 @@ function mapLegend() {
   return h(
     "div",
     { class: "brain-legend" },
-    [
-      ["map", "map"],
-      ["me", "me"],
-      ["projects", "projects"],
-      ["skills", "skills"],
-      ["learnings", "learnings and corrections"],
-      ["other", "other"],
-    ].map(([g, label]) => h("span", {}, h("span", { class: `brain-dot g-${g}`, "aria-hidden": "true" }), label)),
+    GROUPS.map((g) => h("span", {}, h("span", { class: `brain-dot g-${g}`, "aria-hidden": "true" }), { learnings: "learnings and corrections" }[g] ?? g)),
   );
 }
 
@@ -699,9 +712,11 @@ function litNote() {
 
 function mapView() {
   const links = findLinks([...ui.texts].map(([path, text]) => ({ path, text })));
-  const { nodes, edges, hidden } = layoutMap(
+  // Notes the person dragged keep their place (saved in Settings, in map units).
+  const pins = new Map(Object.entries(state.settings.brainPins ?? {}));
+  const { nodes, edges, hidden } = layoutConstellation(
     liveFiles().map((f) => f.path),
-    { links },
+    { links, pinned: pins },
   );
   const at = new Map(nodes.map((n) => [n.path, n]));
   const lit = new Set(ui.lit?.paths ?? []);
@@ -724,10 +739,19 @@ function mapView() {
     svg.append(el("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: `brain-edge${e.kind === "link" ? " is-link" : ""}${on ? " is-lit" : ""}` }));
   }
   const showAllLabels = nodes.length <= 30;
+  // Drag a note to move it; it stays there. A press without moving still opens it.
+  const toMap = (e) => {
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX;
+    pt.y = e.clientY;
+    return pt.matrixTransform(svg.getScreenCTM().inverse());
+  };
+  let drag = null;
+  let dragged = false;
   for (const n of nodes) {
     const isLit = lit.has(n.path);
     const isSel = n.path === ui.selected;
-    const g = el("g", { class: `brain-node g-${n.group}${isLit ? " is-lit" : ""}${isSel ? " is-sel" : ""}`, tabindex: "0", role: "button", "aria-label": `${n.path}${isLit ? ", read by the AI" : ""}. Open` });
+    const g = el("g", { class: `brain-node g-${n.group}${isLit ? " is-lit" : ""}${isSel ? " is-sel" : ""}`, tabindex: "0", role: "button", "aria-label": `${n.path}${isLit ? ", read by the AI" : ""}. Open, or Shift + arrow keys to move it` });
     if (isLit) g.append(el("circle", { cx: n.x, cy: n.y, r: n.r + 6, class: "brain-halo" }));
     g.append(el("circle", { cx: n.x, cy: n.y, r: isLit ? n.r + 2 : n.r }));
     if (showAllLabels || isLit || isSel || n.hub) {
@@ -735,17 +759,159 @@ function mapView() {
       label.textContent = n.name;
       g.append(label);
     }
-    const open = () => selectNote(n.path, "note");
+    const open = () => (dragged ? (dragged = false) : selectNote(n.path, "note"));
+    g.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      drag = { n, g, x: e.clientX, y: e.clientY, moved: false };
+      g.setPointerCapture?.(e.pointerId);
+    });
+    g.addEventListener("pointermove", (e) => {
+      if (drag?.n !== n) return;
+      if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return; // a click, not a drag
+      drag.moved = true;
+      const p = toMap(e);
+      g.setAttribute("transform", `translate(${p.x - n.x},${p.y - n.y})`);
+      drag.to = p;
+    });
+    const pinAt = async (x, y, said) => {
+      // Kept inside the map, so a note can't be dropped where it can't be seen.
+      pins.delete(n.path);
+      pins.set(n.path, { x: Math.round(Math.max(24, Math.min(676, x))), y: Math.round(Math.max(24, Math.min(496, y))) });
+      await saveSettings({ brainPins: Object.fromEntries([...pins].slice(-300)) }); // the newest 300 moves
+      announce(said);
+      redrawKeepingFocus(`node-${n.path}`);
+    };
+    g.addEventListener("pointerup", async () => {
+      if (drag?.n !== n) return;
+      const { moved, to } = drag;
+      drag = null;
+      if (!moved || !to) return;
+      dragged = true; // the click that follows a drag doesn't open the note
+      pinAt(to.x, to.y, `${n.name} stays where you put it.`);
+    });
+    // The pointer was taken away (a dialog, a touch scroll): put the note back.
+    const cancel = () => {
+      if (drag?.n !== n) return;
+      drag = null;
+      g.removeAttribute("transform");
+    };
+    g.addEventListener("pointercancel", cancel);
+    g.addEventListener("lostpointercapture", cancel);
+    g.setAttribute("data-focus", `node-${n.path}`);
     g.addEventListener("click", open);
     g.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         open();
       }
+      // Without a mouse: Shift + an arrow key moves the note (and it stays there).
+      const step = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[e.key];
+      if (step && e.shiftKey) {
+        e.preventDefault();
+        pinAt(n.x + step[0], n.y + step[1], `Moved ${n.name}.`);
+      }
     });
     svg.append(g);
   }
-  return h("div", { class: "brain-map" }, svg, mapLegend(), litNote(), hidden ? h("p", { class: "faint" }, `${hidden} more notes aren't drawn, to keep the map quick.`) : null);
+  // Lines that fire when a project's seat reads, saves or suggests a note (on top, ignoring the mouse).
+  beams = beamLayer(svg, { width: 700, height: 520 });
+  beamAt = at;
+  beams.replay(at); // lines from the last few seconds (e.g. to a note that was only just saved)
+  const moved = [...pins.keys()].filter((p) => at.has(p)).length; // pins of deleted notes don't count
+  const reset = moved
+    ? h("button", { type: "button", class: "btn-text", "data-focus": "pins-reset", onclick: async () => (await saveSettings({ brainPins: {} }), announce("Every note is back in its place."), redrawKeepingFocus("map-help")) }, `Put ${moved === 1 ? "the moved note" : `all ${moved} moved notes`} back`)
+    : null;
+  return h("div", { class: "brain-map" }, svg, mapLegend(), litNote(), h("p", { class: "faint brain-map-help", tabindex: "-1", "data-focus": "map-help" }, "Drag a note to move it (or Shift + arrow keys); it stays there. Lines show what a project's agents read (amber), save (green) or suggest (violet). ", reset), hidden ? h("p", { class: "faint" }, `${hidden} more notes aren't drawn, to keep the map quick.`) : null);
+}
+
+// ---------- Train agents ----------
+// Growth mode (what happens to what agents find), the rules they follow (me/agent-rules.md,
+// so the person can read and edit them in the note too), and five sourced principles.
+
+const GROWTH_TEXT = {
+  manual: ["Manual", "Every find waits in Suggestions for your OK."],
+  guided: ["Guided", "New assets and sources save themselves; lessons wait for your OK."],
+  auto: ["Auto-grow", "Every new note saves itself. Undo is in Suggestions > Recently approved."],
+};
+
+function trainView() {
+  const mode = GROWTH_MODES.includes(state.settings.growthMode) ? state.settings.growthMode : DEFAULT_GROWTH_MODE;
+  const growth = h(
+    "fieldset",
+    { class: "train-modes" },
+    h("legend", {}, "Growth mode: what happens when an agent finds something worth keeping"),
+    GROWTH_MODES.map((m) =>
+      h(
+        "label",
+        { class: `train-mode${m === mode ? " is-on" : ""}` },
+        // Arrow keys pick the next mode (a "change"); the redraw puts focus back on the picked one.
+        h("input", { type: "radio", name: "growth-mode", value: m, "data-focus": `growth-${m}`, checked: m === mode ? true : null, onchange: async () => (await saveSettings({ growthMode: m }), announce(`Growth mode: ${GROWTH_TEXT[m][0]}`), redrawKeepingFocus(`growth-${m}`)) }),
+        h("b", {}, GROWTH_TEXT[m][0], m === DEFAULT_GROWTH_MODE ? h("span", { class: "faint" }, " (default)") : null, m === mode ? h("span", { class: "train-picked" }, " ", icon("check"), "Selected") : null),
+        h("span", {}, GROWTH_TEXT[m][1]),
+      ),
+    ),
+    h("p", { class: "faint" }, "Nothing is saved before the task passes review. In Guided and Auto-grow only brand-new notes save themselves; an addition to a note you already have always waits for your OK."),
+  );
+  const oldText = ui.texts.get(RULES_NOTE) ?? "";
+  const rules = parseRules(oldText);
+  // Only the rule lines change; anything else typed in the note stays. `expect`: not over an edit made in Notepad meanwhile.
+  const saveRules = async (next, said, focusKey) => {
+    const r = await writeNote(RULES_NOTE, rulesNoteFrom(oldText, next), { seat: "You", approver: "you", action: "edit", ...(ui.texts.has(RULES_NOTE) ? { expect: oldText } : {}) });
+    if (!r.ok) return showError(r.error);
+    ui.ruleEdit = null;
+    announce(said);
+    redrawKeepingFocus(focusKey, { reload: true });
+  };
+  const whoSelect = (value, label) => h("select", { class: "input train-who", "aria-label": label }, RULE_WHO.map((w) => h("option", { value: w, selected: w === value ? true : null }, w)));
+  const rows = rules.map((r, i) => {
+    if (ui.ruleEdit === i) {
+      const text = h("input", { class: "input grow", value: r.text, "aria-label": "Rule text", "data-focus": `rule-text-${i}` });
+      const who = whoSelect(r.who, "Who follows it");
+      return h("li", { class: "train-rule" }, text, who, h("button", { type: "button", class: "btn btn-primary", onclick: () => text.value.trim() && saveRules(rules.map((x, j) => (j === i ? { ...x, text: text.value.trim(), who: who.value, known: true } : x)), "Rule saved.", `rule-edit-${i}`) }, "Save"), h("button", { type: "button", class: "btn", onclick: () => ((ui.ruleEdit = null), redrawKeepingFocus(`rule-edit-${i}`)) }, "Cancel"));
+    }
+    const sw = toggle({ label: `Rule on: ${r.text}`, checked: r.on, onChange: (on) => saveRules(rules.map((x, j) => (j === i ? { ...x, on } : x)), on ? "Rule on." : "Rule off.", `rule-on-${i}`) });
+    sw.setAttribute("data-focus", `rule-on-${i}`);
+    return h(
+      "li",
+      { class: `train-rule${r.on ? "" : " is-off"}` },
+      sw,
+      h("span", { class: "grow" }, r.text, " ", h("span", { class: "chip train-chip" }, r.who), r.known ? null : h("span", { class: "train-warn" }, ` "${r.who}" isn't one of the agents, so this rule is off. Edit it to pick who follows it.`)),
+      h("button", { type: "button", class: "btn-text", "data-focus": `rule-edit-${i}`, "aria-label": `Edit rule: ${r.text}`, onclick: () => ((ui.ruleEdit = i), redrawKeepingFocus(`rule-text-${i}`)) }, "Edit"),
+      h("button", { type: "button", class: "btn-text", "aria-label": `Delete rule: ${r.text}`, onclick: () => saveRules(rules.filter((_, j) => j !== i), "Rule deleted. Its old text is in the note's Earlier versions.", "rule-new") }, "Delete"),
+    );
+  });
+  const newText = h("input", { class: "input grow", placeholder: "e.g. Use metric units; give imperial in brackets", "aria-label": "New rule", "data-focus": "rule-new" });
+  const newWho = whoSelect("Every agent", "Who follows the new rule");
+  const add = () => newText.value.trim() && saveRules([...rules, { on: true, who: newWho.value, text: newText.value.trim(), known: true }], "Rule added.", "rule-new");
+  newText.addEventListener("keydown", (e) => e.key === "Enter" && add());
+  const has = (text) => rules.some((r) => r.text === text);
+  const insights = h(
+    "details",
+    { class: "train-insights", open: rules.length ? null : true },
+    h("summary", {}, h("b", {}, "How to train your agents well"), h("span", { class: "faint" }, ` ${TRAINING_INSIGHTS.length} principles, each with a rule you can add`)),
+    TRAINING_INSIGHTS.map((t) =>
+      h(
+        "div",
+        { class: "train-insight" },
+        h("b", {}, t.title),
+        h("p", { class: "muted" }, t.summary),
+        h("p", { class: "train-rule-preview" }, t.rule, h("span", { class: "faint" }, ` (${t.who})`)),
+        h(
+          "div",
+          { class: "row-actions" },
+          has(t.rule) ? h("span", { class: "faint", tabindex: "-1", "data-focus": `insight-${t.id}` }, "Added") : h("button", { type: "button", class: "btn", "aria-label": `Add as rule: ${t.title}`, onclick: () => saveRules([...rules, { on: true, who: t.who, text: t.rule, known: true }], "Rule added.", `insight-${t.id}`) }, "Add as rule"),
+          h("button", { type: "button", class: "btn-text", onclick: () => openExternal(t.url) }, `Source: ${t.source}`),
+        ),
+      ),
+    ),
+  );
+  return h(
+    "div",
+    { class: "train" },
+    growth,
+    h("section", { class: "train-rules", "aria-label": "Rules your agents follow" }, h("h3", {}, "Rules your agents follow"), rows.length ? h("ul", {}, rows) : h("p", { class: "faint" }, "No rules yet. Add one below, or pick one from the principles."), h("div", { class: "train-add" }, newText, newWho, h("button", { type: "button", class: "btn btn-primary", onclick: add }, "Add rule")), h("p", { class: "faint" }, "Saved in your Brain as ", h("button", { type: "button", class: "btn-text mono", onclick: () => selectNote(RULES_NOTE, "note") }, RULES_NOTE), ". Rules for Every agent go to chats and project seats; rules for one job (Builder, Reviewer...) go to that seat in projects.")),
+    insights,
+  );
 }
 
 function noteView() {
@@ -889,11 +1055,32 @@ function queueColumn() {
         ui.changes.map((c) => h("li", {}, h("span", { class: "faint" }, c.when ?? ""), " ", h("button", { type: "button", class: "btn-text brain-log-file", onclick: () => selectNote(c.file, "note") }, c.file ?? ""), ` ${c.what ?? ""}`)),
       )
     : h("p", { class: "brain-empty" }, "No changes yet.");
+  const tab = (id, label) => h("button", { type: "button", class: "brain-tab", "aria-pressed": String(ui.queueTab === id), "data-focus": `qtab-${id}`, onclick: () => ((ui.queueTab = id), redrawKeepingFocus(`qtab-${id}`)) }, label);
+  const recent = ui.recent.length
+    ? h(
+        "ol",
+        { class: "brain-recent" },
+        ui.recent.map((r) => {
+          const undo = h("button", { type: "button", class: "btn", "aria-label": `Undo: ${r.file}` }, "Undo");
+          undo.addEventListener("click", async () => {
+            const ok = await confirmDialog({ title: "Undo this approval?", message: r.created ? `${r.file} was a new note, so Undo deletes it${isTauri() ? " (normally to the Recycle Bin)" : ""}.` : `${r.file} goes back to how it was before this was approved. The current text is kept as an earlier version.`, confirmLabel: "Undo" });
+            if (!ok) return;
+            undo.disabled = true;
+            const res = await undoApproval(r.id);
+            if (!res.ok) return (undo.disabled = false), showError(res.error);
+            announce(`Undone: ${r.file}`);
+            redrawKeepingFocus("qtab-recent", { reload: true });
+          });
+          return h("li", { class: "brain-card" }, h("div", {}, h("span", { class: "mono" }, r.file)), h("p", { class: "faint" }, `${r.created ? "New note" : r.action === "replace" ? "Rewritten" : "Added to"}, from ${r.seat || "an agent"}, approved ${new Date(r.at).toLocaleString()}`), h("div", { class: "row-actions" }, undo));
+        }),
+      )
+    : h("p", { class: "brain-empty" }, "Nothing approved yet. The last 10 approvals show here, each with Undo.");
   return h(
     "section",
-    { class: "brain-col brain-side", "aria-label": "Review queue and changelog" },
-    strip("03", "Waiting for your OK", h("span", { class: "brain-count" }, String(ui.queue.length))),
-    h("div", { class: "brain-queue" }, cards),
+    { class: "brain-col brain-side", "aria-label": "Suggestions and changelog" },
+    strip("03", "Suggestions", h("span", { class: "brain-count" }, String(ui.queue.length))),
+    h("div", { class: "brain-tabs", role: "group", "aria-label": "Show" }, tab("waiting", "Waiting"), tab("recent", "Recently approved")),
+    ui.queueTab === "recent" ? recent : h("div", { class: "brain-queue" }, cards),
     strip("04", "Changelog"),
     log,
   );
@@ -964,9 +1151,17 @@ function queueCard(p) {
       h("span", { class: "mono" }, p.file),
     ),
     editing && !move ? editBox : diffEl,
+    colorPreview(p.text),
     p.why ? h("p", { class: "faint brain-why" }, p.why) : null,
     h("div", { class: "row-actions" }, approveBtn, editBtn, rejectBtn),
   );
+}
+
+/** A suggestion with 3 or more colors (a palette or a color ramp) shows them as swatches. */
+function colorPreview(text) {
+  const colors = [...new Set(String(text ?? "").match(/#[0-9a-f]{6}\b/gi) ?? [])].slice(0, 12);
+  if (colors.length < 3) return null;
+  return h("div", { class: "brain-swatches", role: "img", "aria-label": `${colors.length} colors: ${colors.join(", ")}` }, colors.map((c) => h("i", { style: `background:${c}` })));
 }
 
 // ---------- Bits ----------

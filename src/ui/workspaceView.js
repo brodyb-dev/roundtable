@@ -15,6 +15,7 @@ import { listBody, refreshAttention } from "./sidebar.js";
 import { noAiNote } from "./noAiNote.js";
 import { state, usableModels, setMode, saveSettings, emit as tell } from "../state.js";
 import { officeFor, stopOffice } from "./officeView.js";
+import { brainAnnex } from "./brainAnnex.js";
 import { send, findModel, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
 import { infoDialog, confirmDialog } from "./focus.js";
@@ -37,6 +38,7 @@ import { TEMPLATES } from "../lib/workspace/templates.js";
 import { pushGate } from "../lib/workspace/gates.js";
 import { notesFor, queueSuggestions, writeNote, notesForSeats, saveLearning } from "../lib/brain/store.js";
 import { findReusableAssets, searchNotes, GROWTH_MODES, DEFAULT_GROWTH_MODE } from "../lib/workspace/seatBrain.js";
+import { RULES_NOTE, parseRules, rulesText } from "../lib/brain/context.js";
 import { showInBrain } from "./lazyViews.js";
 import { isTauri } from "../lib/http.js";
 import { planDrop, dropNote } from "../lib/workspace/dropped.js";
@@ -607,7 +609,9 @@ function teamArea(p) {
   const approvals = p.messages.filter((m) => m.kind === "approval" && m.gate?.state === "waiting" && ws.waiting.has(m.id)).length;
   if (show === "boxes") stopOffice(); // nothing keeps drawing or listening while the office is off
   const office = show === "boxes" ? null : officeFor(p, { busy: ws.busy, liveSeat: ws.live?.seat ?? null, approvals, onNote: (seat, text) => deskNote(p, seat, text), onShortenGoal: () => shortenBoardGoal(p), labelOf: modelLabel });
-  return h("div", { class: "ws-team-area" }, switcher, office, show === "office" ? null : teamBoard(p));
+  // The Brain annex sits beside the office: who's who at the table, and lines to the notes they use.
+  const annex = brainAnnex(p, { labelOf: modelLabel, redraw: draw });
+  return h("div", { class: "ws-team-area" }, switcher, h("div", { class: `ws-office-row${state.settings.brainAnnex === false ? " annex-closed" : ""}` }, office, annex), show === "office" ? null : teamBoard(p));
 }
 
 /**
@@ -1558,7 +1562,12 @@ function deps(p) {
     // The Brain at every seat (seatBrain.js): look-ups, reusable assets and learnings. Reads only the
     // notes a chat may be sent; saving straight away follows the Growth Mode (AI Agent Training).
     brainSearch: async (query) => searchNotes(query, await notesForSeats()),
-    brainRead: async (path) => (await notesForSeats()).find((f) => f.path === String(path).replace(/^\/+/, ""))?.text ?? null,
+    brainRead: async (path, role) => {
+      const f = (await notesForSeats()).find((x) => x.path === String(path).replace(/^\/+/, ""));
+      if (!f) return null;
+      // The agent rules note: only the rules that are on and are for this seat (never the others' or the off ones).
+      return f.path === RULES_NOTE ? rulesText(parseRules(f.text), role) || "(No rules for you.)" : f.text;
+    },
     brainAssets: async (question) => findReusableAssets(question, await notesForSeats()),
     saveLearning,
     growthMode: () => (GROWTH_MODES.includes(state.settings.growthMode) ? state.settings.growthMode : DEFAULT_GROWTH_MODE),

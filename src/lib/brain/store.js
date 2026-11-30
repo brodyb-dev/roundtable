@@ -251,11 +251,12 @@ async function writeNow(path, makeText, { seat = "You", approver = "you", action
   // Keep the old text first, so any change can be put back (Earlier versions on the Brain page).
   // Not when the old text holds a key (say, one just removed in Notepad): copying it would keep the key.
   let versionWarning;
+  let versionId = null; // the earlier text's version (Recently approved's Undo puts exactly this one back)
   if (had && findSecrets(had.text, knownKeys()).length) {
     versionWarning = `The earlier text of ${clean} wasn't kept as a version, because it looked like it held a key or password.`;
   } else if (had) {
     try {
-      await folder().saveVersion(clean, toDisk(had.text, had.bom));
+      versionId = (await folder().saveVersion(clean, toDisk(had.text, had.bom))) ?? null;
     } catch (err) {
       return { ok: false, error: `Not saved, so nothing is lost: the earlier version of ${clean} couldn't be kept (${errorText(err, "unknown problem")}).` };
     }
@@ -277,7 +278,7 @@ async function writeNow(path, makeText, { seat = "You", approver = "you", action
   }
   emit("brain");
   const note = [versionWarning, warning].filter(Boolean).join(" ");
-  return { ok: true, ...(note ? { warning: note } : {}) };
+  return { ok: true, created: !had, changed: true, versionId, text, ...(note ? { warning: note } : {}) };
 }
 
 async function logChange(entry) {
@@ -410,9 +411,57 @@ export function approveChange(id, { approver = "you" } = {}) {
     const result = await writeNow(p.file, (current) => applyProposal(current, p), { seat: p.seat, approver, action: p.action });
     if (!result.ok) return result;
     await set("brainQueue", dropProposal(await loadQueue(), id));
+    await rememberApproval(p, result);
     emit("brain");
     return { ...result, file: p.file };
   });
+}
+
+// ---------- Recently approved (Brain Suggestions), each with Undo ----------
+// The last 10 approvals are kept (in app data, not in the notes). Undo of a new note deletes it
+// (normally to the Recycle Bin); Undo of a change puts back the version saved just before it.
+// Either way only if the note hasn't changed since, so nothing written later is lost.
+
+export const MAX_RECENT = 10;
+
+/** Pure: a short fingerprint of a note's text, so Undo can tell it changed without keeping a copy. */
+export function textPrint(text) {
+  const s = String(text ?? "");
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return `${s.length}:${(h >>> 0).toString(36)}`;
+}
+
+async function rememberApproval(p, result) {
+  // Nothing changed, or the old text wasn't kept (it looked like it held a key): nothing safe to undo.
+  if (!result.changed || (!result.created && !result.versionId)) return;
+  const entry = { id: p.id, file: p.file, action: p.action, seat: p.seat ?? "", why: p.why ?? "", at: new Date().toISOString(), created: Boolean(result.created), versionId: result.versionId ?? null, after: textPrint(result.text) };
+  const list = [entry, ...(await get("brainApproved", []))].slice(0, MAX_RECENT);
+  await set("brainApproved", list);
+}
+
+/** The recent approvals, newest first: [{ id, file, action, seat, why, at, created, versionId }]. */
+export async function recentApprovals() {
+  return (await get("brainApproved", [])).map(({ after, ...rest }) => rest);
+}
+
+/**
+ * Undo one approval.
+ * @returns {Promise<{ ok: true } | { ok: false, error }>}
+ */
+export async function undoApproval(id) {
+  const e = (await get("brainApproved", [])).find((x) => x.id === id);
+  if (!e) return { ok: false, error: "That approval can't be undone any more." };
+  const now = await readNote(e.file);
+  if (now === null && !e.created) return { ok: false, error: `${e.file} isn't in the Brain any more, so there's nothing to put back.` };
+  if (now !== null && textPrint(now) !== e.after) return { ok: false, error: `${e.file} has changed since it was approved, so Undo would lose that change. Open the note and use Earlier versions instead.` };
+  let r;
+  if (e.created) r = now === null ? { ok: true } : await deleteFromBrain(e.file, { seat: "You", approver: "you (undo)" });
+  else if (e.versionId) r = await restoreVersion(e.file, e.versionId, { expect: now }); // refused if it changes in between
+  else r = { ok: false, error: `No earlier version of ${e.file} was kept, so it can't be put back. Open the note to change it.` };
+  // Read the list again: an approval made meanwhile (Growth mode, during a run) must not be dropped.
+  if (r.ok) await set("brainApproved", (await get("brainApproved", [])).filter((x) => x.id !== id));
+  return r.ok ? { ok: true } : r;
 }
 
 /** "Reject": drop it. The note is never touched. */
@@ -510,7 +559,7 @@ export function brainOn() {
  * The notes to send with a question.
  * @returns {{ notes: {path, text, why, cut}[], blocked: string[] }}  blocked = notes left out because they look like they hold a key
  */
-export async function notesFor(question, { project = null, budget, mode = "chat" } = {}) {
+export async function notesFor(question, { project = null, budget, mode = "chat", role = null } = {}) {
   if (!brainOn()) return { notes: [], blocked: [] };
   try {
     const { files, blocked } = await readAll();
@@ -519,7 +568,7 @@ export async function notesFor(question, { project = null, budget, mode = "chat"
       // "Find notes by meaning" (Brain page): free, on this PC; falls back to words if Ollama isn't there.
       prefer = await meaningMatchesQuick(question, files).then((m) => m.slice(0, MAX_MEANING).map((x) => x.path)).catch(() => []);
     }
-    return { notes: pickNotes(question, files, { prefer, project, mode, ...(budget ? { budget } : {}) }), blocked };
+    return { notes: pickNotes(question, files, { prefer, project, mode, role, ...(budget ? { budget } : {}) }), blocked };
   } catch (err) {
     console.warn("Roundtable: couldn't read the Brain for this question.", err);
     return { notes: [], blocked: [] };

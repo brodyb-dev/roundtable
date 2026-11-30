@@ -107,7 +107,7 @@ export function map3d({ nodes, edges, lit, litLabel = "", selected, count = node
     const css = getComputedStyle(document.documentElement);
     const get = (k) => css.getPropertyValue(k).trim();
     colors = { edge: get("--control-border") || "#555", accent: get("--accent"), text: get("--text"), bg: get("--bg"), mono: get("--mono") || "monospace", spark: get("--spark") || "#f2b45a", synapse: get("--synapse") || "#b48cff" };
-    for (const g of ["map", "me", "projects", "skills", "learnings", "other"]) colors[g] = get(`--g-${g}`);
+    for (const g of ["map", "me", "projects", "assets", "sources", "skills", "learnings", "other"]) colors[g] = get(`--g-${g}`);
   }
   readColors();
   const themeWatch = new MutationObserver(() => (readColors(), resize(), wake())); // theme or text size changed
