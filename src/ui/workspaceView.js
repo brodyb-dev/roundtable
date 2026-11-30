@@ -13,7 +13,7 @@ import { projectFolder } from "../lib/brain/projects.js";
 import { h, icon, render, renderKeepingFocus, announce, svgEl } from "./dom.js";
 import { listBody, refreshAttention } from "./sidebar.js";
 import { noAiNote } from "./noAiNote.js";
-import { state, usableModels, setMode, saveSettings } from "../state.js";
+import { state, usableModels, setMode, saveSettings, emit as tell } from "../state.js";
 import { officeFor, stopOffice } from "./officeView.js";
 import { send, findModel, modelLabel } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
@@ -35,7 +35,8 @@ import { rangeText, callCost, DEFAULT_LIMIT } from "../lib/workspace/costGuard.j
 import { DEFAULT_CAP, FILE_BUDGET } from "../lib/workspace/loop.js";
 import { TEMPLATES } from "../lib/workspace/templates.js";
 import { pushGate } from "../lib/workspace/gates.js";
-import { notesFor, queueSuggestions, writeNote } from "../lib/brain/store.js";
+import { notesFor, queueSuggestions, writeNote, notesForSeats, saveLearning } from "../lib/brain/store.js";
+import { findReusableAssets, searchNotes, GROWTH_MODES, DEFAULT_GROWTH_MODE } from "../lib/workspace/seatBrain.js";
 import { showInBrain } from "./lazyViews.js";
 import { isTauri } from "../lib/http.js";
 import { planDrop, dropNote } from "../lib/workspace/dropped.js";
@@ -1554,8 +1555,17 @@ function deps(p) {
       }),
     notes: (q, opts = {}) => notesFor(q, { ...opts, project: ws.project ? projectFolder(ws.project.name) : null }), // the project brief is pinned; opts: mode, budget
     queueSuggestions,
+    // The Brain at every seat (seatBrain.js): look-ups, reusable assets and learnings. Reads only the
+    // notes a chat may be sent; saving straight away follows the Growth Mode (AI Agent Training).
+    brainSearch: async (query) => searchNotes(query, await notesForSeats()),
+    brainRead: async (path) => (await notesForSeats()).find((f) => f.path === String(path).replace(/^\/+/, ""))?.text ?? null,
+    brainAssets: async (question) => findReusableAssets(question, await notesForSeats()),
+    saveLearning,
+    growthMode: () => (GROWTH_MODES.includes(state.settings.growthMode) ? state.settings.growthMode : DEFAULT_GROWTH_MODE),
+    isLocal: (id) => findModel(id)?.provider === "ollama", // free on this PC: more Lifelines
     save: (proj) => saveProject(proj).then(() => refreshAttention()), // the Projects dot follows the run
     emit: (ev) => {
+      if (ev.type === "brain-beam") return tell("brain-beam", ev); // a seat read or added a note: the Brain map shows it, no redraw here
       if (ev.type === "message" && ["work", "chat"].includes(ev.message.kind)) refreshFiles().then(drawSoon);
       drawSoon();
     },

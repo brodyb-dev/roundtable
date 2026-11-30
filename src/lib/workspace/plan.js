@@ -125,25 +125,30 @@ export function progressText(tasks = []) {
   return `${tasks.filter((t) => t.state === "passed").length} / ${tasks.length} done`;
 }
 
-/** What the Reviewer is asked about one task. */
-export function reviewPrompt({ goal, task, files, workerText }) {
+/**
+ * What the Reviewer is asked about one task. The parts that stay the same between rounds (goal, files)
+ * come first, so providers that reuse the start of a prompt charge less on rounds 2 and 3.
+ * workerHandoff: the worker's note for the team (why they did it that way). The Reviewer may leave
+ * a short caveat of its own ("handoff" in the JSON), which later tasks are told.
+ */
+export function reviewPrompt({ goal, task, files, workerText, workerHandoff = "" }) {
   const last = (task.lastReview ?? []).length ? `\nYour check last round: ${task.lastReview.map((c, i) => `${i + 1} ${c.pass ? "passed" : "failed"}`).join(", ")}. Keep a check that passed as passed unless the new work broke it; judge the failed ones again.\n` : "";
   return `You review one task of a project. Be strict but fair: a check passes only if the files really meet it.
 Today is ${today()}. Nobody on the team can browse the web or book anything: clearly labeled estimates count as meeting price, cost or source checks; fail only what is missing, wrong or not done. A result Roundtable saved under notes/ counts as saved in the project.
 
 Goal of the project: ${goal}
+
+${files}
+
 Task ${task.n}: ${task.title}
 Done checks:
 ${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
 
-${files}
-
 What the team member said they did:
 ${workerText || "(nothing)"}
-${last}
-
+${workerHandoff ? `\nTheir note for the team (why they did it this way): ${workerHandoff}\n` : ""}${last}
 Answer with JSON only:
-{"checks": [{"pass": true, "why": "short reason"}, ...one per check, in order], "summary": "one sentence"}`;
+{"checks": [{"pass": true, "why": "short reason"}, ...one per check, in order], "summary": "one sentence", "handoff": "optional: one short caveat for the next teammate, or leave it out"}`;
 }
 
 /**
@@ -160,7 +165,8 @@ export function parseReview(text, task) {
     return { check, pass, why: shorten(r?.why ?? r?.reason ?? (r ? "" : "The Reviewer didn't answer this check."), 200) };
   });
   const failing = checks.filter((c) => !c.pass).map((c) => c.check);
-  return { checks, pass: failing.length === 0, summary: shorten(data?.summary ?? "", 300), failing };
+  const handoff = typeof data?.handoff === "string" ? shorten(data.handoff, 300) : "";
+  return { checks, pass: failing.length === 0, summary: shorten(data?.summary ?? "", 300), failing, handoff };
 }
 
 /** The plain-words message when a task still fails after the last round. */
