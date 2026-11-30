@@ -89,7 +89,7 @@ Owner requests to add before 1.0. **All built on 2026-11-11** (tests and build p
   - **Save comparisons:** today Compare results are lost when the app closes. Save each finished comparison as a sidebar item next to chats, with a small "Compare" tag; clicking it reopens the side-by-side answers (Disagree and Export still work). Search matches compare questions too.
   - **Trash instead of permanent delete:** the ⋯ menu's "Delete" becomes "Move to trash" (with Undo if simple). A "Trash (N)" view lists trashed chats and comparisons with Restore, Delete forever and Empty trash. Items delete themselves after 30 days. Settings "Delete all chats" stays permanent.
   - **Export:** "Export as Markdown" for chats and comparisons (chats have it already), plus "Export all…" that saves one Markdown file with everything, newest first.
-  - A half-built draft (pure helpers for the trash/compare logic, plus the Compare saving code) is parked in `docs/ideas/saved-compares-draft/` to reuse. It was taken out of `src/` because the sidebar part was never written.
+  - A half-built draft (pure helpers for the trash/compare logic, plus the Compare saving code) is parked in `docs/ideas/saved-compares-draft/` (removed 2026-11-30; still in git history) to reuse. It was taken out of `src/` because the sidebar part was never written.
 - [x] **"Show thinking" everywhere** (added 2026-11-08). Chat answers already have a folded "Show thinking (N words)" button (`thinkingPanel` in `src/ui/chatView.js`) when the model shares its reasoning (Claude, the subscription CLIs, Ollama thinking models, some OpenAI-compatible ones).
   - Add the same button to Compare columns and to each Roundtable discussion turn.
   - Make it easier to spot (a clear button, not just a small fold), and keep it closed by default.
@@ -179,7 +179,7 @@ Owner-approved 2026-11-12, matched to the owner's two mockups (the board and the
 - [x] Tests and build pass (318 JS tests on 2026-11-12, including `tests/loopLayout.test.js`).
 
 ## Rework phases 3 and 4 – Workspace (built 2026-11-26)
-Owner asked to build phases 3 and 4 of `docs/REWORK_PLAN.md` together, plus a Brain helper. Built and reviewed by the `reviewer` agent; each item still waits on the owner's hands-on test in the desktop app.
+Owner asked to build phases 3 and 4 of `docs/archive/REWORK_PLAN.md` together, plus a Brain helper. Built and reviewed by the `reviewer` agent; each item still waits on the owner's hands-on test in the desktop app.
 - [ ] **Workspace page** (sidebar): projects as real folders, seats (Lead, Builder, Reviewer, Researcher) with suggested seating and badges, the conversation, approval cards, and Plan | Files | Preview | Run map.
 - [ ] **Run loop:** Lead questions or plan with done checks, Run after seeing the cost, Builder then Reviewer per task (1 to 5 rounds, set per project), spending limit per project with Continue, Lead summary with Brain suggestions. @Seat talks to one seat.
 - [ ] **Safety:** checkpoint before every change (and before every command), Undo and a checkpoint timeline, approvals for delete / run / install / network, paths checked in Rust, git ignores hooks planted in the project.
@@ -189,7 +189,7 @@ Owner asked to build phases 3 and 4 of `docs/REWORK_PLAN.md` together, plus a Br
 - [x] Tests: 410 JS and 29 Rust tests pass (2026-11-26).
 
 ## Owner ideas after v0.99.10 (built in v0.99.11 on 2026-11-26)
-These, plus the second-brain features (You seat, life templates, Break it down, Next step, Today page, Focus session, Weekly review, Quick capture, nudges, search by meaning, templates from projects), are now one combined list in `docs/REWORK_PLAN.md` Phase 7 ("The final release (combined)"), built before the docs.
+These, plus the second-brain features (You seat, life templates, Break it down, Next step, Today page, Focus session, Weekly review, Quick capture, nudges, search by meaning, templates from projects), are now one combined list in `docs/archive/REWORK_PLAN.md` Phase 7 ("The final release (combined)"), built before the docs.
 - [ ] **Spending limit default about $1** (now $0.50). `DEFAULT_LIMIT` in `src/lib/workspace/costGuard.js`; existing projects keep their own value.
 - [ ] **Explain the round table on the Plan view:** say plainly who does what and in what order (Lead plans, seats work, Reviewer checks, back to the Lead). Files: `planTab` and `runMapTab` in `src/ui/workspaceView.js`.
 - [ ] **The Lead decides who talks to whom and when:** instead of the fixed Builder then Reviewer pairing, the plan says for each task which seat works, who checks it, and who hands off to whom (the Run map draws that). The person can change it before Run. Files: `src/lib/workspace/plan.js` (plan shape), `loop.js` (`doTask`).
@@ -303,7 +303,7 @@ The list is `docs/FIX-LIST.md` sections A and E.
 
 
 ## Universal harness, living Brain, agent training and office (owner request 2026-11-30, built 2026-11-30)
-Merged from the owner's outside suggestion files (docs/handoff-2026-11-30) and adapted to the app as built.
+Merged from the owner's outside suggestion files (docs/archive/handoff-2026-11-30) and adapted to the app as built.
 - [x] Phase 1: token savings (no team log or unrelated task notes sent twice, cache-friendly message order, code mode skips unrelated me/ notes), sturdier hand-off and question parsers, CRLF-safe part-of-file edits, per-AI unknown-price approval, Undo in the project header
 - [x] Phase 2: the Brain at every seat, look-ups, learnings by Growth Mode (Manual default), Lifelines (1 paid, up to 5 local), the Reviewer's note in the hand-off chain
 - [x] Phase 3: 3D print/CAD, spreadsheet, pictures and desktop app kinds; OpenSCAD runs after Approve with a strict argument check; ready-made MCP servers (OpenSCAD, FreeCAD, Excel, Word)
