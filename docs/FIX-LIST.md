@@ -66,3 +66,6 @@ Fixed already: fix rounds now respect "Don't give me tasks" (541d7c7). The rest,
 - [x] G4 rugs and a door mat; G5 clock flat on the wall with the real time
 - [x] G6 workers talk about the project; G7 weather small talk (no internet); G8 a break-room visitor (visor engineer, town sheriff or pilot)
 - Not done: Anthropic prompt caching (F3 only reorders prompts); "one budget per project" for Autopilot; renaming the Researcher seat.
+
+## H. Tomorrow (2026-11-30)
+The list is in docs/CLAUDE-HANDOFF.md, "Next session: fixes for tomorrow" (12 items). Nothing built yet.
