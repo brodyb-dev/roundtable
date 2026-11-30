@@ -189,6 +189,12 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Ask before each file change (Plan tab):** every file a Builder saves waits for your OK.
 - [ ] **Continue / Try again** show "What's left: about $...".
 
+## 4n. Autopilot, the Lead stepping in, and the office (2026-11-29, night)
+
+- [ ] **Autopilot (Plan tab):** turning it on also ticks Run to the end, Don't give me tasks and Let teammates ask. Plan and Run: the team finishes without asking you, then checks the whole project.
+- [ ] **The Lead steps in:** if a task keeps failing, a message "I stepped in on task N: ..." appears before the run ever stops for you.
+- [ ] **Office:** a glass front door, no hanging light over the couch or in the office, a wall clock showing the real time, rugs, a visitor in the break room who chats, and people talking about the project.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.

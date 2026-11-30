@@ -295,3 +295,9 @@ The list is `docs/FIX-LIST.md` sections A and E.
 - [ ] Owner hand checks: TESTING-CHECKLIST 4m
 - [ ] Devil's-advocate suggestions waiting for the owner's choice (see docs/FIX-LIST.md section F)
 
+## Devil's-advocate fixes and office interior (owner request 2026-11-29, built 2026-11-29)
+- [x] F1–F10 (docs/FIX-LIST.md section F): Lead steps in before the user, part-of-file edits, prompt order, JSON retry, honest estimates and unknown-price check, Reviewer memory, Autopilot, no paying twice, team log, seating
+- [x] Office G1–G8: glass door, real-time clock, rugs, project and weather talk, a visitor; ceiling-light look-alikes removed
+- [x] Checked live: Autopilot website project, 3 tasks passed in round 1 plus the whole-project check, $0.0159 (DeepSeek Flash)
+- [ ] Owner hand checks: TESTING-CHECKLIST 4n
+
