@@ -31,7 +31,7 @@ export function today(now = new Date()) {
  * `coach`: the person wants to do more themselves. `links`: "Builder <-> Researcher" lines the
  * person drew on the board (who should work with whom).
  */
-export function intakePrompt({ goal, projectName, kind, checks = [], files = [], seats = [], answers = "", coach = false, noYou = false, links = [], now = new Date() }) {
+export function intakePrompt({ goal, projectName, kind, checks = [], files = [], seats = [], answers = "", coach = false, noYou = false, links = [], wantChecks = false, now = new Date() }) {
   const all = [...seats.filter((s) => s.role !== "you"), ...(noYou ? [] : [{ role: "you", name: "You" }])];
   const seatList = all.map((s) => `- ${s.key ?? s.role}: ${s.title ?? s.name} (${SEAT_HOW[s.role] ?? "a custom role"})`).join("\n");
   return `You lead a small AI team helping the person finish a project. The person is the boss, like a company's CEO: your team does the work (aim for the AI seats to do 98% or more of it), and the person only approves the result.
@@ -51,7 +51,7 @@ ${noYou ? "The person asked for no tasks of their own: give every task to an AI 
 If something essential is missing that you can't reasonably assume, ask at most ${MAX_QUESTIONS} short questions. Otherwise plan.
 Answer with JSON only, in one of these two shapes:
 {"questions": ["..."]}
-{"summary": "one or two sentences on the approach", "tasks": [{"title": "short task", "seat": "researcher", "checker": "reviewer", "uses": [], "due": "", "checks": ["a pass/fail check", "..."]}], "notes_used": ["map.md"]}
+{"summary": "one or two sentences on the approach", "tasks": [{"title": "short task", "seat": "researcher", "checker": "reviewer", "uses": [], "due": "", "checks": ["a pass/fail check", "..."]}], "notes_used": ["map.md"]${wantChecks ? `, "project_checks": ["2 to 4 pass/fail checks for the whole finished project"]` : ""}}
 Rules: use as FEW tasks as the goal needs (a small goal, like one file, is ONE task; never add extra files, READMEs or polish the person didn't ask for, because every task costs the person money); 1 to ${MAX_TASKS} tasks in order; each task has 1 to ${MAX_CHECKS} checks that can be marked pass or fail; "seat" and "checker" are the seat names before the colon above; "due" is YYYY-MM-DD or empty; "notes_used" lists the Brain notes (by file name) that shaped the plan, if any were given to you.`;
 }
 
@@ -101,7 +101,8 @@ export function parseIntake(text, roles, sentNotes = [], { noYou = false } = {})
   for (const t of tasks) if (!t.checks.length) t.checks = ["The task is done as described"];
   const sent = new Set(sentNotes);
   const notesUsed = (Array.isArray(data.notes_used) ? data.notes_used : []).map(String).filter((p) => sent.has(p));
-  return { summary: shorten(data.summary ?? "", 400), tasks, notesUsed };
+  const projectChecks = (Array.isArray(data.project_checks) ? data.project_checks : []).map((c) => shorten(c, 200)).filter(Boolean).slice(0, MAX_CHECKS);
+  return { summary: shorten(data.summary ?? "", 400), tasks, notesUsed, ...(projectChecks.length ? { projectChecks } : {}) };
 }
 
 /** The plain-words picture of how a plan runs, for the Plan view. */
@@ -126,6 +127,7 @@ export function progressText(tasks = []) {
 
 /** What the Reviewer is asked about one task. */
 export function reviewPrompt({ goal, task, files, workerText }) {
+  const last = (task.lastReview ?? []).length ? `\nYour check last round: ${task.lastReview.map((c, i) => `${i + 1} ${c.pass ? "passed" : "failed"}`).join(", ")}. Keep a check that passed as passed unless the new work broke it; judge the failed ones again.\n` : "";
   return `You review one task of a project. Be strict but fair: a check passes only if the files really meet it.
 Today is ${today()}. Nobody on the team can browse the web or book anything: clearly labeled estimates count as meeting price, cost or source checks; fail only what is missing, wrong or not done. A result Roundtable saved under notes/ counts as saved in the project.
 
@@ -134,10 +136,11 @@ Task ${task.n}: ${task.title}
 Done checks:
 ${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
 
+${files}
+
 What the team member said they did:
 ${workerText || "(nothing)"}
-
-${files}
+${last}
 
 Answer with JSON only:
 {"checks": [{"pass": true, "why": "short reason"}, ...one per check, in order], "summary": "one sentence"}`;
@@ -203,7 +206,7 @@ export function takeHandoff(text) {
   const t = String(text ?? "");
   const m = HANDOFF.exec(t);
   if (!m) return { text: t.replace(/<rt-ask[^>]*>[\s\S]*?<\/rt-ask>|<\/?rt-ask[^>]*>/gi, "").trim(), handoff: "" };
-  return { text: t.replace(new RegExp(HANDOFF.source, "gi"), "").replace(/<\/?rt-ask[^>]*>/gi, "").trim(), handoff: shorten(m[1].replace(/\s+/g, " ").trim(), 400) };
+  return { text: t.replace(new RegExp(HANDOFF.source, "gi"), "").replace(/<\/?rt-ask[^>]*>/gi, "").trim(), handoff: shorten(m[1].replace(/\s+/g, " ").trim(), 700) };
 }
 
 /** Pure: a question to a teammate in an answer (<rt-ask to="Researcher">...</rt-ask>), or null. */
