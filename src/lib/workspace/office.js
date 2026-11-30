@@ -412,8 +412,41 @@ export const OFFICE_PHRASES = {
   ok: ["Done and dusted.", "That went well.", "Coffee time.", "High five!", "Checked twice.", "Nice work, team."],
   warn: ["I need a quick answer.", "Could you take a look?", "Waiting on you.", "Your call on this one."],
   back: ["Let me try that again.", "Back to the drawing board.", "Hmm, that didn't work."],
-  wait: ["Anyone want coffee?", "Who took my stapler?", "Nice weather today.", "Did someone bring snacks?", "Ready when you are.", "Is it Friday yet?", "I love this couch.", "The plant looks happy."],
+  wait: ["Looks like rain later.", "Perfect weather for coffee.", "Is it cold out, or just me?", "Sun's finally out.", "Anyone want coffee?", "Who took my stapler?", "Nice weather today.", "Did someone bring snacks?", "Ready when you are.", "Is it Friday yet?", "I love this couch.", "The plant looks happy."],
 };
+
+/**
+ * Visitors who drop by the break room (not part of the team), each a small nod with no names:
+ * an engineer with a gold visor, a small-town sheriff, a flight-suited pilot.
+ */
+export const GUESTS = [
+  { name: "Visiting engineer", look: { color: "#b03a2e", skin: SKIN_TONES[5], hair: "#141414", look: "visor", jacket: null } },
+  { name: "Town sheriff", look: { color: "#c8a165", skin: SKIN_TONES[1], hair: "#5a3a28", look: "sheriff", jacket: null } },
+  { name: "Visiting pilot", look: { color: "#d9822b", skin: SKIN_TONES[3], hair: "#2b1d14", look: "pilot", jacket: null } },
+];
+OFFICE_PHRASES.guest = ["This visor sees a lot.", "Quiet town. Too quiet.", "Just landed. Coffee?", "Nice office. Very calm.", "Weather's turning, I feel it.", "Just visiting, don't mind me."];
+
+/**
+ * Pure: a line about the project itself, from its plan (no AI call): the task being worked on, how many
+ * are done, this seat's next one, or a nod to a teammate's notes. null when there's nothing to say.
+ */
+export function projectTalk(project, key, rand = Math.random) {
+  const run = project?.run;
+  const tasks = run?.plan?.tasks ?? [];
+  if (!tasks.length) return null;
+  const short = (t) => (String(t).length > 30 ? `${String(t).slice(0, 28).trimEnd()}...` : String(t));
+  const opts = [];
+  const cur = tasks[run.taskIndex];
+  if (run.status === "running" && cur) opts.push(`Task ${cur.n}: ${short(cur.title)}`);
+  const passed = tasks.filter((t) => t.state === "passed").length;
+  if (passed && run.status !== "done") opts.push(`${passed} of ${tasks.length} tasks done.`);
+  const mine = tasks.find((t) => t.seat === key && t.state !== "passed");
+  if (mine) opts.push(`Next for me: ${short(mine.title)}`);
+  const last = (run.results ?? []).at(-1);
+  if (last?.handoff && key !== String(last.seat).toLowerCase()) opts.push(`Read the ${last.seat}'s notes. Helpful!`);
+  if (run.status === "done") opts.push("We finished it. Nice work, team!");
+  return opts.length ? opts[Math.min(opts.length - 1, Math.floor(rand() * opts.length))] : null;
+}
 
 /** Pure: one short phrase for a seat doing `tone` ("run", "ok", "warn", "back", or "wait"). `rand` gives 0 to 1. */
 export function officePhrase(tone, rand = Math.random) {

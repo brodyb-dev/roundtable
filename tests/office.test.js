@@ -229,3 +229,16 @@ test("small talk: a phrase that fits what the seat is doing, from the built-in l
   assert.ok(OFFICE_PHRASES.wait.includes(officePhrase("something else", () => 0.5)), "unknown: idle chat");
   for (const list of Object.values(OFFICE_PHRASES)) assert.ok(list.every((p) => p.length <= 32), "short enough for a bubble");
 });
+
+import { projectTalk, GUESTS } from "../src/lib/workspace/office.js";
+
+test("office talk about the project comes from its plan; visitors have their own looks and lines", () => {
+  const project = { run: { status: "running", taskIndex: 1, results: [{ n: 1, seat: "Researcher", handoff: "Assumed USD." }], plan: { tasks: [{ n: 1, title: "Gather costs", seat: "researcher", state: "passed" }, { n: 2, title: "Build the budget sheet", seat: "builder", state: "working" }] } } };
+  const all = new Set([0, 0.3, 0.6, 0.99].map((r) => projectTalk(project, "builder", () => r)));
+  assert.ok(all.has("Task 2: Build the budget sheet"));
+  assert.ok(all.has("1 of 2 tasks done."));
+  assert.equal(projectTalk({ run: null }, "builder"), null);
+  assert.equal(GUESTS.length, 3);
+  for (const g of GUESTS) assert.ok(g.name && g.look.look);
+  assert.ok(OFFICE_PHRASES.guest.length >= 4 && OFFICE_PHRASES.wait.some((p) => /rain|weather|cold|sun/i.test(p)));
+});
