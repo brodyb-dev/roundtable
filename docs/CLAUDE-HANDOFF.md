@@ -19,6 +19,8 @@ Written 2026-11-29 for the next Claude session. It replaces the stale parts of `
 
 Agree the list with the owner first; keep code changes minimal; reviewer before calling anything done.
 
+Also read docs/handoff-2026-11-30/ (four outside suggestion files from Google's AI, with a README index). Merge them with the list below before building.
+
 1. Owner hand checks first: docs/TESTING-CHECKLIST.md 4n, 4m, 4l, 4k. Fix whatever they find before anything else.
 2. `<rt-edit>` on Windows files: a file saved with CRLF line endings won't match a `<find>` written with plain newlines (loop.js, the "edit" branch of applyActions). Normalize line endings before matching.
 3. `<rt-edit>` in a comparison: edit paths are moved into `attempts/<seat>/` where the file doesn't exist yet. Copy the file there first, or skip edits in comparisons.
