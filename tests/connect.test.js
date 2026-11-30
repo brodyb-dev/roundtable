@@ -39,7 +39,7 @@ test("isSafeExternalUrl: plain http(s) links only (same rules as the Rust check)
     "https://a.com/x y",
     'https://a.com/"x',
     "https://a.com/a,b",
-    "https://a.com/?a=1&b=2",
+    "https://a.com/a&b", // "&" only after the "?" (see tests/rust-mirrors.test.js)
     "https://a.com/|calc",
     "https://a.com/^x",
     "https://a.com/\u0007",

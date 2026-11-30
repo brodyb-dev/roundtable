@@ -71,7 +71,9 @@ fn start_ollama() -> Result<(), String> {
 /// True if `url` is a plain web link that's safe to hand to the OS.
 /// Same rules as `isSafeExternalUrl` in src/lib/urls.js:
 /// - starts with http:// or https:// (any letter case) followed by a host
-/// - no whitespace, quotes, commas, ^ & | < > ` or control characters anywhere
+/// - no whitespace, quotes, commas, ^ | < > ` or control characters anywhere
+/// - & only after the ? (it joins search settings: "?q=maps&page=2"). The link is
+///   passed to the browser directly, never through a command prompt, so & is just a letter there.
 fn is_safe_external_url(url: &str) -> bool {
     if url.len() > 2048 {
         return false;
@@ -89,8 +91,13 @@ fn is_safe_external_url(url: &str) -> bool {
     if host.is_empty() || host.starts_with('.') || host.contains('@') {
         return false;
     }
+    // Before the ? (the address itself), & isn't allowed either.
+    let before_query = url.split('?').next().unwrap_or("");
+    if before_query.contains('&') {
+        return false;
+    }
     !url.chars().any(|c| {
-        c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '`' | ',' | '^' | '&' | '|' | '<' | '>')
+        c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '`' | ',' | '^' | '|' | '<' | '>')
     })
 }
 
@@ -173,37 +180,18 @@ fn save_to_downloads(file_name: String, contents: String) -> Result<String, Stri
     Ok(name)
 }
 
-/// Pure: standard base64 to bytes (no extra crate). Spaces and line breaks are skipped.
-fn base64_bytes(text: &str) -> Result<Vec<u8>, String> {
-    let val = |c: u8| -> Option<u32> {
-        match c {
-            b'A'..=b'Z' => Some((c - b'A') as u32),
-            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
-            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
-            b'+' | b'-' => Some(62),
-            b'/' | b'_' => Some(63),
-            _ => None,
-        }
-    };
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for c in text.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
-        acc = (acc << 6) | val(c).ok_or("That picture's data is damaged.")?;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Ok(out)
-}
+/// Largest picture "Save to Downloads" writes (30 MB).
+const MAX_DOWNLOAD_PICTURE_BYTES: usize = 30_000_000;
 
 /// Save a picture (base64 PNG or JPEG) to Downloads, never overwriting. Returns the file name used.
 #[tauri::command]
 fn save_image_to_downloads(file_name: String, base64: String) -> Result<String, String> {
-    let bytes = base64_bytes(&base64)?;
-    if bytes.len() > 30_000_000 {
+    // Check the size before decoding, so a huge text is refused without copying it.
+    if base64_too_big(&base64, MAX_DOWNLOAD_PICTURE_BYTES) {
+        return Err("That picture is too big to save.".to_string());
+    }
+    let bytes = base64_decode(&base64).ok_or("That picture's data is damaged, so it wasn't saved. Try making it again.")?;
+    if bytes.len() > MAX_DOWNLOAD_PICTURE_BYTES {
         return Err("That picture is too big to save.".to_string());
     }
     let ext = if bytes.starts_with(&[0xFF, 0xD8]) { "jpg" } else { "png" };
@@ -317,9 +305,27 @@ pub(crate) fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// Base64 text -> bytes. Returns None for anything that isn't valid base64,
-/// including text of an impossible length (e.g. 5 letters) or too much padding.
-pub(crate) fn base64_decode(full: &str) -> Option<Vec<u8>> {
+/// True when base64 `text` is sure to decode to more than `max_bytes` (every 4 letters
+/// are 3 bytes; up to 2 letters may be "=" padding). Used to refuse a too-big file
+/// BEFORE decoding it, so a huge text is never copied. Callers still check the exact size after.
+pub(crate) fn base64_too_big(text: &str, max_bytes: usize) -> bool {
+    text.len().saturating_sub(2) * 3 / 4 > max_bytes
+}
+
+/// The value (0-63) of one base64 letter. The web-safe letters - and _ count as + and /.
+fn base64_value(c: u8) -> Option<u32> {
+    match c {
+        b'-' => Some(62),
+        b'_' => Some(63),
+        _ => BASE64_LETTERS.iter().position(|&l| l == c).map(|p| p as u32),
+    }
+}
+
+/// Base64 text -> bytes (the app's one decoder). Spaces and line breaks are skipped.
+/// Returns None for anything that isn't valid base64, including text of an
+/// impossible length (e.g. 5 letters) or too much padding.
+pub(crate) fn base64_decode(raw: &str) -> Option<Vec<u8>> {
+    let full: String = raw.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     let text = full.trim_end_matches('=');
     let padding = full.len() - text.len();
     if padding > 2 || (padding > 0 && full.len() % 4 != 0) || text.len() % 4 == 1 {
@@ -330,7 +336,7 @@ pub(crate) fn base64_decode(full: &str) -> Option<Vec<u8>> {
     let mut count = 0;
     for c in text.bytes() {
         // `?` returns None right away if `c` isn't a base64 letter.
-        let value = BASE64_LETTERS.iter().position(|&l| l == c)? as u32;
+        let value = base64_value(c)?;
         bits = (bits << 6) | value;
         count += 6;
         if count >= 8 {
@@ -346,6 +352,10 @@ pub(crate) fn base64_decode(full: &str) -> Option<Vec<u8>> {
 #[tauri::command]
 fn save_picture(app: tauri::AppHandle, file: String, data: String) -> Result<(), String> {
     let path = picture_path(&app, &file)?;
+    // Check the size before decoding, so a huge text is refused without copying it.
+    if base64_too_big(&data, MAX_PICTURE_BYTES) {
+        return Err("That picture is too big to save.".to_string());
+    }
     let bytes = base64_decode(&data).ok_or("That picture's data is damaged, so it wasn't saved.")?;
     if bytes.is_empty() {
         return Err("That picture is empty, so it wasn't saved. Try adding it again.".to_string());
@@ -423,6 +433,9 @@ mod tests {
         assert!(is_safe_external_url("https://ollama.com/download"));
         assert!(is_safe_external_url("HTTPS://platform.claude.com/settings/keys"));
         assert!(is_safe_external_url("http://example.com/a?b=1#c"));
+        // & joins search settings after the ? (a search link, a map link).
+        assert!(is_safe_external_url("https://a.com/?a=1&b=2"));
+        assert!(is_safe_external_url("https://www.google.com/search?q=pla+tolerance&hl=en"));
     }
 
     #[test]
@@ -436,7 +449,9 @@ mod tests {
             "https://a.com/x y",
             "https://a.com/\"x",
             "https://a.com/a,b",
-            "https://a.com/?a=1&b=2",
+            "https://a.com/a&b",
+            "https://a&b.com/?x=1",
+            "https://a.com/?a=1&b=2|calc",
             "https://a.com/|calc",
             "https://a.com/^x",
             "https://a.com/\u{7}",
@@ -448,8 +463,26 @@ mod tests {
 
     #[test]
     fn base64_decodes() {
-        assert_eq!(base64_bytes("aGVsbG8=").unwrap(), b"hello");
-        assert!(base64_bytes("@@").is_err());
+        // One decoder for pictures, dropped files and Save to Downloads.
+        assert_eq!(base64_decode("aGVsbG8=").unwrap(), b"hello");
+        assert!(base64_decode("@@").is_none());
+        // Line breaks are skipped; web-safe letters (- and _) work like + and /.
+        assert_eq!(base64_decode("aGVs\r\nbG8=").unwrap(), b"hello");
+        assert_eq!(base64_decode("-_-_").unwrap(), base64_decode("+/+/").unwrap());
+    }
+
+    #[test]
+    fn too_big_base64_is_caught_before_decoding() {
+        let three_mb = base64_encode(&vec![7u8; 3_000_000]);
+        assert!(!base64_too_big(&three_mb, 3_000_000), "exactly the limit is fine");
+        assert!(base64_too_big(&three_mb, 2_999_000));
+        // Padding never makes a file at the limit look too big.
+        for n in [1usize, 2, 3, 100, 101, 102] {
+            let text = base64_encode(&vec![1u8; n]);
+            assert!(!base64_too_big(&text, n), "{n} bytes");
+            assert_eq!(base64_decode(&text).unwrap().len(), n);
+        }
+        assert!(!base64_too_big("", 0));
     }
 
     #[test]
@@ -532,9 +565,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running Roundtable")
         .run(|_app, event| {
-            // Local tool servers stop with the app.
+            // Local tool servers, subscription-app questions and project commands stop with the app.
+            // (jobs.rs also ends them if Roundtable crashes; this is the normal, tidy way.)
             if let tauri::RunEvent::Exit = event {
                 mcp::stop_all();
+                cli::stop_all();
+                project_fs::stop_all_runs();
             }
         });
 }

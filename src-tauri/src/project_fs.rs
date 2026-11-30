@@ -54,7 +54,12 @@ pub fn project_dir(root: &Path, folder: &str) -> Result<PathBuf, String> {
     if !valid_folder_name(folder) {
         return Err(format!("\"{folder}\" isn't a project folder name the app can use."));
     }
-    Ok(root.join(folder))
+    let dir = root.join(folder);
+    // A project folder that is a link (or junction) could point anywhere on the PC.
+    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("\"{folder}\" is a link to another folder, so Roundtable won't use it as a project. Move the real folder into Round Table Projects instead."));
+    }
+    Ok(dir)
 }
 
 /// Turn "pages/menu.html" into a full path inside the project, or refuse.
@@ -66,7 +71,8 @@ pub fn safe_file(project: &Path, rel: &str) -> Result<PathBuf, String> {
 }
 
 /// Windows' reserved device names ("CON", "nul.txt", ...): never usable as file names.
-fn is_device_name(part: &str) -> bool {
+/// (Also used by brain.rs.) The same check is in src/lib/workspace/actions.js (isDeviceName).
+pub(crate) fn is_device_name(part: &str) -> bool {
     let stem = part.split('.').next().unwrap_or("").to_ascii_uppercase();
     matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
         || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit())
@@ -314,6 +320,10 @@ pub fn project_write(app: tauri::AppHandle, folder: String, path: String, text: 
 /// A file the person dropped into the project, sent from JavaScript as base64 text.
 #[tauri::command(async)]
 pub fn project_write_bytes(app: tauri::AppHandle, folder: String, path: String, data: String) -> Result<(), String> {
+    // Check the size before decoding, so a huge drop is refused without copying it.
+    if crate::base64_too_big(&data, MAX_DROP_BYTES as usize) {
+        return Err(format!("{path} is too big to add (over 25 MB)."));
+    }
     let bytes = crate::base64_decode(&data).ok_or_else(|| format!("{path} came through damaged, so it wasn't added. Try dropping it again."))?;
     write_bytes(&project_dir(&projects_root(&app)?, &folder)?, &path, &bytes)
 }
@@ -360,9 +370,20 @@ pub fn project_meta_write(app: tauri::AppHandle, folder: String, text: String) -
     let dir = project.join(META_DIR);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't save the project's data ({e})."))?;
     // Write to a temporary file first, then swap it in, so a crash can't leave half a file.
-    let tmp = dir.join("project.json.tmp");
-    std::fs::write(&tmp, &text).map_err(|e| format!("Couldn't save the project's data ({e})."))?;
-    std::fs::rename(&tmp, dir.join("project.json")).map_err(|e| format!("Couldn't save the project's data ({e})."))
+    // Each save gets its own temporary name, so two saves at once never write the same file.
+    let tmp = dir.join(format!("project.json.{}.tmp", unique_number()));
+    let saved = std::fs::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, dir.join("project.json")));
+    if let Err(e) = saved {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Couldn't save the project's data ({e}). Close any program using the project's files, then try again."));
+    }
+    Ok(())
+}
+
+/// A number no other call in this run of Roundtable gets (time + a counter), for temporary names.
+fn unique_number() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!("{}-{}", now_ms(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
 /// Open the project folder (or the projects folder when `folder` is empty) in File Explorer.
@@ -914,10 +935,31 @@ pub fn git_config_problem(config: &str) -> Option<String> {
     None
 }
 
-/// A file name inside the project: no drive ("C:"), no leading slash, no "..", no ":" anywhere.
+/// A file name inside the project: no drive ("C:"), no leading slash, no "..", no ":" anywhere,
+/// no hidden names (".roundtable", ".git", "."), no empty parts and no Windows device names ("NUL").
+/// The same rule is in actions.js (insideProject). Links are checked when the command runs.
 fn inside_project(path: &str) -> bool {
     let p = path.replace('\\', "/");
-    !p.is_empty() && !p.starts_with('/') && !p.contains(':') && !p.split('/').any(|part| part == "..")
+    !p.is_empty() && !p.starts_with('/') && !p.contains(':') && p.split('/').all(|part| !part.is_empty() && !part.starts_with('.') && !is_device_name(part))
+}
+
+/// The files an OpenSCAD command names (the -o file and the .scad files), for the link check.
+/// Only meaningful after openscad_args_problem said the command is fine.
+fn openscad_files(args: &[String]) -> Vec<&str> {
+    let mut files = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-o" => {
+                files.extend(args.get(i + 1).map(String::as_str));
+                i += 1;
+            }
+            "--export-format" | "-D" => i += 1,
+            a => files.push(a),
+        }
+        i += 1;
+    }
+    files
 }
 
 /// OpenSCAD is only run in one shape: `openscad -o out.stl [--export-format stl] [-D name=number] model.scad`.
@@ -971,18 +1013,141 @@ pub fn git_args_problem(args: &[String]) -> Option<String> {
     if first.starts_with('-') {
         return Some(format!("Roundtable doesn't run git with options before the command (\"{first}\"): they could point git at other folders or settings."));
     }
-    match first.to_ascii_lowercase().as_str() {
+    let command = first.to_ascii_lowercase();
+    match command.as_str() {
         "config" => return Some("Roundtable doesn't run \"git config\": it can change Git settings for this project or for every project on this PC.".to_string()),
-        "submodule" | "worktree" => return Some(format!("Roundtable doesn't run \"git {first}\" in a project.")),
+        // These start other programs (a diff or merge tool, a web server, shell filters).
+        "submodule" | "worktree" | "difftool" | "mergetool" | "instaweb" | "daemon" | "filter-branch" => return Some(format!("Roundtable doesn't run \"git {first}\" in a project.")),
         _ => {}
     }
-    // Options after the command that write files elsewhere or start other programs.
-    const RISKY: &[&str] = &["--output", "--upload-pack", "--receive-pack", "--exec", "--config", "--git-dir", "--work-tree", "--template", "--separate-git-dir", "-c"];
-    for arg in &args[1..] {
+    let rest = &args[1..];
+    let second = rest.first().map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+    if command == "bisect" && second == "run" {
+        return Some("Roundtable doesn't run \"git bisect run\": it starts another program for every step.".to_string());
+    }
+    if command == "bundle" && second == "create" {
+        return Some("Roundtable doesn't run \"git bundle create\": it writes a file that could be outside the project.".to_string());
+    }
+    let refuse = |arg: &str| Some(format!("Roundtable doesn't run git with \"{arg}\": it could write outside the project or start another program."));
+    // Long options after the command that write files elsewhere or start other programs.
+    // Git also accepts a shortened long option ("--upload-p" for "--upload-pack"), so any start of one is refused too.
+    const RISKY: &[&str] = &[
+        "--output", "--output-directory", "--upload-pack", "--receive-pack", "--exec", "--config", "--git-dir", "--work-tree", "--template", "--separate-git-dir", "--open-files-in-pager",
+    ];
+    // Short options that do the same, per command (e.g. "git rebase -x calc", "git clone -u calc").
+    let risky_short: &[char] = match command.as_str() {
+        "rebase" => &['x'],
+        "clone" => &['u', 'c'],
+        "ls-remote" => &['u'],
+        "format-patch" | "archive" => &['o'],
+        "grep" => &['O'],
+        _ => &[],
+    };
+    for arg in rest {
         let a = arg.to_ascii_lowercase();
         let name = a.split('=').next().unwrap_or("");
-        if RISKY.contains(&name) || a.starts_with("ext::") || a.contains("::") && a.starts_with("ext") {
-            return Some(format!("Roundtable doesn't run git with \"{arg}\": it could write outside the project or start another program."));
+        let long_risky = name.len() > 2 && name.starts_with("--") && RISKY.iter().any(|r| r.starts_with(name));
+        // A cluster of short options like "-ix" or one with its value attached like "-ucalc".
+        let short_risky = arg.starts_with('-') && !arg.starts_with("--") && arg.chars().skip(1).any(|c| risky_short.contains(&c));
+        if long_risky || short_risky || name == "-c" || a.starts_with("ext::") || a.contains("::") && a.starts_with("ext") {
+            return refuse(arg);
+        }
+    }
+    if matches!(command.as_str(), "clone" | "fetch" | "pull" | "push" | "ls-remote" | "remote") {
+        return git_address_problem(&command, rest);
+    }
+    None
+}
+
+/// Options of git's network commands that take their value as the NEXT argument
+/// ("--depth 1"), so that value isn't mistaken for the address or folder.
+const GIT_VALUE_OPTIONS: &[&str] = &[
+    "-o", "--origin", "-b", "--branch", "--reference", "--reference-if-able", "--depth", "--deepen", "--shallow-since", "--shallow-exclude", "-j", "--jobs", "--filter",
+    "--server-option", "--push-option", "--bundle-uri", "--ref-format", "--refmap", "--negotiation-tip", "--recurse-submodules-default", "--submodule-prefix", "-s", "--strategy",
+    "-X", "--strategy-option", "--repo", "--sort", "-t", "--track", "-m", "--master",
+];
+
+/// Where a git address or folder would reach outside the project or use something other than https://.
+/// Returns why, or None. "origin", "HEAD:main" and https:// addresses are fine.
+fn git_location_problem(value: &str) -> Option<&'static str> {
+    let v = value.to_ascii_lowercase();
+    let drive = v.len() >= 2 && v.as_bytes()[0].is_ascii_alphabetic() && v.as_bytes()[1] == b':';
+    if v.contains("://") && !v.starts_with("https://") {
+        return Some("only https:// addresses are allowed");
+    }
+    if v.starts_with("https://") {
+        return None;
+    }
+    if drive || v.starts_with(['/', '\\', '~']) || v.contains('\\') || v.split('/').any(|p| p == ".." || p == ".") {
+        return Some("it points at a folder outside the project");
+    }
+    // user@host:path is an ssh address.
+    if let (Some(at), Some(colon)) = (v.find('@'), v.find(':')) {
+        if at < colon {
+            return Some("only https:// addresses are allowed");
+        }
+    }
+    None
+}
+
+/// Check the addresses and folders of clone, fetch, pull, push, ls-remote and remote.
+fn git_address_problem(command: &str, rest: &[String]) -> Option<String> {
+    let refuse = |arg: &str, why: &str| Some(format!("Roundtable doesn't run git with \"{arg}\": {why}. Use an https:// address (for example https://github.com/you/project.git) or a remote name like origin."));
+    // First, no argument at all may name a folder outside the project or a non-https address
+    // (option values too: "--reference C:\other", "--repo=C:\x").
+    for a in rest {
+        let value = if a.starts_with('-') { a.split_once('=').map(|(_, v)| v).unwrap_or("") } else { a.as_str() };
+        if let Some(why) = git_location_problem(value) {
+            return refuse(a, why);
+        }
+    }
+    // The plain (non-option) arguments, skipping the values of options like "--depth 1".
+    let mut plain: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        let a = rest[i].as_str();
+        if a == "--" {
+            plain.extend(rest[i + 1..].iter().map(String::as_str));
+            break;
+        }
+        if !a.starts_with('-') {
+            plain.push(a);
+        } else if GIT_VALUE_OPTIONS.contains(&a) {
+            i += 1; // its value
+        }
+        i += 1;
+    }
+    let is_name = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    match command {
+        // git clone <https address> [folder inside the project]
+        "clone" => {
+            let source = plain.first().copied().unwrap_or("");
+            if !source.to_ascii_lowercase().starts_with("https://") {
+                return refuse(source, "Roundtable only clones from https:// addresses");
+            }
+            if let Some(target) = plain.get(1) {
+                if !inside_project(target) {
+                    return refuse(target, "the new folder must be inside the project");
+                }
+            }
+        }
+        // git fetch|pull|push|ls-remote [<remote name or https address>] [refs...]
+        "fetch" | "pull" | "push" | "ls-remote" => {
+            if let Some(remote) = plain.first() {
+                if !remote.to_ascii_lowercase().starts_with("https://") && !is_name(remote) {
+                    return refuse(remote, "only https:// addresses are allowed");
+                }
+            }
+        }
+        // git remote add|set-url <name> <https address>
+        _ => {
+            if matches!(plain.first().map(|s| s.to_ascii_lowercase()).as_deref(), Some("add" | "set-url")) {
+                if let Some(url) = plain.get(2) {
+                    if !url.to_ascii_lowercase().starts_with("https://") {
+                        return refuse(url, "only https:// addresses are allowed");
+                    }
+                }
+            }
         }
     }
     None
@@ -1037,12 +1202,41 @@ fn stopped_runs() -> &'static std::sync::Mutex<std::collections::HashSet<String>
 }
 
 /// Stop button: end a running command and everything it started.
-#[tauri::command]
+/// `async`: taskkill can take a moment, so it never runs on the window's thread.
+#[tauri::command(async)]
 pub fn project_run_stop(run_id: String) {
-    if let Some(child) = runs().lock().unwrap().get_mut(&run_id) {
-        stopped_runs().lock().unwrap().insert(run_id.clone());
-        crate::cli::kill_tree(child);
+    if runs().lock().unwrap_or_else(|e| e.into_inner()).contains_key(&run_id) {
+        stopped_runs().lock().unwrap_or_else(|e| e.into_inner()).insert(run_id.clone());
+        // kill_in lets go of the list's lock while taskkill runs.
+        crate::cli::kill_in(runs(), &run_id);
     }
+}
+
+/// Stop every running project command (when Roundtable closes).
+pub fn stop_all_runs() {
+    let ids: Vec<String> = runs().lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+    for id in ids {
+        crate::cli::kill_in(runs(), &id);
+    }
+}
+
+/// An empty folder git uses as its hooks folder, so no hook script ever runs.
+/// The folder is made once and never deleted (two git runs at once would race on
+/// that); anything found inside it is removed, and git isn't run if it can't be.
+fn empty_hooks_dir(data: &Path) -> Result<PathBuf, String> {
+    let hooks = data.join("no-git-hooks");
+    std::fs::create_dir_all(&hooks).map_err(|e| format!("Couldn't prepare git ({e})."))?;
+    if let Ok(entries) = std::fs::read_dir(&hooks) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_dir = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
+            let _ = if is_dir { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        }
+    }
+    if std::fs::read_dir(&hooks).map(|mut d| d.next().is_some()).unwrap_or(true) {
+        return Err(format!("Couldn't empty Roundtable's git hooks folder ({}). Delete what's inside it, then try again.", hooks.to_string_lossy()));
+    }
+    Ok(hooks)
 }
 
 /// Run `program args...` in the project. Returns (exit code, the output, cut to 64 KB).
@@ -1066,6 +1260,10 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
     if program == "openscad" {
         if let Some(problem) = openscad_args_problem(&args) {
             return Err(problem);
+        }
+        // The same checks as every other file the app touches, including "no links".
+        for file in openscad_files(&args) {
+            safe_file(&project, file)?;
         }
     }
     let exe = crate::cli::find_program(&program).ok_or_else(|| match program.as_str() {
@@ -1092,14 +1290,13 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
             return Err(reason);
         }
         std::fs::create_dir_all(data.join("git")).map_err(|e| format!("Couldn't prepare git ({e})."))?;
-        // An empty hooks folder in Roundtable's own data, emptied before each use.
-        let hooks = data.join("no-git-hooks");
-        let _ = std::fs::remove_dir_all(&hooks);
-        std::fs::create_dir_all(&hooks).map_err(|e| format!("Couldn't prepare git ({e})."))?;
+        // An empty hooks folder in Roundtable's own data.
+        let hooks = empty_hooks_dir(&data)?;
         cmd.args(git_location_args(&git_dir, &project));
         cmd.args(git_safety_args(&hooks));
     }
-    cmd.args(&args).current_dir(&project).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // The longer PATH (as for the subscription apps), so npm can find node and so on.
+    cmd.args(&args).current_dir(&project).env("PATH", crate::cli::full_path_var()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1110,7 +1307,17 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
     crate::jobs::adopt(&child); // ends with Roundtable, even after a crash
     let mut stdout = child.stdout.take().ok_or("Couldn't read the output.")?;
     let mut stderr = child.stderr.take().ok_or("Couldn't read the output.")?;
-    runs().lock().unwrap().insert(run_id.clone(), child);
+    {
+        let mut map = runs().lock().unwrap_or_else(|e| e.into_inner());
+        if map.contains_key(&run_id) {
+            // Never replace a command that's still running (Stop would lose track of it).
+            drop(map);
+            crate::cli::kill_tree(&mut child);
+            let _ = child.wait();
+            return Err("That command is already running. Wait for it to finish, or press Stop, then try again.".to_string());
+        }
+        map.insert(run_id.clone(), child);
+    }
     // The output is read on two helper threads. They hand it over through a channel,
     // so if a program the command started keeps the output open (a dev server), we
     // stop waiting after a few seconds instead of waiting forever.
@@ -1135,9 +1342,14 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
                 break status.code().unwrap_or(-1);
             }
             Ok(None) if started.elapsed() > COMMAND_TIME_LIMIT => {
-                crate::cli::kill_tree(child);
-                let _ = child.wait();
-                map.remove(&run_id);
+                // Let go of the list while taskkill runs, then take the program out and wait for it.
+                drop(map);
+                crate::cli::kill_in(runs(), &run_id);
+                let child = runs().lock().unwrap_or_else(|e| e.into_inner()).remove(&run_id);
+                if let Some(mut child) = child {
+                    let _ = child.wait();
+                }
+                stopped_runs().lock().unwrap_or_else(|e| e.into_inner()).remove(&run_id);
                 break -2;
             }
             Ok(None) => {
@@ -1184,6 +1396,115 @@ mod tests {
         assert!(git_args_problem(&v(&["clone", "ext::sh -c calc"])).is_some());
         assert!(git_args_problem(&v(&["status"])).is_none());
         assert!(git_args_problem(&v(&["commit", "-m", "Add files"])).is_none());
+    }
+
+    #[test]
+    fn git_commands_that_start_programs_or_leave_the_project_are_refused() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for bad in [
+            &["rebase", "-x", "calc", "main"][..],
+            &["rebase", "-ixcalc", "main"],
+            &["rebase", "--exe=calc"],           // a shortened --exec
+            &["fetch", "--upload-p=calc", "origin"], // a shortened --upload-pack
+            &["clone", "-u", "calc", "https://github.com/a/b.git"],
+            &["clone", "-ccore.sshCommand=calc", "https://github.com/a/b.git"],
+            &["ls-remote", "-u", "calc", "origin"],
+            &["bisect", "run", "calc"],
+            &["difftool"],
+            &["mergetool"],
+            &["instaweb"],
+            &["filter-branch", "--tree-filter", "calc"],
+            &["grep", "-Ocalc", "x"],
+            &["grep", "--open-files-in-pager=calc", "x"],
+            &["format-patch", "-o", "C:/out", "HEAD~1"],
+            &["format-patch", "--output-directory=../out", "HEAD~1"],
+            &["archive", "-o", "../x.zip", "HEAD"],
+            &["bundle", "create", "C:/x.bundle", "HEAD"],
+            &["clone", "https://github.com/a/b.git", "../outside"],
+            &["clone", "https://github.com/a/b.git", "C:/outside"],
+            &["clone", "C:/Users/me/secret-repo", "copy"],
+            &["clone", "file:///C:/secret", "copy"],
+            &["clone", "--reference", "C:/other", "https://github.com/a/b.git"],
+            &["fetch", "http://example.com/a.git"],
+            &["fetch", "git@github.com:a/b.git"],
+            &["fetch", "-t", "C:\\other\\repo"],
+            &["push", "../other-repo", "main"],
+            &["push", "--repo=C:/x", "main"],
+            &["push", "ssh://github.com/a/b.git", "main"],
+            &["pull", "\\\\server\\share\\repo"],
+            &["remote", "add", "origin", "git@github.com:a/b.git"],
+            &["remote", "set-url", "origin", "http://example.com/a.git"],
+        ] {
+            assert!(git_args_problem(&v(bad)).is_some(), "{bad:?}");
+        }
+        for ok in [
+            &["push", "origin", "main"][..],
+            &["push", "-u", "origin", "main"],
+            &["push", "https://github.com/a/b.git", "HEAD:main"],
+            &["pull", "--rebase", "origin", "main"],
+            &["fetch", "--depth", "1", "origin"],
+            &["fetch"],
+            &["clone", "https://github.com/a/b.git"],
+            &["clone", "--depth", "1", "https://github.com/a/b.git", "vendor/b"],
+            &["remote", "add", "origin", "https://github.com/a/b.git"],
+            &["remote", "-v"],
+            &["rebase", "-i", "main"],
+            &["log", "--oneline", "-5"],
+            &["format-patch", "-1"],
+            &["bisect", "start"],
+            &["bundle", "verify", "x.bundle"],
+            &["grep", "-n", "todo"],
+        ] {
+            assert!(git_args_problem(&v(ok)).is_none(), "{ok:?}: {:?}", git_args_problem(&v(ok)));
+        }
+    }
+
+    #[test]
+    fn openscad_files_must_be_plain_visible_project_files() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for bad in [
+            vec!["-o", ".roundtable/project.json", "model.scad"],
+            vec!["-o", "out/.git/x.stl", "model.scad"],
+            vec!["-o", "m.stl", ".hidden/model.scad"],
+            vec!["-o", "NUL", "model.scad"],
+            vec!["-o", "con.stl", "model.scad"],
+            vec!["-o", "m.stl", "parts/aux.scad"],
+            vec!["-o", "out//m.stl", "model.scad"],
+            vec!["-o", "./m.stl", "model.scad"],
+        ] {
+            assert!(openscad_args_problem(&v(&bad)).is_some(), "{bad:?}");
+        }
+        let args = v(&["-o", "out/m.stl", "--export-format", "binstl", "-D", "w=4", "parts/m.scad"]);
+        assert!(openscad_args_problem(&args).is_none());
+        assert_eq!(openscad_files(&args), vec!["out/m.stl", "parts/m.scad"]);
+    }
+
+    #[test]
+    fn hooks_folder_is_emptied_and_kept() {
+        let data = temp("hooks");
+        let hooks = empty_hooks_dir(&data).unwrap();
+        std::fs::write(hooks.join("pre-commit"), "calc").unwrap();
+        std::fs::create_dir_all(hooks.join("sub")).unwrap();
+        assert_eq!(empty_hooks_dir(&data).unwrap(), hooks);
+        assert!(std::fs::read_dir(&hooks).unwrap().next().is_none(), "anything planted is removed");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_project_folder_that_is_a_link_is_refused() {
+        let root = temp("root-link");
+        let outside = temp("root-link-outside");
+        assert!(project_dir(&root, "real").is_ok(), "a folder that isn't made yet is fine");
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&outside, root.join("linked")).is_ok();
+        #[cfg(windows)]
+        let made = Command::new("cmd").args(["/C", "mklink", "/J"]).arg(root.join("linked")).arg(&outside).output().map(|o| o.status.success()).unwrap_or(false);
+        if made {
+            assert!(project_dir(&root, "linked").unwrap_err().contains("link"));
+        }
+        let _ = std::fs::remove_dir_all(root.join("linked")); // removes the link, not the folder it points to
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     #[test]

@@ -85,6 +85,7 @@ fn safe_parts(root: &Path, rel: &str) -> Result<PathBuf, String> {
             && !part.starts_with('.')
             && !part.ends_with('.')
             && !part.ends_with(' ')
+            && !crate::project_fs::is_device_name(part)
             && part.chars().all(|c| !c.is_control() && !matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'));
         if !ok {
             return Err(bad());
@@ -99,10 +100,18 @@ fn safe_parts(root: &Path, rel: &str) -> Result<PathBuf, String> {
 pub type BrainFile = (String, u64, u64);
 
 /// Every .md file in the brain (names starting with "." are skipped).
+/// A folder that is a link is still listed, but each real folder is read only once,
+/// so a link that points back up (a loop) can't make the list go on forever.
 pub fn list_files(root: &Path) -> Vec<BrainFile> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
+    let mut seen = std::collections::HashSet::new();
     while let Some(dir) = stack.pop() {
+        // The folder's real place on disk, with every link followed.
+        let real = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        if !seen.insert(real) {
+            continue;
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -182,7 +191,9 @@ pub fn move_note(root: &Path, from: &str, to: &str) -> Result<String, String> {
     if !src.is_file() {
         return Err(format!("{from} isn't in the notes folder any more."));
     }
-    let stem = to.trim_end_matches(".md");
+    // The name without its ending, in any letter case ("Trip.MD" -> "Trip"), so a
+    // second copy becomes "Trip (2).md", not "Trip.MD (2).md".
+    let stem = if to.to_ascii_lowercase().ends_with(".md") { &to[..to.len() - 3] } else { to };
     for n in 1..100 {
         let name = if n == 1 { to.to_string() } else { format!("{stem} ({n}).md") };
         let dest = safe_join(root, &name)?;
@@ -223,6 +234,11 @@ pub fn delete_target(root: &Path, rel: &str) -> Result<PathBuf, String> {
     // capitals can't reach the Brain itself or a note Roundtable needs.
     let real = |p: &Path| std::fs::canonicalize(p).ok();
     let target = real(&path);
+    // And a link inside the Brain that points somewhere else on the PC is never followed for a delete.
+    match (&target, real(root)) {
+        (Some(t), Some(r)) if t.starts_with(&r) => {}
+        _ => return Err(format!("{clean} is a link to a place outside the Brain, so Roundtable won't delete it. Remove the link in File Explorer instead.")),
+    }
     let kept = std::iter::once(root.to_path_buf())
         .chain(["me", "projects", "skills"].iter().map(|d| root.join(d)))
         .chain(STARTER_FILES.iter().map(|(p, _)| root.join(p)));
@@ -334,6 +350,9 @@ fn history_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 /// Save one earlier version of a note. `stamp` is the time in milliseconds (also its id).
 pub fn save_version(hist: &Path, rel: &str, text: &str, stamp: u128) -> Result<String, String> {
+    if text.len() as u64 > MAX_BYTES {
+        return Err("That note is too big to keep an earlier version of (over 1 MB).".to_string());
+    }
     let dir = safe_join(hist, rel)?; // a folder named like the note, e.g. ...\learnings.md\
     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't keep the earlier version ({e})."))?;
     // Always newer than the newest kept version, even if the PC's clock went back.
@@ -377,7 +396,12 @@ pub fn read_version(hist: &Path, rel: &str, id: &str) -> Result<String, String> 
     if id.is_empty() || id.len() > 20 || !id.chars().all(|c| c.is_ascii_digit()) {
         return Err("That earlier version isn't there.".to_string());
     }
-    let bytes = std::fs::read(safe_join(hist, rel)?.join(format!("{id}.md"))).map_err(|_| "That earlier version isn't there any more.".to_string())?;
+    let file = safe_join(hist, rel)?.join(format!("{id}.md"));
+    let size = std::fs::metadata(&file).map_err(|_| "That earlier version isn't there any more.".to_string())?.len();
+    if size > MAX_BYTES {
+        return Err("That earlier version is too big to open here (over 1 MB).".to_string());
+    }
+    let bytes = std::fs::read(&file).map_err(|_| "That earlier version isn't there any more.".to_string())?;
     String::from_utf8(bytes).map_err(|_| "That earlier version isn't UTF-8 text.".to_string())
 }
 
@@ -506,6 +530,81 @@ mod tests {
         assert!(!root.join("projects").join("old-trip").exists());
         assert!(!root.join("dup.md").exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn device_names_are_refused() {
+        let root = Path::new("C:/brain");
+        for bad in ["con.md", "NUL.md", "projects/aux/goal.md", "com1.md", "lpt9/x.md"] {
+            assert!(safe_join(root, bad).is_err(), "{bad} should be refused");
+        }
+        assert!(safe_join(root, "console.md").is_ok(), "only the exact device names");
+    }
+
+    #[test]
+    fn moving_keeps_one_ending_whatever_its_letter_case() {
+        let root = std::env::temp_dir().join(format!("rt-brain-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write_note(&root, "a.md", "a").unwrap();
+        write_note(&root, "b.md", "b").unwrap();
+        write_note(&root, "archive/Trip.MD", "taken").unwrap();
+        assert_eq!(move_note(&root, "a.md", "archive/Trip.MD").unwrap(), "archive/Trip (2).md");
+        write_note(&root, "archive/Trip (2).md", "taken too").unwrap();
+        assert_eq!(move_note(&root, "b.md", "archive/Trip.MD").unwrap(), "archive/Trip (3).md");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_link_loop_in_the_brain_is_listed_once() {
+        let root = std::env::temp_dir().join(format!("rt-brain-loop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write_note(&root, "projects/note.md", "x").unwrap();
+        // projects/back -> the brain itself: a loop.
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&root, root.join("projects").join("back")).is_ok();
+        #[cfg(windows)]
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(root.join("projects").join("back")).arg(&root).output().map(|o| o.status.success()).unwrap_or(false);
+        let files = list_files(&root);
+        assert_eq!(files.iter().filter(|f| f.0.ends_with("note.md")).count(), 1, "made a link: {made}");
+        if made {
+            // A delete through the loop's link reaches the Brain itself, so it's refused.
+            assert!(delete_target(&root, "projects/back").is_err());
+            let _ = std::fs::remove_dir(root.join("projects").join("back"));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_link_out_of_the_brain_is_not_deleted() {
+        let root = std::env::temp_dir().join(format!("rt-brain-out-{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("rt-brain-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("projects")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&outside, root.join("projects").join("out")).is_ok();
+        #[cfg(windows)]
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(root.join("projects").join("out")).arg(&outside).output().map(|o| o.status.success()).unwrap_or(false);
+        if made {
+            assert!(delete_target(&root, "projects/out").unwrap_err().contains("outside the Brain"));
+            let _ = std::fs::remove_dir(root.join("projects").join("out"));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn earlier_versions_have_the_same_size_limit_as_notes() {
+        let hist = std::env::temp_dir().join(format!("rt-brain-hist-big-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&hist);
+        let big = "x".repeat(MAX_BYTES as usize + 1);
+        assert!(save_version(&hist, "learnings.md", &big, 1).unwrap_err().contains("too big"));
+        // A big file put there by hand isn't read into memory either.
+        let dir = safe_join(&hist, "learnings.md").unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("5.md"), &big).unwrap();
+        assert!(read_version(&hist, "learnings.md", "5").unwrap_err().contains("too big"));
+        let _ = std::fs::remove_dir_all(&hist);
     }
 
     #[test]

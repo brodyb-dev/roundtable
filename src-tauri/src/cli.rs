@@ -160,8 +160,20 @@ fn runs() -> &'static Mutex<HashMap<String, Child>> {
 }
 
 fn kill_run(run_id: &str) {
-    if let Some(child) = runs().lock().unwrap().get_mut(run_id) {
-        kill_tree(child);
+    kill_in(runs(), run_id);
+}
+
+/// End the program running under `run_id` in `map`, and everything it started.
+/// The list's lock is NOT held while taskkill runs (it can take a second or two),
+/// so other runs can keep checking on their own programs meanwhile.
+pub(crate) fn kill_in(map: &Mutex<HashMap<String, Child>>, run_id: &str) {
+    let Some(pid) = map.lock().unwrap_or_else(|e| e.into_inner()).get(run_id).map(Child::id) else { return };
+    kill_tree_by_pid(pid);
+    // Then the top program itself, if it's still the same one.
+    if let Some(child) = map.lock().unwrap_or_else(|e| e.into_inner()).get_mut(run_id) {
+        if child.id() == pid {
+            let _ = child.kill();
+        }
     }
 }
 
@@ -170,18 +182,54 @@ fn kill_run(run_id: &str) {
 /// their own child, so killing only the launcher would leave the real one running.
 /// taskkill /T (part of Windows) ends the whole tree; no extra crate is needed.
 pub(crate) fn kill_tree(child: &mut Child) {
+    kill_tree_by_pid(child.id());
+    let _ = child.kill();
+}
+
+/// The taskkill half of kill_tree: ends the programs a process started (Windows only;
+/// elsewhere the caller's child.kill() is all there is).
+pub(crate) fn kill_tree_by_pid(pid: u32) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         let windir = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
         let _ = Command::new(windir.join("System32").join("taskkill.exe"))
-            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .args(["/T", "/F", "/PID", &pid.to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .creation_flags(0x0800_0000) // no console window
             .status();
     }
-    let _ = child.kill();
+    #[cfg(not(windows))]
+    let _ = pid;
+}
+
+/// Stop every subscription-app run (when Roundtable closes).
+pub fn stop_all() {
+    let ids: Vec<String> = runs().lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+    for id in ids {
+        kill_run(&id);
+    }
+}
+
+/// Most error output kept from an app (its last lines are what's shown).
+const MAX_ERR_BYTES: usize = 16_000;
+
+/// Read everything from `r`, keeping only the LAST `max` bytes, so a chatty
+/// program can't fill the PC's memory.
+fn read_tail(r: &mut impl Read, max: usize) -> Vec<u8> {
+    let mut kept: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 8192];
+    while let Ok(n) = r.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        kept.extend_from_slice(&buf[..n]);
+        if kept.len() > max {
+            kept.drain(..kept.len() - max);
+        }
+    }
+    kept
 }
 
 /// Run ids are made by the app: letters and numbers only (they name a folder).
@@ -291,7 +339,17 @@ fn run_in(exe: PathBuf, args: &[&str], strip_env: &[&str], folder: &std::path::P
     let mut stdin = child.stdin.take().ok_or("Couldn't talk to the app.")?;
     let stdout = child.stdout.take().ok_or("Couldn't read the app's answer.")?;
     let mut stderr = child.stderr.take().ok_or("Couldn't read the app's errors.")?;
-    runs().lock().unwrap().insert(run_id.clone(), child);
+    {
+        let mut map = runs().lock().unwrap_or_else(|e| e.into_inner());
+        if map.contains_key(&run_id) {
+            // Never replace a run that's still going (Stop would lose track of it).
+            drop(map);
+            kill_tree(&mut child);
+            let _ = child.wait();
+            return Err("That question is already running. Wait for it to finish, or press Stop, then try again.".to_string());
+        }
+        map.insert(run_id.clone(), child);
+    }
 
     // Write the question, then close stdin so the app knows it's complete.
     std::thread::spawn(move || {
@@ -300,15 +358,18 @@ fn run_in(exe: PathBuf, args: &[&str], strip_env: &[&str], folder: &std::path::P
     // Collect error output in the background (used for "not signed in" hints).
     let (err_tx, err_rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stderr.read_to_string(&mut text);
-        let _ = err_tx.send(text);
+        let tail = read_tail(&mut stderr, MAX_ERR_BYTES);
+        let _ = err_tx.send(String::from_utf8_lossy(&tail).into_owned());
     });
-    // Time limit: stop the app if it runs too long.
+    // Time limit: stop the app if it runs too long. The timer waits on a channel
+    // instead of sleeping, so it ends as soon as the run does (dropping `done_tx`),
+    // and an old timer can never stop a later run that got the same id.
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
     let timer_id = run_id.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(TIME_LIMIT);
-        kill_run(&timer_id);
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = done_rx.recv_timeout(TIME_LIMIT) {
+            kill_run(&timer_id);
+        }
     });
 
     let mut reader = BufReader::new(stdout);
@@ -321,12 +382,14 @@ fn run_in(exe: PathBuf, args: &[&str], strip_env: &[&str], folder: &std::path::P
                 let line = String::from_utf8_lossy(&buf).trim().to_string();
                 if !line.is_empty() && on_line.send(line).is_err() {
                     kill_run(&run_id); // the window went away
+                    break;
                 }
             }
         }
     }
+    drop(done_tx); // the run is over: the timer thread ends now
 
-    let child = runs().lock().unwrap().remove(&run_id);
+    let child = runs().lock().unwrap_or_else(|e| e.into_inner()).remove(&run_id);
     let code = child.and_then(|mut c| c.wait().ok()).and_then(|s| s.code()).unwrap_or(-1);
     // At most 5 s: a program the app started may keep the error output open.
     let err_text = err_rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default();
@@ -336,7 +399,8 @@ fn run_in(exe: PathBuf, args: &[&str], strip_env: &[&str], folder: &std::path::P
 }
 
 /// Stop button: end a running question.
-#[tauri::command]
+/// `async`: taskkill can take a moment, so it never runs on the window's thread.
+#[tauri::command(async)]
 pub fn cli_stop(run_id: String) {
     kill_run(&run_id);
 }
@@ -381,6 +445,21 @@ mod tests {
         let _ = out.read_to_end(&mut sink); // ends only when ping (the grandchild) is gone too
         assert!(started.elapsed() < Duration::from_secs(10), "the whole tree stopped");
         let _ = child.wait();
+    }
+
+    #[test]
+    fn error_output_keeps_only_its_last_part() {
+        let text: Vec<u8> = (0..50_000u32).map(|i| b'a' + (i % 26) as u8).collect();
+        let tail = read_tail(&mut &text[..], 1000);
+        assert_eq!(tail.len(), 1000);
+        assert_eq!(&tail[..], &text[text.len() - 1000..]);
+        assert_eq!(read_tail(&mut &b"short"[..], 1000), b"short");
+    }
+
+    #[test]
+    fn stopping_an_unknown_run_does_nothing() {
+        kill_run("not-running-123");
+        stop_all();
     }
 
     #[test]

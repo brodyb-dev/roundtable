@@ -48,12 +48,37 @@ fn servers() -> &'static Mutex<HashMap<String, Server>> {
     S.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Settings a tool server's key may never replace: Windows' own (the same list as
+/// RESERVED in src/lib/mcp/servers.js, which tests/mcpEnv.test.js checks) plus ones
+/// that make a program load other code when it starts.
+const BLOCKED_ENV: &[&str] = &[
+    "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+    "NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONEXECUTABLE",
+];
+
+/// Pure: why a tool server's setting name can't be used, or None. Letter case doesn't
+/// matter (Windows ignores it). DYLD_* (macOS) is refused as a group.
+pub fn env_problem(name: &str) -> Option<String> {
+    let upper = name.trim().to_ascii_uppercase();
+    if upper.is_empty() || !upper.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Some("A tool server's key needs a name of letters, numbers and _ only. Fix it in Settings > Tools.".to_string());
+    }
+    if BLOCKED_ENV.contains(&upper.as_str()) || upper.starts_with("DYLD_") {
+        return Some(format!("{name} can't be set for a tool server (it changes which programs or code run). Remove it in Settings > Tools, then turn the server on again."));
+    }
+    None
+}
+
 /// Start a local MCP server. Each line it prints goes to `on_line`. Returns at once.
-#[tauri::command]
+/// `async`: stopping an older copy first can take a moment, so it never runs on the window's thread.
+#[tauri::command(async)]
 pub fn mcp_start(id: String, command: String, args: Vec<String>, env: HashMap<String, String>, on_line: Channel<String>) -> Result<(), String> {
     mcp_stop(id.clone());
     if command.trim().is_empty() {
         return Err("Type the program to start, for example npx.".to_string());
+    }
+    if let Some(problem) = env.keys().find_map(|k| env_problem(k)) {
+        return Err(problem);
     }
     let program = crate::cli::find_program(command.trim()).unwrap_or_else(|| command.trim().into());
     let mut cmd = Command::new(program);
@@ -122,6 +147,8 @@ pub fn mcp_start(id: String, command: String, args: Vec<String>, env: HashMap<St
 
 /// Send one JSON-RPC message (one line) to a running local server.
 /// Async (off the window's thread), and the list's lock is let go before writing.
+/// The write itself can wait (a busy server reads slowly), so it runs on a thread
+/// meant for waiting (`spawn_blocking`), never on the app's shared async threads.
 #[tauri::command]
 pub async fn mcp_send(id: String, line: String) -> Result<(), String> {
     if line.contains('\n') {
@@ -131,12 +158,17 @@ pub async fn mcp_send(id: String, line: String) -> Result<(), String> {
         let all = servers().lock().unwrap_or_else(|e| e.into_inner());
         all.get(&id).map(|s| s.stdin.clone()).ok_or("That tool server isn't running. Turn it on in Settings > Tools.")?
     };
-    let mut pipe = stdin.lock().unwrap_or_else(|e| e.into_inner());
-    pipe.write_all(format!("{line}\n").as_bytes()).and_then(|_| pipe.flush()).map_err(|e| format!("Couldn't reach the tool server ({e})."))
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut pipe = stdin.lock().unwrap_or_else(|e| e.into_inner());
+        pipe.write_all(format!("{line}\n").as_bytes()).and_then(|_| pipe.flush()).map_err(|e| format!("Couldn't reach the tool server ({e})."))
+    })
+    .await
+    .map_err(|e| format!("Couldn't reach the tool server ({e}). Turn it off and on again in Settings > Tools."))?
 }
 
 /// Stop a local server (closing its input first, then ending it and every program it started).
-#[tauri::command]
+/// `async`: ending the program can take a moment, so it never runs on the window's thread.
+#[tauri::command(async)]
 pub fn mcp_stop(id: String) {
     let server = servers().lock().unwrap().remove(&id);
     if let Some(s) = server {
@@ -211,5 +243,20 @@ mod tests {
         assert!(allowed_pattern("https://*.com").is_err());
         assert!(allowed_pattern("https://a.com\"},{\"url\":\"https://x").is_err());
         assert_eq!(json_string("a\"b\\c\nd"), "\"a\\\"b\\\\c\\nd\"");
+    }
+
+    #[test]
+    fn env_names_that_change_which_programs_run_are_refused() {
+        // Everything tests/mcpEnv.test.js expects the JS side to refuse is refused here too.
+        for bad in ["PATH", "path", "WINDIR", "UserProfile", "LOCALAPPDATA", "PathExt", "ComSpec", "SystemRoot"] {
+            assert!(env_problem(bad).is_some(), "{bad}");
+        }
+        // Plus names that make node, python or the system loader run other code.
+        for bad in ["NODE_OPTIONS", "node_options", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "dyld_library_path", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "", "A B", "X=Y"] {
+            assert!(env_problem(bad).is_some(), "{bad}");
+        }
+        for ok in ["MESHY_API_KEY", "LOG_LEVEL", "PYTHONIOENCODING", "PYTHONUNBUFFERED", "TAVILY_API_KEY"] {
+            assert!(env_problem(ok).is_none(), "{ok}");
+        }
     }
 }
