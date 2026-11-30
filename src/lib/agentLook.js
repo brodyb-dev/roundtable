@@ -4,7 +4,7 @@
 // Since 2026-11-29 every picture is a pixel person (lib/pixelPerson.js), the same people as
 // the Projects office. The ids (king, knight...) stay so saved agents keep their look.
 //
-// The 8 icons and 6 colors come from the owner's Gemini mockup
+// The first 8 icons and the 6 colors come from the owner's Gemini mockup (6 more pixel people since 2026-11-30)
 // (gemini-code-1794519636074.ts), ported from React to plain SVG text.
 // Each color has a dark-theme and a light-theme version, so card borders
 // and arrows reach 3:1 contrast on every card background (WCAG 1.4.11).

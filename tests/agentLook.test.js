@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { AGENT_ICONS, ACCENTS, BACKGROUNDS, DEFAULT_LOOKS, lookOf, accentHex, iconSvg, contrastRatio, AGENT_PORTRAITS, portraitSvg, boardColumns, layoutForWidth, cardTone, arrowStyle, ARROW_COLORS } from "../src/lib/agentLook.js";
 import { readFileSync } from "node:fs";
 
-test("8 icons and 6 colors, with unique ids", () => {
+test("14 icons (the first 8 unchanged) and 6 colors, with unique ids", () => {
   // The first 8 ids never change (saved agents keep their picture); 6 more were added on 2026-11-30.
   assert.deepEqual(AGENT_ICONS.map((i) => i.id), ["king", "knight", "mage", "scout", "advisor", "guardian", "scribe", "cartographer", "architect", "systems", "designer", "analyst", "editor", "planner"]);
   assert.deepEqual(ACCENTS.map((c) => c.id), ["sky", "amber", "emerald", "rose", "violet", "slate"]);

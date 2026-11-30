@@ -932,6 +932,7 @@ class Office {
     add(70, 3, 1, () => { const p = P(70, 3); px(c, "#cfd5df", p.x - 2, p.y - 8, 5, 8); px(c, "#9aa0ab", p.x, p.y - 12, 1, 4); px(c, "#2f6b3d", p.x - 1, p.y - 24, 3, 12); px(c, "#8dffa4", p.x, p.y - 24, 1, 12); }); // the green laser sword on its stand, at the end of the wall
     add(70, 140, 1, () => plant(c, 66, 136, t, 1.1));
     add(32, 60, 1, () => this.brainShelf(c, t)); // the Brain shelf, against the Lead's office wall
+    add(32, 66, 1, () => this.shelfFloorGlow(c, t), 0); // its pool of light: on the floor, under anyone walking by
     add(155, 137, 1, () => this.weightedCube(c));
     add(141, 111, 1, () => this.dinos(c), 1 + 141 + 111); // on the meeting table, drawn after it
     // the kitchen: cabinets and counter (sink, coffee maker, microwave, the pie), upper cabinets, the fridge
@@ -1135,11 +1136,19 @@ class Office {
       for (const [col, bw] of books) { if (x + bw > x0 + w - 1) break; if (col) fillPoly(c, faceY(x, x + bw, fy, z, z + 7 - (bw === 2 ? 1 : 0)), col); x += bw + 0.5; }
     }
     // In use: the books glow, and a soft pool of the same light spreads on the floor in front.
-    if (glow) { c.globalAlpha = 0.45 * pulse; fillPoly(c, faceY(x0 + 1, x0 + w - 1, fy, 1, h - 1), glow.color); c.globalAlpha = 0.25 * pulse; fillPoly(c, floorRect(x0 - 2, fy, x0 + w + 2, fy + 8), glow.color); c.globalAlpha = 1; }
+    if (glow) { c.globalAlpha = 0.45 * pulse; fillPoly(c, faceY(x0 + 1, x0 + w - 1, fy, 1, h - 1), glow.color); c.globalAlpha = 1; }
     const o = OUTL;
     line(c, P(x0, fy, 0), P(x0 + w, fy, 0), o); line(c, P(x0, fy, h), P(x0 + w, fy, h), o);
     line(c, P(x0, fy, 0), P(x0, fy, h), o); line(c, P(x0 + w, fy, 0), P(x0 + w, fy, h), o);
     line(c, P(x0 + w, y0, h), P(x0 + w, fy, h), o); line(c, P(x0 + w, y0, 0), P(x0 + w, y0, h), o); line(c, P(x0, y0, h), P(x0 + w, y0, h), o);
+  }
+  shelfFloorGlow(c, t) {
+    const g = this.shelfGlow && performance.now() < this.shelfGlow.until ? this.shelfGlow : null;
+    if (!g) return;
+    const { x: x0, y: y0, w, d } = BRAIN_SHELF;
+    c.globalAlpha = 0.25 * (0.55 + 0.45 * Math.sin(t * 6));
+    fillPoly(c, floorRect(x0 - 2, y0 + d, x0 + w + 2, y0 + d + 8), g.color);
+    c.globalAlpha = 1;
   }
   /** A seat used the Brain: the shelf glows (amber = read, green = saved, violet = suggested). */
   glowShelf(direction) {

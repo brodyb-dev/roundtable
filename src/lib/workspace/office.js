@@ -46,6 +46,13 @@ export const standOfDesk = (d) => (d.face === "f" ? { x: d.x + 12, y: d.y - 14 }
 /** A desk chair's footprint. */
 const chairOf = (d) => (d.face === "f" ? { x: d.x + 9, y: d.y - 7, w: 6, d: 6 } : { x: d.x + 9, y: d.y + 13, w: 6, d: 6 });
 
+/**
+ * The Brain shelf (2026-11-30): against the Lead's office front wall, on the main-room side, facing
+ * the room (the left wall below the door is the whiteboard's).
+ * Its books glow when a seat reads a note (amber), saves one (green) or suggests one (violet).
+ */
+export const BRAIN_SHELF = { x: 20, y: 57, w: 24, d: 6, h: 20 };
+
 /** Furniture footprints, for walking around them. */
 export const OBSTACLES = [
   ...DESKS.map((d) => ({ x: d.x, y: d.y, w: 24, d: 12 })),
@@ -63,16 +70,9 @@ export const OBSTACLES = [
   { x: 192, y: 82, w: 10, d: 12 }, // the arcade cabinet, against the wall
   { x: 192, y: 128, w: 14, d: 14 }, // the blue police box, against the wall
   { x: 250, y: 30, w: 8, d: 8 }, // kitchen plant
-  { x: 20, y: 57, w: 24, d: 6 }, // the Brain shelf, against the Lead's office wall (main-room side): BRAIN_SHELF below
+  { x: BRAIN_SHELF.x, y: BRAIN_SHELF.y, w: BRAIN_SHELF.w, d: BRAIN_SHELF.d }, // the Brain shelf, against the Lead's office wall (main-room side)
   { x: 152, y: 134, w: 6, d: 6 }, // the grey weighted cube, on the floor by the copier
 ];
-
-/**
- * The Brain shelf (2026-11-30): against the Lead's office front wall, on the main-room side, facing
- * the room (the left wall below the door is the whiteboard's).
- * Its books glow when a seat reads a note (amber), saves one (green) or suggests one (violet).
- */
-export const BRAIN_SHELF = { x: 20, y: 57, w: 24, d: 6, h: 20 };
 
 /**
  * Small sci-fi nods with a hover note (Roundtable's own words). Each stands where nobody walks:
@@ -507,7 +507,9 @@ export function projectTalk(project, key, rand = Math.random) {
   const mine = tasks.find((t) => t.seat === key && t.state !== "passed");
   if (mine) opts.push(`Next for me: ${short(mine.title)}`);
   const last = (run.results ?? []).at(-1);
-  if (last?.handoff && key !== String(last.seat).toLowerCase()) opts.push(`Read the ${last.seat}'s notes. Helpful!`);
+  // results[].seat is the seat's NAME ("Researcher 2", or a custom name); `key` is its key: compare names.
+  const myName = (project.seats ?? []).find((s) => seatKey(s) === key)?.name;
+  if (last?.handoff && last.seat !== myName) opts.push(`Read the ${last.seat}'s notes. Helpful!`);
   if (run.status === "done") opts.push("We finished it. Nice work, team!");
   return opts.length ? opts[Math.min(opts.length - 1, Math.floor(rand() * opts.length))] : null;
 }

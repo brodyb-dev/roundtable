@@ -987,7 +987,8 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
         const taken = takeActions(text);
         text = taken.text;
         // A comparison keeps each Builder's work in its own folder.
-        if (attemptDir) for (const a of taken.actions) if (a.path && !a.path.startsWith(attemptDir)) a.path = attemptDir + String(a.path).replace(/^[\\/]+/, "");
+        // (A part-of-file edit remembers the original: its copy in the attempt folder doesn't exist yet.)
+        if (attemptDir) for (const a of taken.actions) if (a.path && !a.path.startsWith(attemptDir)) (a.type === "edit" && (a.from = a.path)), (a.path = attemptDir + String(a.path).replace(/^[\\/]+/, ""));
         // Count the writes and deletes that really happen ({ ...x } copies an object, so only
         // this call's `files` is swapped), since a rewrite can keep a file's size.
         const counting = { ...deps.files, write: async (p, t) => (await deps.files.write(p, t), wrote++), remove: async (p) => (await deps.files.remove(p), wrote++) };
@@ -1115,7 +1116,8 @@ export async function applyActions(project, deps, actions, label, seatName = "An
         noteMade(project, a.path, "saved");
       } else if (a.type === "edit") {
         // Each "find" must be in the file exactly once, so the change lands where the AI meant.
-        let text = await deps.files.read(a.path);
+        // In a comparison the attempt's copy may not exist yet: start from the project's own file.
+        let text = await deps.files.read(a.path).catch((err) => (a.from ? deps.files.read(a.from) : Promise.reject(err)));
         const missed = [];
         for (const e of a.edits) {
           const done = applySingleEdit(text, e.find, e.replace); // also matches when only the line endings differ
