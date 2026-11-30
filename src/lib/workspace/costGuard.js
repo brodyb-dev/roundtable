@@ -28,7 +28,7 @@ export function callCost(modelId, promptText, kind = "chat", overrides = {}) {
  * @param {{tasks, seats, promptChars: number, cap: number, overrides?}} p
  * @returns {{ low: number, high: number, unknown: boolean }}  unknown = some model has no known price
  */
-export function estimateRun({ tasks, seats, promptChars = 4000, cap = 3, overrides = {}, asks = false }) {
+export function estimateRun({ tasks, seats, promptChars = 4000, cap = 3, overrides = {}, asks = false, fixRound = false }) {
   const prompt = "x".repeat(promptChars);
   let low = 0;
   let high = 0;
@@ -50,6 +50,8 @@ export function estimateRun({ tasks, seats, promptChars = 4000, cap = 3, overrid
     if (asks) high += add(worker, "research", 1) + add(worker, kind, 1); // a possible question to a teammate: their answer, then the task again
   }
   const summary = add(seatOf("lead"), "summary", 1);
+  // "Run to the end" may add a fix round: a whole-project check, a plan, and about one task's work and review.
+  if (fixRound && tasks.length) high += add(seatOf("lead"), "review", 1) + add(seatOf("lead"), "plan", 1) + high / Math.max(1, tasks.length) / Math.max(1, cap);
   return { low: low + summary, high: high + summary, unknown };
 }
 

@@ -28,6 +28,9 @@ export const ACTIONS_HOW = `You can change the project's files. To create or rep
 <rt-file path="folder/name.ext">
 ...the complete file...
 </rt-file>
+To change PART of an existing file (best for small fixes: much cheaper than rewriting it), copy the exact text you're changing:
+<rt-edit path="folder/name.ext"><find>exact text that is in the file now</find><replace>the new text</replace></rt-edit>
+(Several find/replace pairs can go in one rt-edit. Each "find" must appear exactly once in the file.)
 To delete a file: <rt-delete path="name.ext"/>
 To run a command in the project folder (python, py, node, npm or git only): <rt-run>python main.py</rt-run>
 Rules: paths are relative to the project folder; never write outside it; no secrets or keys in files; the person approves deletes and commands before they happen. Outside the blocks, say briefly what you changed and why.`;
@@ -109,6 +112,15 @@ export function takeActions(answer) {
     if (actions.length >= MAX_ACTIONS) return problems.push(`More than ${MAX_ACTIONS} changes in one answer: the rest were left out.`);
     actions.push(a);
   };
+  // Part-of-file edits first: <rt-edit path="..."><find>...</find><replace>...</replace></rt-edit>
+  text = text.replace(/<rt-edit\s+path\s*=\s*["']([^"'<>]{1,240})["']\s*>([\s\S]*?)<\/rt-edit>/gi, (_, filePath, body) => {
+    const clean = cleanFilePath(filePath);
+    const edits = [...body.matchAll(/<find>([\s\S]*?)<\/find>\s*<replace>([\s\S]*?)<\/replace>/gi)].map((m) => ({ find: m[1], replace: m[2] })).filter((e) => e.find);
+    if (!clean) problems.push(`"${filePath}" isn't a file name inside the project, so it wasn't changed.`);
+    else if (!edits.length) problems.push(`The change to ${clean} had no find/replace pair, so nothing was changed.`);
+    else add({ type: "edit", path: clean, edits });
+    return "";
+  });
   // Each block is removed from the text; the loop reports what happened ("Saved menu.html.").
   text = text.replace(ANY_BLOCK, (_, filePath, body, deletePath, runLine) => {
     if (filePath !== undefined) {

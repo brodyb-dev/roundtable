@@ -87,9 +87,11 @@ export function suggestSeating(models) {
   const price = (m) => { const p = priceFor(m.id); return p ? p.input + p.output * 2 : 999; };
   const capable = byStrength.filter((m) => m.provider !== "cli" && strength(m) >= 70);
   const cheapest = (list) => [...list].sort((a, b) => price(a) - price(b) || strength(b) - strength(a))[0];
-  const lead = cheapest(capable) ?? byStrength.find((m) => m.provider !== "cli") ?? byStrength[0];
+  // The Lead plans and steps in when a task is stuck, so it gets a mid-tier AI (strength 80+) when there is one.
+  const lead = cheapest(capable.filter((m) => strength(m) >= 80)) ?? cheapest(capable) ?? byStrength.find((m) => m.provider !== "cli") ?? byStrength[0];
   const reviewer = cheapest(capable.filter((m) => builder && family(m) !== family(builder))) ?? cheapest(capable.filter((m) => m !== builder)) ?? byStrength.find((m) => m !== builder) ?? byStrength[0];
-  const local = usable.filter((m) => m.kind === "local").sort((a, b) => strength(b) - strength(a))[0];
+  // A local Researcher only if it's big enough to be useful (7B or more); tiny ones guess too much.
+  const local = usable.filter((m) => m.kind === "local" && canEditFiles(m)).sort((a, b) => strength(b) - strength(a))[0];
   const researcher = local ?? [...usable].sort((a, b) => strength(a) - strength(b))[0];
   const ids = { lead: lead.id, builder: builder?.id ?? null, reviewer: reviewer.id, researcher: researcher.id };
   const label = (m) => m?.label ?? "nobody";

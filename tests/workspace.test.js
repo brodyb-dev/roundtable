@@ -158,7 +158,7 @@ test("suggested seating: a different company reviews, a local AI researches", ()
   ];
   const { seats, reason } = suggestSeating(models);
   const by = Object.fromEntries(seats.map((s) => [s.role, s.modelId]));
-  assert.equal(by.lead, "deepseek-chat", "the cheapest capable AI leads (plans cost much less)");
+  assert.equal(by.lead, "claude-opus-5-5", "the cheapest AI of strength 80+ leads (here the only one)");
   assert.equal(by.builder, "claude-opus-5-5");
   assert.equal(by.reviewer, "deepseek-chat");
   assert.equal(by.researcher, "ollama:qwen3:8b");
@@ -444,4 +444,60 @@ test("a Reviewer that can't see the work is told apart from one that judges it",
 test("Ask before each file change: saves wait for a click only when the switch is on", () => {
   assert.equal(gateFor({ type: "write", path: "a.txt" }), null);
   assert.equal(gateFor({ type: "write", path: "a.txt" }, "Builder", { askWrites: true }).kind, "write");
+});
+
+test("part-of-file edits are read from an answer", async () => {
+  const { takeActions } = await import("../src/lib/workspace/actions.js");
+  const r = takeActions('Fixed.\n<rt-edit path="index.html"><find><h1>Old</h1></find><replace><h1>New</h1></replace></rt-edit>');
+  assert.deepEqual(r.actions, [{ type: "edit", path: "index.html", edits: [{ find: "<h1>Old</h1>", replace: "<h1>New</h1>" }] }]);
+  assert.equal(r.text, "Fixed.");
+});
+
+test("the Lead's seat prefers the cheapest strong (80+) AI over the cheapest of all", () => {
+  const models = [
+    { id: "api:openai/gpt-6.2-astra", provider: "openai", kind: "cloud", label: "Astra" },
+    { id: "deepseek-v4-pro", provider: "deepseek", kind: "cloud", label: "V4 Pro" },
+    { id: "deepseek-chat", provider: "deepseek", kind: "cloud", label: "Flash" },
+  ];
+  const by = Object.fromEntries(suggestSeating(models).seats.map((s) => [s.role, s.modelId]));
+  assert.equal(by.lead, "deepseek-v4-pro", "strong enough to plan, much cheaper than the priciest");
+});
+
+test("a Builder can change part of a file (find/replace), and the file really changes", async () => {
+  const project = await newSite();
+  const ais = fakeAis({ builder: (prompt) => (/Add styles/.test(prompt)
+    ? 'Renamed the heading.\n<rt-edit path="index.html"><find><h1>Rosie\'s Bakery</h1></find><replace><h1>Rosie\'s Bakery and Cafe</h1></replace></rt-edit>\n<rt-file path="styles.css">\nbody { font-family: system-ui; }\n</rt-file>'
+    : 'Wrote the page.\n<rt-file path="index.html">\n<!doctype html>\n<h1>Rosie\'s Bakery</h1>\n<section id="menu">Menu</section>\n</rt-file>') });
+  const deps = depsFor(project, ais);
+  await intake(project, deps);
+  await runPlan(project, deps);
+  const html = await deps.files.read("index.html");
+  assert.match(html, /Rosie's Bakery and Cafe/, "the edit landed");
+  assert.match(html, /<section id="menu">/, "the rest of the file is untouched");
+  assert.ok(project.messages.some((m) => /Changed part of index\.html/.test(m.text ?? "")));
+});
+
+test("the Lead steps in on a stuck task (rewrites the checks) instead of stopping for the person", async () => {
+  const project = await newSite();
+  const base = fakeAis({ reviewPasses: [false, false, false, true] });
+  let rescues = 0;
+  const ais = {
+    calls: base.calls,
+    ask: async (a) => {
+      if (a.seat.role === "lead" && /is stuck/.test(a.prompt)) {
+        rescues++;
+        base.calls.push({ role: "lead", kind: a.kind, prompt: a.prompt });
+        return { text: JSON.stringify({ action: "rewrite", checks: ["index.html exists"], note: "Keep it simple." }), costUsd: 0 };
+      }
+      return base.ask(a);
+    },
+  };
+  const deps = depsFor(project, ais);
+  await intake(project, deps);
+  await runPlan(project, deps);
+  assert.equal(rescues, 1, "the Lead stepped in once");
+  assert.deepEqual(project.run.plan.tasks[0].checks, ["index.html exists"]);
+  assert.equal(project.run.plan.tasks[0].state, "passed");
+  assert.ok(project.messages.some((m) => m.from === "lead" && /I stepped in on task 1/.test(m.text ?? "")));
+  assert.notEqual(project.run.status, "stuck");
 });

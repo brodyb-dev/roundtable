@@ -1187,7 +1187,7 @@ function actionBar(p) {
   }
   // What the rest of the plan may cost, shown before you press Continue or Try again.
   const left = (run.plan?.tasks ?? []).filter((t) => t.state !== "passed" && t.seat !== "you");
-  const leftCost = left.length ? h("span", { class: "faint" }, `What's left: ${rangeText(estimateRun({ tasks: left, seats: p.seats, cap: run.cap, asks: Boolean(p.allowAsk) }))}`) : null;
+  const leftCost = left.length ? h("span", { class: "faint" }, `What's left: ${rangeText(estimateRun({ tasks: left, seats: p.seats, cap: run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) }))}`) : null;
   if (["paused", "stopped"].includes(run.status)) return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Continue"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"), leftCost);
   if (run.status === "stuck") return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Try again"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"), leftCost);
   return null;
@@ -1275,7 +1275,7 @@ function compareControl(p, t) {
   );
   sel.addEventListener("change", async () => {
     t.compareWith = sel.value || undefined;
-    p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk) });
+    p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
     await saveProject(p);
     draw();
   });
@@ -1307,7 +1307,7 @@ function planModels(p) {
       );
       sel.addEventListener("change", async () => {
         s.modelId = sel.value || null;
-        p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk) });
+        p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
         await saveProject(p);
         draw();
         announce(`${seatTitle(s)} now uses ${modelLabel(s.modelId)}`);
@@ -1332,7 +1332,7 @@ function planTaskEditor(p, t) {
     const sel = h("select", { class: "input ws-mini-select", "aria-label": `${label} for task ${t.n}` }, all.map((r) => h("option", { value: r, selected: r === value ? true : null }, options.includes(r) ? withModel(r) : `${seatName(p, r)} (needs an AI)`)));
     sel.addEventListener("change", async () => {
       onPick(sel.value);
-      p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk) });
+      p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
       await saveProject(p);
       draw();
     });
@@ -1374,7 +1374,7 @@ async function removeTask(p, t) {
   if (!tasks.length) {
     p.run.plan = null;
     p.run.status = "idle";
-  } else p.run.estimate = estimateRun({ tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk) });
+  } else p.run.estimate = estimateRun({ tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
   await saveProject(p);
   draw();
   announce(`Removed task: ${t.title}`);
@@ -1449,7 +1449,7 @@ function breakDown(p, t) {
       newN.set(t.n, at + parts.length);
       for (const x of tasks) x.uses = (x.uses ?? []).map((u) => newN.get(u) ?? u).filter((u) => u < x.n);
       if (p.run.taskIndex > at) p.run.taskIndex += parts.length - 1;
-      p.run.estimate = estimateRun({ tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk) });
+      p.run.estimate = estimateRun({ tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
       p.messages.push({ id: `b${Date.now()}`, from: "app", kind: "note", text: `Broke "${t.title}" into ${parts.length} steps:\n${parts.map((x) => `${x.n}. ${x.title}`).join("\n")}`, at: new Date().toISOString() });
       await saveProject(p);
     });
@@ -1594,12 +1594,18 @@ function runSettings(p) {
     { class: "ws-pad ws-run-settings" },
     h("label", {}, "Stop and ask past $", limit, h("span", { class: "faint" }, " per run")),
     h("label", {}, "Review rounds per task: ", cap),
+    check("Autopilot (recommended)", "The team runs the whole project like a company: the Lead writes the project's done checks, nobody gives you tasks, teammates can ask each other, and the team keeps going until the checks pass. It still stops at your spending limit.", Boolean(p.autopilot), async (on) => {
+      p.autopilot = on;
+      if (on) Object.assign(p, { runToEnd: true, noYouTasks: true, allowAsk: true }); // one switch for the hands-off setup; each can still be changed below
+      await saveProject(p);
+      draw();
+    }),
     check("Run to the end", "After the last task, the Lead checks the project's done checks and adds up to 3 fix rounds if any fail. It still stops for your OK and at the spending limit.", Boolean(p.runToEnd), async (on) => ((p.runToEnd = on), await saveProject(p), draw())),
     check("Coach mode", "The Lead gives you the parts worth learning (a first draft, a decision) and the AIs coach and check instead of doing it all.", Boolean(p.coach), async (on) => ((p.coach = on), await saveProject(p), draw())),
     check("Don't give me tasks", "The Lead gives every task to an AI seat, never to you.", Boolean(p.noYouTasks), async (on) => ((p.noYouTasks = on), await saveProject(p), draw())),
     check("Let teammates ask each other", "A seat may ask one short question to a seat it's connected to on the Team board before it works (an extra call, counted in the estimate).", Boolean(p.allowAsk), async (on) => {
       p.allowAsk = on;
-      if (p.run?.plan) p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: on }); // the possible extra calls are in the price
+      if (p.run?.plan) p.run.estimate = estimateRun({ tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: on, promptChars: p.run.promptChars, fixRound: Boolean(p.runToEnd) }); // the possible extra calls are in the price
       await saveProject(p);
       draw();
     }),
