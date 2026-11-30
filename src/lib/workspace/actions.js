@@ -21,7 +21,7 @@ import { cleanFilePath } from "./fs.js";
 export const MAX_ACTIONS = 25;
 
 /** Programs a project command may start (the same list as ALLOWED_PROGRAMS in project_fs.rs). */
-export const ALLOWED_PROGRAMS = ["python", "py", "node", "npm", "git"];
+export const ALLOWED_PROGRAMS = ["python", "py", "node", "npm", "git", "openscad"];
 
 /** The instructions given to a seat that may change files. */
 export const ACTIONS_HOW = `You can change the project's files. To create or replace a file, write its WHOLE new text in a block:
@@ -32,7 +32,7 @@ To change PART of an existing file (best for small fixes: much cheaper than rewr
 <rt-edit path="folder/name.ext"><find>exact text that is in the file now</find><replace>the new text</replace></rt-edit>
 (Several find/replace pairs can go in one rt-edit. Each "find" must appear exactly once in the file.)
 To delete a file: <rt-delete path="name.ext"/>
-To run a command in the project folder (python, py, node, npm or git only): <rt-run>python main.py</rt-run>
+To run a command in the project folder (python, py, node, npm, git or openscad only): <rt-run>python main.py</rt-run> (export a 3D model: <rt-run>openscad -o model.stl model.scad</rt-run>)
 Rules: paths are relative to the project folder; never write outside it; no secrets or keys in files; the person approves deletes and commands before they happen. Outside the blocks, say briefly what you changed and why.`;
 
 // One pattern for all three blocks, so they're carried out in the order the AI wrote them.
@@ -59,6 +59,45 @@ export function parseCommand(line) {
   const program = parts[0].toLowerCase().replace(/\.exe$/, "");
   if (!ALLOWED_PROGRAMS.includes(program)) return null;
   return { program, args: parts.slice(1) };
+}
+
+const SCAD_FORMATS = ["stl", "binstl", "asciistl", "off", "amf", "3mf", "png", "svg", "dxf", "pdf"];
+/** A file name inside the project: no drive ("C:"), no leading slash, no "..", no ":" anywhere. */
+const insideProject = (p) => {
+  const s = String(p ?? "").replace(/\\/g, "/");
+  return Boolean(s) && !s.startsWith("/") && !s.includes(":") && !s.split("/").includes("..");
+};
+/** "-D width=40" or "-D solid=true": a name and a plain number or true/false (no strings, no paths). */
+const defineOk = (d) => /^[A-Za-z_]\w*=(true|false|-?\d+(\.\d+)?)$/.test(String(d ?? ""));
+
+/**
+ * Pure: why an OpenSCAD command can't run, or "" when it can. It runs in one shape only:
+ * openscad -o out.stl [--export-format stl] [-D name=number] model.scad
+ * Every other option is refused (some start other programs or write elsewhere), so the files it
+ * reads and writes are named inside the project. The same rule is in project_fs.rs (openscad_args_problem).
+ */
+export function openscadArgsProblem(args = []) {
+  const refuse = (what) => `Roundtable runs openscad only as "openscad -o out.stl model.scad" (with --export-format or -D name=number if needed), with files inside the project. Not allowed: "${what}".`;
+  let out = false;
+  let input = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const next = args[i + 1];
+    if (a === "-o") {
+      if (!insideProject(next)) return refuse(next ?? a);
+      out = true;
+      i++;
+    } else if (a === "--export-format") {
+      if (!SCAD_FORMATS.includes(String(next ?? "").toLowerCase())) return refuse(next ?? a);
+      i++;
+    } else if (a === "-D") {
+      if (!defineOk(next)) return refuse(next ?? a);
+      i++;
+    } else if (a.startsWith("-")) return refuse(a);
+    else if (/\.scad$/i.test(a) && insideProject(a)) input = true;
+    else return refuse(a);
+  }
+  return out && input ? "" : refuse("a command without both -o and a .scad file");
 }
 
 /** True for commands that install things (they always ask, and say so). */
@@ -154,7 +193,9 @@ export function takeActions(answer) {
     } else {
       const command = runLine.trim().replace(/\s+/g, " ");
       const parsed = parseCommand(command);
+      const scad = parsed?.program === "openscad" ? openscadArgsProblem(parsed.args) : "";
       if (!parsed) problems.push(`"${command}" wasn't run: only ${ALLOWED_PROGRAMS.join(", ")} can run in a project.`);
+      else if (scad) problems.push(scad);
       else add({ type: "run", command, ...parsed });
     }
     return "";

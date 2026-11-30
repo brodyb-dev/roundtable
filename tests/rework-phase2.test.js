@@ -262,7 +262,7 @@ test("old Notes, pinned insights and saved prompts move into the Brain once, kee
 });
 
 test("project kinds each make a folder with a goal, done checks, decisions and progress", () => {
-  assert.deepEqual(PROJECT_KINDS.map((k) => k.id), ["website", "python", "data", "map", "game", "document", "blank"]);
+  assert.deepEqual(PROJECT_KINDS.map((k) => k.id), ["website", "python", "data", "map", "game", "document", "print3d", "sheet", "pictures", "desktop", "blank"]);
   const files = projectFiles("Bakery Website!", "website", "Sell bread online.", new Date("2026-11-25T12:00:00Z"));
   assert.equal(projectFolder("Bakery Website!"), "projects/bakery-website");
   assert.deepEqual(files.map((f) => f.path), ["projects/bakery-website/README.md", "projects/bakery-website/decisions.md", "projects/bakery-website/progress.md"]);

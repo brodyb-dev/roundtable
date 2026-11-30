@@ -52,6 +52,30 @@ export const PROJECT_KINDS = [
     checks: ["It opens with a short summary", "Every claim that needs a source has one", "Headings let a reader skim it"],
   },
   {
+    id: "print3d",
+    name: "3D print or CAD part",
+    brief: "A part for a 3D printer: an OpenSCAD model with its sizes at the top, exported as an STL.",
+    checks: ["Every size the part needs is at the top of the model, in millimetres", "The model exports to an STL with no errors", "The part is one closed solid (no holes or loose pieces in the mesh)", "It fits the printer's bed, and the readme says which way up to print it and whether it needs supports", "A readme says how to open, change and print it"],
+  },
+  {
+    id: "sheet",
+    name: "Spreadsheet",
+    brief: "A spreadsheet (CSV, or Excel through a Python script) with clear columns and checked totals.",
+    checks: ["Every column has a clear name and unit", "Each total or formula is checked against a count by hand", "Where the numbers came from is written down", "It opens in Excel or LibreOffice with no errors"],
+  },
+  {
+    id: "pictures",
+    name: "Pictures or visual assets",
+    brief: "A set of pictures: a written brief, each prompt tried, and the ones picked.",
+    checks: ["A brief says what each picture is for, its size and its style", "Each prompt tried is saved with what changed", "The chosen pictures are listed with why", "Nothing copies a real brand, person or someone else's art"],
+  },
+  {
+    id: "desktop",
+    name: "Desktop app",
+    brief: "A small Python app with its own window (tkinter: nothing extra to install).",
+    checks: ["It starts with one command and shows its window", "Every button does what its label says", "Errors show in plain words instead of a crash", "The readme says how to run it"],
+  },
+  {
     id: "blank",
     name: "Blank",
     brief: "Just the folder. You describe the goal and set the done checks.",

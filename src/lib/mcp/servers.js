@@ -12,6 +12,18 @@ import { isTauri, httpFetch } from "../http.js";
 import { request, httpHeaders, answerFrom, looksLegacy, splitCommand } from "./protocol.js";
 import { state } from "../../state.js";
 
+/**
+ * Ready-made local servers for making things beyond web pages (Settings > Tools > Ready-made).
+ * Picking one only fills in the Add form; nothing is added or started until the person presses Add.
+ * Package names checked 2026-11-30 on PyPI and npm. `needs` says what must be installed first.
+ */
+export const MCP_PRESETS = [
+  { id: "openscad", name: "OpenSCAD (3D printing)", command: "uvx openscad-mcp", needs: "uv (Python) and OpenSCAD from openscad.org", what: "Render .scad models to pictures and export STL files for 3D printing." },
+  { id: "freecad", name: "FreeCAD (CAD)", command: "uvx freecad-mcp --only-text-feedback", needs: "uv (Python), FreeCAD, and the FreeCAD MCP addon running inside FreeCAD", what: "Make and change parts in FreeCAD. It can also run Python code inside FreeCAD." },
+  { id: "excel", name: "Excel files", command: "npx --yes @negokaz/excel-mcp-server", needs: "Node.js 20 or newer", what: "Read and write .xlsx spreadsheets: sheets, values and formulas." },
+  { id: "word", name: "Word documents", command: "uvx --from office-word-mcp-server word_mcp_server", needs: "uv (Python)", what: "Create and edit .docx documents: headings, tables and formatting." },
+];
+
 /** A server's access token is kept with the API keys (locked on Windows), never in settings. */
 const tokenOf = (server) => state.apiKeys?.[`mcp:${server.id}`] ?? "";
 

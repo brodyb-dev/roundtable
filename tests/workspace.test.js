@@ -601,3 +601,42 @@ test("applySingleEdit gives the new text the file's CRLF endings even on an exac
   assert.equal(applySingleEdit("a\nb\r\nc\n", "b", "B").text, "a\nB\r\nc\n", "only the matched part changes");
   assert.equal(applySingleEdit("a.b*c", "b*", "X").text, "a.Xc", "regex characters in find are plain text");
 });
+
+// ---------- Phase 3: build-anything templates, OpenSCAD, ready-made tool servers ----------
+import { openscadArgsProblem } from "../src/lib/workspace/actions.js";
+import { MCP_PRESETS } from "../src/lib/mcp/servers.js";
+
+test("new kinds start with real starter files and objective done checks", () => {
+  for (const [id, file] of [["print3d", "model.scad"], ["sheet", "data.csv"], ["pictures", "brief.md"], ["desktop", "app.py"]]) {
+    const t = TEMPLATES.find((x) => x.id === id);
+    assert.ok(t && t.checks.length >= 4, id);
+    const files = starterFiles('Odd "name"\nhere', id);
+    assert.ok(files.some((f) => f.path === file), `${id} has ${file}`);
+  }
+  const scad = starterFiles("Bracket", "print3d").find((f) => f.path === "model.scad").text;
+  assert.match(scad, /width = 40;/);
+  const app = starterFiles('My "App\\"', "desktop").find((f) => f.path === "app.py").text;
+  assert.match(app, /window\.title\("My App"\)/, "quotes and backslashes in the name are taken out of the Python string");
+});
+
+test("openscad may run (after Approve) only as -o out.stl model.scad, with files inside the project", () => {
+  assert.deepEqual(parseCommand("openscad -o model.stl model.scad"), { program: "openscad", args: ["-o", "model.stl", "model.scad"] });
+  assert.equal(openscadArgsProblem(["-o", "model.stl", "model.scad"]), "");
+  assert.equal(openscadArgsProblem(["-o", "out/m.stl", "--export-format", "binstl", "-D", "width=40.5", "-D", "solid=true", "parts/m.scad"]), "");
+  const bad = [
+    ["-o", "C:\\x.stl", "m.scad"], ["-o", "/tmp/x.stl", "m.scad"], ["-o", "..\\x.stl", "m.scad"], ["-o", "\\\\server\\share\\x.stl", "m.scad"], ["-o", "C:deps.stl", "m.scad"],
+    ["-oC:\\Windows\\x.stl", "m.scad"], ["--o=C:/x.stl", "m.scad"], // attached and long forms
+    ["-o", "m.stl", "-D", 'f="../secret.stl"', "m.scad"], // a string value
+    ["-o", "m.stl", "-m", "calc", "m.scad"], // starts another program
+    ["-o", "m.stl", "-p", "x", "m.scad"], ["m.scad"], ["-o", "m.stl"], // other options; no output; no model
+  ];
+  for (const b of bad) assert.match(openscadArgsProblem(b), /Not allowed/, b.join(" "));
+  const { actions, problems } = takeActions("<rt-run>openscad -o C:\\Windows\\x.stl model.scad</rt-run>");
+  assert.equal(actions.length, 0);
+  assert.match(problems[0], /Not allowed/);
+});
+
+test("ready-made tool servers are local programs with what they need written out", () => {
+  assert.equal(MCP_PRESETS.length, 4);
+  for (const p of MCP_PRESETS) assert.ok(p.name && p.command && p.needs && p.what, p.id);
+});

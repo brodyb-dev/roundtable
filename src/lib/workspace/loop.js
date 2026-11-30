@@ -47,7 +47,7 @@ export const FILE_BUDGET = 24000;
 export const BUILDER_BUDGET = 60000;
 /** Of a budget, at most this much goes to files the task doesn't name (about 2,000 tokens). */
 export const OTHERS_BUDGET = 8000;
-const TEXT_FILE = /\.(html?|css|js|mjs|json|md|txt|py|csv|svg|xml|ya?ml|toml|ini|sql|r|ts)$/i;
+const TEXT_FILE = /\.(html?|css|js|mjs|json|md|txt|py|csv|svg|xml|ya?ml|toml|ini|sql|r|ts|scad)$/i; // .scad: OpenSCAD 3D models are text
 
 const ROLE_HOW = {
   lead: "You are the Lead of a small AI team in the Roundtable app. You plan the work, keep it small and clear, and sum up at the end in plain words for someone who isn't technical.",

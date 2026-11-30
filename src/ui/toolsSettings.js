@@ -6,7 +6,7 @@ import { h, icon, render, toggle, announce } from "./dom.js";
 import { state, saveSettings, saveApiKeys } from "../state.js";
 import { infoDialog, confirmDialog } from "./focus.js";
 import { newId } from "../lib/chats.js";
-import { listTools, disconnect, serverHandle, envKeyName, parseEnvLine, envLabel } from "../lib/mcp/servers.js";
+import { listTools, disconnect, serverHandle, envKeyName, parseEnvLine, envLabel, MCP_PRESETS } from "../lib/mcp/servers.js";
 import { listProjects } from "../lib/workspace/projects.js";
 import { openExternal } from "../actions.js";
 
@@ -26,6 +26,7 @@ export function toolsPage(rerender) {
     ),
     h("div", {}, add),
     rows.length ? h("div", { class: "tool-rows" }, rows) : h("p", { class: "faint" }, "No tool servers yet."),
+    presetList(rerender),
     h(
       "p",
       { class: "faint" },
@@ -34,6 +35,29 @@ export function toolsPage(rerender) {
       ". Only add servers you trust: a local server runs as a program on this PC.",
     ),
   ];
+}
+
+/**
+ * Ready-made servers for 3D printing, CAD, spreadsheets and Word files. "Set up" opens the Add form
+ * filled in; the person reads it and presses Add (nothing is installed or started before that).
+ */
+function presetList(rerender) {
+  const have = new Set(servers().map((s) => s.command));
+  return h(
+    "details",
+    { class: "tool-presets" },
+    h("summary", {}, "Ready-made servers (3D printing, CAD, Excel, Word)"),
+    h("p", { class: "faint" }, "Each one runs as a program on this PC, so it needs some free software installed first. The first time a chat starts one, it downloads the server's code from PyPI or npm (the public package stores). Their tools work in chats; every use asks for your OK."),
+    MCP_PRESETS.map((p) => {
+      // Already added: plain text, so it stays readable (a disabled button drops out of the Tab order).
+      let end = h("span", { class: "faint" }, "Added");
+      if (!have.has(p.command)) {
+        end = h("button", { type: "button", class: "btn", "aria-label": `Set up ${p.name}` }, "Set up");
+        end.addEventListener("click", () => editServer(null, rerender, end, { name: p.name, kind: "stdio", command: p.command }));
+      }
+      return h("div", { class: "setting-row" }, h("div", {}, h("div", { class: "setting-title" }, p.name), h("p", { class: "faint" }, p.what), h("p", { class: "faint" }, `Needs: ${p.needs}.`)), end);
+    }),
+  );
 }
 
 function serverRow(s, rerender) {
@@ -76,8 +100,9 @@ function serverRow(s, rerender) {
 }
 
 /** Add or edit a server in the side panel. */
-async function editServer(existing, rerender, returnTo) {
-  const s = existing ?? { id: newId(), name: "", kind: "http", url: "", command: "", token: "", on: true, projects: [] };
+async function editServer(existing, rerender, returnTo, preset = null) {
+  // preset: a ready-made server's name, kind and command, filled in for the person to check and Add.
+  const s = existing ?? { id: newId(), name: "", kind: "http", url: "", command: "", token: "", on: true, projects: [], ...(preset ?? {}) };
   const name = h("input", { class: "input", id: "mcp-name", value: s.name, placeholder: "e.g. GitHub" });
   const kind = h(
     "select",
