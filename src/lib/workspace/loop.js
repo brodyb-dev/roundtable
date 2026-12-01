@@ -427,8 +427,14 @@ export async function intake(project, deps, { answers = "" } = {}) {
     results: [],
     ...(okModels.length ? { unknownOkModels: [...new Set(okModels)] } : {}),
     ...(okAll ? { unknownOk: true } : {}),
-    // The printer the person named in printing.md or the readme before the team touched them (fitGate.js findPrinter).
-    personPrinter: typeof prev?.personPrinter === "string" ? prev.personPrinter : await personPrinterAtStart(project, deps).catch(() => ""),
+    // The printer the person named in printing.md or the readme (fitGate.js findPrinter), worked out again on every
+    // new plan. teamPrinter: the printer the team itself last wrote there. When the files still name exactly that one,
+    // it's the team's guess, not the person's; a different printer there means the person changed it.
+    personPrinter: await (async () => {
+      const now = await personPrinterAtStart(project, deps).catch(() => "");
+      return now && now === prev?.teamPrinter ? (prev?.personPrinter ?? "") : now;
+    })(),
+    teamPrinter: prev?.teamPrinter ?? "",
   };
   const cap = project.run.cap;
   await saveNow(project, deps);
@@ -610,7 +616,7 @@ async function doTask(project, deps, task) {
       // The Builder changed the .scad model but no STL changed: the file the check measures is out of date. Sent back
       // once per task for free ("export it again"); a Builder that can't export isn't sent round and round.
       const scadChanged = (work.written ?? []).some((p) => /\.scad$/i.test(p));
-      const modelChanged = (fit?.models ?? []).some((m) => !m.older);
+      const modelChanged = (fit?.changed ?? []).length > 0;
       if (fit && !fit.error && seat.role === "builder" && scadChanged && !modelChanged && !task.exportNudged) {
         task.exportNudged = true;
         task.round++;
@@ -638,6 +644,8 @@ ${task.feedback}` });
         task.fitNoted = runNote; // said once, not again every round
         say(project, deps, { from: "app", kind: "note", task: task.n, text: runNote });
       }
+      // The team wrote printing.md or the readme this round: note the printer it named there (see intake: personPrinter).
+      if (fit?.printer?.named && fit.printer.from !== "goal" && (work.written ?? []).some((p) => /^(printing\.md|readme(\.md|\.txt)?)$/i.test(p))) run.teamPrinter = fit.printer.bed.id;
       fitText = fitFacts(fit);
     }
     task.gateFailed = false;

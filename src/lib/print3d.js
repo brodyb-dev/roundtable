@@ -342,7 +342,7 @@ const reachesOf = (bed) => bed.reach ?? [{ nozzle: "", x0: 0, x1: bed.w }];
 /** Where the slicer first puts a part (the plate's centre unless the profile's best_object_pos says otherwise). */
 const startOf = (bed) => [bed.w * (bed.place?.[0] ?? 0.5), bed.d * (bed.place?.[1] ?? 0.5)];
 /** A plain printer: one reach over the whole plate and parts start centred (then "centred" is the right word). */
-const isPlainBed = (bed) => !bed.reach && (bed.place?.[0] ?? 0.5) === 0.5 && (bed.place?.[1] ?? 0.5) === 0.5;
+export const isPlainBed = (bed) => !bed.reach && (bed.place?.[0] ?? 0.5) === 0.5 && (bed.place?.[1] ?? 0.5) === 0.5;
 
 /** Where the centre can go so the box stays `margin` mm inside one reach of the plate: { lo: [x, y], hi: [x, y] }, or null. */
 function centreRange(shape, bed, margin, reach = reachesOf(bed)[0]) {
@@ -421,6 +421,9 @@ function placementText(spot, bed, margin) {
   if (s.turn === 180) steps.push(`turn it 180 degrees about Z${narrowEndAtFront(s) ? " so the narrow end faces the front" : " so the back faces the front"}`);
   else if (s.turn) steps.push(`turn it ${s.turn} degrees counterclockwise about Z (seen from above)`);
   if (!isPlainBed(bed)) {
+    // Where the slicer puts it by itself, unturned: nothing to do (the slicer also picks the nozzle).
+    const [sx, sy] = startOf(bed);
+    if (!s.turn && Math.abs(spot.x - sx) <= FIT_EPS && Math.abs(spot.y - sy) <= FIT_EPS) return "";
     // The slicer doesn't simply centre parts here (or one nozzle can't reach the whole plate): say exactly where.
     steps.push(`place it so its left edge is ${mm(spot.x - s.halfW)} mm from the left side of the plate and its front edge ${mm(spot.y - s.halfD)} mm from the front`);
     const nozzle = spot.reach?.nozzle ? `, and print it with the ${spot.reach.nozzle} nozzle (it reaches ${spot.reach.x0} to ${spot.reach.x1} mm across)` : "";
@@ -495,7 +498,7 @@ export function fitSummary(fit) {
   if (!fit.fits) return fit.problem;
   const who = fit.bed.name ?? fit.bed.label;
   if (fit.unsure) return `Might fit ${who} (check in the slicer): ${fit.note}`;
-  if (!fit.note) return `Fits ${who} as the slicer places it (${mm(fit.spare)} mm to the nearest edge)`;
+  if (!fit.note) return `Fits ${who} where the slicer places it (${mm(fit.spare)} mm to the nearest edge)`;
   return `Fits ${who} only if placed right: ${fit.note}`;
 }
 

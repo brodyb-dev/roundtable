@@ -506,11 +506,18 @@ test("fit: H2D: a 310 x 100 part must sit inside one nozzle's reach, and the not
   const tooWide = fitOnBed(xyzOf(box(330, 100, 20)), h2d);
   assert.deepEqual([tooWide.fits, tooWide.reason], [false, "big"]);
   assert.match(tooWide.problem, /bigger than the area one nozzle can reach \(325 x 320 mm\)/);
-  const small = fitOnBed(xyzOf(box(40, 40, 10)), h2d);
-  assert.match(small.note, /left edge is 85\.0 mm from the left side/, "best_object_pos 0.3: its centre at 105 mm");
-  const mini = fitOnBed(xyzOf(box(40, 40, 10)), bed("bambu-a1-mini"));
-  assert.match(mini.note, /left edge is 106\.0 mm from the left side/, "A1 mini: best_object_pos 0.7, its centre at 126 mm");
-  assert.ok(!/where the slicer puts it|centred/.test(fitSummary(mini)));
+  // A part that fits where the slicer starts it (H2D: 30% across; A1 mini: 70% across): nothing to do or write down.
+  // (A1 mini: 80 mm, because a 100 mm part at the 70% spot ends 4 mm from the right edge, under the 5 mm margin.)
+  for (const [id, size] of [["bambu-h2d", 100], ["bambu-a1-mini", 80]]) {
+    const small = fitOnBed(xyzOf(box(size, size, 10)), bed(id));
+    assert.deepEqual([small.fits, small.moved, small.turn, small.note], [true, false, 0, ""], id);
+    assert.match(fitSummary(small), new RegExp(`^Fits ${bed(id).name} where the slicer places it`), id);
+    assert.ok(!/centred|only if placed right/.test(fitSummary(small)), id);
+  }
+  // On the A1 mini a 150 mm part can't stay at the 70% spot (it would hang off the right side): it says where.
+  assert.match(fitOnBed(xyzOf(box(100, 100, 10)), bed("bambu-a1-mini")).note, /left edge is 75\.0 mm/, "100 mm on the A1 mini: moved 1 mm left to keep the margin");
+  const wide = fitOnBed(xyzOf(box(150, 50, 10)), bed("bambu-a1-mini"));
+  assert.match(wide.note, /left edge is 25\.0 mm from the left side/);
 });
 
 test("fit: sampling keeps the corner that sticks out (a 110 mm disc with 300k edge points and one 8.9 mm spike)", () => {
@@ -616,4 +623,49 @@ test("fit gate in the loop: a changed .scad with an unchanged STL goes back once
   const note = project.messages.find((m) => /the \.scad model changed but the STL didn't/.test(m.text ?? ""));
   assert.ok(note);
   assert.equal(project.run.plan.tasks[0].exportNudged, true);
+});
+
+test("fit: facts for a part that fits at the slicer's own spot say nothing needs writing down; the Reviewer rule covers MIGHT fit", async () => {
+  const r = await fitCheck(["model.stl"], async () => asciiStl(box(100, 100, 10)), { printer: findPrinter({ goal: "Bambu Lab H2D" }), fresh: new Set(["model.stl"]) });
+  assert.match(fitFacts(r), /fits Bambu Lab H2D\. It fits where the slicer places it; nothing about placing it needs writing down\./);
+  assert.match(REVIEW_FIT_RULE, /if it fits where the slicer places it, nothing about placement needs writing down/);
+  assert.match(REVIEW_FIT_RULE, /MIGHT fit .* don't fail it for that alone and never ask to make the model smaller/);
+  assert.match(REVIEW_FIT_RULE, /add a 'check the fit in the slicer' line, with the measured size, to printing\.md/);
+});
+
+test("fit: a fresh STL too big to measure still counts as changed (no 'export it again')", async () => {
+  const r = await fitCheck(["model.stl"], async () => "", { printer: findPrinter({ goal: "P1S" }), sizes: new Map([["model.stl", 30 * 1024 * 1024]]), fresh: new Set(["model.stl"]) });
+  assert.deepEqual(r.models, []);
+  assert.deepEqual(r.changed, ["model.stl"]);
+});
+
+test("fit gate: a new plan works the person's printer out again (their edit counts; the team's own line doesn't)", async () => {
+  const run = async (project, builder) => {
+    const ask = async ({ seat, kind }) => {
+      if (kind === "plan") return { text: PLAN, costUsd: 0 };
+      if (kind === "summary") return { text: "Done.", costUsd: 0 };
+      if (seat.role === "builder") return builder();
+      return { text: PASS, costUsd: 0 };
+    };
+    const deps = { ask, canEdit: () => true, files: filesFor(project.folder), approve: async () => true, notes: async () => ({ notes: [] }), save: (p) => saveProject(p) };
+    await intake(project, deps);
+    await runPlan(project, deps);
+    return deps;
+  };
+  const teamWrites = () => ({ text: `Here.\n<rt-file path="printing.md">\n- Printer: Bambu Lab P1S\n</rt-file>\n<rt-file path="model.stl">\n${asciiStl(box(20, 20, 20))}\n</rt-file>`, costUsd: 0 });
+  // 1. The team wrote "P1S"; planned again with that line unchanged: still the team's, not trusted.
+  const a = await createProject({ name: "Shelf", kind: "print3d", goal: "A wall shelf", seats: structuredClone(SEATS) });
+  const depsA = await run(a, teamWrites);
+  assert.equal(a.run.teamPrinter, "bambu-p1s");
+  await intake(a, depsA);
+  assert.equal(a.run.personPrinter, "", "unchanged from the team's line: not the person's");
+  // 2. The person then changes it to their A1 mini and plans again: trusted.
+  const b = await createProject({ name: "Shelf 2", kind: "print3d", goal: "A wall shelf", seats: structuredClone(SEATS) });
+  const depsB = await run(b, teamWrites);
+  await filesFor(b.folder).write("printing.md", "# Printing checklist\n\n- Printer (exact maker and model): Bambu Lab A1 mini\n");
+  await intake(b, depsB);
+  assert.equal(b.run.personPrinter, "bambu-a1-mini", "a printer different from the team's: the person changed it");
+  assert.equal(b.run.teamPrinter, "bambu-p1s", "what the team wrote is remembered across plans");
+  const fit = await measuredFit(b, depsB);
+  assert.equal(fit.printer.trusted, true);
 });
