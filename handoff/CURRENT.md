@@ -6,7 +6,7 @@ Read this file, then `CLAUDE.md` (project rules). Open `handoff/REFERENCE.md` on
 A Windows desktop app (Tauri v2 + Rust + vanilla JS) where several AIs (Ollama local, Claude, DeepSeek, Gemini and more) chat, compare answers and work as a project team (Lead plans, Builder makes files, Reviewer checks), with a Markdown "Brain" of notes. The owner's plain-English guide is `READ.md`; the public pitch is `README.md`; the plan is `ROADMAP.md`.
 
 ## Status right now
-- Version **1.0.3**, branch `master`, HEAD `218a577`. **Not pushed**: `origin/master` is still `c96cc04`. Ask the owner before pushing (GitHub is the backup).
+- Version **1.0.3**, branch `master`. Code at `218a577`; HEAD is the docs-only handoff commit after it. **Not pushed**: `origin/master` is still `c96cc04`. Ask the owner before pushing (GitHub is the backup).
 - **Installed** at `A:\Program Files\Roundtable` from the `218a577` build (2026-12-01). The same installer is copied to `handoff/installer/` (not in git).
 - App data backup before that install: `C:\Users\brody\Documents\roundtable-backup-2026-12-01-fitcheck`.
 - Tests at `218a577`: `npm test` 836/836, `cargo test` 62 + 1 ignored (no Rust change since), `npm run test:ui` 132/133 (the one failure is only "Ollama not running": `localhost:11434` refused).
@@ -20,7 +20,8 @@ A Windows desktop app (Tauri v2 + Rust + vanilla JS) where several AIs (Ollama l
 ## Next steps (agree with the owner first)
 1. Owner hand checks: `docs/TESTING-CHECKLIST.md` **4r** (fit check), then **4q**, 4p, 4o and older.
 2. Pick the first batch of the owner-approved proposals: Quick-Add Rules **R1-R7**, Features **F1-F6**, UI chips **U1-U5** (full text: `handoff/history/2026-11-30-gemini-handoff.md` section 7; research in `docs/research/obsidian-and-token-savings.md`).
-3. Older open items 12-17 (office arcade nods, wall clock, token board readability, hand-off audit, token audit): `handoff/history/2026-12-01-claude-handoff.md`, section "Next session: fixes for tomorrow".
+3. Older open items **4, 5-7, 9-17** (estimate under-count, Autopilot budget, Claude caching, Researcher name, visitor walls/bubble clipping, Lead planning review-only tasks, missing tests, test projects, arcade nods, wall clock, token board readability, hand-off audit, token audit): `handoff/history/2026-12-01-claude-handoff.md`, section "Next session: fixes for tomorrow". Items 2, 3, 8 are done; check whether Gemini's `dbbd25c` already covers 13 and 14.
+   Known leftovers (same file, "Known leftovers"): "Use as new goal" button and "Slice"/"Send to printer" buttons not built; paid failure-coach follow-ups aren't counted in project spend; burn sparkline history is memory-only; wall-board text small at 1x zoom. The same file also lists "Behavior changes the owner should know" and "Audit claims that were wrong".
 4. Optional nit from the fit-check review: when the team guessed the printer correctly, the run note should tell the person to name it in the goal (re-saving the same Printer line doesn't count).
 5. Parking lot for problems spotted but not fixed: `docs/next-time/` (one file per problem). Bigger lists: `docs/FIX-LIST.md`, `docs/KNOWN_ISSUES.md`, `docs/ideas/BACKLOG.md`.
 
@@ -28,6 +29,8 @@ A Windows desktop app (Tauri v2 + Rust + vanilla JS) where several AIs (Ollama l
 - Growth Mode default stays **Manual**; "corrections" always wait for an OK.
 - The Lead stays on a cheaper mid-tier AI. The spend pill is on Home only (no top-bar ticker).
 - Training principles: only ones whose source was checked (7 now).
+- Teammate questions repeat the first prompt word for word (cache-friendly), not true multi-turn.
+- Workspace (Projects) seats get no MCP tools; only chat agents do.
 - The 5 mm print margin is a "tight" warning, not a fail; P1S/P1P/X1 max height is 250 mm (inherited in the Bambu profiles).
 - Minor fixes keep version 1.0.3; the owner decides version bumps.
 

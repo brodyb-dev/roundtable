@@ -1,6 +1,6 @@
 # Roundtable – project instructions
 
-**Start every session at `handoff/CURRENT.md`** (status and next steps). Open `handoff/REFERENCE.md` only for the section you need. Don't read `handoff/history/` or `docs/archive/` unless asked.
+**Start every session at `handoff/CURRENT.md`** (status and next steps). Open `handoff/REFERENCE.md` only for the section you need. Don't read `handoff/history/` or `docs/archive/` unless asked or CURRENT.md points you to a section there.
 
 ## What this is
 A desktop app to chat with multiple AI models (Claude, DeepSeek, Ollama local models) in one place. Its main parts are **Projects** (an AI team that plans, builds and reviews), the **Brain** (notes the AIs read and learn from) and **comparison** (side-by-side answers, blind voting, "where do they disagree?"). See `README.md` for the pitch and `ROADMAP.md` for the plan.
