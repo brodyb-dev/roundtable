@@ -72,4 +72,50 @@ Per the owner's instructions:
 1. **Git:** All changes from this session are committed locally on `master` (NOT pushed to GitHub — `origin/master` is still `c96cc04`). Always ask the owner before pushing.
 2. **Installer:** `A:\Program Files\Roundtable` is still on Claude's earlier `85199ed` build. When the owner is ready to test the new office, note-card planner, visitor door exit, and Bambu Studio 3D buttons in the desktop app, run `npx tauri build --bundles nsis`, back up `%APPDATA%\com.brucietheg.roundtable`, and do a clean install (`-Verb RunAs`).
 3. **Owner hand-checks:** `docs/TESTING-CHECKLIST.md` section **4q** (new) plus earlier unchecked sections (`4p`..`4k`).
-4. **Next-up quick wins (optional, agree with owner first):** see `docs/research/obsidian-and-token-savings.md` section 2 — especially fixing the 3 real Brain bugs found during Obsidian research (`seatBrain.js` frontmatter `"---"` preview, `store.js` 5-line `isPrivateNote` cap, `mapLayout.js` `[[note|alias]]`/`#heading` parsing), bidirectional 1-hop backlinks, and multi-block Claude prompt caching in Workspace/Chat.
+4. **Next-up quick wins (owner-approved for next session):** see Section 7 below (`R1-R7`, `F1-F6`, `U1-U5`) and `docs/research/obsidian-and-token-savings.md` section 2.
+
+---
+
+## 6. Follow-up Kink Fixes & Preview Pop-out (2026-12-01)
+
+After testing the initial batch, the owner reported 6 specific kinks plus one Preview usability request. All 7 were fixed surgically (minimal diff, preserving Claude's vanilla ES-module style, zero new dependencies, zero emoji) and passed a dedicated Code Reviewer audit (`PASS`, including explicit Scope & Style Continuity verification):
+
+1. **Geordi La Forge VISOR (`src/ui/officeView.js`):** Replaced the full-head wrapping gold box (`5.6 x 5.6`) with a slim, front-only gold VISOR across the eye band (`#e5be4a` + `#fff5c2` glint + `#3a2a10` lower rim + side temple clip, skipped when facing away) so his forehead, hair, and lower face stay clearly readable.
+2. **Google Gemini API Pricing & Cache Rates (`src/lib/pricing.js`, `src/lib/recommended.js`, `src/ui/addAi.js`):** Added official paid-tier pricing (verified 2026-12-01 from `ai.google.dev`) for 13 Gemini 4, 3.x, and 2.5 models (`PRICES_UPDATED = "2026-12-01"`), added `api:gemini/` prompt-cache rates (`{ read: 0.1, write: 1 }`), added prices to all 4 `RECOMMENDED.gemini` entries (keeping length `<= 4`), and added a built-in `PRICES` fallback chip in `addAi.js` so adding a Gemini API key never triggers an "unknown price" warning.
+3. **Responsive Full-Screen Office & Expand Lightbox (`src/styles/workspace.css`, `src/ui/officeView.js`, `src/ui/workspaceView.js`):** Raised `.ws-welcome-office` from `min(880px, 100%)` to responsive `min(1480px, 95%)` with `68vh` 16:9 sizing (`1306 x 734` at `1920x1080`), added generous `74vh` sizing in `"Office"`-only mode, and added an **Expand / Restore** button (`data-z="expand"`) mounting `.ws-office-lightbox` on `document.body` (escaping `container-type: inline-size` containment) with `Escape`, backdrop-click, `destroy()`, and internal navigation (`onOpenOutput`, `Send the Lead a note`) cleanup.
+4. **Battlestar Galactica Arcade Cabinet (`src/ui/officeView.js`):** Upgraded `arcade(c, t)` with gunmetal/chrome Cylon helmet brow, Colonial red/chrome side stripes, recessed dark visor with sweeping red Cylon eye + trailing glow, and a deep-space CRT screen with stars, banking white/red Colonial Viper silhouette, green laser bolt, and silver Raider. Added a hover tooltip (`ARCADE_NOD`) in `mousemove` without altering the 5-item `OFFICE_NODS` array contract.
+5. **Wall Clock (`src/ui/officeView.js`):** Trimmed `WINDOWS[1]` (`x2: 124 -> 116`, shifting the daytime sun to `x = 110`) to open a clean wall gap, enlarged `wallClock(c)` to `r = 5.4` at `cx = 126.5, cz = 25` (clearing desk monitor tops at `z ~ 18.5`), with a 24-segment dark bezel, inner ring, crisp ticks, center hub, and hour hand drawn over minute hand.
+6. **3D STL Software Z-Buffer & High-Contrast Materials (`src/lib/print3d.js`, `src/ui/preview3d.js`, `src/styles/preview3d.css`):** Replaced centroid painter's sort with pure, tested per-pixel Z-buffer rasterization (`rasterizeModel`) using isotropic view-space two-light studio shading (key + fill + specular, two-sided normal flip toward `-z`) so inner cutouts never bleed through solid outer walls. Replaced flat light-blue default with **Slate Grey** plus 5 selectable material swatches (`MATERIALS`: `Slate Grey`, `Matte Charcoal`, `Bambu Orange`, `Bambu Green`, `Warm Ivory`, `Teal`).
+7. **Preview Tab Pop-out (`src/ui/workspaceView.js`, `src/styles/workspace.css`, `src/styles/preview3d.css`):** Added a **Pop out** button on the Preview tab (for both `.html` website previews and `.stl`/`.gcode` 3D previews) and on the inline 3D Result card, opening a `94vw x 90vh` modal dialog with file switcher, Reload (for HTML), full-height 3D canvas, sandbox parity (`allow-scripts allow-forms`), `Escape` (`!e.defaultPrevented`) + backdrop close, dynamic `aria-labelledby`, and cleanup on project/mode switch.
+
+**Verification:** `npm test` **802 / 802** (including `tests/kinks-2026-12-01.test.js`), `cargo test` **62 passed + 1 ignored**, `npm run build` OK, `npm run test:ui` **133 / 133**, and visual screenshots verified for 1920x1080 Welcome office, Expanded office lightbox, Geordi VISOR close-up, BSG arcade close-up, dark/light wall clock, Z-buffered thin-walled laptop-stand STL (Slate Grey + Bambu Orange), and popped-out HTML & STL modals.
+
+---
+
+## 7. Owner-Approved Next-Session Proposals (`R1-R7`, `F1-F6`, `U1-U5`)
+
+The owner explicitly approved including **all** of these proposals in the handoff for Claude's next session (agree on batching/order before building, keeping zero new deps and zero emoji).
+
+### Quick-Add Rules (`R1-R7`) - for Train Starter Cards & AI Rule Suggestions
+- **R1. Keep answers crisp and bounded (All seats):** Lead with the answer, avoid restating the user's prompt, and use short bullet points for non-code replies unless deeper detail is requested.
+- **R2. Read before editing; patch, don't rewrite (Builder):** Inspect the target file first and prefer minimal `<rt-edit>` find/replace blocks over full-file rewrites to preserve surrounding code and reduce output tokens.
+- **R3. Check Brain first, cite note titles (Lead / Researcher / All):** Check relevant Brain notes before searching or guessing, cite note titles (`[[note]]`), and never silently override owner preferences.
+- **R4. Verify with real evidence before saying done (Reviewer / Builder):** Every passed done-check must reference a concrete file line, command output, or test result; never rubber-stamp.
+- **R5. Plain-English errors with a next step (Builder / All):** User-facing errors always explain what happened in plain English and give one concrete next step; never expose raw stack traces or keys.
+- **R6. Budget-aware tool and context discipline (Lead / All):** Summarize long tool outputs into 5-line facts, avoid re-reading unchanged files, and split work cleanly when context grows past 60%.
+- **R7. Ask before risky or irreversible actions (All):** Never delete, overwrite user data, push to remote, or trigger external/hardware/printer actions without explicit confirmation.
+
+### Approved Features (`F1-F6`) - Next-Session Roadmap
+- **F1. Brain-Obsidian Bug Fixes & 1-Hop Backlinks:** Fix the 3 real Brain bugs documented in `docs/research/obsidian-and-token-savings.md` (`seatBrain.js` frontmatter `"---"` preview, `store.js` 5-line `isPrivateNote` cap, `mapLayout.js` `[[note|alias]]` / `#heading` link parsing) and add a lightweight 1-hop backlinks index in Brain & Constellation.
+- **F2. Context Budget Gauge & Auto-Compaction Loop:** Show a live context-fill gauge in Chat and Projects, and auto-compact older turns into a rolling summary around ~70% window while pinning active files, decisions, and Brain rules verbatim (see `docs/research/ai-agent-ecosystem-and-loops.md`).
+- **F3. Multi-Block Claude & Gemini Prompt Caching:** Structure system prompt, Brain rules, and stable project file blocks with explicit cache breakpoints (`cache_control: { type: "ephemeral" }` for Claude; stable prefix ordering for Gemini/OpenAI) to cut repeated input token spend by 70-90%.
+- **F4. Train Quick-Add Rules & AI Rule Recommender:** Add one-click starter rule cards (`R1-R7`) on the Train page plus post-run AI-suggested rule chips whenever a Reviewer catches a recurring issue or a task takes 2+ fix rounds (one click saves to `me/agent-rules.md` under the matching seat).
+- **F5. Safety-Loop Circuit Breakers & Run Audit Log:** Add a hard per-task tool-call cap, repeat-error loop detector (pauses after 2 identical failing tool calls and offers Failure Coach), and a concise `run-audit.md` trail per project run.
+- **F6. 3D Print Studio Polish:** Add a dimension/bounding-box overlay or cutaway slice view, slicer preset picker, and one-click "Check printability" summary (thin walls, overhangs, bed fit, watertight edges) before launching Bambu Studio.
+
+### Approved User UI Prompts (`U1-U5`) - Quick Helper Chips
+- **U1. "Summarize & shrink context":** One-click chip in long chats/projects that condenses older turns into a pinned summary while keeping recent turns and active file paths intact.
+- **U2. "Save this as a Brain rule":** Action chip on any correction or strong AI answer that drafts a 1-line rule and saves it to `me/agent-rules.md` (Train) on confirmation.
+- **U3. "Compare 2 approaches first":** Quick starter in Projects/Chats that asks two seats or models for a compact trade-off table before modifying files.
+- **U4. "Explain what changed & what to test":** Post-run chip on the Output/Result card that generates a 5-bullet plain-English summary and hand-check list from the changed files.
+- **U5. "Prep for Bambu Studio":** 3D Print Studio helper chip that reviews the `.stl` dimensions, open edges, wall thickness, and print orientation/supports before opening in Bambu Studio.
