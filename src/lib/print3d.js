@@ -17,6 +17,16 @@ export const BEDS = [
   { id: "256", label: "256 x 256 mm", w: 256, d: 256, h: 256 },
 ];
 
+/** High-contrast filament/material swatches for the 3D STL preview (Slate Grey is default). */
+export const MATERIALS = [
+  { id: "slate", label: "Slate Grey", rgb: [158, 168, 182] },
+  { id: "charcoal", label: "Matte Charcoal", rgb: [96, 104, 118] },
+  { id: "orange", label: "Bambu Orange", rgb: [232, 128, 56] },
+  { id: "green", label: "Bambu Green", rgb: [78, 184, 118] },
+  { id: "ivory", label: "Warm Ivory", rgb: [220, 214, 198] },
+  { id: "teal", label: "Teal", rgb: [95, 212, 208] },
+];
+
 /** Models with more triangles than this aren't checked for holes (it would take too long). */
 export const EDGE_CHECK_LIMIT = 200000;
 /** Most G-code line pieces kept (bigger prints show their first part, and say so). */
@@ -284,3 +294,116 @@ export function toView(x, y, z, yaw, pitch) {
 
 /** Which file types the 3D preview shows. */
 export const is3dFile = (path) => /\.(stl|gcode)$/i.test(String(path ?? ""));
+
+// Two-light studio rig in screen space (+x right, +y down, -z toward viewer): upper-left key + right fill.
+const KEY_LIGHT = [-0.45, -0.62, -0.64];
+const FILL_LIGHT = [0.55, 0.25, -0.79];
+const HALF_VEC = [-0.264, -0.364, -0.893]; // halfway between KEY_LIGHT and view (0, 0, -1)
+
+/**
+ * Rasterize an STL triangle mesh into an RGBA pixel buffer with an exact per-pixel Z-buffer.
+ * Unlike centroid sorting ("painter's method"), every pixel keeps the closest surface depth, so
+ * interior cutouts and back walls never bleed through thin solid outer walls.
+ *
+ * @param {Float32Array} triangles  9 floats per triangle (x,y,z of its three corners)
+ * @param {number} count            number of triangles
+ * @param {number} width            output buffer width in pixels
+ * @param {number} height           output buffer height in pixels
+ * @param {(x: number, y: number, z: number) => [number, number, number]} at  projects 3D point -> [sx, sy, depth] (smaller depth is closer)
+ * @param {[number, number, number]} [baseRgb]  surface colour [r, g, b]
+ * @param {{ cap?: number, depthScale?: number, rgbaBuf?: Uint8ClampedArray, zbuf?: Float32Array }} [opts]
+ * @returns {{ rgba: Uint8ClampedArray, zbuf: Float32Array, drawn: number }}
+ */
+export function rasterizeModel(triangles, count, width, height, at, baseRgb = MATERIALS[0].rgb, opts = {}) {
+  const w = Math.max(0, Math.floor(width));
+  const h = Math.max(0, Math.floor(height));
+  const nPix = w * h;
+  const rgba = opts.rgbaBuf && opts.rgbaBuf.length === nPix * 4 ? opts.rgbaBuf : new Uint8ClampedArray(nPix * 4);
+  const zbuf = opts.zbuf && opts.zbuf.length === nPix ? opts.zbuf : new Float32Array(nPix);
+  rgba.fill(0);
+  zbuf.fill(Infinity);
+  if (!w || !h || !count) return { rgba, zbuf, drawn: 0 };
+
+  const cap = Math.max(1, opts.cap ?? 60000);
+  const depthScale = opts.depthScale ?? 1;
+  const every = Math.max(1, Math.ceil(count / cap));
+  const [br, bg, bb] = baseRgb;
+  let drawn = 0;
+
+  for (let i = 0; i < count; i += every) {
+    const o = i * 9;
+    const p0 = at(triangles[o], triangles[o + 1], triangles[o + 2]);
+    const p1 = at(triangles[o + 3], triangles[o + 4], triangles[o + 5]);
+    const p2 = at(triangles[o + 6], triangles[o + 7], triangles[o + 8]);
+    let x0 = p0[0], y0 = p0[1], z0 = p0[2];
+    let x1 = p1[0], y1 = p1[1], z1 = p1[2];
+    let x2 = p2[0], y2 = p2[1], z2 = p2[2];
+
+    let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+    if (Math.abs(area) < 1e-4) continue;
+
+    // Isotropic view-space normal (all three axes in pixel units) flipped toward the viewer (-z)
+    // so mixed-winding STL exports stay solid and crisp.
+    const ax = x1 - x0, ay = y1 - y0, az = (z1 - z0) * depthScale;
+    const bx = x2 - x0, by = y2 - y0, bz = (z2 - z0) * depthScale;
+    let nx = ay * bz - az * by;
+    let ny = az * bx - ax * bz;
+    let nz = ax * by - ay * bx;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    nx /= nLen; ny /= nLen; nz /= nLen;
+    if (nz > 0) { nx = -nx; ny = -ny; nz = -nz; }
+
+    const key = Math.max(0, nx * KEY_LIGHT[0] + ny * KEY_LIGHT[1] + nz * KEY_LIGHT[2]);
+    const fill = Math.max(0, nx * FILL_LIGHT[0] + ny * FILL_LIGHT[1] + nz * FILL_LIGHT[2]);
+    const spec = Math.pow(Math.max(0, nx * HALF_VEC[0] + ny * HALF_VEC[1] + nz * HALF_VEC[2]), 18) * 0.18;
+    const shade = 0.24 + 0.64 * key + 0.22 * fill;
+    const r = Math.min(255, Math.round(br * shade + 255 * spec));
+    const g = Math.min(255, Math.round(bg * shade + 255 * spec));
+    const b = Math.min(255, Math.round(bb * shade + 255 * spec));
+
+    if (area < 0) {
+      let tmp = x1; x1 = x2; x2 = tmp;
+      tmp = y1; y1 = y2; y2 = tmp;
+      tmp = z1; z1 = z2; z2 = tmp;
+      area = -area;
+    }
+
+    const minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
+    const maxX = Math.min(w - 1, Math.ceil(Math.max(x0, x1, x2)));
+    const minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
+    const maxY = Math.min(h - 1, Math.ceil(Math.max(y0, y1, y2)));
+    if (minX > maxX || minY > maxY) continue;
+
+    const invArea = 1 / area;
+    const eps = -1e-5 * area;
+    const e0dx = -(y2 - y1), e0dy = x2 - x1;
+    const e1dx = -(y0 - y2), e1dy = x0 - x2;
+    const e2dx = -(y1 - y0), e2dy = x1 - x0;
+    const sx = minX + 0.5, sy = minY + 0.5;
+    let e0Row = (x2 - x1) * (sy - y1) - (y2 - y1) * (sx - x1);
+    let e1Row = (x0 - x2) * (sy - y2) - (y0 - y2) * (sx - x2);
+    let e2Row = (x1 - x0) * (sy - y0) - (y1 - y0) * (sx - x0);
+    let zRow = (e0Row * z0 + e1Row * z1 + e2Row * z2) * invArea;
+    const dzdx = (e0dx * z0 + e1dx * z1 + e2dx * z2) * invArea;
+    const dzdy = (e0dy * z0 + e1dy * z1 + e2dy * z2) * invArea;
+
+    for (let py = minY; py <= maxY; py++) {
+      let e0 = e0Row, e1 = e1Row, e2 = e2Row, z = zRow;
+      let idx = py * w + minX;
+      for (let px = minX; px <= maxX; px++, idx++) {
+        if (e0 >= eps && e1 >= eps && e2 >= eps && z < zbuf[idx]) {
+          zbuf[idx] = z;
+          const p = idx * 4;
+          rgba[p] = r;
+          rgba[p + 1] = g;
+          rgba[p + 2] = b;
+          rgba[p + 3] = 255;
+        }
+        e0 += e0dx; e1 += e1dx; e2 += e2dx; z += dzdx;
+      }
+      e0Row += e0dy; e1Row += e1dy; e2Row += e2dy; zRow += dzdy;
+    }
+    drawn++;
+  }
+  return { rgba, zbuf, drawn };
+}

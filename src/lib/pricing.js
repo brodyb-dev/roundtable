@@ -24,10 +24,24 @@ export const PRICES = {
   "api:openai/gpt-6.1-sol": { input: 2, output: 10 },
   "api:openai/gpt-6.1-terra": { input: 1, output: 5 },
   "api:openai/gpt-6-luna": { input: 0.1, output: 0.5 },
+  // From https://ai.google.dev/gemini-api/docs/pricing (2026-12-01), paid tier (USD per 1M tokens).
+  "api:gemini/gemini-4-argon": { input: 4, output: 20 },
+  "api:gemini/gemini-4-carbon": { input: 4, output: 20 },
+  "api:gemini/gemini-4-neon": { input: 3, output: 15 },
+  "api:gemini/gemini-4-hydrogen": { input: 1.5, output: 7.5 },
+  "api:gemini/gemini-3.8-flash": { input: 0.75, output: 3.75 },
+  "api:gemini/gemini-3.6-flash": { input: 0.75, output: 3.75 },
+  "api:gemini/gemini-3.5-flash-lite": { input: 0.3, output: 2.5 },
+  "api:gemini/gemini-3.1-flash-lite": { input: 0.25, output: 1.5 },
+  "api:gemini/gemini-3.1-pro": { input: 2, output: 12 },
+  "api:gemini/gemini-3.1-pro-preview": { input: 2, output: 12 },
+  "api:gemini/gemini-2.5-pro": { input: 1.25, output: 10 },
+  "api:gemini/gemini-2.5-flash": { input: 0.3, output: 2.5 },
+  "api:gemini/gemini-2.5-flash-lite": { input: 0.1, output: 0.4 },
 };
 
 /** When the built-in prices above were last checked (shown in Settings > Pricing). */
-export const PRICES_UPDATED = "2026-11-27";
+export const PRICES_UPDATED = "2026-12-01";
 
 /**
  * Rough token count: about 4 characters per token for English text.
@@ -59,8 +73,8 @@ export function priceFor(modelId, overrides = {}) {
 }
 
 /**
- * Prompt-cache prices, as a share of the normal input price (checked 2026-11-30 against the
- * audit in docs/audit-2026-11-30): input tokens a service read from its cache cost less, and
+ * Prompt-cache prices, as a share of the normal input price (checked 2026-12-01 against the
+ * audit in docs/audit-2026-11-30 and Gemini API pricing): input tokens a service read from its cache cost less, and
  * Claude charges a little extra to write the cache. Services not listed get no discount,
  * so a cached token is never priced lower than we can vouch for.
  * @returns {{read: number, write: number}}
@@ -70,6 +84,7 @@ export function cacheRates(modelId) {
   if (id.startsWith("claude-")) return { read: 0.1, write: 1.25 };
   if (id.startsWith("deepseek-")) return { read: 0.1, write: 1 };
   if (id.startsWith("api:openai/")) return { read: 0.5, write: 1 };
+  if (id.startsWith("api:gemini/")) return { read: 0.1, write: 1 };
   return { read: 1, write: 1 };
 }
 

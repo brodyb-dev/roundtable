@@ -1,15 +1,15 @@
 // preview3d.js – the Preview tab for 3D printing: a turnable view of a .stl model or a
 // .gcode print, drawn on a <canvas> (no extra packages, no graphics card needed).
 //
-// The file reading is in src/lib/print3d.js (pure, tested). This file only draws:
-//   - a model: its triangles, shaded, painted back to front (the "painter's method":
-//     far triangles first, so near ones cover them), or as a wireframe
+// The file reading and software Z-buffer are in src/lib/print3d.js (pure, tested). This file draws:
+//   - a model: its triangles, lit by a two-light studio rig and occluded per pixel (so inner cutouts
+//     never show through solid outer walls), or as a wireframe
 //   - G-code: the printed lines of each layer, up to the layer picked on the slider
 //   - the print bed as a grid, the size in mm, and whether it fits the bed
 // Drag (or the arrow keys) to turn it; the wheel (or + and -) zooms.
 
 import { h, icon, downloadBlob } from "./dom.js";
-import { parseStl, parseGcode, edgeCheck, bedProblem, formatDuration, toView, BEDS } from "../lib/print3d.js";
+import { parseStl, parseGcode, edgeCheck, bedProblem, formatDuration, toView, rasterizeModel, BEDS, MATERIALS } from "../lib/print3d.js";
 import "../styles/preview3d.css";
 
 /** Most triangles or line pieces drawn per picture (fewer while dragging), so small laptops keep up. */
@@ -18,12 +18,14 @@ const DRAG_CAP = 12000;
 
 // The last file read, so redrawing the Workspace doesn't read and parse it again.
 let cached = { key: "", data: null };
-// How each file was being looked at (angle, zoom, layer, bed), so a redraw keeps it.
+// How each file was being looked at (angle, zoom, layer, bed, material), so a redraw keeps it.
 const views = new Map();
+// Reusable scratch canvas + typed arrays for Z-buffer rasterization (avoids allocating every drag frame).
+const rasterScratch = { canvas: null, rgba: null, zbuf: null };
 // Unique id counter so two simultaneous previews of the same G-code never share a DOM id.
 let nextSliderId = 1;
 
-const defaultView = () => ({ yaw: -0.7, pitch: 0.55, zoom: 1, wire: false, bed: BEDS[0].id, layer: null });
+const defaultView = () => ({ yaw: -0.7, pitch: 0.55, zoom: 1, wire: false, bed: BEDS[0].id, material: MATERIALS[0].id, layer: null });
 
 /** A CSS colour from the theme ("--dendrite") as [r, g, b]. */
 function themeRgb(name, fallback) {
@@ -76,6 +78,14 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
   const wire = h("button", { type: "button", class: "btn", "aria-pressed": String(view.wire) }, "Wireframe");
   const reset = h("button", { type: "button", class: "btn" }, "Reset view");
   const bed = h("select", { class: "input p3d-bed", "aria-label": "Print bed size" }, BEDS.map((b) => h("option", { value: b.id, selected: b.id === view.bed ? true : null }, `Bed ${b.label}`)));
+  const isStl = /\.stl$/i.test(path);
+  const material = isStl
+    ? h(
+        "select",
+        { class: "input p3d-color", "aria-label": "Model color" },
+        MATERIALS.map((m) => h("option", { value: m.id, selected: m.id === view.material ? true : null }, m.label)),
+      )
+    : null;
   const savePng = h("button", { type: "button", class: "btn", disabled: true, title: "Save a PNG picture of this 3D view" }, icon("image"), "Save PNG");
   const downloadFile = h("button", { type: "button", class: "btn", title: `Download ${fileName}` }, icon("download"), `Download ${ext}`);
   const openBambu = canOpen ? h("button", { type: "button", class: "btn btn-primary", title: "Open in Bambu Studio (or your default slicer if Bambu Studio isn't installed)" }, "Open in Bambu Studio") : null;
@@ -83,11 +93,11 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
   const hint = h(
     "p",
     { class: "faint p3d-hint" },
-    /\.stl$/i.test(path)
+    isStl
       ? "To make G-code, ask @Builder to slice it (PrusaSlicer or OrcaSlicer; it asks you before it runs), download the STL, or open it in Bambu Studio."
       : "To print, open it in Bambu Studio or your slicer/printer app. A printer connected under Settings > Tools always asks you before it heats or starts.",
   );
-  const box = h("div", { class: `p3d${compact ? " is-compact" : ""}` }, h("div", { class: "p3d-tools" }, wire, reset, bed, savePng, downloadFile, openBambu, open), canvas, layerBox, readout, problems, hint);
+  const box = h("div", { class: `p3d${compact ? " is-compact" : ""}` }, h("div", { class: "p3d-tools" }, wire, reset, bed, material, savePng, downloadFile, openBambu, open), canvas, layerBox, readout, problems, hint);
 
   let data = null;
   let dragging = null; // { x, y } while the mouse button is down
@@ -113,6 +123,10 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
   bed.addEventListener("change", () => {
     view.bed = bed.value;
     showReadout();
+    redraw();
+  });
+  material?.addEventListener("change", () => {
+    view.material = material.value;
     redraw();
   });
   savePng.addEventListener("click", () => {
@@ -293,8 +307,12 @@ function paint(canvas, data, view, quick, opts = {}) {
   for (let gy = 0; gy <= b.d; gy += 20) line(ctx, at(x0, y0 + gy, min[2]), at(x0 + b.w, y0 + gy, min[2]));
   ctx.stroke();
 
-  if (data.kind === "stl") paintModel(ctx, data, view, at, quick ? DRAG_CAP : DRAW_CAP, teal);
-  else paintGcode(ctx, data, view, at, quick ? DRAG_CAP : DRAW_CAP, teal, amber);
+  if (data.kind === "stl") {
+    const mat = MATERIALS.find((m) => m.id === view.material) ?? MATERIALS[0];
+    paintModel(ctx, data, view, at, quick ? DRAG_CAP : DRAW_CAP, mat.rgb, { cssW, cssH, dpr, scale, quick, exact: Boolean(opts.background) });
+  } else {
+    paintGcode(ctx, data, view, at, quick ? DRAG_CAP : DRAW_CAP, teal, amber);
+  }
 }
 
 function line(ctx, a, b) {
@@ -302,58 +320,62 @@ function line(ctx, a, b) {
   ctx.lineTo(b[0], b[1]);
 }
 
-/** The model's triangles: far ones first (painter's method), lit by how much they face you. */
-function paintModel(ctx, data, view, at, cap, color) {
+/** The model's triangles: wireframe or per-pixel Z-buffered solid shading (so inner cutouts never bleed through outer walls). */
+function paintModel(ctx, data, view, at, cap, color, { cssW, cssH, dpr, scale, quick, exact }) {
   const t = data.triangles;
   const count = data.count;
-  const every = Math.max(1, Math.ceil(count / cap)); // a big model: every 2nd, 3rd... triangle
-  const shown = Math.ceil(count / every);
-  const pts = new Float32Array(shown * 9); // screen x, y, depth of each corner
-  const order = new Uint32Array(shown);
-  const depth = new Float32Array(shown);
-  for (let i = 0, n = 0; i < count; i += every, n++) {
-    let d = 0;
-    for (let k = 0; k < 3; k++) {
-      const p = at(t[i * 9 + k * 3], t[i * 9 + k * 3 + 1], t[i * 9 + k * 3 + 2]);
-      pts[n * 9 + k * 3] = p[0];
-      pts[n * 9 + k * 3 + 1] = p[1];
-      pts[n * 9 + k * 3 + 2] = p[2];
-      d += p[2];
-    }
-    depth[n] = d;
-    order[n] = n;
-  }
   if (view.wire) {
-    ctx.strokeStyle = rgba(color, 0.7);
-    ctx.lineWidth = 0.6;
+    const every = Math.max(1, Math.ceil(count / cap));
+    const bright = color.map((v) => Math.min(255, Math.round(v * 1.15 + 32)));
+    ctx.strokeStyle = rgba(bright, 0.78);
+    ctx.lineWidth = 0.7;
     ctx.beginPath();
-    for (let n = 0; n < shown; n++) {
-      const o = n * 9;
-      ctx.moveTo(pts[o], pts[o + 1]);
-      ctx.lineTo(pts[o + 3], pts[o + 4]);
-      ctx.lineTo(pts[o + 6], pts[o + 7]);
+    for (let i = 0; i < count; i += every) {
+      const o = i * 9;
+      const p0 = at(t[o], t[o + 1], t[o + 2]);
+      const p1 = at(t[o + 3], t[o + 4], t[o + 5]);
+      const p2 = at(t[o + 6], t[o + 7], t[o + 8]);
+      ctx.moveTo(p0[0], p0[1]);
+      ctx.lineTo(p1[0], p1[1]);
+      ctx.lineTo(p2[0], p2[1]);
       ctx.closePath();
     }
     ctx.stroke();
     return;
   }
-  order.sort((a, b) => depth[b] - depth[a]); // furthest first
-  for (const n of order) {
-    const o = n * 9;
-    // How much the triangle faces you: its normal (cross product of two edges), in view space.
-    const ax = pts[o + 3] - pts[o], ay = pts[o + 4] - pts[o + 1], az = pts[o + 5] - pts[o + 2];
-    const bx = pts[o + 6] - pts[o], by = pts[o + 7] - pts[o + 1], bz = pts[o + 8] - pts[o + 2];
-    const nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
-    const facing = Math.abs(nz) / (Math.hypot(nx, ny, nz) || 1);
-    const light = 0.35 + 0.65 * facing;
-    ctx.fillStyle = `rgb(${Math.round(color[0] * light)}, ${Math.round(color[1] * light)}, ${Math.round(color[2] * light)})`;
-    ctx.beginPath();
-    ctx.moveTo(pts[o], pts[o + 1]);
-    ctx.lineTo(pts[o + 3], pts[o + 4]);
-    ctx.lineTo(pts[o + 6], pts[o + 7]);
-    ctx.closePath();
-    ctx.fill();
+
+  // Half-resolution while dragging for smooth interaction; full crisp resolution on release and Save PNG.
+  const safeW = Math.max(1, cssW);
+  const safeH = Math.max(1, cssH);
+  const targetScale = quick ? 0.5 : exact ? dpr : Math.min(dpr, 1400 / safeW);
+  const rw = Math.max(1, Math.round(safeW * targetScale));
+  const rh = Math.max(1, Math.round(safeH * targetScale));
+  const rx = rw / safeW;
+  const ry = rh / safeH;
+  const atBuf = (x, y, z) => {
+    const p = at(x, y, z);
+    return [p[0] * rx, p[1] * ry, p[2]];
+  };
+
+  const { rgba: pixels, zbuf } = rasterizeModel(t, count, rw, rh, atBuf, color, {
+    cap,
+    depthScale: scale * rx,
+    rgbaBuf: rasterScratch.rgba,
+    zbuf: rasterScratch.zbuf,
+  });
+  rasterScratch.rgba = pixels;
+  rasterScratch.zbuf = zbuf;
+
+  if (!rasterScratch.canvas) rasterScratch.canvas = document.createElement("canvas");
+  if (rasterScratch.canvas.width !== rw || rasterScratch.canvas.height !== rh) {
+    rasterScratch.canvas.width = rw;
+    rasterScratch.canvas.height = rh;
   }
+  const sctx = rasterScratch.canvas.getContext("2d");
+  if (!sctx) return;
+  sctx.putImageData(new ImageData(pixels, rw, rh), 0, 0);
+  ctx.imageSmoothingEnabled = quick || rw !== ctx.canvas.width || rh !== ctx.canvas.height;
+  ctx.drawImage(rasterScratch.canvas, 0, 0, cssW, cssH);
 }
 
 /** G-code: the layers up to the one picked; older layers faint, the picked layer bright. */
