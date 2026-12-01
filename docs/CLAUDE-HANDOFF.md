@@ -1,6 +1,31 @@
 # Claude handoff: read this first next session
 
-Updated 2026-11-30 (night) for the next Claude session. Read this, then `CLAUDE.md` (rules). Owner-facing guide: `READ.md` (NOT a duplicate of README: keep it). Public feature list: `README.md`. Open work: section "Open work" below, then `docs/FIX-LIST.md` and `ROADMAP.md`. `START-HERE.md` and `docs/HANDOFF.md` are history (2026-11-08).
+## 0. NEWEST: audit session, 2026-11-30 late night (session stopped early, owner tired)
+
+The owner asked: apply Gemini's audit (`docs/audit-2026-11-30/`, all of P0-P3, owner OK'd every P3 extra incl. 3D Print Studio) and the owner's notes (`docs/next-time/`), clean up the folder, then confirm it runs with a **clean install on this PC**, write handoff docs, and **do NOT push to GitHub until the owner says** (GitHub is the backup).
+
+**Committed locally (NOT pushed; origin/master is still c96cc04):**
+- 8625031 Rust security (P1-1) | 85086e9 providers/MCP/prompt cache, Ollama num_ctx (P1-2) | b142612 rules reach every seat, spend limits, workspace fixes (P0-1, P0-2, P1-3) | 06778cf UI leaks + dead code (P2) | e580006 repo tidy (old docs to `docs/archive/`, patch files/draft/zip removed; still in git history) | f91b33b office + Brain annex (owner notes: walk facing, annex hub links) | f3b78eb learning + harness + "Explain this failure" chat | 3c3f7b1 3D Print Studio, per-seat MCP scoping, "Try another way" from a checkpoint.
+- At 3c3f7b1: npm test 778/778, cargo test 60 + 1 ignored, build OK, test:ui 133/133.
+
+**Unfinished when the session stopped (do these first, in order):**
+1. **Security fixes in progress (uncommitted, may be half done):** an automated review flagged 3 issues in 3c3f7b1. Check `git status`/`git diff`; finish and test them:
+   - HIGH `src-tauri/src/project_fs.rs` slicer args: Prusa `--load` takes ONE path but the check splits on `;`. Split only for Orca `--load-settings`/`--load-filaments`; refuse `;` in any single slicer path (Rust and JS `slicerArgsProblem`).
+   - MEDIUM `src/lib/workspace/gates.js` printGate: printer action words anywhere in a tool name must trigger the gate (READ_ONLY_FIRST exemption lets `get_and_start_print` through); and `if (about && !PRINTER_HINT.test(about)) return null;` fails open: always ask when name/args match.
+2. **Independent `reviewer` pass over c96cc04..HEAD** was started but its result was not received. Run it again, fix blockers/should-fixes.
+3. Then: back up app data (a fresh backup is already at `C:\Users\brody\Documents\roundtable-backup-2026-11-30-audit`, 452 files: Roaming, Local, Brain, Projects), build (`npx tauri build --bundles nsis`), **clean install** (uninstall + silent NSIS install, both need `-Verb RunAs`; data kept), launch and smoke-check.
+4. Update `READ.md` (owner guide) and `docs/TESTING-CHECKLIST.md` with a section 4q for the new features (list below); delete the three `docs/next-time/2026-11-30-*.md` notes once the owner confirms the fixes on screen.
+5. Ask the owner before pushing.
+
+**New things to hand-check (TESTING-CHECKLIST 4q, to write):** office people face the way they walk; whiteboard/token board reader cards + sparkline; Brain annex tethers, labels, live line, click a dot opens the note; "Explain this failure" button on stuck tasks (opens a chat); lesson suggestion buttons after a fix round; Train "Test my rules" (Ollama only); Brain "Check Brain health"; .stl/.gcode preview + Open in slicer; MCP "Only for these seats"; printer presets ask every time; Checkpoints "Try another way"; sub-cent spend limit ($0.005).
+
+**Behavior changes the owner should know:** unknown-price AI blocks the first @message send (send again to go ahead); old chat attachments past 2 turns and old tool outputs are trimmed (note says to re-attach); Team Reviewer steps get attachments only if their task names the file; office zoom resets after leaving Projects; Workspace seats still get no MCP tools (only chat agents do; owner decision).
+
+**Known leftovers:** "Use as new goal" button (Mockup 4) and "Slice"/"Send to printer" buttons (Mockup 5) not built; failure-coach paid follow-ups aren't counted in project spend; burn sparkline history is memory-only; `failureCoach` not in DEFAULT_SETTINGS (treated as on); `src/lib/brain/paths.js` lacks the device-name check Rust has.
+
+---
+
+Older status (2026-11-30 night) below. Read this, then `CLAUDE.md` (rules). Owner-facing guide: `READ.md` (NOT a duplicate of README: keep it). Public feature list: `README.md`. Open work: section "Open work" below, then `docs/FIX-LIST.md` and `ROADMAP.md`. `START-HERE.md` and `docs/archive/HANDOFF.md` are history (2026-11-08).
 
 ## 1. Status right now (2026-11-30 night)
 
