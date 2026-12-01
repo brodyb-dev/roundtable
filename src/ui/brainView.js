@@ -127,6 +127,7 @@ async function loadAll() {
   ui.searchTexts = new Map((all.searchOnly ?? []).map((f) => [f.path, f.text])); // private and archived notes: for the search box only
   ui.blocked = new Set(all.blocked);
   ui.unreadable = new Set(all.unreadable);
+  ui.tooBig = new Set(all.tooBig ?? []); // over 20 KB: never sent to an AI (leftOutNote says so)
   ui.private = new Set(all.private ?? []);
   ui.skills = (await loadSkills()).length;
   ui.queue = await loadQueue();
@@ -167,8 +168,31 @@ function brainHeader() {
     h("span", { class: "grow" }),
     reviewBtn,
     h("button", { type: "button", class: "btn", "data-focus": "brain-tidy", title: "An AI suggests what to delete, merge or save as a template. Nothing changes until you approve. To delete something yourself, right-click it in the list.", onclick: () => ((ui.view = "helper"), redrawKeepingFocus("brain-tidy")) }, "Tidy up"),
+    h("button", { type: "button", class: "btn", title: "Free, on this PC, no AI: finds notes near the 20 KB limit, older notes a newer one replaces, and broken [[links]]. Nothing is changed.", onclick: (e) => showHealth(e.currentTarget) }, "Check Brain health"),
     optionsBtn,
   );
+}
+
+/** "Check Brain health": the free check (groom.js / health.js) in a dialog; each finding opens its note. */
+async function showHealth(btn) {
+  btn.disabled = true;
+  let report;
+  try {
+    report = await (await import("./groom.js")).checkBrainHealth();
+  } catch (err) {
+    btn.disabled = false;
+    return showError(`Couldn't check the Brain (${err?.message ?? err}). Press Refresh, then try again.`);
+  }
+  btn.disabled = false;
+  const { healthLines } = await import("../lib/brain/health.js");
+  const lines = healthLines(report);
+  // Each line is about one note (the first path in it): an Open button shows it.
+  const paths = [...report.tooBig.map((n) => n.path), ...report.nearCutoff.map((n) => n.path), ...report.superseded.map((s) => s.path), ...report.broken.map((b) => b.from)];
+  const close = (e) => e.target.closest("dialog")?.close();
+  const content = lines.length
+    ? h("div", {}, h("p", {}, `${lines.length} ${lines.length === 1 ? "thing" : "things"} to look at. Nothing was changed; Tidy up can suggest the fixes.`), h("ul", { class: "brain-health" }, lines.map((l, i) => h("li", {}, l, " ", h("button", { type: "button", class: "btn-text", onclick: (e) => (close(e), selectNote(paths[i], "note")) }, "Open")))))
+    : h("p", {}, "All healthy: no note is near the 20 KB limit, none looks replaced by a newer one, and every [[link]] points to a note.");
+  infoDialog({ title: "Brain health", content, actions: [h("button", { type: "button", class: "btn btn-primary", onclick: close }, "OK")] });
 }
 
 /** Redraw the page (reading the notes again with `reload`), then put keyboard focus back on the (new) control. */
@@ -582,6 +606,8 @@ function leftOutNote() {
   const lines = [];
   if (ui.blocked.size) lines.push(`Not sent to the AIs because ${ui.blocked.size === 1 ? "it looks" : "they look"} like ${ui.blocked.size === 1 ? "it holds" : "they hold"} a key or password: ${[...ui.blocked].join(", ")}. Remove it from the note to use it again.`);
   if (ui.unreadable.size) lines.push(`Can't be opened here (not saved as UTF-8, or too big): ${[...ui.unreadable].join(", ")}. In Notepad use File, Save as, Encoding: UTF-8.`);
+  // Over 20 KB: still on the PC and editable, but never sent to an AI (before, this was silent).
+  if (ui.tooBig?.size) lines.push(`Not sent to the AIs because ${ui.tooBig.size === 1 ? "it's" : "they're"} over 20 KB: ${[...ui.tooBig].join(", ")}. Split ${ui.tooBig.size === 1 ? "it" : "each"} into smaller notes, or press Check Brain health for help.`);
   return lines.length ? h("div", { class: "brain-left-out", role: "status" }, lines.map((l) => h("p", {}, l))) : null;
 }
 

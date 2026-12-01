@@ -48,6 +48,28 @@ export function wordsOf(text) {
   );
 }
 
+/**
+ * Pure: the note's date as "YYYY-MM-DD", from a `date:` line in its frontmatter (the block between "---"
+ * lines at the top, as seat learnings are saved), else from a date in its file name, else "".
+ */
+export function noteDate(text, path = "") {
+  const t = String(text ?? "");
+  const front = /^﻿?---\r?\n([\s\S]*?)\r?\n---/.exec(t)?.[1] ?? "";
+  const fromFront = /^date\s*:\s*["']?(\d{4}-\d{2}-\d{2})/im.exec(front)?.[1];
+  return fromFront ?? /(\d{4}-\d{2}-\d{2})/.exec(String(path ?? ""))?.[1] ?? "";
+}
+
+/**
+ * Pure: a sort order for notes that match equally well: the newest `date:` first (so a newer, checked
+ * fact wins over a stale one), undated notes after dated ones, then A to Z by path.
+ */
+export function newestFirst(a, b) {
+  const da = noteDate(a.text, a.path);
+  const db = noteDate(b.text, b.path);
+  if (da !== db) return !da ? 1 : !db ? -1 : db.localeCompare(da);
+  return String(a.path).localeCompare(String(b.path));
+}
+
 /** True for starter files nobody has filled in yet (they'd only cost tokens). */
 function isStarterOnly(text) {
   const body = String(text ?? "")
@@ -156,7 +178,7 @@ export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [],
       return { f, score, hits };
     })
     .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score || a.f.path.localeCompare(b.f.path))
+    .sort((a, b) => b.score - a.score || newestFirst(a.f, b.f)) // equal matches: the newest dated note first, then A to Z
     .slice(0, MAX_MATCHES);
   for (const { f, hits } of scored) add(f, `Matches "${hits.slice(0, 3).join('", "')}"`);
   // Tier 2, linked notes: only one hop from what matched, never further.

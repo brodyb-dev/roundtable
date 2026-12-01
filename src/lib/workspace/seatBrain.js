@@ -16,6 +16,7 @@
 //      AI (Ollama): up to 5, a guard against two AIs asking each other forever.
 
 import { shorten } from "../orchestrator.js";
+import { newestFirst } from "../brain/context.js";
 
 /** About 1,000 tokens of Brain notes per seat call (a chat gets 6,000 characters; a seat needs less). */
 export const SEAT_BRAIN_BUDGET = 4000;
@@ -168,7 +169,7 @@ export async function processLearnings(project, deps, seat, items) {
 }
 
 /**
- * Pure: notes saved under assets/ or sources/ in earlier projects that match this project's words,
+ * Pure: notes saved under assets/, sources/ or learnings/ in earlier projects that match this project's words,
  * so a color ramp or data source found once comes back by itself next time.
  * @param {{path, text}[]} brainFiles
  */
@@ -176,7 +177,8 @@ export function findReusableAssets(goalText, brainFiles = [], { max = 3 } = {}) 
   const words = new Set(String(goalText ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3));
   if (!words.size) return [];
   return brainFiles
-    .filter((f) => /^(assets|sources)\//i.test(f.path) && f.text?.trim())
+    // learnings/ too: a lesson a seat recorded (or one you kept from a hard task) comes back by itself.
+    .filter((f) => /^(assets|sources|learnings)\//i.test(f.path) && f.text?.trim())
     .map((f) => {
       const name = f.path.toLowerCase();
       const hay = `${name} ${f.text.slice(0, 600).toLowerCase()}`;
@@ -185,9 +187,9 @@ export function findReusableAssets(goalText, brainFiles = [], { max = 3 } = {}) 
       return { f, score };
     })
     .filter((x) => x.score >= 2)
-    .sort((a, b) => b.score - a.score || a.f.path.localeCompare(b.f.path))
+    .sort((a, b) => b.score - a.score || newestFirst(a.f, b.f)) // equal matches: the newest `date:` first, then A to Z
     .slice(0, max)
-    .map((x) => ({ path: x.f.path, text: x.f.text.slice(0, ASSET_CHARS), cut: x.f.text.length > ASSET_CHARS, why: "Reusable from an earlier project" }));
+    .map((x) => ({ path: x.f.path, text: x.f.text.slice(0, ASSET_CHARS), cut: x.f.text.length > ASSET_CHARS, why: /^learnings\//i.test(x.f.path) ? "A lesson from an earlier project" : "Reusable from an earlier project" }));
 }
 
 /**

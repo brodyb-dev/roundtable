@@ -237,6 +237,11 @@ function appearance() {
       "The pixel office in Projects draws fewer frames and skips its surprise visits. Helps a slower PC. (It never draws while it's hidden; with Reduce motion in Windows it stands still.)",
       toggle({ label: "Calm office", checked: state.settings.calmOffice === true, onChange: (on) => saveSettings({ calmOffice: on }) }),
     ),
+    row(
+      "Explain this failure",
+      "When a project task gets stuck, a button opens a chat where a free AI on this PC (or cheap DeepSeek) explains why and suggests a better prompt. Nothing runs until you click it.",
+      toggle({ label: "Show the Explain this failure button", checked: state.settings.failureCoach !== false, onChange: (on) => saveSettings({ failureCoach: on }) }),
+    ),
   ];
 }
 

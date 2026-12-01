@@ -52,7 +52,7 @@ If something essential is missing that you can't reasonably assume, ask at most 
 Answer with JSON only, in one of these two shapes:
 {"questions": ["..."]}
 {"summary": "one or two sentences on the approach", "tasks": [{"title": "short task", "seat": "researcher", "checker": "reviewer", "uses": [], "due": "", "checks": ["a pass/fail check", "..."]}], "notes_used": ["map.md"]${wantChecks ? `, "project_checks": ["2 to 4 pass/fail checks for the whole finished project"]` : ""}}
-Rules: use as FEW tasks as the goal needs (a small goal, like one file, is ONE task; never add extra files, READMEs or polish the person didn't ask for, because every task costs the person money); 1 to ${MAX_TASKS} tasks in order; each task has 1 to ${MAX_CHECKS} checks that can be marked pass or fail; "seat" and "checker" are the seat names before the colon above; "due" is YYYY-MM-DD or empty; "notes_used" lists the Brain notes (by file name) that shaped the plan, if any were given to you.`;
+Rules: use as FEW tasks as the goal needs (a small goal, like one file, is ONE task; never add extra files, READMEs or polish the person didn't ask for, because every task costs the person money); never plan a separate task that only reviews, tests or checks another task's work (each task's "checker" already does that, so it would be paid for twice); 1 to ${MAX_TASKS} tasks in order; each task has 1 to ${MAX_CHECKS} checks that can be marked pass or fail; "seat" and "checker" are the seat names before the colon above; "due" is YYYY-MM-DD or empty; "notes_used" lists the Brain notes (by file name) that shaped the plan, if any were given to you.`;
 }
 
 /**

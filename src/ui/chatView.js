@@ -24,6 +24,7 @@ import { mentionTargets, findMentions, parseMentions } from "../lib/mentions.js"
 import { send, findModel, modelLabel, answerLabel } from "../lib/providers/index.js";
 import { createChat, titleFromPrompt, toApiMessages, trimForSending, newId, firstVisibleIndex, splitChatNotes, withQuestionNotes } from "../lib/chats.js";
 import { roleOf } from "../lib/personas.js";
+import { suggestedPrompt } from "../lib/workspace/failureCoach.js";
 import { parseSymbol } from "../lib/symbols.js";
 import { formatStats, formatCost } from "../lib/format.js";
 import { createStream, createScroller } from "./streamView.js";
@@ -476,6 +477,7 @@ export function answerFoot(chat, msg) {
     team ? null : h("button", { type: "button", class: "btn", title: retryCostTitle(msg), onclick: () => regenerate(chat, msg, "off") }, "Retry"),
     review.button,
     team && msg.content ? h("button", { type: "button", class: "btn", onclick: () => saveAnswerToBrain(chat, msg) }, "Save to Brain") : null,
+    ...(chat.coach && msg.content ? coachButtons(chat, msg) : []), // a failure review (Explain this failure)
     team ? null : moreBtn,
   );
   return h("div", { class: "answer-foot" }, parts, actions, review.area);
@@ -926,6 +928,37 @@ export async function discussFromCompare(snapshot) {
   setMode("chat");
   emit("activeChat");
   openDiscussCombine();
+}
+
+/**
+ * "Explain this failure" (Projects): a new chat linked to the project, with the failure packet as its first
+ * question, answered at once by `modelId`. From then on it's a normal chat: the model picker, follow-up
+ * questions, Retry and Copy all work as usual. The caller has already checked the spending limit.
+ * @param {{ title: string, text: string, modelId: string, projectName: string }} p
+ */
+export async function startProjectChat({ title, text, modelId, projectName }) {
+  if (state.streaming) return showMessage("An answer is being written. Try again when it's done.");
+  const chat = createChat({ modelId, personaId: null });
+  chat.title = title || titleFromPrompt(text);
+  chat.projectName = projectName; // the project's brief and notes come with every question (answer() reads this)
+  chat.coach = true; // shows Copy prompt and Explain further under its answers
+  chat.messages.push({ id: newId(), role: "user", content: text, category: categorize(text), at: new Date().toISOString() });
+  for (const c of state.chats) delete c.messages; // keep only the open chat's messages in memory
+  state.chats.push(chat);
+  state.activeChatId = chat.id;
+  await saveChats();
+  setMode("chat");
+  emit("activeChat");
+  await answer(chat, { modelId, upToIndex: 0, replace: null });
+}
+
+/** Under a failure review's answers: copy the suggested prompt, and ask for more detail (a normal follow-up). */
+function coachButtons(chat, msg) {
+  const prompt = suggestedPrompt(msg.content);
+  return [
+    prompt ? h("button", { type: "button", class: "btn", title: "Copy the rewritten goal, to paste into the project", onclick: () => copyText(prompt) }, "Copy prompt") : null,
+    h("button", { type: "button", class: "btn", onclick: () => sendChat("Explain further: go through each failed check, say what the team most likely got wrong, and how I could word the goal or the checks so it works next time.") }, "Explain further"),
+  ];
 }
 
 /** Run the rounds one AI at a time, then the final answer. Saves the file as it goes. */

@@ -70,3 +70,28 @@ export const TRAINING_INSIGHTS = [
     url: "https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f",
   },
 ];
+
+// ---------- "Test my rules" (Train page): a free check on this PC before a paid run ----------
+
+/** A small sample task per job, so the test shows the rules at work (not just repeated back). */
+export const RULE_TEST_TASKS = {
+  "Every agent": "Explain in a short paragraph how to measure a room for new flooring.",
+  Lead: "Plan a small project: a one-page website for a school bake sale. Give 1 to 3 tasks, each with a done check.",
+  Builder: "Write a small HTML page with a heading and a button that shows today's date when clicked.",
+  Reviewer: 'Check this work. Done check: "the button shows today\'s date". The work: <button>Show date</button> with no script.',
+  Researcher: "Compare two ways to back up family photos at home, in a few lines.",
+};
+
+/**
+ * Pure: the message for "Test my rules": do a sample task while following the rules, then grade each rule.
+ * @param {string} who  one of RULE_WHO
+ * @param {{text: string}[]} rules  the rules this job follows (on, for it or for every agent)
+ */
+export function rulesTestPrompt(who, rules) {
+  const task = RULE_TEST_TASKS[who] ?? RULE_TEST_TASKS["Every agent"];
+  return `This is a quick test of the rules you were given. Do this sample task while following every rule:
+${task}
+
+Then, under the heading "Rules check", write one line per rule: the rule in a few words, then "followed", "not followed" or "unclear", and why in a few words. If a rule is unclear or two rules clash, say how to word it better.
+The rules: ${rules.map((r, i) => `${i + 1}. ${r.text}`).join(" ")}`;
+}

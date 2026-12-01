@@ -8,10 +8,13 @@
 // also edit them as text; only the rule lines change, anything else typed in the note stays.
 
 import { h, icon, renderKeepingFocus, announce, toggle } from "./dom.js";
-import { state, saveSettings, emit } from "../state.js";
+import { state, saveSettings, emit, usableModels } from "../state.js";
 import { openNote, writeNote } from "../lib/brain/store.js";
-import { RULES_NOTE, RULE_WHO, parseRules, rulesNoteFrom } from "../lib/brain/context.js";
-import { TRAINING_INSIGHTS } from "../lib/brain/trainingGuide.js";
+import { RULES_NOTE, RULE_WHO, parseRules, rulesNoteFrom, rulesText, systemWithBrain } from "../lib/brain/context.js";
+import { TRAINING_INSIGHTS, rulesTestPrompt } from "../lib/brain/trainingGuide.js";
+import { send } from "../lib/providers/index.js";
+import { renderMarkdown } from "./markdown.js";
+import { friendlyError } from "../lib/errors.js";
 import { GROWTH_MODES, DEFAULT_GROWTH_MODE, CAPTURE_KINDS, captureAllowed, PAID_LIFELINES, LOCAL_LIFELINE_GUARD } from "../lib/workspace/seatBrain.js";
 import { SEAT_ROLES, seatKey } from "../lib/workspace/seats.js";
 import { openExternal } from "../actions.js";
@@ -22,6 +25,8 @@ import { modelLabel } from "../lib/providers/index.js";
 let viewEl = null;
 // loaded: the note exists and was read (saves then pass `expect`). readError: it couldn't be read, so saving is off.
 const tr = { who: "Every agent", text: null, loaded: false, readError: null, ruleEdit: null, project: null };
+// "Test my rules": { who, model, text, error, stop: AbortController | null } (one test at a time, free, on this PC)
+const test = { who: null, model: null, text: "", error: "", stop: null };
 
 const GROWTH_TEXT = {
   manual: ["Manual", "Every find waits in Brain suggestions for your OK."],
@@ -69,7 +74,7 @@ function draw() {
       "div",
       { class: "trp" },
       h("header", { class: "trp-head" }, h("div", {}, h("p", { class: "td-kick" }, "TRAIN"), h("h1", {}, "Train your agents"), h("p", { class: "muted" }, "What your agents follow, and what they may keep for later projects.")), h("span", { class: "chip trp-pill" }, `Growth: ${GROWTH_TEXT[mode][0]}`)),
-      h("div", { class: "trp-grid" }, h("aside", { class: "trp-side", "aria-label": "Agents and what they may record" }, roster(), lifelines(), capture()), h("div", { class: "trp-main" }, growth(mode), rulesBlock(), insights(), h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: () => showInBrain({ path: RULES_NOTE, view: "note" }) }, `Open ${RULES_NOTE} in the Brain`)))),
+      h("div", { class: "trp-grid" }, h("aside", { class: "trp-side", "aria-label": "Agents and what they may record" }, roster(), lifelines(), capture()), h("div", { class: "trp-main" }, growth(mode), rulesBlock(), rulesTest(), insights(), h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: () => showInBrain({ path: RULES_NOTE, view: "note" }) }, `Open ${RULES_NOTE} in the Brain`)))),
     ),
   );
 }
@@ -220,6 +225,69 @@ function rulesBlock() {
     h("div", { class: "train-add" }, newText, h("button", { type: "button", class: "btn btn-primary", onclick: add }, `Teach ${who === "Every agent" ? "all agents" : `the ${who}`}`)),
     h("p", { class: "faint" }, "Rules for all agents go to chats and project seats; rules for one job go to that seat in projects."),
   );
+}
+
+// ---------- Test my rules (free: a model on this PC only) ----------
+
+/** The rules the picked job follows (on, for it or for every agent), as rule objects. */
+function rulesFor(who) {
+  const role = who === "Every agent" ? null : who.toLowerCase();
+  return parseRules(tr.text).filter((r) => r.on && r.known !== false && (r.who === "Every agent" || (role && r.who.toLowerCase() === role)));
+}
+
+/** The free local model for the test: Ollama only (never a paid one), or null. */
+const localTestModel = () => usableModels().find((m) => m.provider === "ollama")?.id ?? null;
+
+function rulesTest() {
+  const who = tr.who;
+  const mine = rulesFor(who);
+  const label = who === "Every agent" ? "all agents" : `the ${who}`;
+  const running = Boolean(test.stop);
+  const shown = test.who === who;
+  const result = h("div", { class: "md train-test-result" });
+  if (shown && test.text) result.innerHTML = renderMarkdown(test.text);
+  return h(
+    "section",
+    { class: "trp-box train-test", "aria-label": "Test my rules" },
+    h("h3", {}, "Test my rules"),
+    h("p", { class: "faint" }, `A free AI on this PC does a small sample task as ${label} would, then says which rules it followed and which were unclear. Nothing is paid and nothing is saved.`),
+    h(
+      "div",
+      { class: "row-actions" },
+      running
+        ? h("button", { type: "button", class: "btn", onclick: () => test.stop?.abort() }, "Stop")
+        : h("button", { type: "button", class: "btn", "data-focus": "rules-test", disabled: mine.length ? null : true, onclick: runRulesTest }, `Test the rules for ${label}`),
+      mine.length ? null : h("span", { class: "faint" }, "Add a rule first."),
+    ),
+    shown && test.error ? h("p", { class: "train-warn", role: "alert" }, test.error) : null,
+    shown && (test.text || running) ? h("div", { "aria-live": "polite" }, h("p", { class: "faint" }, `${running ? "Testing with" : "Tested with"} ${modelLabel(test.model)} (free, on this PC)`), result) : null,
+  );
+}
+
+async function runRulesTest() {
+  const who = tr.who;
+  const model = localTestModel();
+  Object.assign(test, { who, model, text: "", error: "", stop: null });
+  if (!model) {
+    test.error = "Test my rules only uses a free AI on this PC, and none is ready. Install Ollama (free, from ollama.com), start it, then download a small model such as qwen3:8b under Settings > Models. Then press Test again. Roundtable never pays for this test.";
+    return redraw("rules-test");
+  }
+  const rules = rulesFor(who);
+  const role = who === "Every agent" ? null : who.toLowerCase();
+  // The same "Mandatory" block a real seat gets (context.js), so the test shows how the rules really land.
+  const system = systemWithBrain(`You are ${who === "Every agent" ? "an AI agent" : `the ${who}`} of a small AI team in the Roundtable app.`, [{ path: RULES_NOTE, text: rulesText(rules, role) }]);
+  test.stop = new AbortController();
+  redraw();
+  try {
+    const res = await send({ modelId: model, system, messages: [{ role: "user", content: rulesTestPrompt(who, rules) }], kind: "chat", category: "train-test", signal: test.stop.signal });
+    test.text = String(res.text ?? "").trim() || "(The model gave no answer. Try again, or download another model under Settings > Models.)";
+    announce("Rules test finished.");
+  } catch (err) {
+    if (err?.code !== "ABORTED") test.error = `The test couldn't run: ${friendlyError(err).message || err?.message || err}`;
+  } finally {
+    test.stop = null;
+    redraw("rules-test");
+  }
 }
 
 function insights() {
