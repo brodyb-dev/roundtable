@@ -153,8 +153,14 @@ export function openscadArgsProblem(args = []) {
   return out && input ? "" : refuse("a command without both -o and a .scad file");
 }
 
+/**
+ * One slicer file or folder path: inside the project, with no list separators (; , |), wildcards
+ * or quotes. A slicer could read "a.ini;b.ini" as one name or two, so such a path is refused and
+ * the file checked is always the file used. The same rule is in project_fs.rs (slicer_path_ok).
+ */
+const slicerPathOk = (p) => insideProject(p) && !/[;,|*?"<>\u0000-\u001f\u007f-\u009f]/.test(String(p));
 /** A project file with one of these endings ("model.STL" counts). */
-const fileWithEnding = (p, endings) => insideProject(p) && endings.some((e) => String(p).toLowerCase().endsWith(`.${e}`));
+const fileWithEnding = (p, endings) => slicerPathOk(p) && endings.some((e) => String(p).toLowerCase().endsWith(`.${e}`));
 /**
  * Model files a slicer may read. Plain shapes only: a .3mf project can carry its own slicer
  * settings, including a "post-processing script" (a program the slicer starts), so it's refused.
@@ -187,7 +193,7 @@ export function slicerArgsProblem(program, args = []) {
           "--slice": (v) => /^\d{1,2}$/.test(String(v ?? "")),
           "--load-settings": jsonList,
           "--load-filaments": jsonList,
-          "--outputdir": insideProject,
+          "--outputdir": slicerPathOk,
           "--export-3mf": (v) => fileWithEnding(v, ["3mf"]),
           "--arrange": (v) => v === "0" || v === "1",
           "--orient": (v) => v === "0" || v === "1",

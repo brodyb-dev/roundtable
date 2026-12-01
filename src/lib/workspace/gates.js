@@ -53,15 +53,20 @@ export function pushGate(remote) {
 // 200 degrees C and move on its own. Any tool use that starts, heats or moves it asks the
 // person EVERY time: never "always allow", never skipped by Autopilot.
 
-/** Words in a tool's name that mean it starts, heats or moves a printer. */
-const PRINTER_ACTION_WORDS = ["start", "resume", "heat", "preheat", "temperature", "temp", "home", "homing", "move", "jog", "extrude", "retract", "power", "macro", "rpc", "raw"];
+/**
+ * Words that ALWAYS mean "starts, heats or moves", wherever they are in the name. Checked first,
+ * so a name that also reads something ("get_and_start_print", "status_then_heat") still asks.
+ */
+const ACTION_WORDS = ["start", "resume", "heat", "preheat", "home", "homing", "move", "jog", "extrude", "retract", "power", "macro", "rpc", "raw"];
+/** Words that can mean an action or a report ("print_3mf" vs "print_progress", "set_temp" vs "get_temp"). */
+const MAYBE_ACTION_WORDS = ["print", "temperature", "temp"];
+/** With only a "maybe" word, these make the name clearly a report or a stop ("get_temperature", "cancel_print"). */
+const REPORT_OR_STOP_WORDS = ["get", "list", "read", "inspect", "check", "query", "fetch", "show", "describe", "status", "progress", "info", "history", "record", "state", "cancel", "pause", "stop", "abort"];
+/** Plain nouns a report name may also have ("counterpart_print_progress", "inspect_print_file"). Any other word means "not clearly a report". */
+const NEUTRAL_WORDS = ["printer", "file", "files", "job", "jobs", "current", "bed", "nozzle", "tool", "extruder", "plate", "layer", "counterpart", "octoprint", "klipper", "moonraker", "bambu", "prusa", "3mf", "stl", "gcode"];
 /** Sending printer instructions directly ("send_gcode", "run_command"): any instruction can heat or move it. */
 const PASS_THROUGH = ["gcode", "command", "commands", "script"];
 const PASS_VERBS = ["send", "run", "execute", "exec", "call"];
-/** A first word that only reads something ("get_temperature" asks nothing). */
-const READ_ONLY_FIRST = ["get", "list", "read", "inspect", "check", "query", "fetch", "show", "describe", "find", "search", "camera"];
-/** With "print" first, these words mean it only reports ("print_status"). */
-const PRINT_REPORT_WORDS = ["status", "progress", "info", "list", "history", "record", "state"];
 /** Details (arguments) that start or power a printer as part of another tool ("upload_gcode" with print: true). */
 const START_ARGS = ["print", "start", "startprint", "autostart", "printafterupload", "poweron", "power"];
 
@@ -89,25 +94,49 @@ const startsSomething = (args) =>
  * @param {string} toolName  "server.tool" or "tool" ("start_print", "set_printer_temperature")
  * @param {object} [args]  the details the AI sent
  * @param {string} [who]  who asks ("DeepSeek")
- * @param {string} [about]  the server's name, program or address and the tool's description, so a
- *   tool of a server that has nothing to do with printers ("start_timer" in a notes app) doesn't
- *   get the printer card. Left empty, every matching tool gets the card (the cautious choice).
+ * @param {string} [about]  the server's name, program or address and the tool's description. It only
+ *   picks the wording (printer words, or a general "this may control a machine" card); it never
+ *   lets a matching tool skip the question, because a printer server may not say it's one.
  * @returns {null | { kind: "print", title: string, detail: string, always: false }}
  */
 export function printGate(toolName, args = {}, who = "An AI", about = "") {
-  if (about && !PRINTER_HINT.test(about)) return null;
-  const words = toolWords(toolName);
-  const first = words[0] ?? "";
-  const byName =
-    !READ_ONLY_FIRST.includes(first) &&
-    (words.some((w) => PRINTER_ACTION_WORDS.includes(w)) ||
-      (words.some((w) => PASS_THROUGH.includes(w)) && words.some((w) => PASS_VERBS.includes(w))) ||
-      (first === "print" && !words.some((w) => PRINT_REPORT_WORDS.includes(w))));
-  if (!byName && !startsSomething(args)) return null;
+  if (!isPrinterAction(toolName, args)) return null;
+  const name = String(toolName ?? "");
+  // The default (no description, or one that mentions printers) is the printer card.
+  if (!about || PRINTER_HINT.test(about)) {
+    return {
+      kind: "print",
+      title: `Let it control the 3D printer? (${name})`,
+      detail: `${who} asks to start, heat or move a 3D printer. Before you allow it: check the print bed is clear and the right filament is loaded, and stay near the printer. The nozzle and bed get hot enough to burn, and the printer moves on its own. Roundtable asks every time for this, even with Autopilot on.`,
+      always: false,
+    };
+  }
   return {
     kind: "print",
-    title: `Let it control the 3D printer? (${String(toolName ?? "")})`,
-    detail: `${who} asks to start, heat or move a 3D printer. Before you allow it: check the print bed is clear and the right filament is loaded, and stay near the printer. The nozzle and bed get hot enough to burn, and the printer moves on its own. Roundtable asks every time for this, even with Autopilot on.`,
+    title: `Let it start or move something? (${name})`,
+    detail: `${who} asks to use a tool whose name says it starts, heats, moves or powers something. If this tool controls a machine (a 3D printer, a heater, a motor), check it's safe to start and stay near it. If it only changes files or data, it's fine to allow. Roundtable asks every time for tools like this.`,
     always: false,
   };
+}
+
+/**
+ * Pure: does this tool use start, heat or move something? Cautious: when unsure, yes.
+ *   1. An action word anywhere in the name ("start", "heat", "move"...): yes, whatever else it says.
+ *   2. Sending raw instructions ("send_gcode", "run_command"): yes.
+ *   3. A "maybe" word ("print", "temperature"): yes, unless the WHOLE name is clearly a report or a
+ *      stop: it has a report/stop word and every other word is a plain noun
+ *      ("counterpart_print_progress", "get_temperature", "cancel_print"; not "print_then_show_status").
+ *   4. Details that switch printing or power on ({ print: true }, { power_on: true }): yes.
+ */
+export function isPrinterAction(toolName, args = {}) {
+  const words = toolWords(toolName);
+  const has = (list) => words.some((w) => list.includes(w));
+  if (has(ACTION_WORDS)) return true;
+  if (has(PASS_THROUGH) && has(PASS_VERBS)) return true;
+  if (has(MAYBE_ACTION_WORDS)) {
+    const known = [...MAYBE_ACTION_WORDS, ...REPORT_OR_STOP_WORDS, ...NEUTRAL_WORDS];
+    const clearlyReport = has(REPORT_OR_STOP_WORDS) && words.every((w) => known.includes(w));
+    if (!clearlyReport) return true;
+  }
+  return startsSomething(args);
 }
