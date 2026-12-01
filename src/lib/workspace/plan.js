@@ -8,12 +8,15 @@
 
 import { readJson, shorten } from "../orchestrator.js";
 import { FIT_MARGIN } from "../print3d.js";
+import { isPrintProject } from "./fitGate.js";
 
-/** Is this a 3D-print project? Its kind, or a goal that talks about printing a model. */
-export const isPrintProject = (kind, goal = "") => kind === "print3d" || /\b(3d[\s-]*print\w*|stl|openscad)\b/i.test(String(goal ?? ""));
+export { isPrintProject }; // (kind, goal) -> is this a 3D-print project? (fitGate.js)
 
-/** The Lead's rule for 3D prints: a fit check names the real printable area, blocked areas and the margin. */
-export const PRINT_FIT_RULE = `This is a 3D print: the done check about fitting the printer must name the printer's printable area as its slicer profile gives it (not the brochure size), any blocked area of its plate (Bambu Lab P1S, P1P, X1 Carbon and X1E can't print on an 18 x 28 mm area at the front-left), and a ${FIT_MARGIN} mm safety margin on every side. Roundtable measures the exported STL itself before review, and that measurement decides the check.`;
+/**
+ * The Lead's rule for 3D prints: a fit check names the real printable area, blocked areas and the margin.
+ * (No printer model names here: they could be copied into the project's files, where the fit check looks for the printer.)
+ */
+export const PRINT_FIT_RULE = `This is a 3D print: the done check about fitting the printer must name the printer's printable area as its slicer profile gives it (not the brochure size), any blocked area of its plate (some printers can't print on a small area at one corner, for example 18 x 28 mm at the front-left), and a ${FIT_MARGIN} mm safety margin on every side. If the goal doesn't name the exact printer model, plan for the person to write it on the "Printer" line of printing.md. Roundtable measures the exported STL itself before review, and that measurement decides the check.`;
 
 /** The Reviewer's rule whenever Roundtable measured (or tried to measure) a 3D model. */
 export const REVIEW_FIT_RULE = `Rule for 3D prints: never pass a check that the part fits the bed or build volume from numbers in docs, notes or what the team member said. Use only the measured fit check below. If there is no measured result, that check fails. If the measured check says the part only fits when turned or moved, it passes only when printing.md or the readme tells the person exactly that.`;

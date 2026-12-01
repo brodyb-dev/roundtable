@@ -43,7 +43,7 @@ import { takeSuggestions, SUGGEST_HOW } from "../brain/suggest.js";
 import { seatSystem, takeBrainLookups, runLookups, takeBrainLearnings, processLearnings, lifelinesRemaining, PAID_LIFELINES } from "./seatBrain.js";
 import { friendlyError } from "../errors.js";
 import { syntaxProblems, gateFeedback } from "./syntaxGate.js";
-import { fitCheck, fitFacts, fitFeedback, fitRunNote, fitMatters, FIT_FILES } from "./fitGate.js";
+import { fitCheck, fitFacts, fitFeedback, fitRunNote, findPrinter, isPrintProject, FIT_FILES } from "./fitGate.js";
 import { projectOutline } from "./outline.js";
 import { lessonDraft } from "./failureCoach.js";
 
@@ -91,20 +91,33 @@ export function resumeState(project) {
   return project;
 }
 
+/** "path:bytes:modified" for every model file (.stl/.obj), to tell which ones a round wrote or changed. */
+export async function modelStamps(files) {
+  return new Set((await files.list()).filter(([p]) => FIT_FILES.test(p)).map(([p, bytes, modified]) => `${p}:${bytes}:${modified ?? ""}`));
+}
+
 /**
  * Roundtable's own measurement of the project's 3D models (fitGate.js fitCheck), or null when the project
- * has no .stl/.obj file and isn't a 3D print project (then there's nothing to say about fitting a printer).
- * The printer is looked for in the project's name and goal, printing.md and the readme.
+ * isn't a 3D print project (then a model in it, like a website's scene.obj, is none of the fit check's business).
+ * The printer: the goal first, then the "Printer:" line of printing.md, then the readme (fitGate.js findPrinter).
+ * @param {{ before?: Set<string>|null, written?: string[] }} [o]  before: modelStamps from before the round; models
+ *   that differ are this round's work (only those can send the task back), as are models in `written` (the files the
+ *   round wrote). Left out: every model counts as an older file.
  */
-export async function measuredFit(project, deps) {
+export async function measuredFit(project, deps, { before = null, written = [] } = {}) {
+  if (!isPrintProject(project.kind, project.goal)) return null;
   const rows = await deps.files.list();
   const paths = rows.map(([p]) => p);
-  if (project.kind !== "print3d" && !paths.some((p) => FIT_FILES.test(p))) return null;
-  const texts = [project.name ?? "", project.goal ?? ""];
-  for (const p of paths.filter((x) => /^(printing\.md|readme(\.md|\.txt)?)$/i.test(x))) texts.push(await deps.files.read(p).catch(() => ""));
+  const readText = async (re) => {
+    const p = paths.find((x) => re.test(x));
+    return p ? await deps.files.read(p).catch(() => "") : "";
+  };
+  const printer = findPrinter({ goal: project.goal ?? "", printing: await readText(/^printing\.md$/i), readme: await readText(/^readme(\.md|\.txt)?$/i) });
+  const fresh = new Set((written ?? []).filter((p) => FIT_FILES.test(p)));
+  if (before) for (const [p, bytes, modified] of rows) if (FIT_FILES.test(p) && !before.has(`${p}:${bytes}:${modified ?? ""}`)) fresh.add(p);
   // Raw bytes when the file system can give them (binary STL); else the text reader, which is fine for text STL and OBJ.
   const readBytes = deps.files.readBytes ? (p) => deps.files.readBytes(p) : (p) => deps.files.read(p);
-  return fitCheck(paths, readBytes, { projectText: texts.join("\n"), sizes: new Map(rows.map(([p, bytes]) => [p, bytes])) });
+  return fitCheck(paths, readBytes, { printer, fresh, sizes: new Map(rows.map(([p, bytes]) => [p, bytes])) });
 }
 
 /**
@@ -535,6 +548,9 @@ async function doTask(project, deps, task) {
     // Work
     task.state = resumed ? "review" : "working";
     deps.emit?.({ type: "task", task });
+    // A 3D print reviewed by a checker: note the model files first, to tell which ones this round wrote or changed.
+    const printCheck = Boolean(reviewer?.modelId) && isPrintProject(project.kind, project.goal);
+    const modelsBefore = printCheck && !resumed ? await modelStamps(deps.files).catch(() => null) : null;
     const work = resumed ? { status: "done", text: resumed.text, changed: true, answer: resumed.text, note: resumed.note, handoff: resumed.handoff } : await workOn(project, deps, seat, task);
     resumed = null;
     if (work.status !== "done") return work.status;
@@ -553,19 +569,32 @@ async function doTask(project, deps, task) {
         continue;
       }
     }
-    // Free fit check (fitGate.js, $0, no AI): Roundtable measures the project's .stl/.obj files itself and checks
-    // them against the printer named in the project (its printable area, height and blocked areas, with a safety
-    // margin). A part that can't fit goes straight back to the Builder with the measured numbers; otherwise the
-    // Reviewer gets those numbers, so it never judges "fits the bed" from what the docs say.
-    let fit = null;
-    if (reviewer?.modelId) {
-      fit = await measuredFit(project, deps).catch(() => null);
-      if (fit?.pass === false && seat.role === "builder" && fitMatters(task, work.written)) {
+    // Free fit check (fitGate.js, $0, no AI), in 3D print projects only: Roundtable measures the project's .stl/.obj
+    // files itself and checks them against the printer the project names (printable area, height and blocked areas,
+    // with a safety margin). A model this round made that can't fit goes straight back to the Builder with the
+    // measured numbers; otherwise the Reviewer gets those numbers, so it never judges "fits the bed" from the docs.
+    let fitText = "";
+    if (printCheck) {
+      let fit;
+      try {
+        fit = await measuredFit(project, deps, { before: modelsBefore, written: work.written });
+      } catch (err) {
+        fit = { error: String(err?.message ?? err) }; // the Reviewer is told there's no measured result, so it can't pass from the docs
+      }
+      const failing = Boolean(fit?.printer?.named) && (fit.models ?? []).some((m) => !m.fit.fits);
+      // The Builder changed nothing and only asked for something: the person is needed, not another paid round on an old model.
+      if (failing && seat.role === "builder" && !work.changed && (!work.answer?.trim() || asksForSomething(work.answer))) {
+        task.reviewPending = false;
+        return needsPerson(project, deps, task, seat, work.answer);
+      }
+      if (fit?.sendBack && seat.role === "builder") {
         task.round++;
         task.gateFailed = "fit";
+        task.reviewPending = false; // like the other send-backs: this round's work is redone, not reviewed
         task.feedback = fitFeedback(fit);
         task.lessonFrom ??= task.feedback;
-        say(project, deps, { from: "app", kind: "note", task: task.n, text: `Free fit check before review (no AI, $0): the model doesn't fit the printer, so task ${task.n} went straight back to the ${seat.name} instead of paying the ${reviewer.name} (round ${task.round} of ${run.cap}).\n${task.feedback}` });
+        say(project, deps, { from: "app", kind: "note", task: task.n, text: `Free fit check before review (no AI, $0): the model doesn't fit the printer, so task ${task.n} went straight back to the ${seat.name} instead of paying the ${reviewer.name} (round ${task.round} of ${run.cap}).
+${task.feedback}` });
         await saveNow(project, deps);
         continue;
       }
@@ -574,6 +603,7 @@ async function doTask(project, deps, task) {
         task.fitNoted = runNote; // said once, not again every round
         say(project, deps, { from: "app", kind: "note", task: task.n, text: runNote });
       }
+      fitText = fitFacts(fit);
     }
     task.gateFailed = false;
     // Review
@@ -593,7 +623,7 @@ async function doTask(project, deps, task) {
     const notes = pendingNotes(project, reviewer);
     // A Builder's files are shown to the Reviewer, so its long explanation is clipped (it'd be paid for twice).
     const said = note ? `Its whole result is saved in ${note} (shown below).` : seat.role === "builder" ? clip(work.text, WORKER_TEXT_CHARS) : work.text;
-    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: said, workerHandoff: work.handoff, fitFacts: fit ? fitFacts(fit) : "" }) + notes.text;
+    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: said, workerHandoff: work.handoff, fitFacts: fitText }) + notes.text;
     // The Reviewer gets the person's rules ("(Reviewer)" and "(Every agent)"), corrections and its Brain slice
     // too; before, it judged with none of them and passed work that broke a rule. The question stays the same
     // every round, so the instructions do too (cheaper on rounds 2 and 3).
@@ -668,7 +698,7 @@ async function doTask(project, deps, task) {
   task.state = "failed";
   run.status = "stuck";
   // The last round's failures; when only the free syntax check failed (no Reviewer verdict), say that instead.
-  const failing = task.gateFailed === "fit" ? ["the model doesn't fit the printer (see the free fit check above)"] : task.gateFailed ? ["the code has syntax errors (see the free check above)"] : (task.lastReview ?? []).filter((c) => !c.pass).map((c) => c.check);
+  const failing = task.gateFailed === "fit" ? ["the model doesn't fit the printer (see the free fit check above): change the model and export the STL again after the change, or, if the printer is wrong, name your printer in the goal or on the \"Printer\" line of printing.md"] : task.gateFailed ? ["the code has syntax errors (see the free check above)"] : (task.lastReview ?? []).filter((c) => !c.pass).map((c) => c.check);
   offerLesson(project, deps, task, "stuck"); // before the stuck message, so "what's failing" stays the last word
   say(project, deps, { from: "app", kind: "stuck", text: stuckMessage(task, failing, run.cap) });
   await saveNow(project, deps);
