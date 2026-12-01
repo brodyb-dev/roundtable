@@ -9,6 +9,7 @@ import { state, saveSettings, saveApiKeys, refreshModels } from "../state.js";
 import { CLI_MODELS, openSignIn, PROVIDERS, providerById, apiModelId, sizeClass, SIZE_LABELS, listServiceModels } from "../lib/providers/index.js";
 import { friendlyError } from "../lib/errors.js";
 import { formatCost } from "../lib/format.js";
+import { PRICES } from "../lib/pricing.js";
 import { openConnectPanel } from "./connect.js";
 import { infoDialog } from "./focus.js";
 import { openExternal, hooks } from "../actions.js";
@@ -289,7 +290,7 @@ function modelStep(p, models, body, done) {
           countEl.textContent = `${plural(chosen.size, "model")} picked · showing ${shown.length} of ${models.length}`;
         });
         const size = sizeClass(id);
-        const price = prices.get(id);
+        const price = prices.get(id) ?? PRICES[apiModelId(p.id, id)];
         return h(
           "label",
           { class: "model-check" },

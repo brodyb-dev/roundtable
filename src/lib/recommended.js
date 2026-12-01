@@ -25,10 +25,10 @@ export const RECOMMENDED = {
     { model: "gpt-6-luna", tag: "Small", note: "OpenAI's most efficient model. A fair match for local AIs.", price: { input: 0.1, output: 0.5 } },
   ],
   gemini: [
-    { model: "gemini-3.8-flash", tag: "Smartest", note: "Google's newest and most intelligent Flash model (marked New, not yet Stable)." },
-    { model: "gemini-3.6-flash", tag: "Balanced", note: "Stable, quick and good at most things." },
-    { model: "gemini-3.5-flash-lite", tag: "Fast and cheap", note: "Google's fastest, lowest-cost model in this line." },
-    { model: "gemini-3.1-flash-lite", tag: "Small", note: "A lighter model. A fair match for local AIs." },
+    { model: "gemini-3.8-flash", tag: "Smartest", note: "Google's newest and most intelligent Flash model (marked New, not yet Stable).", price: { input: 0.75, output: 3.75 } },
+    { model: "gemini-3.6-flash", tag: "Balanced", note: "Stable, quick and good at most things.", price: { input: 0.75, output: 3.75 } },
+    { model: "gemini-3.5-flash-lite", tag: "Fast and cheap", note: "Google's fastest, lowest-cost model in this line.", price: { input: 0.3, output: 2.5 } },
+    { model: "gemini-3.1-flash-lite", tag: "Small", note: "A lighter model. A fair match for local AIs.", price: { input: 0.25, output: 1.5 } },
   ],
   grok: [
     { model: "grok-4.7", tag: "Smartest", note: "xAI's newest and most capable model." },

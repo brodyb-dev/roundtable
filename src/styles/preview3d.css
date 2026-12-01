@@ -11,7 +11,8 @@
   align-items: center;
   gap: var(--s2);
 }
-.p3d-bed {
+.p3d-tools .p3d-bed,
+.p3d-tools .p3d-color {
   width: auto;
 }
 .p3d-canvas {
@@ -54,6 +55,15 @@
 }
 .p3d.is-compact .p3d-canvas {
   height: 280px;
+}
+.ws-preview-pop-3d .p3d {
+  flex: 1;
+  min-height: 0;
+}
+.ws-preview-pop-3d .p3d-canvas {
+  flex: 1;
+  height: auto;
+  min-height: 520px;
 }
 .p3d-hint {
   margin: 0;

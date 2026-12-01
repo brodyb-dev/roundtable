@@ -141,6 +141,7 @@ function panelKey(p) {
 
 function draw() {
   if (!viewEl) return;
+  if (state.mode !== "workspace") closePreviewPop?.();
   const p = ws.project;
   const c = columns();
   const old = c.center.querySelector(".ws-msgs");
@@ -284,6 +285,7 @@ async function openProject(folder) {
   } catch (err) {
     return showMessage(err?.message ?? String(err));
   }
+  closePreviewPop?.();
   ws.openFile = null;
   ws.panel = "plan";
   ws.view = null;
@@ -690,7 +692,7 @@ function teamArea(p) {
   const office = noOffice ? null : officeFor(p, { busy: ws.busy, liveSeat: ws.live?.seat ?? null, approvals, onNote: (seat, text) => deskNote(p, seat, text), onShortenGoal: () => shortenBoardGoal(p), onOpenOutput: () => ((ws.view = "output"), draw()), labelOf: modelLabel });
   // The Brain annex sits beside the office: who's who at the table, and lines to the notes they use.
   const annex = brainAnnex(p, { labelOf: modelLabel, redraw: draw });
-  return h("div", { class: "ws-team-area" }, switcher, h("div", { class: `ws-office-row${state.settings.brainAnnex === false ? " annex-closed" : ""}` }, office, annex), show === "office" ? null : teamBoard(p));
+  return h("div", { class: `ws-team-area${show === "office" ? " is-office-only" : ""}` }, switcher, h("div", { class: `ws-office-row${state.settings.brainAnnex === false ? " annex-closed" : ""}` }, office, annex), show === "office" ? null : teamBoard(p));
 }
 
 /**
@@ -1310,7 +1312,9 @@ function resultCard(p) {
         if (!holder.isConnected) return;
         holder.replaceChildren(h("p", { class: "faint" }, `The 3D preview couldn't load (${err?.message ?? err}).`));
       });
-    inline3d = h("div", { class: "ws-mainfile ws-mainfile-3d", role: "region", "aria-label": `3D preview of ${main3d}` }, h("div", { class: "ws-mainfile-head" }, h("span", { class: "ws-mono" }, main3d)), holder);
+    const popBtn = h("button", { type: "button", class: "btn-text", title: "Open a larger view of this 3D preview" }, "Pop out");
+    popBtn.addEventListener("click", () => openPreviewPopout(p, main3d, [main3d], popBtn));
+    inline3d = h("div", { class: "ws-mainfile ws-mainfile-3d", role: "region", "aria-label": `3D preview of ${main3d}` }, h("div", { class: "ws-mainfile-head" }, h("span", { class: "ws-mono" }, main3d), popBtn), holder);
   }
   const copy = h("button", { type: "button", class: "btn" }, "Copy result");
   copy.addEventListener("click", () => {
@@ -2150,6 +2154,7 @@ async function restore(p, id) {
     const changed = await projectIO().restoreCheckpoint(p.folder, id);
     p.messages.push({ id: `u${Date.now()}`, from: "app", kind: "note", text: `Undone: ${changed.length ? changed.join(", ") : "no files"} put back. (The files as they were just before are saved as a checkpoint too, under Checkpoints.)`, at: new Date().toISOString() });
     await saveProject(p);
+    closePreviewPop?.();
     ws.openFile = null;
     await refreshFiles();
     draw();
@@ -2226,6 +2231,7 @@ async function removeProject(p) {
   ws.projects = await listProjects().catch(() => ws.projects);
   const gone = !ws.projects.some((x) => x.folder === p.folder);
   if (gone) {
+    closePreviewPop?.();
     ws.project = null;
     ws.files = [];
     ws.checkpoints = [];
@@ -2296,11 +2302,96 @@ function pushDialog(p) {
   setTimeout(() => url.focus(), 0);
 }
 
+let closePreviewPop = null;
+
+/** Open a full-window view of the current preview (website page or 3D model), with Escape or backdrop click to close. */
+function openPreviewPopout(p, initialPath, pages, returnFocus) {
+  closePreviewPop?.();
+  let current = initialPath;
+  const backdrop = h("div", { class: "ws-preview-pop-backdrop" });
+  const titleId = `ws-preview-pop-title-${Math.random().toString(36).slice(2, 8)}`;
+  const titleEl = h("b", { id: titleId, class: "ws-preview-pop-title" }, "");
+  const body = h("div", { class: "ws-preview-pop-body" });
+  const reloadBtn = h("button", { type: "button", class: "btn", hidden: true }, "Reload");
+  const closeBtn = h("button", { type: "button", class: "btn", "aria-label": "Close expanded preview" }, "Close");
+  const picker = pages.length > 1
+    ? h("select", { class: "input ws-preview-pop-pick", "aria-label": "File to preview" }, pages.map((x) => h("option", { value: x, selected: x === current ? true : null }, x)))
+    : null;
+
+  const renderContent = () => {
+    const is3d = is3dFile(current);
+    titleEl.textContent = is3d ? `3D preview: ${current}` : `Preview: ${current}`;
+    reloadBtn.hidden = is3d;
+    body.replaceChildren();
+    if (is3d) {
+      const row = ws.files.find(([path]) => path === current) ?? [];
+      const holder = h("div", { class: "ws-preview-pop-3d" }, h("p", { class: "faint ws-pad" }, "Loading 3D preview..."));
+      body.append(holder);
+      import("./preview3d.js")
+        .then(({ preview3dPanel }) => {
+          if (!holder.isConnected) return;
+          holder.replaceChildren(preview3dPanel({ io: projectIO(), folder: p.folder, path: current, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), onMessage: showMessage }));
+        })
+        .catch((err) => {
+          if (!holder.isConnected) return;
+          holder.replaceChildren(h("p", { class: "faint ws-pad" }, `The 3D preview couldn't load (${err?.message ?? err}).`));
+        });
+      return;
+    }
+    const url = projectIO().previewUrl(p.folder, current);
+    const frame = h("iframe", { class: "ws-preview ws-preview-pop-frame", title: `Expanded preview of ${current}`, sandbox: "allow-scripts allow-forms", ...(url ? { src: `${url}?t=${Date.now()}` } : {}) });
+    if (!url) {
+      projectIO()
+        .readFile(p.folder, current)
+        .then((text) => (frame.srcdoc = text))
+        .catch(() => {});
+    }
+    body.append(frame);
+  };
+
+  picker?.addEventListener("change", () => {
+    current = picker.value;
+    ws.previewPage = current;
+    renderContent();
+  });
+  reloadBtn.addEventListener("click", () => renderContent());
+
+  const close = () => {
+    document.removeEventListener("keydown", onKey);
+    backdrop.remove();
+    if (closePreviewPop === close) closePreviewPop = null;
+    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+  };
+  const onKey = (e) => {
+    if (e.key === "Escape" && !e.defaultPrevented) {
+      e.preventDefault();
+      close();
+    }
+  };
+  closeBtn.addEventListener("click", close);
+  backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
+  document.addEventListener("keydown", onKey);
+  closePreviewPop = close;
+
+  const dialog = h(
+    "div",
+    { class: "ws-preview-pop", role: "dialog", "aria-modal": "true", "aria-labelledby": titleId },
+    h("div", { class: "ws-preview-pop-head" }, titleEl, picker, h("div", { class: "ws-preview-pop-actions" }, reloadBtn, closeBtn)),
+    body,
+  );
+  backdrop.append(dialog);
+  document.body.append(backdrop);
+  renderContent();
+  closeBtn.focus({ preventScroll: true });
+}
+
 function previewTab(p) {
   // Pages (.html) and 3D-print files (.stl models, .gcode prints) can be previewed.
   const pages = ws.files.map(([path]) => path).filter((x) => /\.html?$/i.test(x) || is3dFile(x));
   if (!pages.length) return [strip("06", "Preview"), h("p", { class: "faint ws-pad" }, "Nothing to preview yet. Pages (.html files) and 3D-print files (.stl, .gcode) show here once the Builder makes them. For a Python script, ask @Builder to run it.")];
   const current = ws.previewPage && pages.includes(ws.previewPage) ? ws.previewPage : pages.includes("index.html") ? "index.html" : pages[0];
+  const popBtn = h("button", { type: "button", class: "btn-text", title: "Open a larger view of this preview" }, "Pop out");
+  popBtn.addEventListener("click", () => openPreviewPopout(p, current, pages, popBtn));
   if (is3dFile(current)) {
     // The 3D preview (src/ui/preview3d.js) loads only when a 3D file is shown.
     const row = ws.files.find(([path]) => path === current) ?? [];
@@ -2308,7 +2399,7 @@ function previewTab(p) {
     import("./preview3d.js")
       .then(({ preview3dPanel }) => holder.append(preview3dPanel({ io: projectIO(), folder: p.folder, path: current, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), onMessage: showMessage })))
       .catch((err) => holder.append(h("p", { class: "faint ws-pad" }, `The 3D preview couldn't load (${err?.message ?? err}).`)));
-    return [strip("06", "3D preview"), h("div", { class: "ws-pad ws-preview-tools" }, previewPicker(pages, current)), holder];
+    return [strip("06", "3D preview", popBtn), h("div", { class: "ws-pad ws-preview-tools" }, previewPicker(pages, current)), holder];
   }
   const url = projectIO().previewUrl(p.folder, current);
   const frame = h("iframe", { class: "ws-preview", title: `Preview of ${current}`, sandbox: "allow-scripts allow-forms", ...(url ? { src: `${url}?t=${Date.now()}` } : {}) });
@@ -2319,7 +2410,8 @@ function previewTab(p) {
       .then((text) => (frame.srcdoc = text))
       .catch(() => {});
   }
-  return [strip("06", "Preview", h("button", { type: "button", class: "btn-text", onclick: () => ((ws.previewBump = (ws.previewBump ?? 0) + 1), draw()) }, "Reload")), h("div", { class: "ws-pad ws-preview-tools" }, previewPicker(pages, current)), frame];
+  const reloadBtn = h("button", { type: "button", class: "btn-text", onclick: () => ((ws.previewBump = (ws.previewBump ?? 0) + 1), draw()) }, "Reload");
+  return [strip("06", "Preview", h("span", { class: "ws-preview-head-actions" }, popBtn, reloadBtn)), h("div", { class: "ws-pad ws-preview-tools" }, previewPicker(pages, current)), frame];
 }
 
 function previewPicker(pages, current) {

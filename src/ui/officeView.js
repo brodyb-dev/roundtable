@@ -27,9 +27,10 @@ import { state, on } from "../state.js";
 const W = 432, H = 243;
 const OX = 11 + B, OY = 36;
 const P = (x, y, z = 0) => ({ x: OX + (x - y), y: OY + (x + y) / 2 - z });
-// One window in the Lead's office, one over the desk row, one over the kitchen sink (clear of the fridge).
+// One window in the Lead's office, one over the desk row (trimmed to leave room for the wall clock), one over the kitchen sink (clear of the fridge).
 // (The team floor's second window is the token board now.)
-const WINDOWS = [{ x1: 16, x2: 44 }, { x1: 80, x2: 124 }, { x1: 214, x2: 226 }];
+const WINDOWS = [{ x1: 16, x2: 44 }, { x1: 80, x2: 116 }, { x1: 214, x2: 226 }];
+const ARCADE_NOD = { x: 200, y: 88, z: 16, tip: "So say we all. A chrome-trimmed space-fighter cabinet with a sweeping red Cylon eye." };
 const BOARD = { x1: 136, x2: 182, z1: 20, z2: 33 }; // clear above the desk monitors (their tops reach about z 18.5 on the wall)
 const WIN_Z = [12, 29];
 const PIE = { x: 232, y: 5 };
@@ -144,7 +145,7 @@ function drawShell(c, day) {
       if (day) px(c, on ? "#eef4fb" : "#7f90ab", p.x, p.y); else if (on) px(c, "#f2c76b", p.x, p.y);
     }
   }
-  if (day) { const s = P(118, 0, 25); px(c, "#ffe58a", s.x - 2, s.y - 2, 4, 4); } else { const m = P(88, 0, 25); px(c, "#e8e3c8", m.x - 2, m.y - 2, 4, 4); px(c, "rgb(12,18,40)", m.x, m.y - 3, 3, 3); }
+  if (day) { const s = P(110, 0, 25); px(c, "#ffe58a", s.x - 2, s.y - 2, 4, 4); } else { const m = P(88, 0, 25); px(c, "#e8e3c8", m.x - 2, m.y - 2, 4, 4); px(c, "rgb(12,18,40)", m.x, m.y - 3, 3, 3); }
   for (const w of WINDOWS) {
     fillPoly(c, onBackWall(w.x1, w.x2, WIN_Z[1] - 5, WIN_Z[1]), F.blind);
     line(c, P(w.x1, 0, WIN_Z[1] - 5), P(w.x2, 0, WIN_Z[1] - 5), F.blindLine);
@@ -241,16 +242,35 @@ function person(c, x, y, z, look, o = {}) {
     fillPoly(c, faceX(X + 2.5, Y - 2.5, Y + 2.5, hz + 0.5, hz + 4), shade(look.hair, 0.8));
   } else if (facing === "l") {
     fillPoly(c, faceX(X + 2.5, Y - 2.5, Y + 1, hz + 1, hz + 4), shade(look.hair, 0.8));
-    const e1 = P(X - 1.2, Y + 2.5, hz + 2.7), e2 = P(X + 1.3, Y + 2.5, hz + 2.7);
-    px(c, dark, e1.x, e1.y); px(c, dark, e2.x, e2.y);
-    if (look.look === "glasses") { px(c, "#e3e7ee", e1.x - 1, e1.y); px(c, "#e3e7ee", e1.x + 1, e1.y); px(c, "#e3e7ee", e2.x + 1, e2.y); }
+    if (look.look !== "visor") {
+      const e1 = P(X - 1.2, Y + 2.5, hz + 2.7), e2 = P(X + 1.3, Y + 2.5, hz + 2.7);
+      px(c, dark, e1.x, e1.y); px(c, dark, e2.x, e2.y);
+      if (look.look === "glasses") { px(c, "#e3e7ee", e1.x - 1, e1.y); px(c, "#e3e7ee", e1.x + 1, e1.y); px(c, "#e3e7ee", e2.x + 1, e2.y); }
+    }
   } else {
     fillPoly(c, faceY(X - 2.5, X + 1, Y + 2.5, hz + 1, hz + 4), shade(look.hair, 1.05));
-    const e1 = P(X + 2.5, Y - 1.2, hz + 2.7), e2 = P(X + 2.5, Y + 1.3, hz + 2.7);
-    px(c, dark, e1.x, e1.y); px(c, dark, e2.x, e2.y);
-    if (look.look === "glasses") { px(c, "#e3e7ee", e1.x - 1, e1.y); px(c, "#e3e7ee", e2.x + 1, e2.y); }
+    if (look.look !== "visor") {
+      const e1 = P(X + 2.5, Y - 1.2, hz + 2.7), e2 = P(X + 2.5, Y + 1.3, hz + 2.7);
+      px(c, dark, e1.x, e1.y); px(c, dark, e2.x, e2.y);
+      if (look.look === "glasses") { px(c, "#e3e7ee", e1.x - 1, e1.y); px(c, "#e3e7ee", e2.x + 1, e2.y); }
+    }
   }
-  if (look.look === "visor") { vbox(c, X - 2.8, Y - 2.8, hz + 2.2, 5.6, 5.6, 1.1, "#d4af37"); const v = facing === "r" ? P(X + 2.8, Y, hz + 2.7) : P(X, Y + 2.8, hz + 2.7); if (!away) px(c, "#fff3b0", v.x - 1, v.y, 2, 1); }
+  // A slim front-only gold VISOR across the eyes with a dark lower rim and temple clip, so the face stays clear.
+  if (look.look === "visor" && !away) {
+    if (facing === "l") {
+      fillPoly(c, faceY(X - 2.3, X + 2.6, Y + 2.6, hz + 2.0, hz + 2.3), "#3a2a10");
+      fillPoly(c, faceY(X - 2.3, X + 2.6, Y + 2.6, hz + 2.2, hz + 3.1), "#e5be4a");
+      fillPoly(c, faceX(X + 2.6, Y + 0.7, Y + 2.6, hz + 2.2, hz + 3.0), "#b8932c");
+      const v = P(X, Y + 2.6, hz + 2.7);
+      px(c, "#fff5c2", v.x - 1, v.y, 2, 1);
+    } else {
+      fillPoly(c, faceX(X + 2.6, Y - 2.3, Y + 2.6, hz + 2.0, hz + 2.3), "#3a2a10");
+      fillPoly(c, faceX(X + 2.6, Y - 2.3, Y + 2.6, hz + 2.2, hz + 3.1), "#e5be4a");
+      fillPoly(c, faceY(X + 0.7, X + 2.6, Y + 2.6, hz + 2.2, hz + 3.0), "#b8932c");
+      const v = P(X + 2.6, Y, hz + 2.7);
+      px(c, "#fff5c2", v.x - 1, v.y, 2, 1);
+    }
+  }
   // The brim rests on the top of the head (hz + 5), the crown on the brim; the badge sits on the chest's front.
   if (sheriff) { vbox(c, X - 3.6, Y - 3.6, hz + 4.4, 7.2, 7.2, 0.8, "#b08a55"); vbox(c, X - 2.2, Y - 2.2, hz + 5.2, 4.4, 4.4, 2.2, "#c8a165"); if (!away) { const st = side ? P(X + 1.5, Y - 0.8, bz + 4) : P(X - 0.8, Y + 1.6, bz + 4); px(c, "#ffd23f", st.x, st.y, 2, 2); } }
   for (const [kind, col, bandH] of [["pilot", "#2b2f3a", 1.4], ["headphones", "#3b404c", 1.6]]) {
@@ -424,14 +444,19 @@ class Office {
     this.zoomer.append(this.cv, this.ov);
     const ctl = document.createElement("div");
     ctl.className = "ws-office-zoom";
-    for (const [z, label, text] of [["in", "Zoom in", "+"], ["out", "Zoom out", "−"], ["fit", "Show the whole office", "Fit"]]) {
+    for (const [z, label, text] of [["in", "Zoom in", "+"], ["out", "Zoom out", "−"], ["fit", "Show the whole office", "Fit"], ["expand", "Expand office to full window", "Expand"]]) {
       const b = document.createElement("button");
       b.type = "button";
       b.dataset.z = z;
       b.setAttribute("aria-label", label);
+      if (z === "expand") {
+        b.setAttribute("aria-pressed", "false");
+        this.expandBtn = b;
+      }
       b.textContent = text;
       ctl.append(b);
     }
+    this.expanded = false;
     this.away = document.createElement("div");
     this.away.className = "ws-office-away";
     this.away.hidden = true;
@@ -460,7 +485,7 @@ class Office {
     this.done.textContent = "Results published · Check Output";
     this.done.title = "Result ready";
     this.done.hidden = true;
-    this.done.addEventListener("click", () => this.ctx?.onOpenOutput?.());
+    this.done.addEventListener("click", () => { if (this.expanded) this.setExpanded(false); this.ctx?.onOpenOutput?.(); });
     this.zoomer.append(this.done);
     this.place(this.done, P(176, 130, 16));
     this.beep = add("ws-office-bub is-droid", "bweep!");
@@ -532,25 +557,37 @@ class Office {
     this.lastTick = 0;
     this.raf = 0;
     this.awaySnap = null;
-    // zoom and drag
+    // zoom, expand and drag
     ctl.addEventListener("click", (e) => {
       const b = e.target.closest("button");
       if (!b?.dataset.z) return;
+      if (b.dataset.z === "expand") { this.setExpanded(!this.expanded); return; }
       const r = this.box.getBoundingClientRect();
       if (b.dataset.z === "fit") this.zoomTo(1);
       else this.zoomTo(this.view.z * (b.dataset.z === "in" ? 1.5 : 1 / 1.5), r.width / 2, r.height / 2);
     });
+    this.onKey = (e) => {
+      if (e.key === "Escape" && this.expanded && !e.defaultPrevented) {
+        e.preventDefault();
+        this.setExpanded(false);
+        this.expandBtn?.focus({ preventScroll: true });
+      }
+    };
+    document.addEventListener("keydown", this.onKey);
     this.box.addEventListener("dblclick", (e) => { if (e.target.closest("button, .ws-office-card")) return; const r = this.box.getBoundingClientRect(); this.view.z > 1.05 ? this.zoomTo(1) : this.zoomTo(2.2, e.clientX - r.left, e.clientY - r.top); });
     let drag = null;
     this.box.addEventListener("pointerdown", (e) => { if (this.view.z <= 1 || e.target.closest("button, .ws-office-card")) return; drag = { x: e.clientX, y: e.clientY, tx: this.view.tx, ty: this.view.ty }; this.box.setPointerCapture(e.pointerId); this.box.classList.add("is-grab"); });
     this.box.addEventListener("pointermove", (e) => { if (!drag) return; this.view.tx = drag.tx + e.clientX - drag.x; this.view.ty = drag.ty + e.clientY - drag.y; this.applyView(); });
     const endDrag = () => { drag = null; this.box.classList.remove("is-grab"); };
-    // Point at a nod (the towel, the cube...) and its note shows as the picture's tooltip.
+    // Point at a nod (the towel, the cube, the arcade cabinet...) and its note shows as the picture's tooltip.
     this.box.addEventListener("mousemove", (e) => {
       if (drag) return;
       const r = this.zoomer.getBoundingClientRect();
-      const nod = nodAt(((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H, P);
-      const tip = nod?.tip ?? "";
+      const sx = ((e.clientX - r.left) / r.width) * W;
+      const sy = ((e.clientY - r.top) / r.height) * H;
+      const nod = nodAt(sx, sy, P);
+      const ap = P(ARCADE_NOD.x, ARCADE_NOD.y, ARCADE_NOD.z);
+      const tip = nod?.tip ?? (Math.hypot(ap.x - sx, ap.y - sy) <= 13 ? ARCADE_NOD.tip : "");
       if (this.box.title !== tip) this.box.title = tip;
     });
     this.box.addEventListener("pointerup", endDrag);
@@ -684,7 +721,7 @@ class Office {
     if (done && this.ctx?.onOpenOutput) {
       const openOut = el("button", "btn btn-primary", "Open Output");
       openOut.type = "button";
-      openOut.addEventListener("click", () => { pop.show(false); this.ctx?.onOpenOutput?.(); });
+      openOut.addEventListener("click", () => { pop.show(false); if (this.expanded) this.setExpanded(false); this.ctx?.onOpenOutput?.(); });
       parts.push(openOut);
     }
     if (short) {
@@ -723,7 +760,42 @@ class Office {
     pop.card.replaceChildren(...parts);
   }
 
+  /** Pop the office out to fill the window, or put it back in place. */
+  setExpanded(on) {
+    const next = Boolean(on);
+    if (next === this.expanded) return;
+    this.expanded = next;
+    if (next) {
+      this.boxAnchor = document.createComment("office-scene");
+      this.box.parentNode?.insertBefore(this.boxAnchor, this.box);
+      this.lightbox = document.createElement("div");
+      this.lightbox.className = "ws-office-lightbox";
+      this.lightbox.addEventListener("click", (e) => { if (e.target === this.lightbox) this.setExpanded(false); });
+      this.lightbox.append(this.box);
+      document.body.append(this.lightbox);
+    } else {
+      if (this.boxAnchor?.parentNode) {
+        this.boxAnchor.parentNode.insertBefore(this.box, this.boxAnchor);
+        this.boxAnchor.remove();
+      }
+      this.lightbox?.remove();
+      this.boxAnchor = null;
+      this.lightbox = null;
+    }
+    this.box.classList.toggle("is-expanded", this.expanded);
+    if (this.expandBtn) {
+      this.expandBtn.textContent = this.expanded ? "Restore" : "Expand";
+      this.expandBtn.setAttribute("aria-pressed", String(this.expanded));
+      this.expandBtn.setAttribute("aria-label", this.expanded ? "Restore office size" : "Expand office to full window");
+    }
+    const s = String((this.box.clientWidth || W) / W);
+    this.ov.style.setProperty("--s", s);
+    this.zoomer.style.setProperty("--s", s);
+    this.applyView();
+  }
+
   destroy() {
+    if (this.expanded) this.setExpanded(false);
     clearTimeout(this.wbPop?.timer);
     clearTimeout(this.tbPop?.timer);
     cancelAnimationFrame(this.raf);
@@ -732,6 +804,7 @@ class Office {
     this.ro?.disconnect();
     this.themeWatch.disconnect();
     document.removeEventListener("visibilitychange", this.onVis);
+    document.removeEventListener("keydown", this.onKey);
   }
 
   /** The note bar under the office: an envelope to drag, the note, who it's for, and Drop note. */
@@ -889,6 +962,7 @@ class Office {
   }
 
   kick() {
+    if (!this.root.isConnected && this.expanded) this.setExpanded(false);
     if (!this.root.isConnected && this.shell) return; // not on the page: nothing to draw
     const day = document.documentElement.dataset.theme === "light";
     if (day !== this.day) { this.day = day; this.shell = document.createElement("canvas"); this.shell.width = W; this.shell.height = H; drawShell(this.shell.getContext("2d"), day); this.box.classList.toggle("is-day", day); }
@@ -906,7 +980,8 @@ class Office {
 
   loop(now) {
     this.raf = 0;
-    if (!this.root.isConnected || document.hidden || !this.visible) return; // stopped until shown again (kick)
+    if (!this.root.isConnected) { if (this.expanded) this.setExpanded(false); return; }
+    if (document.hidden || !this.visible) return; // stopped until shown again (kick)
     if (shouldDrawOfficeFrame(now, this.lastTick, { calm: state.settings.calmOffice === true })) { // about 15 frames a second (7 in Calm office)
       const t = now / 1000, dt = Math.min(0.25, t - this.t);
       this.t = t;
@@ -1060,18 +1135,24 @@ class Office {
     });
   }
 
-  /** The clock between the team windows, drawn flat on the wall, showing the real time. */
+  /** The clock between the team window and the token board, drawn flat on the wall, showing the real time. */
   wallClock(c) {
-    // r 3.6 with a 0.7 rim: as big as fits between the window frame (x 126) and the token board's frame (x 134.5).
-    const cx = 130, cz = 24, r = 3.6;
-    const disc = (rad, col) => fillPoly(c, Array.from({ length: 16 }, (_, i) => P(cx + Math.cos((i / 16) * 2 * Math.PI) * rad, 0, cz + Math.sin((i / 16) * 2 * Math.PI) * rad)), col); // round, on the wall
-    disc(r + 0.7, "#2b3040"); // a crisp dark rim, so it reads on a light wall and a dark one
-    disc(r, "#fbfbfd");
-    for (const [dx, dz] of [[0, r - 0.7], [r - 0.7, 0], [0, -(r - 0.7)], [-(r - 0.7), 0]]) { const q = P(cx + dx, 0, cz + dz); px(c, "#6f7685", q.x, q.y); } // 12, 3, 6, 9
+    // r 5.4 with a 0.9 bezel: sits cleanly in the wall gap between the trimmed window (x 118) and the token board (x 134.5), clear of monitor tops.
+    const cx = 126.5, cz = 25, r = 5.4;
+    const disc = (rad, col) => fillPoly(c, Array.from({ length: 24 }, (_, i) => P(cx + Math.cos((i / 24) * 2 * Math.PI) * rad, 0, cz + Math.sin((i / 24) * 2 * Math.PI) * rad)), col);
+    disc(r + 0.9, "#242936"); // outer dark bezel, crisp on both light and dark walls
+    disc(r + 0.3, "#6d768a"); // thin metallic inner ring
+    disc(r, "#f8f9fc");
+    for (const [dx, dz, big] of [[0, r - 1.0, true], [r - 1.0, 0, false], [0, -(r - 1.0), false], [-(r - 1.0), 0, false]]) {
+      const q = P(cx + dx, 0, cz + dz);
+      px(c, "#3b4252", q.x, q.y, big ? 2 : 1, 1);
+    }
     const now = new Date(), min = now.getMinutes() + now.getSeconds() / 60, hr = (now.getHours() % 12) + min / 60;
     const hand = (turns, len, col) => line(c, P(cx, 0, cz), P(cx + Math.sin(turns * 2 * Math.PI) * len, 0, cz + Math.cos(turns * 2 * Math.PI) * len), col);
-    hand(hr / 12, r * 0.55, "#20232c");
-    hand(min / 60, r * 0.85, "#ff6a3d");
+    hand(min / 60, r * 0.78, "#d94832");
+    hand(hr / 12, r * 0.50, "#1d2230");
+    const hub = P(cx, 0, cz);
+    px(c, "#1d2230", hub.x, hub.y);
   }
 
   windowLife(c, f, t) {
@@ -1193,15 +1274,43 @@ class Office {
     for (const x of [113, 126, 139]) { chairSeat(c, { x, y: 121 }); chairBack(c, { x, y: 121 }); }
   }
 
-  /** The arcade cabinet with the red scanner light, against the kitchen wall. */
+  /** The Battlestar-inspired arcade cabinet: chrome Cylon visor with sweeping red eye and a Colonial Viper CRT. */
   arcade(c, t) {
-    isoBox(c, 192, 82, 0, 10, 12, 24, "#2a2d36", "#22252d", "#1b1d24", this.day ? OUTL : "#4a5368"); // at night a lighter rim, so it isn't a black hole
-    const e = 84 + Math.round((Math.sin(t * 2.4) + 1) * 3.5);
-    fillPoly(c, [P(202, 83, 20), P(202, 93, 20), P(202, 93, 22), P(202, 83, 22)], "#0a0a0c");
-    fillPoly(c, [P(202, e, 20), P(202, e + 2, 20), P(202, e + 2, 22), P(202, e, 22)], "#ff2a2a");
-    fillPoly(c, [P(202, 83, 21.5), P(202, 93, 21.5), P(202, 93, 23.5), P(202, 83, 23.5)], "#ff3d7f"); // the marquee
-    isoBox(c, 202, 83, 10, 3, 10, 1.2, "#4a5060", "#3b404c", "#3b404c"); // the control ledge
-    { const b1 = P(204, 86, 11.4), b2 = P(204, 89, 11.4); px(c, "#ffd23f", b1.x, b1.y, 2, 1); px(c, "#4ade80", b2.x, b2.y, 2, 1); }
+    const rim = this.day ? OUTL : "#58637a";
+    // Gunmetal cabinet body + Colonial crimson/chrome side stripe on the visible y = 94 panel.
+    isoBox(c, 192, 82, 0, 10, 12, 21.5, "#6f788a", "#3a404f", "#272c38", rim);
+    fillPoly(c, faceY(194, 200.5, 94, 4, 20), "#1f2430");
+    fillPoly(c, faceY(195.5, 197.2, 94, 5, 19), "#c0392b"); // Colonial red hull stripe
+    fillPoly(c, faceY(197.5, 198.7, 94, 5, 19), "#cfd6e2"); // chrome trim stripe
+    // Metallic Cylon chrome brow hood at the top with a recessed visor slit and sweeping red scanner eye.
+    isoBox(c, 192, 82, 21.5, 11, 12, 3.0, "#dce2ec", "#b4bece", "#8e99ad", rim);
+    fillPoly(c, faceX(203, 83, 93, 22.1, 23.8), "#090a0f");
+    const pos = 84 + (Math.sin(t * 2.6) + 1) * 3.5;
+    fillPoly(c, faceX(203, Math.max(83.2, pos - 1.1), Math.min(92.8, pos + 2.9), 22.2, 23.7), "#7f1414"); // trailing glow
+    fillPoly(c, faceX(203, pos, pos + 1.8, 22.2, 23.7), "#ff1f1f"); // Cylon eye
+    const core = P(203, pos + 0.9, 23.0);
+    px(c, "#ff9e8a", core.x, core.y);
+    // Recessed space-shooter CRT screen (z 12..20) with stars, a Colonial Viper fighter, and a laser bolt.
+    fillPoly(c, faceX(202, 83, 93, 12, 20.4), "#141822");
+    fillPoly(c, faceX(202, 83.6, 92.4, 12.6, 19.8), "#091024");
+    for (const [sy, sz] of [[84.5, 18.8], [89.8, 19.1], [91.4, 15.2], [85.2, 13.6]]) { const st = P(202, sy, sz); px(c, "#c8dcff", st.x, st.y); }
+    // Colonial Viper silhouette: white delta wings + red nose stripes + blue thruster glow.
+    const bank = Math.sin(t * 2.0) * 1.1;
+    const vy = 87.6 + bank;
+    fillPoly(c, faceX(202, vy - 0.6, vy + 0.6, 14.0, 17.6), "#eef2f8"); // fuselage
+    fillPoly(c, faceX(202, vy - 2.0, vy + 2.0, 14.0, 15.3), "#cfd6e4"); // delta wings
+    const n1 = P(202, vy, 16.4), thr = P(202, vy, 13.4);
+    px(c, "#e04832", n1.x, n1.y); // Colonial red stripe
+    px(c, "#5fd4ff", thr.x, thr.y); // engine glow
+    // Pulsing laser shot upward toward a small chrome Raider silhouette at the top of the CRT.
+    const rdr = P(202, 88 - bank * 0.7, 18.8);
+    px(c, "#c9d2e0", rdr.x - 1, rdr.y, 3, 1);
+    px(c, "#ff3b3b", rdr.x, rdr.y);
+    const shot = P(202, vy, 17.6 + ((t * 4) % 1.4));
+    px(c, "#7dff9a", shot.x, shot.y);
+    // Metallic control ledge with joystick and fire buttons.
+    isoBox(c, 202, 83, 10, 3, 10, 1.2, "#8e99ad", "#5d6678", "#485060", rim);
+    { const b1 = P(204, 86, 11.4), b2 = P(204, 89, 11.4); px(c, "#ff4a4a", b1.x, b1.y, 2, 1); px(c, "#ffd23f", b2.x, b2.y, 2, 1); }
   }
 
   /** A desk whose person faces the back wall (the row under the windows, and the pod's back row). */
@@ -1514,6 +1623,7 @@ class Office {
         this.syncTo();
         this.noteInput.value = this.noteInput.value || "About the failing checks: ";
         this.pile.classList.remove("is-open");
+        if (this.expanded) this.setExpanded(false);
         this.noteInput.focus();
       });
       const list = document.createElement("ul");
