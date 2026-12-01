@@ -21,11 +21,15 @@
   7. **3D Print Studio & Bambu Studio:** **Download .stl/.gcode**, **Save PNG** (2x opaque snapshot), **Open in Bambu Studio** (Rust `project_open_file` optional `slicer` checks standard Windows Bambu Studio install dirs with clean default-slicer fallback), plus inline 3D preview & buttons on `resultCard`.
   8. **Visitor door lifecycle:** pure state machine (`away -> entering -> visiting -> leaving -> away`) through `DOOR_ENTRY = { x: 2, y: 67 }` with smooth fade and wall fading; never swaps character in place.
 
+- **Follow-up kink fixes & Preview Pop-out (2026-12-01, Code Reviewer PASS + Scope & Style Continuity verified):**
+  - Geordi La Forge slim front-only gold VISOR (`officeView.js`), Google Gemini API pricing for 13 models + `api:gemini/` cache rates (`pricing.js`, `recommended.js`, `addAi.js`), responsive full-screen office + **Expand / Restore** lightbox (`workspace.css`, `officeView.js`, `workspaceView.js`), Battlestar Galactica chrome Cylon visor + Colonial Viper CRT arcade cabinet (`officeView.js`), enlarged wall clock (`r = 5.4`, trimmed window, clear of monitor tops), true per-pixel software Z-buffer (`rasterizeModel`) + high-contrast **Slate Grey** default & 6 material swatches (`print3d.js`, `preview3d.js`, `preview3d.css`), and **Pop out** modal on Preview tab & inline 3D Result card for full-window HTML and 3D STL viewing (`workspaceView.js`, `workspace.css`, `preview3d.css`).
+- **Owner-approved next-session proposals (`R1-R7` Quick-Add Rules, `F1-F6` Features, `U1-U5` User UI Prompts):** fully documented in `docs/GEMINI-HANDOFF-2026-11-30.md` Section 7.
+
 **State right now:**
-- **Tests:** `npm test` **797 / 797**, `cargo test` **62 passed + 1 ignored**, `npm run build` OK, `npm run test:ui` **133 / 133**, `node scripts/dev/pg.mjs` 100% pass, visual screenshots verified.
+- **Tests:** `npm test` **802 / 802**, `cargo test` **62 passed + 1 ignored**, `npm run build` OK, `npm run test:ui` **133 / 133**, `node scripts/dev/pg.mjs` 100% pass, visual screenshots verified (1920x1080 office, Expanded office, Geordi VISOR, BSG arcade, dark/light wall clock, Z-buffered laptop-stand STL, HTML & STL Preview pop-outs).
 - **Git:** committed LOCALLY on `master`. **NOT pushed** (`origin/master` is still `c96cc04`). Ask the owner before pushing.
-- **Installed app:** `A:\Program Files\Roundtable` is still on `85199ed`. Rebuild (`npx tauri build --bundles nsis`) and clean-install when the owner wants to test the new features on desktop.
-- **Next session:** (1) Rebuild & clean-install if the owner wants to test `4q`; (2) Owner hand-checks `docs/TESTING-CHECKLIST.md` **4q**; (3) Review `docs/research/obsidian-and-token-savings.md` quick wins (3 real Brain/Obsidian bugs + multi-block Claude prompt caching) and agree on the next fix list before touching code; (4) Ask before pushing to GitHub.
+- **Installed app:** rebuilding & clean-installing Windows NSIS `.exe` to `A:\Program Files\Roundtable` (see final install note below once complete).
+- **Next session:** (1) Owner hand-checks `docs/TESTING-CHECKLIST.md` **4q** on the freshly installed app; (2) Pick the first batch from the owner-approved proposals in `docs/GEMINI-HANDOFF-2026-11-30.md` Section 7 (`R1-R7`, `F1-F6`, `U1-U5`); (3) Ask before pushing to GitHub.
 
 ---
 
