@@ -76,6 +76,9 @@ export function beamLayer(svg, { width, height, small = false }) {
       const my = Math.min(from.y, to.y) - 30;
       g.append(el("path", { class: "beam-line", d: `M ${from.x} ${from.y} Q ${mx} ${my} ${to.x} ${to.y}` }));
       g.append(el("circle", { class: "beam-end", cx: to.x, cy: to.y, r: small ? 5 : 8 }));
+      // On the small annex map most dots have no names, so the note a line reaches gets a short label while it fires
+      // (unless the annex already labels that dot: "Core", "rules", "brief"...).
+      if (small && !ghost && !to.labeled) g.append(el("text", { class: "beam-label", x: to.x, y: to.y - 8, "text-anchor": "middle" }, p.split("/").pop().replace(/\.md$/, "")));
     }
     // The seat chip
     const name = ev.seat ?? "Agent";
@@ -83,7 +86,8 @@ export function beamLayer(svg, { width, height, small = false }) {
     const chip = el("g", { transform: `translate(${from.x - cw / 2},${from.y - 12})` });
     chip.append(el("rect", { class: "beam-chip", width: cw, height: 24, rx: 12 }), el("text", { class: "beam-chip-text", x: cw / 2, y: 16, "text-anchor": "middle" }, name));
     g.append(chip);
-    // The card: who, what, which note
+    // The card: who, what, which note. The annex shows the same words in its live line above the map
+    // (brainAnnex.js, .annex-live), so on its small map a card would only cover the dots.
     if (!small) {
       const [l1, l2] = beamWords({ ...ev, paths });
       const w = Math.max(l1.length, l2.length) * 6.6 + 20;

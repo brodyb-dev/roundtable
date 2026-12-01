@@ -19,7 +19,8 @@
 
 import {
   A, B, WALL, DESKS, LEAD, DOOR, TRAY, TRAY_STAND, BREAK_SPOTS, WALLS, route, along, pathLength, walkable, roomOf,
-  seatPlaces, seatOfDesk, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary, hiddenBehind, whiteboardLines, officePhrase, projectTalk, GUESTS, tokenBoard, failedChecks, BRAIN_SHELF, nodAt, shouldDrawOfficeFrame, lifelineMarks, COUCH_BACK, COUCH_FRONT } from "../lib/workspace/office.js";
+  seatPlaces, seatOfDesk, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary, hiddenBehind, whiteboardLines, officePhrase, projectTalk, GUESTS, tokenBoard, failedChecks, BRAIN_SHELF, nodAt, shouldDrawOfficeFrame, lifelineMarks, COUCH_BACK, COUCH_FRONT,
+  walkFacing, facesAway, tokenSparkline, planBoard, TASK_STATE_WORDS, BURN_POINTS, AI_COLORS, aiFamily } from "../lib/workspace/office.js";
 import { seatKey } from "../lib/workspace/seats.js";
 import { state, on } from "../state.js";
 
@@ -29,7 +30,7 @@ const P = (x, y, z = 0) => ({ x: OX + (x - y), y: OY + (x + y) / 2 - z });
 // One window in the Lead's office, two over the desk row, one over the kitchen sink.
 // (The team floor's second window is the token board now.)
 const WINDOWS = [{ x1: 16, x2: 44 }, { x1: 80, x2: 124 }, { x1: 214, x2: 234 }];
-const BOARD = { x1: 136, x2: 182, z1: 18, z2: 33 }; // above the monitors, so no page text sits on them
+const BOARD = { x1: 136, x2: 182, z1: 20, z2: 33 }; // clear above the desk monitors (their tops reach about z 18.5 on the wall)
 const WIN_Z = [12, 29];
 const PIE = { x: 232, y: 5 };
 const EVENT_LEN = { box: 7, ghost: 9, thump: 0.9 };
@@ -98,7 +99,7 @@ const CN = {
   wallL: "#4b4f5b", wallR: "#555a67", cap: "#6c7180", capEnd: "#3b404c", base: "#41444f", slabL: "#2d323d", slabR: "#262b35",
 };
 const FRAME = {
-  day: { frame: "#fbfbf7", blind: "#eef1f5", blindLine: "#c9d1dc", sill: "#e3e3d6" },
+  day: { frame: "#dde2eb", blind: "#eef1f5", blindLine: "#c9d1dc", sill: "#e3e3d6" },
   night: { frame: "#2c3039", blind: "#383d48", blindLine: "#4a5060", sill: "#353943" },
 };
 const SKYLINE = (() => {
@@ -169,7 +170,9 @@ function drawShell(c, day) {
   // the round striped shield: clean rings on the wall, and a five-point star in the exact middle
   const ring = (r, col) => fillPoly(c, Array.from({ length: 28 }, (_, i) => P(0, 84 + Math.cos((i / 28) * 2 * Math.PI) * r, 17 + Math.sin((i / 28) * 2 * Math.PI) * r)), col);
   ring(7, "#b03024"); ring(5, "#eceff3"); ring(3, "#2a4f9e"); // three wide bands read cleanly
-  fillPoly(c, Array.from({ length: 10 }, (_, i) => { const a = Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 0.9 : 2.2; return P(0, 84 - Math.cos(a) * r, 17 + Math.sin(a) * r); }), "#ffffff");
+  // The star as whole pixels (a 10-corner polygon this small blurred into a lopsided white block):
+  // a top point, two arms and two legs around the middle pixel.
+  { const m = P(0, 84, 17), sx = Math.round(m.x), sy = Math.round(m.y); for (const [dx, dy] of [[0, -2], [0, -1], [-2, 0], [-1, 0], [0, 0], [1, 0], [2, 0], [-1, 1], [1, 1], [-1, 2], [1, 2]]) px(c, "#ffffff", sx + dx, sy + dy); }
   // floor: a mat inside the door, rugs under the meeting table and the dining table
   fillPoly(c, floorRect(2, 59, 12, 75), day ? "#c3cad6" : "#2b303b");
   fillPoly(c, floorRect(100, 95, 152, 127), day ? "#c9d3e6" : "#323a4c"); line(c, P(102, 97), P(150, 97), day ? "#b3bfd6" : "#3d4659"); line(c, P(102, 125), P(150, 125), day ? "#b3bfd6" : "#3d4659");
@@ -181,21 +184,24 @@ function drawShell(c, day) {
   // a big whiteboard (the goal or the plan is written on it by the page)
   fillPoly(c, onLeftWall(92, 142, 6, 32), "#8d97ab"); fillPoly(c, onLeftWall(93, 141, 7, 31), "#fbfbfd");
   fillPoly(c, onLeftWall(96, 138, 5, 6), "#6f788b");
-  { const p = P(1, 100, 6); px(c, "#c0392b", p.x, p.y - 1, 3, 1); px(c, "#2a4f9e", p.x - 4, p.y + 1, 3, 1); }
+  // two markers lying along the tray (drawn on the wall's slant, not as flat sideways dashes)
+  line(c, P(1, 99, 6.6), P(1, 102, 6.6), "#c0392b"); line(c, P(1, 105, 6.6), P(1, 108, 6.6), "#2a4f9e");
 }
 
 // ---------- people and the droid: little voxel figures ----------
 const tri = (col) => [shade(col, 1.14), col, shade(col, 0.76)];
 const vbox = (c, x, y, z, w, d, h, col, out = null) => { const [t, l, r] = tri(col); isoBox(c, x, y, z, w, d, h, t, l, r, out); };
 /** Sitting: how far the chest and head lean back, by which way the person faces (no stiff 90 degrees). */
-const LEAN = { b: [0, 0.6], l: [0, -0.6], r: [0, 0] }; // on the couch ("r") the cushions lean, not the body: a shifted head looked detached
+const LEAN = { b: [0, 0.6], l: [0, -0.6], r: [0, 0], u: [0, 0] }; // on the couch ("r") the cushions lean, not the body: a shifted head looked detached
 function person(c, x, y, z, look, o = {}) {
   const { pose = "stand", facing = "l", frame = 0, carry = false, mug = false, typing = false, reading = false } = o;
   const top = look.jacket ?? look.color, pants = "#3b4254";
   fillPoly(c, floorRect(x - 3, y - 2.5, x + 3, y + 2.5), "rgba(20,24,40,0.12)");
-  // Facing "r" (+x: on the couch, walking right) the body is turned a quarter: shoulders run along y.
-  // (Before 2026-11-30 the chest stayed sideways-on, so the arms went through the chest and the backrest.)
-  const side = facing === "r";
+  // Facing "r" (+x: on the couch, walking right) or "u" (-x: walking up-left, away from you) the body is
+  // turned a quarter: shoulders run along y. (Before 2026-11-30 the chest stayed sideways-on, so the arms
+  // went through the chest and the backrest.) "b" and "u" face away: no eyes, badge or glint are drawn.
+  const side = facing === "r" || facing === "u";
+  const away = facesAway(facing);
   let bz = z + 5, lx = 0, ly = 0;
   if (pose === "sit") {
     bz = z + 4.5;
@@ -204,9 +210,10 @@ function person(c, x, y, z, look, o = {}) {
     if (side) { vbox(c, x - 0.5, y - 2, z + 3.5, 4.5, 4, 1.5, pants); vbox(c, x + 3, y - 2, 0, 1.5, 4, z + 3.5, pants); }
     else if (facing === "l") { vbox(c, x - 1.5, y, z + 3.5, 3, 4, 1.5, pants); vbox(c, x - 1.5, y + 3, z, 3, 1.5, 3.5, pants); }
   } else {
-    const step = pose === "walk" ? (frame % 2 ? 1 : -1) : 0;
-    if (side) { vbox(c, x - 1, y - 2, z + (step > 0 ? 0.8 : 0), 2, 1.7, 5, pants); vbox(c, x - 1, y + 0.3, z + (step < 0 ? 0.8 : 0), 2, 1.7, 5, pants); }
-    else { vbox(c, x - 2, y - 1, z + (step > 0 ? 0.8 : 0), 1.7, 2, 5, pants); vbox(c, x + 0.3, y - 1, z + (step < 0 ? 0.8 : 0), 1.7, 2, 5, pants); }
+    // Walking, the legs swing along the way the person faces: one forward, one back, the lifted one a bit up.
+    const step = pose === "walk" ? (frame % 2 ? 1 : -1) : 0, s = step * 0.7;
+    if (side) { vbox(c, x - 1 + s, y - 2, z + (step > 0 ? 0.8 : 0), 2, 1.7, 5, pants); vbox(c, x - 1 - s, y + 0.3, z + (step < 0 ? 0.8 : 0), 2, 1.7, 5, pants); }
+    else { vbox(c, x - 2, y - 1 + s, z + (step > 0 ? 0.8 : 0), 1.7, 2, 5, pants); vbox(c, x + 0.3, y - 1 - s, z + (step < 0 ? 0.8 : 0), 1.7, 2, 5, pants); }
   }
   const up = typing ? frame % 2 : 0;
   const X = x + lx, Y = y + ly; // the chest, arms and head (leaning back when seated)
@@ -214,7 +221,7 @@ function person(c, x, y, z, look, o = {}) {
     vbox(c, X - 1, Y - 3.6, bz + 0.8 + up, 2, 1.1, 4.6, top); // the far arm
     vbox(c, x - 1.5, y - 2.5, bz, 3, 5, 3, top); // the waist stays on the seat
     vbox(c, x - 1.5 + lx / 2, y - 2.5 + ly / 2, bz + 3, 3, 5, 3, top);
-    if (look.jacket) { fillPoly(c, faceX(X + 1.5, Y - 0.9, Y + 0.9, bz + 3, bz + 6), look.color); line(c, P(X + 1.5, Y, bz + 2.4), P(X + 1.5, Y, bz + 5.4), "#1c1f6b"); }
+    if (look.jacket && !away) { fillPoly(c, faceX(X + 1.5, Y - 0.9, Y + 0.9, bz + 3, bz + 6), look.color); line(c, P(X + 1.5, Y, bz + 2.4), P(X + 1.5, Y, bz + 5.4), "#1c1f6b"); }
     vbox(c, X - 1, Y + 2.5, bz + 0.8 + (typing ? 1 - up : 0), 2, 1.1, 4.6, top); // the near arm
   } else {
     vbox(c, X - 3.6, Y - 1, bz + 0.8 + up, 1.1, 2, 4.6, top);
@@ -224,12 +231,12 @@ function person(c, x, y, z, look, o = {}) {
     vbox(c, X + 2.5, Y - 1, bz + 0.8 + (typing ? 1 - up : 0), 1.1, 2, 4.6, top);
   }
   if (mug) side ? vbox(c, X + 0.2, Y + 2.6, bz + 1.6, 1.5, 1.5, 1.8, "#f4f4f6") : vbox(c, X + 2.6, Y + 0.4, bz + 1.6, 1.5, 1.5, 1.8, "#f4f4f6");
-  if ((carry || reading) && facing !== "b") { if (facing === "l") vbox(c, X - 1.6, Y + 1.6, bz + 1.2, 3.2, 0.5, 4, "#fbfbfb"); else vbox(c, X + 1.6, Y - 1.6, bz + 1.2, 0.5, 3.2, 4, "#fbfbfb"); }
+  if ((carry || reading) && !away) { if (facing === "l") vbox(c, X - 1.6, Y + 1.6, bz + 1.2, 3.2, 0.5, 4, "#fbfbfb"); else vbox(c, X + 1.6, Y - 1.6, bz + 1.2, 0.5, 3.2, 4, "#fbfbfb"); }
   const hz = bz + 6, dark = "#20232c";
   const sheriff = look.look === "sheriff";
   vbox(c, X - 2.5, Y - 2.5, hz, 5, 5, 5, look.skin);
   if (!sheriff) vbox(c, X - 2.7, Y - 2.7, hz + 4, 5.4, 5.4, 1.7, look.hair); // the sheriff's hat sits on the head itself, no hair band under it
-  if (facing === "b") {
+  if (away) { // the back of the head: hair on both faces you can see
     fillPoly(c, faceY(X - 2.5, X + 2.5, Y + 2.5, hz + 0.5, hz + 4), shade(look.hair, 1.05));
     fillPoly(c, faceX(X + 2.5, Y - 2.5, Y + 2.5, hz + 0.5, hz + 4), shade(look.hair, 0.8));
   } else if (facing === "l") {
@@ -243,9 +250,9 @@ function person(c, x, y, z, look, o = {}) {
     px(c, dark, e1.x, e1.y); px(c, dark, e2.x, e2.y);
     if (look.look === "glasses") { px(c, "#e3e7ee", e1.x - 1, e1.y); px(c, "#e3e7ee", e2.x + 1, e2.y); }
   }
-  if (look.look === "visor") { vbox(c, X - 2.8, Y - 2.8, hz + 2.2, 5.6, 5.6, 1.1, "#d4af37"); const v = facing === "r" ? P(X + 2.8, Y, hz + 2.7) : P(X, Y + 2.8, hz + 2.7); px(c, "#fff3b0", v.x - 1, v.y, 2, 1); }
+  if (look.look === "visor") { vbox(c, X - 2.8, Y - 2.8, hz + 2.2, 5.6, 5.6, 1.1, "#d4af37"); const v = facing === "r" ? P(X + 2.8, Y, hz + 2.7) : P(X, Y + 2.8, hz + 2.7); if (!away) px(c, "#fff3b0", v.x - 1, v.y, 2, 1); }
   // The brim rests on the top of the head (hz + 5), the crown on the brim; the badge sits on the chest's front.
-  if (sheriff) { vbox(c, X - 3.6, Y - 3.6, hz + 4.4, 7.2, 7.2, 0.8, "#b08a55"); vbox(c, X - 2.2, Y - 2.2, hz + 5.2, 4.4, 4.4, 2.2, "#c8a165"); const st = side ? P(X + 1.5, Y - 0.8, bz + 4) : P(X - 0.8, Y + 1.6, bz + 4); px(c, "#ffd23f", st.x, st.y, 2, 2); }
+  if (sheriff) { vbox(c, X - 3.6, Y - 3.6, hz + 4.4, 7.2, 7.2, 0.8, "#b08a55"); vbox(c, X - 2.2, Y - 2.2, hz + 5.2, 4.4, 4.4, 2.2, "#c8a165"); if (!away) { const st = side ? P(X + 1.5, Y - 0.8, bz + 4) : P(X - 0.8, Y + 1.6, bz + 4); px(c, "#ffd23f", st.x, st.y, 2, 2); } }
   for (const [kind, col, bandH] of [["pilot", "#2b2f3a", 1.4], ["headphones", "#3b404c", 1.6]]) {
     if (look.look !== kind) continue;
     // A band over the head and a cup on each ear (the ears are on the y sides when facing right).
@@ -335,6 +342,43 @@ function kitchenWallArt(c, alpha) {
   const s = P(191, 55, 17);
   px(c, "#0b0b0d", s.x - 8, s.y - 2, 16, 3); px(c, "#0b0b0d", s.x - 4, s.y - 4, 8, 2); px(c, "#c9ced8", s.x - 8, s.y + 1, 16, 1); px(c, "#f2b45a", s.x - 6, s.y - 9, 3, 2);
   c.globalAlpha = 1;
+}
+
+// ---------- the token board's numbers and graphs ----------
+/** 80200 -> "80.2k", 1500000 -> "1.50M", small numbers as they are. */
+const fmtTokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1)}k` : n.toLocaleString());
+// Tokens used per update, per project folder, kept while the app is open (so switching projects keeps
+// each one's graph). The last BURN_POINTS are kept; nothing is saved to disk.
+const BURN = new Map();
+const SVG_NS = "http://www.w3.org/2000/svg";
+const svgEl = (tag, attrs) => { const e = document.createElementNS(SVG_NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
+
+/** The small graph on the wall board: a green line with a soft fill, stretched to fit (no labels). */
+function boardSpark(burn) {
+  const s = tokenSparkline(burn, { width: 100, height: 30 });
+  const svg = svgEl("svg", { class: "ws-board-spark", viewBox: "0 0 100 30", preserveAspectRatio: "none", "aria-hidden": "true" });
+  for (const y of [8, 15, 22]) svg.append(svgEl("line", { x1: 0, x2: 100, y1: y, y2: y, class: "ws-spark-grid" }));
+  if (s.count) svg.append(svgEl("path", { d: s.area, class: "ws-spark-area" }), svgEl("polyline", { points: s.points, class: "ws-spark-line" }));
+  else svg.append(svgEl("line", { x1: 2, x2: 98, y1: 28, y2: 28, class: "ws-spark-line is-flat" })); // no calls yet: a flat line
+  return svg;
+}
+
+/** The bigger graph in the token board's card: gridlines, a 0 / half / top scale, and a dot on the newest value. */
+function burnChart(burn) {
+  const w = 280, h = 90, left = 34;
+  const s = tokenSparkline(burn, { width: w - left, height: h, pad: 6 });
+  const svg = svgEl("svg", { class: "ws-burn-chart", viewBox: `0 0 ${w} ${h}`, role: "img", "aria-label": `Tokens per update, the last ${s.count}: highest ${fmtTokens(s.max)}, newest ${fmtTokens(burn.at(-1))}` });
+  const g = svgEl("g", { transform: `translate(${left},0)` });
+  for (const [f, label] of [[0, s.max], [0.5, s.max / 2], [1, 0]]) {
+    const y = 6 + f * (h - 12);
+    g.append(svgEl("line", { x1: 0, x2: w - left, y1: y, y2: y, class: "ws-spark-grid" }));
+    const t = svgEl("text", { x: -4, y: y + 3, "text-anchor": "end", class: "ws-burn-axis" });
+    t.textContent = fmtTokens(Math.round(label)); // inside the moved group, so x -4 is just left of the graph
+    g.append(t);
+  }
+  g.append(svgEl("path", { d: s.area, class: "ws-spark-area" }), svgEl("polyline", { points: s.points, class: "ws-spark-line" }), svgEl("circle", { cx: s.last.x, cy: s.last.y, r: 3, class: "ws-spark-dot" }));
+  svg.append(g);
+  return svg;
 }
 
 // ---------- the office ----------
@@ -442,6 +486,16 @@ class Office {
     this.zoomer.append(this.pile);
     this.place(this.pile, P(69, 26, 9));
     this.place(this.extraTag, P(186, 92, 0));
+    // The two wall boards are small and slanted: point at one, focus it or click it, and a flat card shows
+    // everything on it in normal-size text (owner-approved mockup 3, 2026-11-30).
+    this.wbPop = this.boardPopover("ws-office-hit-wb", "Read the whiteboard: the goal and the plan", "left", () => this.fillWbCard());
+    this.place(this.wbPop.hit, P(0, 141, 31.5));
+    this.wbPop.hit.style.width = this.wb.style.width;
+    this.wbPop.hit.style.height = `${(24 / H) * 100}%`; // the board is 24 office pixels tall (sizes in %: the hit areas sit outside the overlay that has --s)
+    this.tbPop = this.boardPopover("ws-office-hit-board", "Read the token board: tokens and spending", "right", () => this.fillBoardCard());
+    this.place(this.tbPop.hit, P(BOARD.x1, 0, BOARD.z2));
+    this.tbPop.hit.style.width = this.board.style.width;
+    this.tbPop.hit.style.height = `${((BOARD.z2 - BOARD.z1) / H) * 100}%`;
     // state
     this.seats = [];
     this.places = {};
@@ -478,9 +532,9 @@ class Office {
       if (b.dataset.z === "fit") this.zoomTo(1);
       else this.zoomTo(this.view.z * (b.dataset.z === "in" ? 1.5 : 1 / 1.5), r.width / 2, r.height / 2);
     });
-    this.box.addEventListener("dblclick", (e) => { const r = this.box.getBoundingClientRect(); this.view.z > 1.05 ? this.zoomTo(1) : this.zoomTo(2.2, e.clientX - r.left, e.clientY - r.top); });
+    this.box.addEventListener("dblclick", (e) => { if (e.target.closest(".ws-office-card")) return; const r = this.box.getBoundingClientRect(); this.view.z > 1.05 ? this.zoomTo(1) : this.zoomTo(2.2, e.clientX - r.left, e.clientY - r.top); });
     let drag = null;
-    this.box.addEventListener("pointerdown", (e) => { if (this.view.z <= 1 || e.target.closest("button")) return; drag = { x: e.clientX, y: e.clientY, tx: this.view.tx, ty: this.view.ty }; this.box.setPointerCapture(e.pointerId); this.box.classList.add("is-grab"); });
+    this.box.addEventListener("pointerdown", (e) => { if (this.view.z <= 1 || e.target.closest("button, .ws-office-card")) return; drag = { x: e.clientX, y: e.clientY, tx: this.view.tx, ty: this.view.ty }; this.box.setPointerCapture(e.pointerId); this.box.classList.add("is-grab"); });
     this.box.addEventListener("pointermove", (e) => { if (!drag) return; this.view.tx = drag.tx + e.clientX - drag.x; this.view.ty = drag.ty + e.clientY - drag.y; this.applyView(); });
     const endDrag = () => { drag = null; this.box.classList.remove("is-grab"); };
     // Point at a nod (the towel, the cube...) and its note shows as the picture's tooltip.
@@ -533,7 +587,125 @@ class Office {
     return b;
   }
 
+  /**
+   * A wall board's reader card: an invisible button over the board (it zooms and pans with the office)
+   * and a flat card in the office's corner. Pointing at the board or focusing it shows the card; a click
+   * keeps it open until a second click, Close or Escape. `fill` writes the card's content when it opens.
+   */
+  boardPopover(cls, label, side, fill) {
+    const hit = document.createElement("button");
+    hit.type = "button";
+    hit.className = `ws-office-hit ${cls}`;
+    hit.setAttribute("aria-label", label);
+    hit.setAttribute("aria-expanded", "false");
+    const card = document.createElement("div");
+    card.className = `ws-office-card is-${side}`;
+    card.id = `ws-card-${Math.random().toString(36).slice(2, 8)}`;
+    card.setAttribute("role", "region");
+    card.setAttribute("aria-label", label);
+    card.hidden = true;
+    hit.setAttribute("aria-controls", card.id);
+    const pop = { hit, card, pinned: false, timer: 0, key: null, fill };
+    pop.show = (on) => {
+      clearTimeout(pop.timer);
+      if (on && card.hidden) { pop.key = null; fill(); } // fresh content each time it opens
+      card.hidden = !on;
+      hit.setAttribute("aria-expanded", String(on));
+      if (!on) pop.pinned = false;
+    };
+    // Close a moment after the pointer or focus leaves, unless it moved onto the card (or the card is pinned).
+    const later = () => {
+      clearTimeout(pop.timer);
+      pop.timer = setTimeout(() => { if (!pop.pinned && !card.matches(":hover") && !hit.matches(":hover") && !card.contains(document.activeElement) && document.activeElement !== hit) pop.show(false); }, 250);
+    };
+    hit.addEventListener("mouseenter", () => pop.show(true));
+    hit.addEventListener("focus", () => pop.show(true));
+    hit.addEventListener("click", () => { const pin = card.hidden || !pop.pinned; pop.show(pin); pop.pinned = pin; });
+    for (const el of [hit, card]) {
+      el.addEventListener("mouseleave", later);
+      el.addEventListener("focusout", later);
+      el.addEventListener("keydown", (e) => { if (e.key === "Escape" && !card.hidden) { e.stopPropagation(); pop.show(false); if (card.contains(document.activeElement)) hit.focus({ preventScroll: true }); } });
+    }
+    card.addEventListener("mouseenter", () => clearTimeout(pop.timer));
+    this.zoomer.append(hit);
+    this.box.append(card);
+    return pop;
+  }
+
+  /** The top of a reader card: its title and a Close button. */
+  cardHead(pop, title) {
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "icon-btn";
+    close.setAttribute("aria-label", "Close");
+    close.textContent = "×";
+    close.addEventListener("click", () => { pop.show(false); pop.hit.focus({ preventScroll: true }); });
+    const head = document.createElement("div");
+    head.className = "ws-office-card-head";
+    head.append(Object.assign(document.createElement("b"), { textContent: title }), close);
+    return head;
+  }
+
+  /** The whiteboard's card: the whole goal and the whole plan, with each task's state. */
+  fillWbCard() {
+    const p = this.project, tasks = p?.run?.plan?.tasks ?? [], pop = this.wbPop;
+    const short = !this.shortBtn.hidden;
+    const key = JSON.stringify([p?.goal, tasks.map((t) => [t.n, t.title, t.state]), short]);
+    if (key === pop.key) return;
+    pop.key = key;
+    const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+    const parts = [this.cardHead(pop, "Whiteboard"), el("span", "ws-office-card-label", "Goal"), el("p", "ws-office-card-goal", p?.goal || "No goal yet. Tell the table what to make.")];
+    if (tasks.length) {
+      const done = tasks.filter((t) => t.state === "passed").length;
+      parts.push(el("span", "ws-office-card-label", `Plan (${done} / ${tasks.length} done)`));
+      const list = document.createElement("ol");
+      list.className = "ws-office-card-plan";
+      for (const t of tasks) {
+        const li = document.createElement("li");
+        li.append(el("span", `ws-office-card-state s-${t.state ?? "todo"}`, TASK_STATE_WORDS[t.state] ?? String(t.state ?? "TO DO").toUpperCase()), el("span", "", `${t.n}. ${t.title}`));
+        list.append(li);
+      }
+      parts.push(list);
+    }
+    if (short) {
+      const b = el("button", "btn", "Shorten the goal for the board");
+      b.type = "button";
+      b.addEventListener("click", () => this.ctx?.onShortenGoal?.());
+      parts.push(b);
+    }
+    pop.card.replaceChildren(...parts);
+  }
+
+  /** The token board's card: totals, a bigger burn-rate graph, and each AI's tokens and cost. */
+  fillBoardCard() {
+    const tb = tokenBoard(this.project?.usage, this.ctx?.labelOf), pop = this.tbPop, burn = BURN.get(this.folder) ?? [];
+    const key = JSON.stringify([tb.total, tb.cost, burn.length, burn.at(-1)]);
+    if (key === pop.key) return;
+    pop.key = key;
+    const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+    const sums = el("p", "ws-office-card-sums", "");
+    sums.append(el("b", "", `${fmtTokens(tb.total)} tokens`), ` · $${tb.cost.toFixed(4)} spent`, burn.length ? ` · +${fmtTokens(burn.at(-1))} in the last update` : "");
+    const parts = [this.cardHead(pop, "Live token and spend tracker"), sums, el("span", "ws-office-card-label", "Burn rate (tokens per update, newest on the right)")];
+    if (burn.length >= 2) parts.push(burnChart(burn));
+    else parts.push(el("p", "faint", "The graph fills in as the team makes AI calls while this project is open. It starts fresh each time the app opens."));
+    parts.push(el("span", "ws-office-card-label", "Each AI"));
+    const list = document.createElement("ul");
+    list.className = "ws-office-card-models";
+    for (const r of tb.rows) {
+      const li = document.createElement("li");
+      const dot = el("i", "", "");
+      dot.style.background = AI_COLORS[aiFamily(r.id)];
+      li.append(dot, el("span", "", r.label), el("span", "ws-office-card-num", `${fmtTokens(r.tokens)} tok`), el("span", "ws-office-card-num", r.cost ? `$${r.cost.toFixed(4)}` : "free"));
+      list.append(li);
+    }
+    if (!tb.rows.length) list.append(el("li", "faint", "No tokens used yet."));
+    parts.push(list);
+    pop.card.replaceChildren(...parts);
+  }
+
   destroy() {
+    clearTimeout(this.wbPop?.timer);
+    clearTimeout(this.tbPop?.timer);
     cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.io?.disconnect();
@@ -733,7 +905,7 @@ class Office {
         a.dist += a.speed * dt;
         const pos = along(a.pts, a.dist / (a.len || 1));
         const mx = pos.x - a.x, my = pos.y - a.y;
-        if (Math.abs(mx) + Math.abs(my) > 0.01) a.face = Math.abs(mx) > Math.abs(my) ? (mx > 0 ? "r" : "b") : my > 0 ? "l" : "b";
+        a.face = walkFacing(mx, my, a.face); // the same rule as the visitor's: always facing the way they walk
         a.x = pos.x;
         a.y = pos.y;
         if (a.dist >= a.len) { a.pts = null; a.carry = null; }
@@ -761,7 +933,7 @@ class Office {
     if (gu.pts) {
       gu.dist += 18 * dt;
       const pos = along(gu.pts, gu.dist / (gu.len || 1));
-      gu.face = pos.x - gu.x > 0.01 ? "r" : pos.y - gu.y > 0.01 ? "l" : gu.face;
+      gu.face = walkFacing(pos.x - gu.x, pos.y - gu.y, gu.face);
       gu.x = pos.x;
       gu.y = pos.y;
       if (gu.dist >= gu.len) { gu.pts = null; gu.pause = 3 + Math.random() * 6; }
@@ -874,11 +1046,12 @@ class Office {
 
   /** The clock between the team windows, drawn flat on the wall, showing the real time. */
   wallClock(c) {
-    const cx = 130, cz = 24, r = 3;
-    const disc = (rad, col) => fillPoly(c, Array.from({ length: 12 }, (_, i) => P(cx + Math.cos((i / 12) * 2 * Math.PI) * rad, 0, cz + Math.sin((i / 12) * 2 * Math.PI) * rad)), col); // round, on the wall
-    disc(r + 0.8, "#3a3f4c"); // a dark rim, so it reads on a light wall
+    // r 3.6 with a 0.7 rim: as big as fits between the window frame (x 126) and the token board's frame (x 134.5).
+    const cx = 130, cz = 24, r = 3.6;
+    const disc = (rad, col) => fillPoly(c, Array.from({ length: 16 }, (_, i) => P(cx + Math.cos((i / 16) * 2 * Math.PI) * rad, 0, cz + Math.sin((i / 16) * 2 * Math.PI) * rad)), col); // round, on the wall
+    disc(r + 0.7, "#2b3040"); // a crisp dark rim, so it reads on a light wall and a dark one
     disc(r, "#fbfbfd");
-    for (const [dx, dz] of [[0, r - 0.6], [r - 0.6, 0], [0, -(r - 0.6)], [-(r - 0.6), 0]]) { const q = P(cx + dx, 0, cz + dz); px(c, "#8d94a3", q.x, q.y); } // 12, 3, 6, 9
+    for (const [dx, dz] of [[0, r - 0.7], [r - 0.7, 0], [0, -(r - 0.7)], [-(r - 0.7), 0]]) { const q = P(cx + dx, 0, cz + dz); px(c, "#6f7685", q.x, q.y); } // 12, 3, 6, 9
     const now = new Date(), min = now.getMinutes() + now.getSeconds() / 60, hr = (now.getHours() % 12) + min / 60;
     const hand = (turns, len, col) => line(c, P(cx, 0, cz), P(cx + Math.sin(turns * 2 * Math.PI) * len, 0, cz + Math.cos(turns * 2 * Math.PI) * len), col);
     hand(hr / 12, r * 0.55, "#20232c");
@@ -923,9 +1096,9 @@ class Office {
     const occupant = new Map(Object.entries(this.places).filter(([, pl]) => pl.desk).map(([k, pl]) => [pl.desk, k]));
     // the Lead's office: bookshelf, a filing cabinet with the cat, a plant, the coat rack, the desk
     add(4, 16, 0, () => this.bookshelf(c));
-    add(54, 5, 0, () => { isoBox(c, 48, 1, 0, 12, 8, 18, "#f6f7fa", "#e3e6ec", "#ced3dc"); for (const z of [5, 11]) line(c, P(52, 9, z + 2), P(56, 9, z + 2), "#8d94a3"); this.cat(c, P(54, 5, 18), t); });
+    add(54, 5, 0, () => { isoBox(c, 48, 1, 0, 12, 8, 18, "#e6eaf2", "#d0d5df", "#bcc3cf"); /* a step darker than white, so its edges read in daylight */ for (const z of [5, 11]) line(c, P(52, 9, z + 2), P(56, 9, z + 2), "#8d94a3"); this.cat(c, P(54, 5, 18), t); });
     add(56, 44, 0, () => plant(c, 52, 40, t));
-    add(58, 6, 0, () => this.coatRack(c, P(42, 6))); // in the back corner, clear of the poster
+    add(42, 6, 0, () => this.coatRack(c, P(42, 6))); // in the back corner, clear of the poster (sorted where it stands, so the cabinet is drawn over it)
     add(LEAD.seat.x, LEAD.seat.y, 0, () => this.leadChair(c, t), 44);
     add(30, 29, 0, () => this.leadDesk(c, t), 59);
     // the team floor: the desk row under the windows and the pod
@@ -943,9 +1116,9 @@ class Office {
     add(69, 26, 1, () => this.failPile(c));
     // the water cooler by the kitchen doorway, the copier at the end of the kitchen wall
     add(184, 92, 1, () => { isoBox(c, 181, 89, 0, 6, 6, 11, "#e9ecf1", "#cfd5df", "#b9c0cc"); isoBox(c, 182, 90, 11, 4, 4, 6, "#8fcbff", "#64aef0", "#4f97da"); const p = P(187, 91, 7); px(c, "#c0392b", p.x, p.y); px(c, "#2a4f9e", p.x, p.y + 2); });
-    add(179, 137, 1, () => { isoBox(c, 172, 130, 0, 14, 14, 8, "#f4f5f8", "#dfe2e8", "#c9ced8"); isoBox(c, 174, 132, 8, 10, 10, 5, "#e3e6ec", "#c9ced8", "#b5bcc8"); if (this.project?.run?.status === "done" && this.frame % 20 < 14) { const p = P(179, 137, 13); paper(c, p.x - 3, p.y - 2, 7, 3); } const l = P(184, 132, 12); px(c, "#4ade80", l.x, l.y); });
+    add(179, 137, 1, () => { isoBox(c, 172, 130, 0, 14, 14, 8, "#e2e6ef", "#cdd2dc", "#b9bfcb"); isoBox(c, 174, 132, 8, 10, 10, 5, "#d6dbe4", "#bfc5d0", "#aab1bd"); if (this.project?.run?.status === "done" && this.frame % 20 < 14) { const p = P(179, 137, 13); paper(c, p.x - 3, p.y - 2, 7, 3); } const l = P(184, 132, 12); px(c, "#4ade80", l.x, l.y); });
     add(TRAY.x, TRAY.y, 1, () => { const waiting = (this.ctx?.approvals ?? 0) > 0; isoBox(c, 4, 82, 0, 8, 8, 5, "#e9ecf1", "#cfd5df", "#b9c0cc"); isoBox(c, 5, 83, 5, 6, 6, 1.2, waiting ? "#ffd27a" : "#e9ecf1", waiting ? "#e0a030" : "#cfd5df", waiting ? "#c58a20" : "#b9c0cc"); { const q = P(8, 86, 6.4); paper(c, q.x - 3, q.y - 2, 6, 3); paper(c, q.x - 2, q.y - 3, 6, 3); } if (waiting) { const p = P(8, 86, 8); paper(c, p.x - 3, p.y - 2, 6, 3); if (this.frame % 10 < 6) fillPoly(c, floorRect(2, 80, 14, 92), "rgba(242,180,90,0.18)"); } });
-    add(70, 3, 1, () => { const p = P(70, 3); px(c, "#cfd5df", p.x - 2, p.y - 8, 5, 8); px(c, "#9aa0ab", p.x, p.y - 12, 1, 4); px(c, "#2f6b3d", p.x - 1, p.y - 24, 3, 12); px(c, "#8dffa4", p.x, p.y - 24, 1, 12); }); // the green laser sword on its stand, at the end of the wall
+    add(67, 8, 1, () => { const p = P(67, 8); px(c, "#cfd5df", p.x - 2, p.y - 8, 5, 8); px(c, "#9aa0ab", p.x, p.y - 12, 1, 4); px(c, "#2f6b3d", p.x - 1, p.y - 24, 3, 12); px(c, "#8dffa4", p.x, p.y - 24, 1, 12); }); // the green laser sword on its stand, by the Lead's office wall (clear of Desk 1)
     add(70, 140, 1, () => plant(c, 66, 136, t, 1.1));
     add(32, 60, 1, () => this.brainShelf(c, t)); // the Brain shelf, against the Lead's office wall
     add(32, 66, 1, () => this.shelfFloorGlow(c, t), 0); // its pool of light: on the floor, under anyone walking by
@@ -958,14 +1131,15 @@ class Office {
       for (const x of [202, 210, 218, 226, 234]) { const h2 = P(x, 10, 6); px(c, "#5a4a33", h2.x, h2.y); }
       isoBox(c, 195.5, -0.5, 9, 41, 11, 1.5, "#f4f5f8", "#d9dde4", "#c9ced8");
       fillPoly(c, [P(218, 2, 10.6), P(228, 2, 10.6), P(228, 8, 10.6), P(218, 8, 10.6)], "#9aa3b5");
-      { const f2 = P(223, 1.5, 11); px(c, "#c9ced8", f2.x, f2.y - 4, 1, 4); px(c, "#c9ced8", f2.x, f2.y - 4, 3, 1); }
+      { const f2 = P(223, 1.5, 11), tap = this.day ? "#6f7685" : "#c9ced8"; px(c, tap, f2.x, f2.y - 4, 1, 4); px(c, tap, f2.x, f2.y - 4, 3, 1); } // darker by day, so it shows against the sky
       isoBox(c, 198, 2, 10.5, 7, 6, 9, "#3a4052", "#2b3040", "#232838");
       const m = P(201, 8, 12); px(c, "#e9e9ee", m.x, m.y, 2, 2);
       isoBox(c, 206, 1, 10.5, 9, 7, 5, "#d9dde4", "#bfc5cf", "#aab1bd"); fillPoly(c, faceY(207, 213, 8, 11.5, 14.5), "#2b2f3a");
       const pie = P(PIE.x, PIE.y, 10.5); px(c, "#d9a05b", pie.x - 3, pie.y - 2, 7, 3); px(c, "#f2c77e", pie.x - 3, pie.y - 2, 7, 1); px(c, "#8e2a3a", pie.x - 2, pie.y - 1, 2, 1); px(c, "#8e2a3a", pie.x + 1, pie.y - 1, 2, 1);
-      for (let i = 0; i < 3; i++) { const q = (t * 0.8 + i / 3) % 1, st = P(201, 4, 20 + q * 8); px(c, "rgba(220,224,232,0.8)", st.x + Math.round(Math.sin(q * 6 + i)), st.y); }
       isoBox(c, 196, 0, 20, 16, 6, 10, "#efe9dc", "#d6caa9", "#c4b690"); line(c, P(204, 6, 21), P(204, 6, 29), "#9c845e");
       { const h1 = P(203, 6, 23), h2 = P(205, 6, 23); px(c, "#5a4a33", h1.x, h1.y); px(c, "#5a4a33", h2.x, h2.y); }
+      // the coffee's steam rises in front of the upper cabinet (drawn after it; before, it rose inside the cabinet and hid)
+      for (let i = 0; i < 3; i++) { const q = (t * 0.8 + i / 3) % 1, st = P(202, 8, 19 + q * 6); px(c, this.day ? "rgba(150,158,172,0.75)" : "rgba(220,224,232,0.8)", st.x + Math.round(Math.sin(q * 6 + i)), st.y); }
     });
     add(248, 6, 2, () => { isoBox(c, 240, 0, 0, 16, 12, 32, "#e2e7ee", "#c9d1dc", "#aab4c3"); /* a step darker than the cream walls, so it reads as solid steel, not see-through */ line(c, P(240, 12, 20), P(256, 12, 20), "#8d94a3"); line(c, P(243, 12, 24), P(243, 12, 30), "#6f7685"); line(c, P(243, 12, 8), P(243, 12, 17), "#6f7685"); const mg = P(250, 12, 26); px(c, "#ffd23f", mg.x, mg.y, 2, 2); px(c, "#ff5fa2", mg.x + 3, mg.y + 4, 2, 2); });
     // the couch: back, seat cushions and the far arm first; the near arm is its own item, drawn after
@@ -979,7 +1153,7 @@ class Office {
     add(197, 88, 2, () => this.arcade(c, t)); // against the wall, its screen facing the kitchen
     add(254, 34, 2, () => plant(c, 250, 30, t));
     add(199, 135, 2, () => this.policeBox(c, 192, 128));
-    add(198, 44, 2, () => this.towel(c), COUCH_BACK + 1); // on the couch's far arm: after the couch, before anyone sitting
+    add(198, 68, 2, () => this.towel(c), COUCH_FRONT + 1); // on the couch's near arm, after it (on the far arm it sat right behind a sitter's head)
     add(246, 101, 2, () => this.oldTerminal(c), 1 + 239 + 104); // on the dining table, after it
     return items;
   }
@@ -1005,7 +1179,7 @@ class Office {
 
   /** The arcade cabinet with the red scanner light, against the kitchen wall. */
   arcade(c, t) {
-    isoBox(c, 192, 82, 0, 10, 12, 24, "#2a2d36", "#22252d", "#1b1d24");
+    isoBox(c, 192, 82, 0, 10, 12, 24, "#2a2d36", "#22252d", "#1b1d24", this.day ? OUTL : "#4a5368"); // at night a lighter rim, so it isn't a black hole
     const e = 84 + Math.round((Math.sin(t * 2.4) + 1) * 3.5);
     fillPoly(c, [P(202, 83, 20), P(202, 93, 20), P(202, 93, 22), P(202, 83, 22)], "#0a0a0c");
     fillPoly(c, [P(202, e, 20), P(202, e + 2, 20), P(202, e + 2, 22), P(202, e, 22)], "#ff2a2a");
@@ -1188,7 +1362,7 @@ class Office {
     px(c, "#c0703a", b.x - 2, b.y - 4, 4, 3); px(c, "#c0703a", b.x - 3, b.y - 6, 2, 2); px(c, "#8a4a22", b.x - 2, b.y - 1, 1, 1); px(c, "#8a4a22", b.x + 1, b.y - 1, 1, 1); // a toothy one
   }
   towel(c) {
-    const p = P(197, 42, 13);
+    const p = P(197, 68.5, 9.2);
     px(c, "#f2c94c", p.x - 3, p.y - 2, 7, 3); px(c, "#d9a93a", p.x - 3, p.y + 1, 7, 1); px(c, "#5a3d22", p.x - 1, p.y - 1, 1, 1); px(c, "#5a3d22", p.x + 1, p.y - 1, 1, 1); // "42", as two dots at this size
   }
   oldTerminal(c) {
@@ -1238,14 +1412,17 @@ class Office {
     const tasks = this.project?.run?.plan?.tasks ?? [];
     const p = this.project, done = p?.run?.status === "done";
     const goal = (p?.boardGoal && p.boardGoalFor === p.goal ? p.boardGoal : p?.goal) || "Tell the table what to make";
-    const fit = whiteboardLines(goal);
-    const wb = tasks.length ? ["PLAN", ...tasks.slice(0, done ? 5 : 6).map((t) => `${t.state === "passed" ? "[x]" : ["working", "review"].includes(t.state) ? "[>]" : "[ ]"} ${t.n} ${String(t.title).slice(0, 18)}`), ...(done ? ["DONE!"] : [])] : ["GOAL", ...fit.lines];
+    // 4 short lines in mixed case, bigger and darker than before (5 px capitals were unreadable); the card has it all.
+    const fit = whiteboardLines(goal, { width: 24, lines: 4, upper: false });
+    const plan = tasks.length ? planBoard(tasks, { current: p.run?.status === "running" ? p.run.taskIndex : null, finished: done }) : null;
+    const wb = plan ? [{ text: plan.title, cls: done ? "is-ok" : "" }, ...plan.lines.map((l) => ({ text: l.text, cls: l.mark === "x" ? "is-ok" : l.mark === ">" ? "is-run" : "" }))] : [{ text: "Goal", cls: "" }, ...fit.lines.map((text) => ({ text, cls: "" }))];
     this.shortBtn.hidden = Boolean(tasks.length) || fit.fits || !p?.goal || !this.ctx?.onShortenGoal;
-    const key = wb.join("|");
+    const key = JSON.stringify(wb);
     if (key !== this.wbKey) {
       this.wbKey = key;
-      this.wb.replaceChildren(...wb.map((line2, i) => { const s = document.createElement(i ? "span" : "b"); s.textContent = line2.trim(); if (line2.startsWith("[x]") || line2 === "DONE!") s.className = "is-ok"; else if (line2.startsWith("[>]")) s.className = "is-run"; return s; }));
+      this.wb.replaceChildren(...wb.map((l, i) => Object.assign(document.createElement(i ? "span" : "b"), { textContent: l.text, className: l.cls })));
     }
+    if (!this.wbPop.card.hidden) this.fillWbCard();
     // name tags
     const seen = new Set();
     for (const s of this.seats) {
@@ -1265,8 +1442,8 @@ class Office {
     for (const [k, tag] of this.tags) if (!seen.has(k)) { tag.remove(); this.tags.delete(k); }
     const talk = [];
     // Lifelines first: "?" over a seat that asked a teammate, "!" over the one that answered.
-    for (const { key, mark } of lifelineMarks(this.project?.messages, this.seats)) { const a = this.actors[key]; if (a) { const p = P(a.x, a.y, 30); talk.push({ x: p.x, y: p.y, label: mark, col: mark === "?" ? "#7aa7ff" : "#f2b45a" }); } }
-    for (const s of this.seats) { const k = seatKey(s), a = this.actors[k]; if (a?.pts && a.carry) { const p = P(a.x, a.y, 30); talk.push({ x: p.x, y: p.y, label: a.carry, col: this.looks[k].color }); } }
+    for (const { key, mark } of lifelineMarks(this.project?.messages, this.seats)) { const a = this.actors[key]; if (a) { const p = P(a.x, a.y, 35); talk.push({ x: p.x, y: p.y, label: mark, col: mark === "?" ? "#7aa7ff" : "#f2b45a" }); } }
+    for (const s of this.seats) { const k = seatKey(s), a = this.actors[k]; if (a?.pts && a.carry) { const p = P(a.x, a.y, 35); talk.push({ x: p.x, y: p.y, label: a.carry, col: this.looks[k].color }); } }
     if (plane) talk.push({ x: plane.x, y: plane.y - 2, label: plane.label, col: "#ff8a80" });
     this.bubs.forEach((b, i) => { const m = talk[i]; b.hidden = !m; if (!m) return; b.textContent = m.label; b.style.setProperty("--c", m.col); this.place(b, { x: Math.max(60, Math.min(W - 60, m.x)), y: m.y }); });
     this.done.hidden = this.project?.run?.status !== "done";
@@ -1283,22 +1460,27 @@ class Office {
     this.noteBub.hidden = !ra;
     if (ra) { this.noteBub.textContent = `"${r.text.length > 70 ? `${r.text.slice(0, 67)}...` : r.text}"`; this.place(this.noteBub, P(Math.max(30, ra.x), ra.y, 34)); }
     this.extraTag.hidden = !this.extra;
-    // the token board
+    // the token board: the numbers on the left, a burn-rate graph on the right (like a stock tracker), a ticker below
     const tb = tokenBoard(this.project?.usage, this.ctx?.labelOf);
     const boardKey = `${tb.total}|${tb.cost}|${tb.rows.map((r) => r.label + r.tokens).join(",")}`;
     if (boardKey !== this.boardKey) {
       const up = this.lastTotal !== undefined && tb.total > this.lastTotal ? tb.total - this.lastTotal : 0;
       this.lastTotal = tb.total;
       this.boardKey = boardKey;
+      if (up) BURN.set(this.folder, [...(BURN.get(this.folder) ?? []), up].slice(-BURN_POINTS));
       const span = (cls, text) => Object.assign(document.createElement("span"), { className: cls, textContent: text });
-      const fmt = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(1)}k` : n.toLocaleString());
-      const track = document.createElement("span");
-      track.className = "ws-board-track";
-      const items = tb.rows.length ? tb.rows.map((r) => `${r.label} ${fmt(r.tokens)} ▲`) : ["No tokens yet"];
+      const track = span("ws-board-track", "");
+      const items = tb.rows.length ? tb.rows.map((r) => `${r.label} ${fmtTokens(r.tokens)} ▲`) : ["No tokens yet"];
       track.textContent = `${items.join("   ·   ")}   ·   ${items.join("   ·   ")}`;
-      this.board.replaceChildren(span("ws-board-title", "TOKENS BURNED"), span("ws-board-big", fmt(tb.total)), span(`ws-board-delta${up ? " is-up" : ""}`, up ? `▲ +${fmt(up)}` : "▬ steady"), span("ws-board-cost", `$${tb.cost.toFixed(4)} spent`), Object.assign(document.createElement("span"), { className: "ws-board-ticker" }));
-      this.board.lastChild.append(track);
+      const left = span("ws-board-left", "");
+      left.append(span("ws-board-title", "TOKENS BURNED"), span("ws-board-big", fmtTokens(tb.total)), span("ws-board-cost", `$${tb.cost.toFixed(4)} spent`));
+      const graph = span("ws-board-graph", "");
+      graph.append(span(`ws-board-delta${up ? " is-up" : ""}`, up ? `▲ +${fmtTokens(up)}` : "▬ steady"), boardSpark(BURN.get(this.folder) ?? []));
+      const ticker = span("ws-board-ticker", "");
+      ticker.append(track);
+      this.board.replaceChildren(left, graph, ticker);
     }
+    if (!this.tbPop.card.hidden) this.fillBoardCard();
     // the pile of failed checks
     const fails = failedChecks(this.project);
     const pileKey = fails.map((f) => `${f.n}:${f.check}`).join("|");

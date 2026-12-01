@@ -63,15 +63,60 @@ test("the office draws the couch in two parts, the near arm at COUCH_FRONT", () 
   assert.ok(!/spot\.pose === "sit" && !atTable \? 12/.test(src), "no more +12 depth for couch sitters");
 });
 
-test("the token board's five lines fit its 15-unit-tall screen", () => {
+test("the token board's left column and ticker fit its screen, which sits clear above the desk monitors", () => {
   const css = read("src/styles/workspace.css");
+  const view = read("src/ui/officeView.js");
   const size = (cls) => Number(css.match(new RegExp(`\\.${cls} \\{[^}]*font-size: calc\\(var\\(--s\\) \\* ([\\d.]+)px\\)`))[1]);
   const board = css.match(/\.ws-office-board \{[^}]*\}/)[0];
   const lh = Number(board.match(/line-height: ([\d.]+)/)[1]);
   const padY = Number(board.match(/padding: calc\(var\(--s\) \* ([\d.]+)px\)/)[1]);
-  const lines = ["ws-board-title", "ws-board-big", "ws-board-delta", "ws-board-cost", "ws-board-ticker"].map(size);
+  const height = Number(board.match(/height: calc\(var\(--s\) \* ([\d.]+)px\)/)[1]);
+  const [, z1, z2] = view.match(/const BOARD = \{ x1: \d+, x2: \d+, z1: (\d+), z2: (\d+) \}/).map(Number);
+  assert.equal(height, z2 - z1, "the text box is as tall as the drawn screen");
+  assert.ok(z1 >= 20, "a desk monitor's top (about z 18.5 on the wall) is below the screen");
+  const left = ["ws-board-title", "ws-board-big", "ws-board-cost"].map(size).reduce((a, b) => a + b, 0);
+  const ticker = size("ws-board-ticker") + Number(css.match(/\.ws-board-ticker \{[^}]*padding-top: calc\(var\(--s\) \* ([\d.]+)px\)/)[1]);
   assert.match(board, /box-sizing: border-box/);
-  assert.ok(lines.reduce((a, b) => a + b, 0) * lh + 2 * padY <= 15, "the text fits the screen");
+  assert.ok(left * lh + ticker * lh + 2 * padY <= height, "the text fits the screen");
+  assert.ok(size("ws-board-title") >= 2.2 && size("ws-board-big") >= 4.4, "bigger than the old 1.8 / 3.4");
+  assert.match(view, /boardSpark\(BURN\.get\(this\.folder\)/, "the burn-rate graph is on the board");
+});
+
+test("the whiteboard writes mixed-case lines big enough to read, and both boards have a reader card", () => {
+  const css = read("src/styles/workspace.css");
+  const view = read("src/ui/officeView.js");
+  const wb = css.match(/\.ws-office-wb \{[^}]*\}/)[0];
+  assert.ok(Number(wb.match(/font: 700 calc\(var\(--s\) \* ([\d.]+)px\)/)[1]) >= 3, "at least 3 office pixels (was 2.5)");
+  assert.doesNotMatch(wb, /text-transform: uppercase/);
+  assert.match(view, /whiteboardLines\(goal, \{ width: 24, lines: 4, upper: false \}\)/);
+  assert.match(view, /boardPopover\("ws-office-hit-wb", "Read the whiteboard/);
+  assert.match(view, /boardPopover\("ws-office-hit-board", "Read the token board/);
+  assert.match(view, /Shorten the goal for the board[\s\S]*Shorten the goal for the board/, "the shorten button stays, and is in the card too");
+});
+
+// Non-Regression Contract (MOCKUPS Section 0): the office and the annex keep every nod, control and readout.
+test("the office keeps all its nods, Easter eggs, controls, banners, piles and bubbles", async () => {
+  const { OFFICE_NODS } = await import("../src/lib/workspace/office.js");
+  assert.deepEqual(OFFICE_NODS.map((n) => n.id).sort(), ["brain-shelf", "cube", "dinos", "terminal", "towel"]);
+  const view = read("src/ui/officeView.js");
+  const keep = [
+    "bookshelf(c)", "this.cat(c", "this.coatRack(c", "starship poster", "this.brainShelf(c", "this.weightedCube(c)", "this.dinos(c)", "this.oldTerminal(c)", "this.towel(c)",
+    "the round striped shield", "TRAY.x, TRAY.y", "green laser sword", "this.policeBox(c", "this.arcade(c", "PIE.x", "this.ghost(c)", "\"nom nom\"", "the couch",
+    "the dining table", "the fridge", "microwave", "droid(c", "\"bweep!\"", "mailbar()", "application/x-roundtable-note", "Drop note",
+    "\"Zoom in\"", "\"Zoom out\"", "Show the whole office", "dblclick", "While you were away: ", "failedChecks(this.project)", "Send the Lead a note",
+    "lifelineMarks(", "paper planes", "\"Result ready\"", "\"Needs your OK\"", "data-theme", "drawShell(", "wallClock(c)", "Shorten the goal for the board",
+  ];
+  for (const s of keep) assert.ok(view.includes(s), `still in the office: ${s}`);
+});
+
+test("the Brain annex keeps its toggle, who's-who cards, Constellation, beam colors, new-note ring and legend", () => {
+  const annex = read("src/ui/brainAnnex.js");
+  const beams = read("src/ui/synapseBeams.js");
+  for (const s of ["Hide the Brain annex", "Show the Brain annex", "annex-cards", "Who's who at the table", "seatDoing(project, s)", "layoutConstellation(", "beamLayer(svg", "Amber: reading a note. Green: saved one. Violet: suggests one for your OK.", "annex-live", "annex-tether", "showInBrain({ path: n.path"]) assert.ok(annex.includes(s), `annex: ${s}`);
+  for (const s of ["beam-${ev.direction ?? \"pull\"}", "\"new note\"", "beam-card", "chipSpot(ev.role, height)"]) assert.ok(beams.includes(s), `beams: ${s}`);
+  const css = read("src/styles/brain.css");
+  for (const s of [".beam-pull .beam-line", ".beam-write .beam-line", ".beam-suggest .beam-line"]) assert.ok(css.includes(s), `beam colors: ${s}`); // amber, green, violet
+  assert.match(beams, /pull: `\$\{seat\} is reading`, write: `\$\{seat\} saved a new note`, suggest:/);
 });
 
 // ---------- Home ----------

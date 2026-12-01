@@ -12,7 +12,7 @@ import { propose, applyProposal, diffLines } from "../src/lib/brain/queue.js";
 import { changelogLine, recentChanges } from "../src/lib/brain/changelog.js";
 import { skillsFrom, expandSkill, matchSkills } from "../src/lib/brain/skills.js";
 import { pickNotes, promptPicture, systemWithBrain, brainBlock } from "../src/lib/brain/context.js";
-import { layoutMap, findLinks, groupOf, MAX_NODES } from "../src/lib/brain/mapLayout.js";
+import { findLinks, groupOf } from "../src/lib/brain/mapLayout.js";
 import { planMigration } from "../src/lib/brain/migrate.js";
 import { PROJECT_KINDS, projectFiles, projectFolder } from "../src/lib/brain/projects.js";
 import { setBrainIO, memoryIO, proposeChange, approveChange, rejectChange, editChange, loadQueue, writeNote, readNote, openNote, appendToNote, notesFor, loadSkills, migrateOldData } from "../src/lib/brain/store.js";
@@ -217,18 +217,10 @@ test("chips open the Brain page: the answer saves the note paths and the chip co
 
 // ---------- Map, migration, projects, diff ----------
 
-test("the map puts map.md in the middle, groups notes by folder, links references and caps its size", () => {
+// (The old flat layoutMap() was removed; the map's layout is tested in brain-constellation.test.js.)
+test("the map groups notes by their folder", () => {
   const paths = ["map.md", "learnings.md", "me/voice.md", "projects/bakery/README.md", "skills/x.md", "misc/y.md"];
-  const { nodes, edges, hidden } = layoutMap(paths, { links: [["map.md", "learnings.md"], ["nope.md", "map.md"]] });
-  assert.equal(nodes[0].path, "map.md");
-  assert.equal(nodes.length, paths.length);
-  assert.equal(edges.filter((e) => e.kind === "link").length, 1, "links to missing notes are dropped");
-  assert.equal(hidden, 0);
   assert.deepEqual(paths.map(groupOf), ["map", "learnings", "me", "projects", "skills", "other"]);
-  for (const n of nodes) assert.ok(n.x >= 0 && n.x <= 700 && n.y >= 0 && n.y <= 520, `${n.path} is on the map`);
-  const many = Array.from({ length: 400 }, (_, i) => `projects/p${i}.md`);
-  assert.equal(layoutMap(many).nodes.length <= MAX_NODES + 1, true);
-  assert.equal(layoutMap(many).hidden, 400 - MAX_NODES);
 });
 
 test("links between notes are found from [[name]], (path.md) and bare file names", () => {
