@@ -415,16 +415,72 @@ pub fn can_open_in_app(rel: &str) -> bool {
     OPEN_IN_APP.iter().any(|e| lower.ends_with(&format!(".{e}")))
 }
 
+/// Standard Windows install paths where Bambu Studio may live, in order of preference.
+pub fn bambu_studio_candidates(
+    program_files: Option<&Path>,
+    program_files_x86: Option<&Path>,
+    local_app_data: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut push_path = |base: &Path, sub: &[&str]| {
+        if base.as_os_str().is_empty() {
+            return;
+        }
+        let mut p = base.to_path_buf();
+        for part in sub {
+            p.push(part);
+        }
+        if !out.contains(&p) {
+            out.push(p);
+        }
+    };
+    let pf = program_files.unwrap_or_else(|| Path::new(r"C:\Program Files"));
+    let pf86 = program_files_x86.unwrap_or_else(|| Path::new(r"C:\Program Files (x86)"));
+    push_path(pf, &["Bambu Studio", "bambu-studio.exe"]);
+    push_path(pf86, &["Bambu Studio", "bambu-studio.exe"]);
+    if let Some(local) = local_app_data {
+        push_path(local, &["Programs", "Bambu Studio", "bambu-studio.exe"]);
+    }
+    out
+}
+
+/// Find the Bambu Studio executable on this PC, if installed.
+fn find_bambu_studio() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let pf = std::env::var_os("ProgramFiles").map(PathBuf::from);
+        let pf86 = std::env::var_os("ProgramFiles(x86)").map(PathBuf::from);
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        for candidate in bambu_studio_candidates(pf.as_deref(), pf86.as_deref(), local.as_deref()) {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    crate::cli::find_program("bambu-studio")
+}
+
 /// "Open in slicer": open one 3D model or G-code file of the project with the app Windows
 /// uses for it (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura...), the same way File Explorer would.
+/// When `slicer` is `Some("bambu")`, launches Bambu Studio directly if installed, falling back
+/// cleanly to the system default association if not found.
 #[tauri::command]
-pub fn project_open_file(app: tauri::AppHandle, folder: String, path: String) -> Result<(), String> {
+pub fn project_open_file(app: tauri::AppHandle, folder: String, path: String, slicer: Option<String>) -> Result<(), String> {
     if !can_open_in_app(&path) {
         return Err(format!("Roundtable only opens 3D model and G-code files this way ({}).", OPEN_IN_APP.join(", ")));
     }
     let file = safe_file(&project_dir(&projects_root(&app)?, &folder)?, &path)?;
     if !file.is_file() {
         return Err(format!("{path} isn't in the project any more."));
+    }
+    if slicer.as_deref() == Some("bambu") {
+        if let Some(bambu) = find_bambu_studio() {
+            return Command::new(bambu)
+                .arg(&file)
+                .spawn()
+                .map(|_| ())
+                .map_err(|e| format!("Couldn't start Bambu Studio ({e}). Open the file in your slicer manually, or try again."));
+        }
     }
     open_in_files(&file)
 }
@@ -2427,6 +2483,25 @@ mod tests {
         for bad in ["index.html", "run.bat", "x.exe", "model.stl.exe", "notes.md", "model"] {
             assert!(!can_open_in_app(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn bambu_studio_candidate_paths_cover_standard_install_dirs() {
+        let pf = Path::new(r"C:\Program Files");
+        let pf86 = Path::new(r"C:\Program Files (x86)");
+        let local = Path::new(r"C:\Users\me\AppData\Local");
+        let list = bambu_studio_candidates(Some(pf), Some(pf86), Some(local));
+        assert_eq!(list.len(), 3);
+        assert!(list[0].ends_with(Path::new("Bambu Studio").join("bambu-studio.exe")));
+        assert!(list[1].ends_with(Path::new("Bambu Studio").join("bambu-studio.exe")));
+        assert!(list[2].ends_with(Path::new("Programs").join("Bambu Studio").join("bambu-studio.exe")));
+        let fallback = bambu_studio_candidates(None, None, None);
+        assert_eq!(fallback.len(), 2);
+        let dedup = bambu_studio_candidates(Some(pf), Some(pf), None);
+        assert_eq!(dedup.len(), 1);
+        assert!(can_open_in_app("parts/bracket.STL"));
+        assert!(can_open_in_app("out/bracket.gcode"));
+        assert!(!can_open_in_app("run.exe"));
     }
 
     #[test]

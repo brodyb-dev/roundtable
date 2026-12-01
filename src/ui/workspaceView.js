@@ -10,7 +10,7 @@
 
 import { agentModelId } from "../lib/personas.js";
 import { projectFolder } from "../lib/brain/projects.js";
-import { h, icon, render, renderKeepingFocus, announce, svgEl } from "./dom.js";
+import { h, icon, render, renderKeepingFocus, announce, svgEl, downloadBlob } from "./dom.js";
 import { listBody, refreshAttention } from "./sidebar.js";
 import { noAiNote } from "./noAiNote.js";
 import { state, usableModels, setMode, saveSettings, emit as tell, on } from "../state.js";
@@ -73,6 +73,7 @@ const ws = {
   live: null, // { seat, text } while an AI is answering
   draft: "",
   previewPage: null,
+  addingSeat: false, // inline "+ Add agent" card role picker on the Team board
   controller: null, // aborts the AI answer being written (Stop)
 };
 
@@ -287,6 +288,7 @@ async function openProject(folder) {
   ws.panel = "plan";
   ws.view = null;
   ws.convOpen = null;
+  ws.addingSeat = false;
   await refreshFiles();
   draw();
 }
@@ -470,11 +472,12 @@ function seatCard(p, seat) {
   );
 }
 
-/** Add an agent and "Use suggested seating" (under the Team board). */
+/** Add an agent (when cards are hidden in Office-only view) and "Use suggested seating" (under the Team board). */
 function tableTools(p) {
   const models = usableModels();
   const suggestion = suggestSeating(models);
-  return h("div", { class: "ws-board-tools" }, addSeatButton(p), h("p", { class: "faint" }, suggestion.reason), h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: async () => {
+  const cardsHidden = (state.settings.officeShow ?? "both") === "office";
+  return h("div", { class: "ws-board-tools" }, cardsHidden ? addSeatButton(p) : null, h("p", { class: "faint" }, suggestion.reason), h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: async () => {
     for (const st of p.seats) st.modelId = suggestion.seats.find((x) => x.role === st.role)?.modelId ?? st.modelId;
     await saveProject(p);
     draw();
@@ -486,7 +489,7 @@ function tableTools(p) {
 function currentTask(run, role, key = role) {
   if (!run?.plan) return run?.status === "planning" && role === "lead" ? "Planning..." : null;
   const t = run.plan.tasks[run.taskIndex];
-  if (run.status !== "running" || !t) return role === "lead" && run.status === "done" ? "Summed up" : null;
+  if (run.status !== "running" || !t) return role === "lead" && run.status === "done" ? "Results published — Check Output" : null;
   if (t.state === "working" && t.seat === key) return `Working on task ${t.n}: ${t.title}`;
   if (t.state === "review" && (t.checker ?? "reviewer") === key) return `Checking task ${t.n} (round ${t.round + 1} of ${run.cap})`;
   if (role === "lead") return "Watching";
@@ -502,15 +505,51 @@ function seatProgress(run, role, key = role) {
 
 // ---------- 03 Conversation ----------
 
+// Stable ambient project for the Projects welcome screen so office actors never reset on redraws.
+let ambientProject = null;
+function getAmbientProject() {
+  const seats = suggestSeating(usableModels()).seats;
+  if (!ambientProject) {
+    ambientProject = {
+      folder: "__ambient__",
+      name: "Your AI team",
+      goal: "Start a project to put the team to work.",
+      seats,
+      messages: [],
+      usage: {},
+      run: null,
+    };
+  } else {
+    const prevKey = ambientProject.seats.map((s) => `${seatKey(s)}:${s.modelId ?? ""}`).join("|");
+    const nextKey = seats.map((s) => `${seatKey(s)}:${s.modelId ?? ""}`).join("|");
+    if (prevKey !== nextKey) ambientProject = { ...ambientProject, seats };
+  }
+  return ambientProject;
+}
+
 function welcome() {
+  const showAmbient = state.mode === "workspace";
+  if (!showAmbient) stopOffice();
+  const office = showAmbient
+    ? h(
+        "div",
+        { class: "ws-welcome-office" },
+        officeFor(getAmbientProject(), { busy: false, liveSeat: null, approvals: 0, ambient: true, onNote: null, onShortenGoal: null, labelOf: modelLabel }),
+      )
+    : null;
   return h(
     "div",
     { class: "ws-welcome" },
-    h("h2", {}, "Build something with your AI team"),
-    h("p", { class: "muted" }, "Pick a project on the left, or start a new one. A Lead plans the work, a Builder makes the files, a Reviewer checks each task against its done checks, and you approve anything that deletes, installs or leaves this PC."),
-    oneGoal(),
-    h("button", { type: "button", class: "btn", onclick: newProjectDialog }, icon("plus"), "New project from a template"),
-    noAiNote(),
+    h(
+      "div",
+      { class: "ws-welcome-hero" },
+      h("h2", {}, "Build something with your AI team"),
+      h("p", { class: "muted" }, "Pick a project on the left, or start a new one. A Lead plans the work, a Builder makes the files, a Reviewer checks each task against its done checks, and you approve anything that deletes, installs or leaves this PC."),
+      oneGoal(),
+      h("button", { type: "button", class: "btn", onclick: newProjectDialog }, icon("plus"), "New project from a template"),
+      noAiNote(),
+    ),
+    office,
   );
 }
 
@@ -554,7 +593,7 @@ function conversation(p) {
   const midRun = ["running", "planning", "paused", "stuck"].includes(run?.status);
   const canUndo = undoableCheckpoints(p).length > 0 && !ws.busy && !midRun;
   const undoBtn = canUndo ? h("button", { type: "button", class: "btn btn-ghost ws-head-undo", title: "Put the files back as they were before the last change", onclick: () => undoLast(p) }, "Undo last change") : null;
-  const head = strip("03", p.name, h("span", { class: "ws-head-end" }, undoBtn, team ? viewSwitch(view) : null, modeSwitch(p), team ? h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run)) : null));
+  const head = strip("03", p.name, h("span", { class: "ws-head-end" }, undoBtn, team ? viewSwitch(view, p) : null, modeSwitch(p), team ? h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run)) : null));
   let body;
   if (view === "team") {
     // An approval waiting while the board shows: it goes on top, so the run never sits on a hidden question.
@@ -590,29 +629,41 @@ function conversation(p) {
 }
 
 /**
- * Team mode's middle (unless the person picked one): the board before there's a plan (to seat
- * the team) and while it works; the output once there's something to read.
+ * Team mode's middle (unless the person picked one): keep the Team view (office + board) visible
+ * across idle, planning, ready, running, waiting, paused, stopped and done; only auto-switch to
+ * Output when the Lead is asking questions.
  */
 function currentView(p) {
   if (ws.view) return ws.view;
-  if (ws.busy || ["planning", "running"].includes(p.run?.status)) return "team";
-  // Before any plan, the board is where the team is seated; but questions or an error from the Lead are read in Output.
-  const before = !p.run?.plan && !["questions", "paused", "stuck"].includes(p.run?.status) && !p.messages.length;
-  return before ? "team" : "output";
+  if (p.run?.status === "questions") return "output";
+  return "team";
+}
+
+/** True when the Team board is showing its expanded planning note cards (run.status === "ready"). */
+function isPlanningBoard(p) {
+  return (
+    modeOf(p) === "team" &&
+    currentView(p) === "team" &&
+    (state.settings.officeShow ?? "both") !== "office" &&
+    p.run?.status === "ready" &&
+    !ws.busy &&
+    Boolean(p.run?.plan?.tasks?.length)
+  );
 }
 
 /** Team | Output: the agents and how work flows between them, or everything they said and made. */
-function viewSwitch(view) {
+function viewSwitch(view, p) {
   const set = (v) => {
     ws.view = v;
     draw();
     setTimeout(() => viewEl.querySelector(`.ws-view button[data-view="${v}"]`)?.focus(), 0);
   };
+  const readyDot = p?.run?.status === "done" && view === "team" ? h("span", { class: "ws-dot-ok", "aria-hidden": "true" }) : null;
   return h(
     "div",
     { class: "segmented ws-view", role: "group", "aria-label": "Show" },
     h("button", { type: "button", "data-view": "team", "aria-pressed": String(view === "team"), title: "The agents and how work moves between them", onclick: () => set("team") }, "Team"),
-    h("button", { type: "button", "data-view": "output", "aria-pressed": String(view === "output"), title: "The result, every answer and the files made", onclick: () => set("output") }, "Output"),
+    h("button", { type: "button", "data-view": "output", "aria-pressed": String(view === "output"), title: readyDot ? "Result ready: open Output" : "The result, every answer and the files made", onclick: () => set("output") }, "Output", readyDot),
   );
 }
 
@@ -636,7 +687,7 @@ function teamArea(p) {
   // still redraws this page in the background; the office comes back when Projects opens again).
   const noOffice = show === "boxes" || state.mode !== "workspace";
   if (noOffice) stopOffice();
-  const office = noOffice ? null : officeFor(p, { busy: ws.busy, liveSeat: ws.live?.seat ?? null, approvals, onNote: (seat, text) => deskNote(p, seat, text), onShortenGoal: () => shortenBoardGoal(p), labelOf: modelLabel });
+  const office = noOffice ? null : officeFor(p, { busy: ws.busy, liveSeat: ws.live?.seat ?? null, approvals, onNote: (seat, text) => deskNote(p, seat, text), onShortenGoal: () => shortenBoardGoal(p), onOpenOutput: () => ((ws.view = "output"), draw()), labelOf: modelLabel });
   // The Brain annex sits beside the office: who's who at the table, and lines to the notes they use.
   const annex = brainAnnex(p, { labelOf: modelLabel, redraw: draw });
   return h("div", { class: "ws-team-area" }, switcher, h("div", { class: `ws-office-row${state.settings.brainAnnex === false ? " annex-closed" : ""}` }, office, annex), show === "office" ? null : teamBoard(p));
@@ -707,10 +758,235 @@ let boardObserver = null;
 /** Each job's color on the Team board: cards are tinted with it (owner request 2026-11-29). */
 const JOB_HUE = { lead: "#fbbf24", builder: "#38bdf8", reviewer: "#f472b6", researcher: "#a78bfa", you: "#94a3b8" };
 
+/** Inline AI picker for a seat on an expanded planning note card (re-prices the plan live). */
+function seatPlanModelSelect(p, seat) {
+  const models = usableModels();
+  const sel = h(
+    "select",
+    { class: "input ws-mini-select ws-plan-seat-model", "aria-label": `AI for the ${seatTitle(seat)}`, disabled: ws.busy ? true : null },
+    seat.modelId ? null : h("option", { value: "" }, "Pick an AI"),
+    seat.modelId && !models.some((m) => m.id === seat.modelId) ? h("option", { value: seat.modelId, selected: true }, `${modelLabel(seat.modelId)} (not available now)`) : null,
+    models.map((m) => h("option", { value: m.id, selected: m.id === seat.modelId ? true : null }, m.label)),
+  );
+  sel.addEventListener("change", async () => {
+    seat.modelId = sel.value || null;
+    if (p.run?.plan) p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
+    await saveProject(p);
+    draw();
+    announce(`${seatTitle(seat)} now uses ${modelLabel(seat.modelId)}`);
+  });
+  return sel;
+}
+
+/** One task inside an expanded planning note card: every control from planTaskEditor, with collapsible done checks. */
+function planCardTaskItem(p, t) {
+  const doers = [...p.seats.filter((s) => s.role !== "lead" && s.role !== "reviewer" && s.modelId).map(seatKey), "you"];
+  const checkers = p.seats.filter((s) => s.role !== "lead" && s.modelId && seatKey(s) !== t.seat).map(seatKey);
+  const pick = (label, value, options, onPick) => {
+    const withModel = (r) => { const s = seatByKey(p.seats, r); return s?.modelId ? `${seatName(p, r)} (${modelLabel(s.modelId)})` : seatName(p, r); };
+    const all = value && !options.includes(value) ? [value, ...options] : options;
+    const sel = h("select", { class: "input ws-mini-select", "aria-label": `${label} for task ${t.n}` }, all.map((r) => h("option", { value: r, selected: r === value ? true : null }, options.includes(r) ? withModel(r) : `${seatName(p, r)} (needs an AI)`)));
+    sel.addEventListener("change", async () => {
+      onPick(sel.value);
+      p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) });
+      await saveProject(p);
+      draw();
+    });
+    return sel;
+  };
+  const checks = t.checks?.length
+    ? h("details", { class: "ws-plan-checks" }, h("summary", {}, `Done checks (${t.checks.length})`), h("ul", {}, t.checks.map((c) => h("li", { class: "faint" }, c))))
+    : null;
+  return h(
+    "li",
+    { class: "ws-card-task" },
+    h("div", { class: "ws-card-task-head" }, h("span", { class: "ws-mono faint" }, `#${t.n}`), h("b", {}, t.title)),
+    h(
+      "div",
+      { class: "ws-task-who" },
+      h("label", {}, "Done by ", pick("Done by", t.seat, doers, (v) => {
+        t.seat = v;
+        if (v === "you") t.checker = "none";
+        else if (t.checker === v || !t.checker || t.checker === "none") t.checker = seatKey(p.seats.find((s) => s.role === "reviewer" && s.modelId && seatKey(s) !== v) ?? p.seats.find((s) => s.role !== "lead" && s.modelId && seatKey(s) !== v)) ?? "none";
+      })),
+      h("label", {}, " checked by ", pick("Checked by", t.checker ?? "none", [...checkers, ...(t.seat === "you" ? ["none"] : [])], (v) => (t.checker = v))),
+      compareControl(p, t),
+      t.uses?.length ? h("span", { class: "faint" }, ` · builds on ${t.uses.join(" and ")}`) : null,
+      t.due ? h("span", { class: "faint" }, ` · ${dueText(t.due)}`) : null,
+    ),
+    checks,
+    h(
+      "div",
+      { class: "ws-card-task-btns" },
+      h("button", { type: "button", class: "btn-text", onclick: () => breakDown(p, t) }, "Break it down"),
+      h("button", { type: "button", class: "btn-text ws-remove-task", "aria-label": `Remove task ${t.n}: ${t.title}`, onclick: () => removeTask(p, t) }, "Remove"),
+    ),
+  );
+}
+
+/** Expanded Lead note card during planning (uses <div>, never nested buttons). */
+function leadPlanNode(p, lead) {
+  const run = p.run;
+  const tasks = run.plan.tasks;
+  const yours = tasks.filter((t) => t.seat === "you");
+  const person = lookFor(lead);
+  const portrait = h("span", { class: "ws-node-ava", "aria-hidden": "true" });
+  portrait.innerHTML = pixelPersonSvg({ ...person, shirt: person.color }, 34);
+  return h(
+    "div",
+    { class: "ws-node is-planning is-lead-plan", style: `--seat:${lead.color ?? "#fbbf24"}` },
+    h(
+      "div",
+      { class: "ws-node-top" },
+      portrait,
+      h("span", { class: "ws-node-names" }, h("b", {}, seatTitle(lead)), h("span", { class: "faint" }, `Plan: ${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`)),
+      h("span", { class: "ws-pill p-ok" }, "PLAN READY"),
+    ),
+    h("div", { class: "ws-card-plan-model" }, h("span", { class: "faint" }, "AI"), seatPlanModelSelect(p, lead)),
+    h("p", { class: "faint ws-plan-est" }, `Estimated ${rangeText(run.estimate ?? { low: 0, high: 0 })} · stops at ${dollars(run.limit)} to ask${run.estimate?.unknown ? " (AIs with no known price aren't counted toward the limit)" : ""}`),
+    h("p", { class: "ws-how" }, howItWorks(tasks)),
+    yours.length ? null : h("p", { class: "ws-handsoff" }, h("b", {}, "Hands-off: "), "the team does every task. You just press Run and check the result."),
+    yours.length || p.noYouTasks
+      ? h("div", { class: "ws-plan-you" }, check("Don't give me tasks", "Takes you off the team: the Lead gives every task to an AI. Press Plan again to use it now, or remove your tasks below.", Boolean(p.noYouTasks), async (on) => ((p.noYouTasks = on), await saveProject(p), draw())))
+      : null,
+    h(
+      "div",
+      { class: "ws-actions" },
+      h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Run"),
+      h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"),
+    ),
+  );
+}
+
+/** Expanded team-seat note card during planning (uses <div>, never nested buttons). */
+function seatPlanNode(p, seat) {
+  const tasks = p.run.plan.tasks;
+  const key = seatKey(seat);
+  const myTasks = tasks.filter((t) => t.seat === key);
+  const checking = tasks.filter((t) => t.seat !== "you" && (t.checker ?? "reviewer") === key);
+  const person = lookFor(seat);
+  const portrait = h("span", { class: "ws-node-ava", "aria-hidden": "true" });
+  portrait.innerHTML = pixelPersonSvg({ ...person, shirt: person.color }, 34);
+  const pill = !seat.modelId
+    ? ["NO AI", "p-warn"]
+    : myTasks.length
+      ? [`${myTasks.length} ${myTasks.length === 1 ? "TASK" : "TASKS"}`, "p-run"]
+      : checking.length
+        ? [`CHECKS ${checking.length}`, "p-ok"]
+        : ["IDLE", "p-wait"];
+  return h(
+    "div",
+    { class: "ws-node is-planning", style: `--seat:${seat.color ?? "#7aa7ff"}` },
+    h(
+      "div",
+      { class: "ws-node-top" },
+      portrait,
+      h("span", { class: "ws-node-names" }, h("b", {}, seatTitle(seat)), h("span", { class: "faint" }, seat.role)),
+      h("span", { class: `ws-pill ${pill[1]}` }, pill[0]),
+    ),
+    h("div", { class: "ws-card-plan-model" }, h("span", { class: "faint" }, "AI"), seatPlanModelSelect(p, seat)),
+    myTasks.length ? h("ol", { class: "ws-card-tasks" }, myTasks.map((t) => planCardTaskItem(p, t))) : null,
+    checking.length ? h("p", { class: "ws-card-checks-note" }, `Checks: ${checking.map((t) => `#${t.n} ${t.title}`).join(" · ")}`) : null,
+    !myTasks.length && !checking.length ? h("p", { class: "faint ws-card-idle" }, "No task yet") : null,
+  );
+}
+
+/** Expanded You card during planning when the plan assigns tasks to the person. */
+function youPlanNode(p, yours) {
+  const portrait = h("span", { class: "ws-node-ava", "aria-hidden": "true" });
+  portrait.innerHTML = portraitSvg("advisor", 34);
+  return h(
+    "div",
+    { class: "ws-node is-you is-planning", style: "--seat:#f472b6" },
+    h(
+      "div",
+      { class: "ws-node-top" },
+      portrait,
+      h("span", { class: "ws-node-names" }, h("b", {}, "You"), h("span", { class: "faint" }, `${yours.length} ${yours.length === 1 ? "task" : "tasks"}`)),
+      h("span", { class: "ws-pill p-warn" }, "YOUR TASKS"),
+    ),
+    h("ol", { class: "ws-card-tasks" }, yours.map((t) => planCardTaskItem(p, t))),
+  );
+}
+
+/** Fallback card during planning if a task points to an orphaned/removed seat key, so no task is ever hidden. */
+function unassignedPlanNode(p, orphans) {
+  return h(
+    "div",
+    { class: "ws-node is-planning", style: "--seat:var(--warn)" },
+    h(
+      "div",
+      { class: "ws-node-top" },
+      h("span", { class: "ws-node-names" }, h("b", {}, "Unassigned tasks"), h("span", { class: "faint" }, "Pick a seat in Done by")),
+      h("span", { class: "ws-pill p-warn" }, `${orphans.length}`),
+    ),
+    h("ol", { class: "ws-card-tasks" }, orphans.map((t) => planCardTaskItem(p, t))),
+  );
+}
+
+/** Inline "+ Add agent" card at the end of the team row (NO data-key, so SVG lines ignore it). */
+function addAgentCard(p) {
+  const open = seatsOpen(p);
+  if (!ws.addingSeat || !open) {
+    return h(
+      "div",
+      { class: "ws-card ws-card-add" },
+      h(
+        "button",
+        {
+          type: "button",
+          class: "ws-card-add-btn",
+          disabled: open ? null : true,
+          title: open ? "Add a seat to the table; pick its job next" : "Wait until the team has finished this step",
+          onclick: () => {
+            ws.addingSeat = true;
+            draw();
+          },
+        },
+        icon("plus"),
+        h("span", {}, "Add agent"),
+      ),
+    );
+  }
+  const pickRole = async (roleValue) => {
+    const seat = newSeat(p.seats, roleValue);
+    p.seats.push(seat);
+    ws.addingSeat = false;
+    await saveProject(p);
+    announce(`${seat.name} added. Pick its Agent and AI.`);
+    draw();
+    editSeat(p, seat);
+  };
+  return h(
+    "div",
+    { class: "ws-card ws-card-add is-picking", role: "group", "aria-label": "Choose a role for the new agent" },
+    h("b", { class: "ws-card-add-title" }, "Add an agent"),
+    [
+      ["researcher", "Researcher"],
+      ["builder", "Builder (changes files)"],
+      ["reviewer", "Reviewer (checks work)"],
+    ].map(([val, label]) =>
+      h("button", { type: "button", class: "btn ws-card-role-btn", onclick: () => pickRole(val) }, label),
+    ),
+    h("button", { type: "button", class: "btn-text ws-card-add-cancel", onclick: () => ((ws.addingSeat = false), draw()) }, "Cancel"),
+  );
+}
+
+/** Card top-right actions: Edit pencil button + drag-link handle. */
+function cardActions(p, seat) {
+  return h(
+    "div",
+    { class: "ws-card-actions" },
+    h("button", { type: "button", class: "ws-card-btn ws-card-edit", "aria-label": `Edit ${seatTitle(seat)}`, title: `Edit ${seatTitle(seat)}`, onclick: () => editSeat(p, seat) }, icon("pencil")),
+    linkHandle(p, seat),
+  );
+}
+
 /**
  * The Team board: note cards tinted by job, with lines between them. Lines you draw ("talks to")
  * decide who may ask whom and are passed to the Lead; the plan adds "hands work to" and "checks"
  * lines, and the Lead's lines to everyone with a task. The line into the work happening now is blue.
+ * While `run.status === "ready"`, the note cards expand to hold the planning controls directly.
  */
 function teamBoard(p) {
   const run = p.run;
@@ -720,14 +996,38 @@ function teamBoard(p) {
   const rest = p.seats.filter((x) => x.role !== "lead");
   const yours = tasks.filter((t) => t.seat === "you");
   const done = run?.status === "done";
+  const isPlanning = run?.status === "ready" && !ws.busy && Boolean(tasks.length);
   const svg = svgEl("svg", { class: "ws-lines", "aria-hidden": "true" });
-  const card = (seat) => h("div", { class: "ws-card", "data-key": seatKey(seat), style: `--job:${JOB_HUE[seat.role] ?? JOB_HUE.you}` }, seatNode(p, seat, working), linkHandle(p, seat));
+  const leadCard = (seat) =>
+    h(
+      "div",
+      { class: `ws-card is-lead${isPlanning ? " is-planning" : ""}`, "data-key": seatKey(seat), style: `--job:${JOB_HUE[seat.role] ?? JOB_HUE.you}` },
+      isPlanning ? leadPlanNode(p, seat) : seatNode(p, seat, working),
+      done && !isPlanning ? h("button", { type: "button", class: "btn ws-card-cta is-ok", onclick: () => ((ws.view = "output"), draw()) }, "Check Output") : null,
+      cardActions(p, seat),
+    );
+  const card = (seat) =>
+    h(
+      "div",
+      { class: `ws-card${isPlanning ? " is-planning" : ""}`, "data-key": seatKey(seat), style: `--job:${JOB_HUE[seat.role] ?? JOB_HUE.you}` },
+      isPlanning ? seatPlanNode(p, seat) : seatNode(p, seat, working),
+      cardActions(p, seat),
+    );
+  const knownKeys = new Set(["you", ...rest.map(seatKey)]);
+  const orphans = isPlanning ? tasks.filter((t) => !knownKeys.has(t.seat)) : [];
   const board = h(
     "div",
-    { class: "ws-board is-cards", role: "group", "aria-label": "The team as cards, and who works with whom" },
+    { class: `ws-board is-cards${isPlanning ? " is-planning" : ""}`, role: "group", "aria-label": "The team as cards, and who works with whom" },
     svg,
-    lead ? h("div", { class: "ws-board-row r-lead" }, card(lead)) : null,
-    h("div", { class: "ws-board-row r-team" }, rest.map(card), yours.length ? h("div", { class: "ws-card", "data-key": "you", style: `--job:${JOB_HUE.you}` }, youNode(yours)) : null),
+    lead ? h("div", { class: "ws-board-row r-lead" }, leadCard(lead)) : null,
+    h(
+      "div",
+      { class: "ws-board-row r-team" },
+      rest.map(card),
+      yours.length ? h("div", { class: `ws-card${isPlanning ? " is-planning" : ""}`, "data-key": "you", style: `--job:${JOB_HUE.you}` }, isPlanning ? youPlanNode(p, yours) : youNode(yours)) : null,
+      orphans.length ? h("div", { class: "ws-card is-planning", style: "--job:var(--warn)" }, unassignedPlanNode(p, orphans)) : null,
+      addAgentCard(p),
+    ),
     h("button", { type: "button", class: `ws-node ws-node-end${done ? " is-done" : ""}`, onclick: () => ((ws.view = "output"), draw()) }, h("b", {}, done ? "Result ready" : "Result"), h("span", { class: "faint" }, done ? "Open the output" : "The Lead sums up after the last task")),
     linksLegend(p, tasks),
   );
@@ -751,7 +1051,7 @@ function drawTeamLines(board, svg, p, tasks, working, leadKey) {
     const r = el.getBoundingClientRect();
     return { left: r.left - box.left, right: r.right - box.left, top: r.top - box.top, bottom: r.bottom - box.top };
   };
-  const rects = Object.fromEntries([...board.querySelectorAll(".r-team .ws-card")].map((el) => [el.dataset.key, rel(el)]));
+  const rects = Object.fromEntries([...board.querySelectorAll(".r-team .ws-card[data-key]")].map((el) => [el.dataset.key, rel(el)]));
   const lead = leadKey ? rel(board.querySelector(`.ws-card[data-key="${CSS.escape(leadKey)}"]`)) : null;
   const doers = [...new Set(tasks.map((t) => t.seat))].filter((k) => k && k !== leadKey);
   const live = new Set(working ? [working.seat, working.state === "review" ? working.checker ?? "reviewer" : leadKey] : []);
@@ -855,7 +1155,7 @@ function seatNode(p, seat, working) {
   if (!seat.modelId) pill = ["NO AI", "p-warn"];
   else if (seat.role === "lead") {
     const st = run?.status;
-    pill = st === "planning" ? ["PLANNING", "p-run"] : st === "questions" ? ["ASKING YOU", "p-warn"] : st === "done" ? ["SUMMED UP", "p-ok"] : run?.plan ? ["PLANNED", "p-ok"] : ["READY", "p-wait"];
+    pill = st === "planning" ? ["PLANNING", "p-run"] : st === "questions" ? ["ASKING YOU", "p-warn"] : st === "done" ? ["RESULTS PUBLISHED", "p-ok"] : run?.plan ? ["PLANNED", "p-ok"] : ["READY", "p-wait"];
     active = ws.busy && (st === "planning" || ws.live?.seat === seat.name);
   } else if (working && working.seat === key && working.state === "working") [pill, active] = [["WORKING", "p-run"], true];
   else if (working && (working.checker ?? "reviewer") === key && working.state === "review") [pill, active] = [["CHECKING", "p-run"], true];
@@ -978,6 +1278,40 @@ function resultCard(p) {
     ws.previewPage = path;
     draw();
   };
+  const downloadIt = (path) => async () => {
+    try {
+      const bytes = await projectIO().readBytes(p.folder, path);
+      const mime = /\.stl$/i.test(path) ? "model/stl" : /\.gcode$/i.test(path) ? "text/plain;charset=utf-8" : "application/octet-stream";
+      downloadBlob(path.split("/").pop() || path, new Blob([bytes], { type: mime }));
+    } catch (err) {
+      showMessage(`Couldn't download ${path} (${err?.message ?? err}). Try again.`);
+    }
+  };
+  const openInBambu = (path) => async () => {
+    try {
+      const io = projectIO();
+      if (io.openInSlicer) await io.openInSlicer(p.folder, path, "bambu");
+      else await io.openInApp(p.folder, path);
+    } catch (err) {
+      showMessage(`Couldn't open ${path} in Bambu Studio (${err?.message ?? err}). Install Bambu Studio (or another slicer), then try again.`);
+    }
+  };
+  const main3d = saved.find((f) => /\.stl$/i.test(f)) ?? saved.find(is3dFile);
+  let inline3d = null;
+  if (main3d) {
+    const row = ws.files.find(([f]) => f === main3d) ?? [];
+    const holder = h("div", { class: "ws-mainfile-3d-body" }, h("p", { class: "faint" }, "Loading 3D preview..."));
+    import("./preview3d.js")
+      .then(({ preview3dPanel }) => {
+        if (!holder.isConnected) return;
+        holder.replaceChildren(preview3dPanel({ io: projectIO(), folder: p.folder, path: main3d, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), compact: true, onMessage: showMessage }));
+      })
+      .catch((err) => {
+        if (!holder.isConnected) return;
+        holder.replaceChildren(h("p", { class: "faint" }, `The 3D preview couldn't load (${err?.message ?? err}).`));
+      });
+    inline3d = h("div", { class: "ws-mainfile ws-mainfile-3d", role: "region", "aria-label": `3D preview of ${main3d}` }, h("div", { class: "ws-mainfile-head" }, h("span", { class: "ws-mono" }, main3d)), holder);
+  }
   const copy = h("button", { type: "button", class: "btn" }, "Copy result");
   copy.addEventListener("click", () => {
     const text = [summary?.text ?? "", ...results.map((r) => `Task ${r.n} (${r.seat}):\n${r.text}`), saved.length ? `Files: ${saved.join(", ")}` : ""].filter(Boolean).join("\n\n");
@@ -995,7 +1329,23 @@ function resultCard(p) {
           "div",
           { class: "ws-made" },
           h("span", { class: "ws-mono faint" }, "Files made"),
-          saved.map((path) => h("div", { class: "ws-made-row" }, h("code", {}, path), h("span", { class: "ws-made-btns" }, h("button", { type: "button", class: "btn", onclick: openIt(path) }, "Open"), /\.html?$/i.test(path) ? h("button", { type: "button", class: "btn", onclick: preview(path) }, "Preview") : null))),
+          saved.map((path) =>
+            h(
+              "div",
+              { class: "ws-made-row" },
+              h("code", {}, path),
+              h(
+                "span",
+                { class: "ws-made-btns" },
+                h("button", { type: "button", class: "btn", onclick: openIt(path) }, "Open"),
+                /\.html?$/i.test(path) ? h("button", { type: "button", class: "btn", onclick: preview(path) }, "Preview") : null,
+                is3dFile(path) ? h("button", { type: "button", class: "btn", onclick: preview(path) }, "3D Preview") : null,
+                is3dFile(path) ? h("button", { type: "button", class: "btn", onclick: downloadIt(path) }, icon("download"), "Download") : null,
+                is3dFile(path) && isTauri() ? h("button", { type: "button", class: "btn btn-primary", onclick: openInBambu(path) }, "Open in Bambu Studio") : null,
+              ),
+            ),
+          ),
+          inline3d,
           peek ? h("div", { class: "ws-mainfile", role: "region", "aria-label": main }, h("div", { class: "ws-mainfile-head" }, h("span", { class: "ws-mono" }, main)), peek) : null,
         )
       : run.made
@@ -1197,9 +1547,31 @@ function actionBar(p) {
     if (!p.goal) return null;
     const lead = p.seats.find((s) => s.role === "lead");
     const cost = callCost(lead?.modelId, "x".repeat(6000 + p.goal.length), "plan", state.settings.priceOverrides ?? {});
-    return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => intake(p, deps(p))) }, run?.status === "done" ? "Plan the next step" : "Plan it"), h("span", { class: "faint" }, `The Lead plans first: about ${cost === null ? "an unknown amount" : cost < 0.01 ? "under $0.01" : `$${cost.toFixed(2)}`}. Nothing else runs until you press Run.`));
+    const onTeamDone = run?.status === "done" && currentView(p) === "team";
+    return h(
+      "div",
+      { class: "ws-actions" },
+      onTeamDone ? h("button", { type: "button", class: "btn btn-primary", onclick: () => ((ws.view = "output"), draw()) }, "Open Output") : null,
+      h("button", { type: "button", class: onTeamDone ? "btn" : "btn btn-primary", onclick: () => step(() => intake(p, deps(p))) }, run?.status === "done" ? "Plan the next step" : "Plan it"),
+      h("span", { class: "faint" }, `The Lead plans first: about ${cost === null ? "an unknown amount" : cost < 0.01 ? "under $0.01" : `$${cost.toFixed(2)}`}. Nothing else runs until you press Run.`),
+    );
   }
   if (run.status === "ready") {
+    // When the Team board's expanded planning cards are visible, keep a compact Run/Plan-again strip underneath;
+    // when on Output or Office-only view, keep the full ws-plan-card so every planning control stays accessible.
+    if (isPlanningBoard(p)) {
+      return h(
+        "div",
+        { class: "ws-plan-strip" },
+        h("span", { class: "faint" }, `Plan: ${run.plan.tasks.length} ${run.plan.tasks.length === 1 ? "task" : "tasks"} · Estimated ${rangeText(run.estimate ?? { low: 0, high: 0 })} · stops at ${dollars(run.limit)} to ask`),
+        h(
+          "div",
+          { class: "ws-actions" },
+          h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Run"),
+          h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"),
+        ),
+      );
+    }
     return h(
       "div",
       { class: "ws-plan-card" },

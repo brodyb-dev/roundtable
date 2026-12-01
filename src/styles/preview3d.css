@@ -49,6 +49,12 @@
   color: var(--spark);
   font-size: 13px;
 }
+.p3d.is-compact {
+  padding: var(--s2);
+}
+.p3d.is-compact .p3d-canvas {
+  height: 280px;
+}
 .p3d-hint {
   margin: 0;
   font-size: 13px;

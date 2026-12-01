@@ -20,16 +20,16 @@
 import {
   A, B, WALL, DESKS, LEAD, DOOR, TRAY, TRAY_STAND, BREAK_SPOTS, WALLS, route, along, pathLength, walkable, roomOf,
   seatPlaces, seatOfDesk, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary, hiddenBehind, whiteboardLines, officePhrase, projectTalk, GUESTS, tokenBoard, failedChecks, BRAIN_SHELF, nodAt, shouldDrawOfficeFrame, lifelineMarks, COUCH_BACK, COUCH_FRONT,
-  walkFacing, facesAway, tokenSparkline, planBoard, TASK_STATE_WORDS, BURN_POINTS, AI_COLORS, aiFamily } from "../lib/workspace/office.js";
+  advanceAlong, facesAway, tokenSparkline, planBoard, TASK_STATE_WORDS, BURN_POINTS, AI_COLORS, aiFamily, createGuestState, stepGuest, doorFadeAlpha } from "../lib/workspace/office.js";
 import { seatKey } from "../lib/workspace/seats.js";
 import { state, on } from "../state.js";
 
 const W = 432, H = 243;
 const OX = 11 + B, OY = 36;
 const P = (x, y, z = 0) => ({ x: OX + (x - y), y: OY + (x + y) / 2 - z });
-// One window in the Lead's office, two over the desk row, one over the kitchen sink.
+// One window in the Lead's office, one over the desk row, one over the kitchen sink (clear of the fridge).
 // (The team floor's second window is the token board now.)
-const WINDOWS = [{ x1: 16, x2: 44 }, { x1: 80, x2: 124 }, { x1: 214, x2: 234 }];
+const WINDOWS = [{ x1: 16, x2: 44 }, { x1: 80, x2: 124 }, { x1: 214, x2: 226 }];
 const BOARD = { x1: 136, x2: 182, z1: 20, z2: 33 }; // clear above the desk monitors (their tops reach about z 18.5 on the wall)
 const WIN_Z = [12, 29];
 const PIE = { x: 232, y: 5 };
@@ -167,12 +167,11 @@ function drawShell(c, day) {
   fillPoly(c, onLeftWall(58.5, 75.5, 16, 17), day ? "rgba(255,255,255,0.55)" : "rgba(160,190,220,0.35)"); // a frosted band
   line(c, P(0, 67, 0), P(0, 67, 24.5), day ? "#8d97ab" : "#5f687c"); // the two door leaves
   { const hd = P(0, 69, 9); px(c, day ? "#4a4f60" : "#c9ced8", hd.x, hd.y - 6, 1, 6); const hd2 = P(0, 65, 9); px(c, day ? "#4a4f60" : "#c9ced8", hd2.x, hd2.y - 6, 1, 6); }
-  // the round striped shield: clean rings on the wall, and a five-point star in the exact middle
+  // the round striped shield: clean rings on the wall, and a crisp five-point star in the blue center
   const ring = (r, col) => fillPoly(c, Array.from({ length: 28 }, (_, i) => P(0, 84 + Math.cos((i / 28) * 2 * Math.PI) * r, 17 + Math.sin((i / 28) * 2 * Math.PI) * r)), col);
-  ring(7, "#b03024"); ring(5, "#eceff3"); ring(3, "#2a4f9e"); // three wide bands read cleanly
-  // The star as whole pixels (a 10-corner polygon this small blurred into a lopsided white block):
-  // a top point, two arms and two legs around the middle pixel.
-  { const m = P(0, 84, 17), sx = Math.round(m.x), sy = Math.round(m.y); for (const [dx, dy] of [[0, -2], [0, -1], [-2, 0], [-1, 0], [0, 0], [1, 0], [2, 0], [-1, 1], [1, 1], [-1, 2], [1, 2]]) px(c, "#ffffff", sx + dx, sy + dy); }
+  ring(7.8, "#b03024"); ring(5.8, "#eceff3"); ring(4.1, "#2a4f9e"); // three wide bands with room for the star
+  // Five-point star drawn in wall (y, z) space so it shears cleanly with the rings and stays inside the blue disc.
+  { const star = Array.from({ length: 10 }, (_, i) => { const a = Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? 1.35 : 3.35; return P(0, 84 + Math.cos(a) * r, 17 + Math.sin(a) * r); }); fillPoly(c, star, "#ffffff"); }
   // floor: a mat inside the door, rugs under the meeting table and the dining table
   fillPoly(c, floorRect(2, 59, 12, 75), day ? "#c3cad6" : "#2b303b");
   fillPoly(c, floorRect(100, 95, 152, 127), day ? "#c9d3e6" : "#323a4c"); line(c, P(102, 97), P(150, 97), day ? "#b3bfd6" : "#3d4659"); line(c, P(102, 125), P(150, 125), day ? "#b3bfd6" : "#3d4659");
@@ -210,8 +209,9 @@ function person(c, x, y, z, look, o = {}) {
     if (side) { vbox(c, x - 0.5, y - 2, z + 3.5, 4.5, 4, 1.5, pants); vbox(c, x + 3, y - 2, 0, 1.5, 4, z + 3.5, pants); }
     else if (facing === "l") { vbox(c, x - 1.5, y, z + 3.5, 3, 4, 1.5, pants); vbox(c, x - 1.5, y + 3, z, 3, 1.5, 3.5, pants); }
   } else {
-    // Walking, the legs swing along the way the person faces: one forward, one back, the lifted one a bit up.
-    const step = pose === "walk" ? (frame % 2 ? 1 : -1) : 0, s = step * 0.7;
+    // Walking, the legs follow a smooth 4-beat stride (0, +0.7, 0, -0.7) driven by distance traveled.
+    const stride = [0, 1, 0, -1][((frame % 4) + 4) % 4];
+    const step = pose === "walk" ? stride : 0, s = step * 0.7;
     if (side) { vbox(c, x - 1 + s, y - 2, z + (step > 0 ? 0.8 : 0), 2, 1.7, 5, pants); vbox(c, x - 1 - s, y + 0.3, z + (step < 0 ? 0.8 : 0), 2, 1.7, 5, pants); }
     else { vbox(c, x - 2, y - 1 + s, z + (step > 0 ? 0.8 : 0), 1.7, 2, 5, pants); vbox(c, x + 0.3, y - 1 - s, z + (step < 0 ? 0.8 : 0), 1.7, 2, 5, pants); }
   }
@@ -443,7 +443,8 @@ class Office {
     this.shortBtn.hidden = true;
     this.shortBtn.addEventListener("click", () => this.ctx?.onShortenGoal?.());
     this.box.append(this.zoomer, ctl, this.away, this.shortBtn);
-    this.root.append(this.box, this.mailbar());
+    this.mailWrap = this.mailbar();
+    this.root.append(this.box, this.mailWrap);
     // overlay pieces (positioned in office pixels, scaled with the office)
     const add = (cls, text = "") => { const e = document.createElement("div"); e.className = cls; e.textContent = text; e.hidden = true; this.ov.append(e); return e; };
     this.wb = add("ws-office-wb");
@@ -452,7 +453,15 @@ class Office {
     this.wb.style.width = `${(48 / W) * 100}%`;
     this.tags = new Map();
     this.bubs = [add("ws-office-bub"), add("ws-office-bub")];
-    this.done = add("ws-office-bub is-ok", "Result ready");
+    // Clickable done bubble (on zoomer, outside aria-hidden overlay, so pointer and keyboard users can open Output).
+    this.done = document.createElement("button");
+    this.done.type = "button";
+    this.done.className = "ws-office-bub is-ok is-click";
+    this.done.textContent = "Results published · Check Output";
+    this.done.title = "Result ready";
+    this.done.hidden = true;
+    this.done.addEventListener("click", () => this.ctx?.onOpenOutput?.());
+    this.zoomer.append(this.done);
     this.place(this.done, P(176, 130, 16));
     this.beep = add("ws-office-bub is-droid", "bweep!");
     this.nom = add("ws-office-bub is-ghost", "nom nom");
@@ -460,8 +469,7 @@ class Office {
     this.chat = add("ws-office-bub is-chat");
     this.chatSay = null; // { key, text, until }
     this.chatNext = 6 + Math.random() * 6;
-    const g = GUESTS[Math.floor(Math.random() * GUESTS.length)]; // a different visitor now and then
-    this.guest = { x: 228, y: 80, pts: null, dist: 0, len: 0, pause: 2, look: g.look, name: g.name };
+    this.guest = createGuestState();
     this.trayBub = add("ws-office-bub is-warn", "Needs your OK");
     this.place(this.trayBub, P(8, 86, 14));
     this.extraTag = add("ws-office-extra");
@@ -532,7 +540,7 @@ class Office {
       if (b.dataset.z === "fit") this.zoomTo(1);
       else this.zoomTo(this.view.z * (b.dataset.z === "in" ? 1.5 : 1 / 1.5), r.width / 2, r.height / 2);
     });
-    this.box.addEventListener("dblclick", (e) => { if (e.target.closest(".ws-office-card")) return; const r = this.box.getBoundingClientRect(); this.view.z > 1.05 ? this.zoomTo(1) : this.zoomTo(2.2, e.clientX - r.left, e.clientY - r.top); });
+    this.box.addEventListener("dblclick", (e) => { if (e.target.closest("button, .ws-office-card")) return; const r = this.box.getBoundingClientRect(); this.view.z > 1.05 ? this.zoomTo(1) : this.zoomTo(2.2, e.clientX - r.left, e.clientY - r.top); });
     let drag = null;
     this.box.addEventListener("pointerdown", (e) => { if (this.view.z <= 1 || e.target.closest("button, .ws-office-card")) return; drag = { x: e.clientX, y: e.clientY, tx: this.view.tx, ty: this.view.ty }; this.box.setPointerCapture(e.pointerId); this.box.classList.add("is-grab"); });
     this.box.addEventListener("pointermove", (e) => { if (!drag) return; this.view.tx = drag.tx + e.clientX - drag.x; this.view.ty = drag.ty + e.clientY - drag.y; this.applyView(); });
@@ -563,7 +571,7 @@ class Office {
     // only draw while it's on screen and the window is visible
     this.io = typeof IntersectionObserver === "function" ? new IntersectionObserver((es) => { this.visible = es.some((x) => x.isIntersecting); this.kick(); }) : null;
     this.io?.observe(this.box);
-    this.ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => { this.ov.style.setProperty("--s", String(this.box.clientWidth / W)); this.applyView(); }) : null;
+    this.ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => { const s = String(this.box.clientWidth / W); this.ov.style.setProperty("--s", s); this.zoomer.style.setProperty("--s", s); this.applyView(); }) : null;
     this.ro?.observe(this.box);
     this.onVis = () => {
       if (!this.root.isConnected) return;
@@ -650,14 +658,15 @@ class Office {
   fillWbCard() {
     const p = this.project, tasks = p?.run?.plan?.tasks ?? [], pop = this.wbPop;
     const short = !this.shortBtn.hidden;
-    const key = JSON.stringify([p?.goal, tasks.map((t) => [t.n, t.title, t.state]), short]);
+    const done = p?.run?.status === "done";
+    const key = JSON.stringify([p?.goal, p?.run?.status, tasks.map((t) => [t.n, t.title, t.state]), short]);
     if (key === pop.key) return;
     pop.key = key;
     const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls, textContent: text });
     const parts = [this.cardHead(pop, "Whiteboard"), el("span", "ws-office-card-label", "Goal"), el("p", "ws-office-card-goal", p?.goal || "No goal yet. Tell the table what to make.")];
-    if (tasks.length) {
-      const done = tasks.filter((t) => t.state === "passed").length;
-      parts.push(el("span", "ws-office-card-label", `Plan (${done} / ${tasks.length} done)`));
+    if (tasks.length || done) {
+      const passed = tasks.filter((t) => t.state === "passed").length;
+      parts.push(el("span", "ws-office-card-label", done && !tasks.length ? "Plan (all done!)" : `Plan (${passed} / ${tasks.length} done)`));
       const list = document.createElement("ol");
       list.className = "ws-office-card-plan";
       for (const t of tasks) {
@@ -665,7 +674,18 @@ class Office {
         li.append(el("span", `ws-office-card-state s-${t.state ?? "todo"}`, TASK_STATE_WORDS[t.state] ?? String(t.state ?? "TO DO").toUpperCase()), el("span", "", `${t.n}. ${t.title}`));
         list.append(li);
       }
+      if (done) {
+        const li = document.createElement("li");
+        li.append(el("span", "ws-office-card-state s-passed", "DONE"), el("span", "", "Results published - check Output"));
+        list.append(li);
+      }
       parts.push(list);
+    }
+    if (done && this.ctx?.onOpenOutput) {
+      const openOut = el("button", "btn btn-primary", "Open Output");
+      openOut.type = "button";
+      openOut.addEventListener("click", () => { pop.show(false); this.ctx?.onOpenOutput?.(); });
+      parts.push(openOut);
     }
     if (short) {
       const b = el("button", "btn", "Shorten the goal for the board");
@@ -803,6 +823,7 @@ class Office {
   update(p, ctx) {
     this.project = p;
     this.ctx = ctx;
+    if (this.mailWrap) this.mailWrap.hidden = Boolean(ctx?.ambient || !ctx?.onNote);
     this.seats = p.seats ?? [];
     const { places, extra } = seatPlaces(this.seats);
     this.places = places;
@@ -814,7 +835,7 @@ class Office {
       const k = seatKey(s);
       if (!places[k] || this.actors[k]) continue;
       const home = this.homeOf(k);
-      this.actors[k] = { x: home.x, y: home.y, pts: null, dist: 0, len: 0, speed: 40, tasks: [], carry: null, face: "l" };
+      this.actors[k] = { x: home.x, y: home.y, pts: null, dist: 0, len: 0, speed: 40, tasks: [], carry: null, face: "l", faceHold: 0 };
     }
     for (const k of Object.keys(this.actors)) if (!places[k]) delete this.actors[k];
     // hand-offs since the last update
@@ -877,7 +898,8 @@ class Office {
 
   /** Reduce motion: no walking; everyone is simply where they belong. */
   settle() {
-    for (const k of Object.keys(this.actors)) { const a = this.actors[k], h = this.homeOf(k); Object.assign(a, { x: h.x, y: h.y, pts: null, tasks: [], carry: null }); }
+    for (const k of Object.keys(this.actors)) { const a = this.actors[k], h = this.homeOf(k); Object.assign(a, { x: h.x, y: h.y, pts: null, tasks: [], carry: null, faceHold: 0 }); }
+    this.guest = createGuestState({ index: this.guest?.index, startInside: true });
     if (this.mailQueue.length) for (const m of this.mailQueue.splice(0)) this.delivered.add(m.id);
     this.transfers = [];
   }
@@ -902,13 +924,7 @@ class Office {
     for (const k of Object.keys(this.actors)) {
       const a = this.actors[k];
       if (a.pts) {
-        a.dist += a.speed * dt;
-        const pos = along(a.pts, a.dist / (a.len || 1));
-        const mx = pos.x - a.x, my = pos.y - a.y;
-        a.face = walkFacing(mx, my, a.face); // the same rule as the visitor's: always facing the way they walk
-        a.x = pos.x;
-        a.y = pos.y;
-        if (a.dist >= a.len) { a.pts = null; a.carry = null; }
+        if (advanceAlong(a, a.speed, dt)) { a.pts = null; a.carry = null; }
         continue;
       }
       if (a.tasks.length) { const job = a.tasks.shift(); this.walk(a, job.to, 46, job.carry); continue; }
@@ -921,26 +937,16 @@ class Office {
     if (this.chatSay && this.clock > this.chatSay.until) this.chatSay = null;
     if (!this.chatSay && this.clock > this.chatNext) {
       const here = this.seats.map((s) => seatKey(s)).filter((k) => this.actors[k] && !this.actors[k].pts && this.reading?.key !== k);
-      if (!this.guest.pts) here.push("guest");
+      if (this.guest.state === "visiting" && !this.guest.pts) here.push("guest");
       const k = here[Math.floor(Math.random() * here.length)];
       // Half the time they talk about the project itself (from its plan; no AI call), otherwise small talk.
       const talk = k === "guest" ? officePhrase("guest", Math.random) : (Math.random() < 0.5 && projectTalk(this.project, k, Math.random)) || officePhrase(this.activity[k]?.tone, Math.random);
       if (k) this.chatSay = { key: k, text: talk, until: this.clock + 3.5 };
       this.chatNext = this.clock + 10 + Math.random() * 10;
     }
-    // the visitor strolls around the break room between chats
-    const gu = this.guest;
-    if (gu.pts) {
-      gu.dist += 18 * dt;
-      const pos = along(gu.pts, gu.dist / (gu.len || 1));
-      gu.face = walkFacing(pos.x - gu.x, pos.y - gu.y, gu.face);
-      gu.x = pos.x;
-      gu.y = pos.y;
-      if (gu.dist >= gu.len) { gu.pts = null; gu.pause = 3 + Math.random() * 6; }
-    } else if ((gu.pause -= dt) <= 0) {
-      for (let i = 0; i < 20; i++) { const p = { x: 200 + Math.random() * 55, y: 20 + Math.random() * 120 }; if (walkable(p) && roomOf(p) === 2) { gu.pts = route({ x: gu.x, y: gu.y }, p); gu.len = pathLength(gu.pts); gu.dist = 0; break; } }
-      gu.pause = 2;
-    }
+    // Visitor lifecycle: enters through the front door, strolls the break room, leaves out the door, then swaps while away.
+    stepGuest(this.guest, dt, { talking: this.chatSay?.key === "guest" });
+    if (this.chatSay?.key === "guest" && this.guest.state === "away") this.chatSay = null;
     // the droid: delivers notes, otherwise wanders
     const d = this.dr;
     if (d.pts) {
@@ -1002,10 +1008,20 @@ class Office {
         ? (chairSeat(c, a), person(c, a.x, a.y, 0, look, { pose: "sit", facing: "b", reading, frame: f }), chairBack(c, a))
         : atBreak
         ? person(c, a.x, a.y, spot.pose === "sit" ? 1.5 : 0, look, { pose: spot.pose === "sit" ? "sit" : "stand", facing: spot.pose === "sit" ? "r" : "l", mug: spot.pose === "mug", reading, frame: f })
-        : person(c, a.x, a.y, 0, look, { pose: a.pts ? "walk" : "stand", facing: a.face ?? "l", frame: a.pts ? Math.floor(t * 7) : 0, carry: Boolean(a.carry), reading }) });
+        : person(c, a.x, a.y, 0, look, { pose: a.pts ? "walk" : "stand", facing: a.face ?? "l", frame: a.pts ? Math.floor(a.dist / 3.5) : 0, carry: Boolean(a.carry), reading }) });
     }
     const gu = this.guest;
-    items.push({ region: roomOf(gu), depth: gu.x + gu.y, draw: () => person(c, gu.x, gu.y, 0, gu.look, { pose: gu.pts ? "walk" : "stand", facing: gu.face ?? "l", frame: gu.pts ? Math.floor(t * 6) : 0 }) });
+    if (gu.state !== "away") {
+      const ga = doorFadeAlpha(gu);
+      if (ga > 0.02) {
+        items.push({ region: roomOf(gu), depth: gu.x + gu.y, draw: () => {
+          c.save();
+          c.globalAlpha = ga;
+          person(c, gu.x, gu.y, 0, gu.look, { pose: gu.pts ? "walk" : "stand", facing: gu.face ?? "l", frame: gu.pts ? Math.floor(gu.dist / 3.5) : 0 });
+          c.restore();
+        } });
+      }
+    }
     const d = this.dr;
     items.push({ region: roomOf(d), depth: d.x + d.y, draw: () => droid(c, d.x, d.y, d.pts ? Math.floor(t * 8) : 0, d.carry) });
     for (const reg of [0, 1, 2]) {
@@ -1025,19 +1041,19 @@ class Office {
     }
     const eating = this.ghost(c);
     if (!this.day) {
-      c.save(); c.beginPath(); c.rect(0, 0, W, H);
-      for (const w of WINDOWS) { const q = onBackWall(w.x1, w.x2, WIN_Z[0], WIN_Z[1]); c.moveTo(q[0].x, q[0].y); q.slice(1).forEach((p) => c.lineTo(p.x, p.y)); c.closePath(); }
-      c.fillStyle = "rgba(10,14,32,0.26)"; c.fill("evenodd"); c.restore();
+      // Uniform night wash over the whole room: no post-furniture window cutout that bleeds through the fridge or monitors.
+      c.fillStyle = "rgba(10,14,32,0.24)";
+      c.fillRect(0, 0, W, H);
       for (const s of this.seats) { const k = seatKey(s), pl = this.places[k]; if (pl?.desk && pl.desk.face !== "f" && this.activity[k]?.atWork && this.activity[k].tone === "run") this.screen(c, pl.desk, k); }
     }
     this.overlay(plane, eating);
   }
 
-  /** Walls go see-through (smoothly) while a person or the droid is behind them on screen. */
+  /** Walls go see-through (smoothly) while a person, visitor or the droid is behind them on screen. */
   fadeWalls() {
     const dt = this.wallT === null ? 0 : Math.min(0.25, Math.max(0, this.t - this.wallT));
     this.wallT = this.t;
-    const who = [...Object.values(this.actors), this.dr];
+    const who = [...Object.values(this.actors), this.dr, ...(this.guest.state !== "away" ? [this.guest] : [])];
     this.wallA = WALLS.map((w, i) => {
       const target = who.some((a) => hiddenBehind(w, a)) ? 0.28 : 0.94;
       return REDUCE() || !dt ? target : this.wallA[i] + (target - this.wallA[i]) * Math.min(1, dt * 6);
@@ -1141,7 +1157,7 @@ class Office {
       // the coffee's steam rises in front of the upper cabinet (drawn after it; before, it rose inside the cabinet and hid)
       for (let i = 0; i < 3; i++) { const q = (t * 0.8 + i / 3) % 1, st = P(202, 8, 19 + q * 6); px(c, this.day ? "rgba(150,158,172,0.75)" : "rgba(220,224,232,0.8)", st.x + Math.round(Math.sin(q * 6 + i)), st.y); }
     });
-    add(248, 6, 2, () => { isoBox(c, 240, 0, 0, 16, 12, 32, "#e2e7ee", "#c9d1dc", "#aab4c3"); /* a step darker than the cream walls, so it reads as solid steel, not see-through */ line(c, P(240, 12, 20), P(256, 12, 20), "#8d94a3"); line(c, P(243, 12, 24), P(243, 12, 30), "#6f7685"); line(c, P(243, 12, 8), P(243, 12, 17), "#6f7685"); const mg = P(250, 12, 26); px(c, "#ffd23f", mg.x, mg.y, 2, 2); px(c, "#ff5fa2", mg.x + 3, mg.y + 4, 2, 2); });
+    add(248, 6, 2, () => { const [ft, fl, fr] = this.day ? ["#e2e7ee", "#c9d1dc", "#aab4c3"] : ["#b8c1cf", "#9aa4b4", "#7e8899"]; isoBox(c, 240, 0, 0, 16, 12, 32, ft, fl, fr); /* theme-aware solid steel faces */ line(c, P(240, 12, 20), P(256, 12, 20), "#8d94a3"); line(c, P(243, 12, 24), P(243, 12, 30), "#6f7685"); line(c, P(243, 12, 8), P(243, 12, 17), "#6f7685"); const mg = P(250, 12, 26); px(c, "#ffd23f", mg.x, mg.y, 2, 2); px(c, "#ff5fa2", mg.x + 3, mg.y + 4, 2, 2); });
     // the couch: back, seat cushions and the far arm first; the near arm is its own item, drawn after
     // anyone sitting on the couch (one item for the whole couch put it all behind or all in front of them)
     add(198, 55, 2, () => { isoBox(c, 193, 40, 0, 3, 30, 13, "#7fd0cd", "#62b4b1", "#4a9490"); isoBox(c, 196, 43, 0, 7, 24, 5, "#6cc0bd", "#57a8a5", "#4a9490"); line(c, P(196, 55, 5), P(203, 55, 5), "#3f8784"); isoBox(c, 193, 40, 0, 10, 3, 9, "#7fd0cd", "#62b4b1", "#4a9490"); }, COUCH_BACK);
@@ -1451,7 +1467,7 @@ class Office {
     const d = this.dr;
     this.beep.hidden = !(d.beep > 0);
     if (d.beep > 0) this.place(this.beep, P(d.x, d.y, d.carry ? 22 : 16));
-    const say = this.chatSay, sa = say ? (say.key === "guest" ? this.guest : this.actors[say.key]) : null;
+    const say = this.chatSay, sa = say ? (say.key === "guest" ? (this.guest.state === "away" ? null : this.guest) : this.actors[say.key]) : null;
     this.chat.hidden = !sa || Boolean(this.reading);
     if (sa) { this.chat.textContent = say.key === "guest" ? `${this.guest.name}: ${say.text}` : say.text; this.chat.style.setProperty("--c", say.key === "guest" ? this.guest.look.color : this.looks[say.key]?.color ?? "#7aa7ff"); this.place(this.chat, P(sa.x, sa.y, sa.y < 40 && sa.x > 110 && sa.x < 190 ? 48 : 33)); } // near the token board: higher, so it doesn't cover it
     this.nom.hidden = !eating;
