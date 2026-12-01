@@ -241,8 +241,11 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 
 - [ ] **Preview tab, real printers:** open the laptop-stand `model.stl` (254 x 210 x 56.8 mm) in Preview and pick **Bambu Lab P1S (256 x 256 mm)** in the bed list: the readout says it fits only if placed right ("turn it 180 degrees about Z so the narrow end faces the front", and that it's under the 5 mm safety margin). Pick **Bambu Lab A1 mini**: it says it's bigger than the 180 x 180 mm plate. The old "220 x 220 mm" and "256 x 256 mm" beds are still in the list.
 - [ ] **In Bambu Studio (by hand):** import the same STL with the P1S profile: centred it overlaps the grey front-left box; rotate it 180 degrees (or move it back so its front edge is 28 mm or more from the plate front) and the warning goes away.
-- [ ] **In a run:** in a 3D print project whose printing.md names "Bambu Lab P1S", let the Builder export a part that doesn't fit: the conversation shows "Free fit check before review (no AI, $0)" with the measured size, and the Reviewer isn't called that round. With a part that only fits turned, a "Free fit check" note says how to place it, and the Reviewer's verdict talks about the measured numbers.
-- [ ] **No printer named:** the note says the printer is unknown and that it was checked against a generic 256 x 256 mm bed.
+- [ ] **New 3D project:** printing.md's "Printer" line starts empty and no printer model is named anywhere in the starter files.
+- [ ] **In a run:** in a 3D print project whose goal (or the "Printer" line of printing.md) names "Bambu Lab P1S", let the Builder export a part that doesn't fit: the conversation shows "Free fit check before review (no AI, $0)" with the measured size, and the Reviewer isn't called that round. With a part that only fits turned, a "Free fit check" note says how to place it, and the Reviewer's verdict talks about the measured numbers.
+- [ ] **No printer named:** the task is never sent back; the note says no printer is named in the goal or printing.md, and the Reviewer is told to ask which printer.
+- [ ] **Not a print project:** a website with a 3D model file (e.g. `assets/scene.obj`) gets no fit check and no fit rule.
+- [ ] **Big file:** an STL over 25 MB says "too large to measure (over 25 MB)" with the binary-STL tip, and isn't sent back.
 
 ## 5. Cost tracker vs the real bill
 

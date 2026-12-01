@@ -10,7 +10,7 @@
 // Drag (or the arrow keys) to turn it; the wheel (or + and -) zooms.
 
 import { h, icon, downloadBlob } from "./dom.js";
-import { parseStl, parseGcode, edgeCheck, bedProblem, fitOnBed, fitSummary, footprintOf, formatDuration, toView, rasterizeModel, BEDS, MATERIALS } from "../lib/print3d.js";
+import { parseStl, parseGcode, edgeCheck, bedProblem, fitOnBed, fitSummary, footprint, formatDuration, toView, rasterizeModel, BEDS, MATERIALS } from "../lib/print3d.js";
 import "../styles/preview3d.css";
 
 /** Most triangles or line pieces drawn per picture (fewer while dragging), so small laptops keep up. */
@@ -47,7 +47,7 @@ async function load(io, folder, path, stamp) {
   if (/\.stl$/i.test(path)) {
     const model = parseStl(buffer);
     // outline: the model seen from above, worked out once (the fit check reuses it when the bed changes)
-    data = { kind: "stl", ...model, edges: edgeCheck(model.triangles), outline: footprintOf(model.triangles), buffer };
+    data = { kind: "stl", ...model, edges: edgeCheck(model.triangles), footprint: footprint(model.triangles), buffer };
   } else {
     data = { kind: "gcode", ...parseGcode(new TextDecoder().decode(buffer)), buffer };
   }
@@ -216,7 +216,7 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
     const size = `Size: ${x.toFixed(1)} x ${y.toFixed(1)} x ${z.toFixed(1)} mm`;
     // A model: the measured fit (outline, height, blocked areas, safety margin). G-code is already placed by the
     // slicer, so only its size is compared with the bed.
-    const fits = data.kind === "stl" ? fitSummary(fitOnBed(data.triangles, b, { outline: data.outline })) : bedProblem(data.bounds.size, b) || "Fits the bed";
+    const fits = data.kind === "stl" ? fitSummary(fitOnBed(data.triangles, b, { outline: data.footprint.hull, sampled: data.footprint.sampled })) : bedProblem(data.bounds.size, b) || "Fits the bed";
     if (data.kind === "stl") {
       const closed = !data.edges.checked ? "Not checked for holes (very big model)" : data.edges.openEdges ? `${data.edges.openEdges.toLocaleString("en-US")} open edges (holes: the slicer may print it wrong)` : "Closed model (no holes)";
       readout.textContent = [size, `Triangles: ${data.count.toLocaleString("en-US")}`, fits, closed].join("  |  ");

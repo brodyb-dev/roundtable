@@ -45,8 +45,9 @@ const STARTERS = {
   // With OpenSCAD installed, the Builder can export the STL itself: <rt-run>openscad -o model.stl model.scad</rt-run>
   print3d: (name) => ({
     "model.scad": `// ${name.replace(/[\r\n]/g, " ")}\n// Every size in millimetres. Change these, then export: openscad -o model.stl model.scad\n\nwidth = 40;\ndepth = 30;\nheight = 10;\nwall = 2;\n\n// The table will build the part here.\ncube([width, depth, height]);\n`,
-    // The printer's name here is how the free fit check (fitGate.js) knows which plate to measure against.
-    "printing.md": "# Printing checklist\n\n- Printer (exact model, e.g. Bambu Lab P1S):\n- Printable area from the slicer profile (not the brochure size), and any blocked area of the plate (a Bambu Lab P1S, P1P, X1 Carbon or X1E can't print on an 18 x 28 mm area at the front-left):\n- Measured STL size, with at least 5 mm to spare from every plate edge and blocked area:\n- How to place it in the slicer (turned or moved, if it only fits that way):\n- Material (PLA, PETG...):\n- Which way up it prints, and whether it needs supports:\n- Exported STL checked as one closed solid (no holes or loose pieces):\n- Looked at on the Preview tab (size, fits the printer, \"Closed model\"):\n",
+    // The printer the person writes on the "Printer" line is how the free fit check (fitGate.js) knows which plate to
+    // measure against, so this text names no printer model itself (it would be found in every new project).
+    "printing.md": "# Printing checklist\n\n- Printer (exact maker and model):\n- Printable area from the slicer profile (not the brochure size), and any blocked area of the plate (some printers can't print on a small area at one corner, for example 18 x 28 mm at the front-left):\n- Measured STL size, with at least 5 mm to spare from every plate edge and blocked area:\n- How to place it in the slicer (turned or moved, if it only fits that way):\n- Material (PLA, PETG...):\n- Which way up it prints, and whether it needs supports:\n- Exported STL checked as one closed solid (no holes or loose pieces):\n- Looked at on the Preview tab (size, fits the printer, \"Closed model\"):\n",
   }),
   sheet: () => ({
     "data.csv": "item,quantity,unit_price_usd,total_usd\n",
