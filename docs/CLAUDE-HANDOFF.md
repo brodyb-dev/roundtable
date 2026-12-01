@@ -22,6 +22,7 @@
 - 85199ed Security fixes from the automated review: Prusa `--load` is one path and list separators are refused in slicer paths; printGate always asks when a tool name or args look like start/heat/move, whatever the server description says.
 
 **Next session, in order:**
+0. **Security (MEDIUM, found after the install):** `src/lib/workspace/gates.js` `isPrinterAction` still lets some printer tools skip the safety prompt: a pass-through noun (gcode/command/script) only counts with a verb, and target-temperature names (`set_bed_target`, nozzle, fan, motors) aren't action words. Fix: flip the default so EVERY tool on a printer-looking server asks unless its name is clearly a report (REPORT_OR_STOP_WORDS + NEUTRAL_WORDS); treat PASS_THROUGH nouns as actions on their own; add target/nozzle/bed/fan/motor(s)/gcode. Test with `scripts/dev/pg.mjs`. Only matters once a printer MCP server is added (none is set up now).
 1. Run the `reviewer` over c96cc04..HEAD (a run was started but stopped before reporting). Fix blockers and should-fixes, commit.
 2. Write `docs/TESTING-CHECKLIST.md` section 4q and add the new features to `READ.md` (owner guide).
 3. The owner hand-checks the installed app; fix what they find, rebuild, clean install.
