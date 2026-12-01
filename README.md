@@ -118,4 +118,4 @@ npm run tauri build  # build the Windows installers
 
 ## License
 
-[MIT](LICENSE) © 2026 BrucieTheG
+[MIT](LICENSE) © 2026 brodyb-dev
