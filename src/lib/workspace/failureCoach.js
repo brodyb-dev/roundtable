@@ -81,6 +81,21 @@ ${COACH_CAPABILITIES}
 ${failurePacket(project, task)}`;
 }
 
+/** Pure: follow-up prompt when the person discusses a failure inline inside the project's Output thread. */
+export function coachFollowUpPrompt(project, task, history = [], question = "") {
+  const convo = history
+    .slice(-6)
+    .map((m) => `${m.from === "you" ? "Person" : "Failure Coach"}: ${shorten(m.text ?? "", 900)}`)
+    .join("\n\n");
+  return `You are helping the person troubleshoot a stuck task inside their Roundtable project (stay concise and plain-English; suggest only fixes Roundtable's team can actually perform).
+
+${COACH_CAPABILITIES}
+
+${failurePacket(project, task)}
+${convo ? `\nFailure discussion so far:\n${convo}\n` : ""}
+The person asks: ${String(question ?? "").trim()}`;
+}
+
 /** Pure: the chat's title ("Failure review: Stock dashboard (task 1)"). */
 export function coachTitle(project, task) {
   return shorten(`Failure review: ${project?.name ?? "project"}${task ? ` (task ${task.n})` : ""}`, 60);

@@ -10,8 +10,8 @@ import { projectIO } from "./fs.js";
 import { newProject } from "./loop.js";
 import { saveProject } from "./projects.js";
 
-/** The project switches a branch keeps (spending limits, Autopilot, printer build volume, and the other Plan-tab switches). */
-export const KEPT_SWITCHES = ["limit", "cap", "autopilot", "runToEnd", "coach", "noYouTasks", "allowAsk", "askWrites", "printBed"];
+/** The project switches a branch keeps (spending limits, Autopilot, printer build volume, restrictions, and other switches). */
+export const KEPT_SWITCHES = ["limit", "cap", "autopilot", "runToEnd", "coach", "noYouTasks", "allowAsk", "askWrites", "printBed", "restrictions"];
 
 /**
  * Pure: the record for a branch. Same goal, done checks, seats and switches; an empty

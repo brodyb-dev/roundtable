@@ -506,6 +506,100 @@
   border-color: var(--spark);
   color: var(--spark);
 }
+.ws-guardrails {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px var(--s4);
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface);
+}
+.ws-guard-tag {
+  font-size: 11px;
+  margin-right: 2px;
+}
+.ws-guard-chip {
+  border: 1px solid var(--divider);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ws-guard-chip:hover {
+  background: var(--hover);
+}
+.ws-guard-chip.is-set {
+  border-color: var(--dendrite);
+  color: var(--dendrite);
+}
+.ws-rules-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 280px;
+  overflow: auto;
+}
+.ws-rule-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: 6px 8px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-sm);
+  font-size: 13px;
+}
+.ws-rule-add {
+  display: flex;
+  gap: var(--s2);
+}
+.ws-rule-add .input {
+  flex: 1;
+}
+.ws-file-locked {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--spark);
+  color: var(--spark);
+  font: 600 10px/14px var(--mono);
+}
+.ws-inline-preview {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--divider);
+  margin-top: var(--s2);
+}
+.ws-inline-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-bottom: 1px solid var(--divider);
+}
+.ws-more-actions {
+  position: relative;
+}
+.ws-more-actions summary {
+  list-style: none;
+  cursor: pointer;
+}
+.ws-more-actions summary::-webkit-details-marker {
+  display: none;
+}
+.ws-more-menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: 6px;
+}
 .ws-input {
   flex: 1;
   resize: vertical;
