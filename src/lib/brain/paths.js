@@ -2,18 +2,23 @@
 // Same rules as safe_join in src-tauri/src/brain.rs, so the app never offers a
 // name the Rust side would refuse.
 
+import { isDeviceName } from "../workspace/fs.js";
+
 const BAD_CHARS = /[:*?"<>|\u0000-\u001f]/;
+
+/** True when one folder or file name part is unsafe (empty, hidden, trailing dot/space, bad chars, or Windows device name). */
+const isBadPart = (part) => !part || part === "." || part === ".." || part.startsWith(".") || part.endsWith(".") || part.endsWith(" ") || BAD_CHARS.test(part) || isDeviceName(part);
 
 /**
  * "projects\\Bakery\\goal.md" -> "projects/Bakery/goal.md", or null if it isn't a safe note name:
- * plain names only (no "..", no drive letter, no leading slash), ending in .md.
+ * plain names only (no "..", no drive letter, no leading slash, no Windows device names), ending in .md.
  */
 export function cleanNotePath(rel) {
   const text = String(rel ?? "").trim();
   if (!text || text.length > 200 || !text.toLowerCase().endsWith(".md")) return null;
   const parts = text.split(/[\\/]/);
   for (const part of parts) {
-    if (!part || part === "." || part === ".." || part.startsWith(".") || part.endsWith(".") || part.endsWith(" ") || BAD_CHARS.test(part)) return null;
+    if (isBadPart(part)) return null;
   }
   return parts.join("/");
 }
@@ -27,7 +32,7 @@ export function cleanFolderPath(rel) {
   if (!text || text.length > 200) return null;
   const parts = text.split(/[\\/]/);
   for (const part of parts) {
-    if (!part || part === "." || part === ".." || part.startsWith(".") || part.endsWith(".") || part.endsWith(" ") || BAD_CHARS.test(part)) return null;
+    if (isBadPart(part)) return null;
   }
   return parts.join("/");
 }

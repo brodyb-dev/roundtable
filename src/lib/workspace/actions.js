@@ -15,7 +15,9 @@
 // loop (loop.js) takes a checkpoint, applies file writes, and asks the person
 // before deleting a file or running a command (gates.js).
 
-import { cleanFilePath } from "./fs.js";
+import { cleanFilePath, isDeviceName } from "./fs.js";
+
+export { isDeviceName };
 
 /** At most this many files per answer (a runaway answer can't flood the project). */
 export const MAX_ACTIONS = 25;
@@ -82,18 +84,18 @@ export function parseCommand(line) {
 
 const SCAD_FORMATS = ["stl", "binstl", "asciistl", "off", "amf", "3mf", "png", "svg", "dxf", "pdf"];
 /**
- * True for Windows' reserved device names ("CON", "nul.txt", "COM1"...): never usable as file names.
- * The same check is in project_fs.rs (is_device_name).
- */
-export const isDeviceName = (part) => /^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM\d|LPT\d)$/i.test(String(part ?? "").split(".")[0]);
-/**
  * A file name inside the project: no drive ("C:"), no leading slash, no "..", no ":" anywhere,
- * no hidden names (".roundtable", ".git", "."), no empty parts and no Windows device names ("NUL").
- * The same rule is in project_fs.rs (inside_project).
+ * no hidden names (".roundtable", ".git", "."), no trailing dots/spaces, no invalid Windows
+ * characters, no empty parts and no Windows device names ("NUL"). Same rule as project_fs.rs.
  */
 const insideProject = (p) => {
   const s = String(p ?? "").replace(/\\/g, "/");
-  return Boolean(s) && !s.startsWith("/") && !s.includes(":") && s.split("/").every((part) => part && !part.startsWith(".") && !isDeviceName(part));
+  return (
+    Boolean(s) &&
+    !s.startsWith("/") &&
+    !s.includes(":") &&
+    s.split("/").every((part) => part && !part.startsWith(".") && !part.endsWith(".") && !part.endsWith(" ") && !/[*?"<>|\u0000-\u001f]/.test(part) && !isDeviceName(part))
+  );
 };
 /** "-D width=40" or "-D solid=true": a name and a plain number or true/false (no strings, no paths). */
 const defineOk = (d) => /^[A-Za-z_]\w*=(true|false|-?\d+(\.\d+)?)$/.test(String(d ?? ""));
@@ -264,13 +266,15 @@ export function isPush({ program, args }) {
  */
 export function applySingleEdit(fileText, find, replace) {
   const raw = String(fileText ?? "");
+  const needle = String(find ?? "");
+  if (!needle) return { ok: false, reason: "not found" };
   // The new text gets the file's line endings (CRLF when the file uses them), so lines don't mix.
   const lf = String(replace ?? "").replace(/\r\n/g, "\n");
   const fitted = raw.includes("\r\n") ? lf.replace(/\n/g, "\r\n") : lf;
   // Each line break in "find" matches "\n" or "\r\n" in the file; only the matched part changes.
-  const escaped = String(find ?? "").replace(/\r\n/g, "\n").split("\n").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const escaped = needle.replace(/\r\n/g, "\n").split("\n").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const matches = [...raw.matchAll(new RegExp(escaped.join("\\r?\\n"), "g"))];
-  if (!matches.length || !String(find ?? "")) return { ok: false, reason: "not found" };
+  if (!matches.length) return { ok: false, reason: "not found" };
   if (matches.length > 1) return { ok: false, reason: "found more than once" };
   const { index, 0: hit } = matches[0];
   return { ok: true, text: raw.slice(0, index) + fitted + raw.slice(index + hit.length) };

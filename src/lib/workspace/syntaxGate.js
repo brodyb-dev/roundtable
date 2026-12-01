@@ -32,7 +32,7 @@ export function lineAt(text, pos) {
 
 /** Pure: the problem with a JSON text, or null. */
 export function checkJson(text) {
-  const t = String(text ?? "").replace(/^﻿/, "");
+  const t = String(text ?? "").replace(/^\uFEFF/, "");
   if (!t.trim()) return { line: 1, message: "The file is empty, so it isn't valid JSON." };
   try {
     JSON.parse(t);
@@ -73,7 +73,12 @@ export function checkBrackets(code, lang = "js") {
     const start = line;
     while (i < n) {
       const c = text[i];
-      if (c === "\\") { if (text[i + 1] === "\n") line++; i += 2; continue; }
+      if (c === "\\") {
+        if (text[i + 1] === "\r" && text[i + 2] === "\n") { line++; i += 3; continue; }
+        if (text[i + 1] === "\n") { line++; i += 2; continue; }
+        i += 2;
+        continue;
+      }
       if (c === "\n") line++;
       if (c === "`") { i++; return null; }
       if (c === "$" && text[i + 1] === "{") { stack.push({ ch: "`", line }); i += 2; return null; }
@@ -102,9 +107,15 @@ export function checkBrackets(code, lang = "js") {
       const start = line;
       i++;
       while (i < n && text[i] !== c) {
-        if (text[i] === "\\") i++;
-        else if (text[i] === "\n" && js) return problem(start, `A string (${c}...) is never closed on its line.`);
-        else if (text[i] === "\n") line++;
+        if (text[i] === "\\") {
+          // Handle both Unix (\\\n) and Windows (\\\r\n) line continuations and keep line counts accurate.
+          if (text[i + 1] === "\r" && text[i + 2] === "\n") { line++; i += 3; continue; }
+          if (text[i + 1] === "\n") { line++; i += 2; continue; }
+          i += 2;
+          continue;
+        }
+        if (text[i] === "\n" && js) return problem(start, `A string (${c}...) is never closed on its line.`);
+        if (text[i] === "\n") line++;
         i++;
       }
       if (i >= n) return problem(start, `A string (${c}...) is never closed.`);
@@ -121,20 +132,33 @@ export function checkBrackets(code, lang = "js") {
       lastWord = "";
       continue;
     }
+    // Postfix ++ / -- before division ("x++ / 2", "a-- / b"): "/" is division, never a regex start.
+    if (js && ((c === "+" && next === "+") || (c === "-" && next === "-"))) {
+      lastWord = "";
+      lastSig = c + c;
+      i += 2;
+      continue;
+    }
     // A regular expression literal: /.../flags (only where a value can start, so "a / b" is a division).
     if (js && c === "/" && (lastSig === "" || REGEX_AFTER_CHAR.has(lastSig) || REGEX_AFTER_WORD.has(lastWord))) {
       const start = line;
       i++;
       let inClass = false;
+      let closed = false;
       while (i < n) {
         const r = text[i];
-        if (r === "\n") return problem(start, "A regular expression (/.../) is never closed on its line.");
-        if (r === "\\") { i += 2; continue; }
+        if (r === "\n" || r === "\r") return problem(start, "A regular expression (/.../) is never closed on its line.");
+        if (r === "\\") {
+          if (i + 1 >= n || text[i + 1] === "\n" || text[i + 1] === "\r") return problem(start, "A regular expression (/.../) is never closed.");
+          i += 2;
+          continue;
+        }
         if (r === "[") inClass = true;
         else if (r === "]") inClass = false;
-        else if (r === "/" && !inClass) break;
+        else if (r === "/" && !inClass) { closed = true; break; }
         i++;
       }
+      if (!closed) return problem(start, "A regular expression (/.../) is never closed.");
       i++;
       while (i < n && /[a-z]/i.test(text[i])) i++; // flags
       lastSig = "/";
@@ -173,6 +197,129 @@ export function checkBrackets(code, lang = "js") {
   return null;
 }
 
+/**
+ * Find the real closing `</script` of an inline JS `<script>` tag, skipping over `</script>`
+ * text inside JS strings, template literals (including nested `${...}` expressions), regex
+ * literals, and comments.
+ */
+function findScriptEnd(text, from) {
+  const lower = text.toLowerCase();
+  const n = text.length;
+  const braces = []; // "tpl" for template `${ ... }` interpolation, "{" for nested braces inside it
+  let lastSig = "";
+  let lastWord = "";
+  let i = from;
+
+  const readTemplate = () => {
+    while (i < n) {
+      const c = text[i];
+      if (c === "\\") {
+        i += text[i + 1] === "\r" && text[i + 2] === "\n" ? 3 : 2;
+        continue;
+      }
+      if (c === "`") { i++; return; }
+      if (c === "$" && text[i + 1] === "{") { braces.push("tpl"); i += 2; return; }
+      i++;
+    }
+  };
+
+  while (i < n) {
+    const c = text[i];
+    const next = text[i + 1];
+    if (c === " " || c === "\t" || c === "\r" || c === "\n") { i++; continue; }
+    if (c === "/" && next === "/") {
+      while (i < n && text[i] !== "\n") i++;
+      continue;
+    }
+    if (c === "/" && next === "*") {
+      const end = text.indexOf("*/", i + 2);
+      if (end < 0) return -1;
+      i = end + 2;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      i++;
+      while (i < n && text[i] !== c && text[i] !== "\n") {
+        if (text[i] === "\\") i += text[i + 1] === "\r" && text[i + 2] === "\n" ? 3 : 2;
+        else i++;
+      }
+      if (i < n && text[i] === c) i++;
+      lastSig = c;
+      lastWord = "";
+      continue;
+    }
+    if (c === "`") {
+      i++;
+      readTemplate();
+      lastSig = "`";
+      lastWord = "";
+      continue;
+    }
+    if ((c === "+" && next === "+") || (c === "-" && next === "-")) {
+      lastSig = c + c;
+      lastWord = "";
+      i += 2;
+      continue;
+    }
+    // Skip JS regex literals (/.../) so quotes inside a regex don't look like string openers.
+    if (c === "/" && (lastSig === "" || REGEX_AFTER_CHAR.has(lastSig) || REGEX_AFTER_WORD.has(lastWord))) {
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < n) {
+        const r = text[j];
+        if (r === "\n" || r === "\r") break;
+        if (r === "\\") {
+          if (j + 1 >= n || text[j + 1] === "\n" || text[j + 1] === "\r") break;
+          j += 2;
+          continue;
+        }
+        if (r === "[") inClass = true;
+        else if (r === "]") inClass = false;
+        else if (r === "/" && !inClass) { closed = true; break; }
+        j++;
+      }
+      if (closed) {
+        i = j + 1;
+        while (i < n && /[a-z]/i.test(text[i])) i++;
+        lastSig = "/";
+        lastWord = "";
+        continue;
+      }
+    }
+    if (/[A-Za-z_$0-9]/.test(c)) {
+      let j = i;
+      while (j < n && /[A-Za-z_$0-9]/.test(text[j])) j++;
+      lastWord = text.slice(i, j);
+      lastSig = "a";
+      i = j;
+      continue;
+    }
+    lastWord = "";
+    if (c === "{" && braces.length) {
+      braces.push("{");
+      lastSig = "{";
+      i++;
+      continue;
+    }
+    if (c === "}" && braces.length) {
+      const top = braces.pop();
+      i++;
+      if (top === "tpl") {
+        readTemplate();
+        lastSig = "`";
+      } else {
+        lastSig = "}";
+      }
+      continue;
+    }
+    if (c === "<" && lower.startsWith("</script", i) && /^[\s>/]/.test(text[i + 8] ?? "")) return i;
+    lastSig = c;
+    i++;
+  }
+  return -1;
+}
+
 /** Pure: the first problem in an HTML page, or null (a basic check: HTML forgives a lot, so only clear breaks count). */
 export function checkHtml(html) {
   const text = String(html ?? "");
@@ -185,10 +332,10 @@ export function checkHtml(html) {
     while ((m = open.exec(text))) {
       if (/\/\s*$/.test(m[1])) continue; // <script src="x" /> (not valid HTML, but browsers cope)
       const bodyStart = m.index + m[0].length;
-      const end = text.toLowerCase().indexOf(`</${tag}`, bodyStart);
-      if (end < 0) return { line: lineAt(text, m.index), message: `A <${tag}> tag opened here is never closed with </${tag}>.` };
       const type = /type\s*=\s*["']?([^"'\s>]+)/i.exec(m[1])?.[1]?.toLowerCase() ?? "";
       const isJs = tag === "script" && (!type || /javascript|module|ecmascript/.test(type));
+      const end = isJs ? findScriptEnd(text, bodyStart) : text.toLowerCase().indexOf(`</${tag}`, bodyStart);
+      if (end < 0) return { line: lineAt(text, m.index), message: `A <${tag}> tag opened here is never closed with </${tag}>.` };
       if (isJs) {
         const p = checkBrackets(text.slice(bodyStart, end), "js");
         if (p) return { line: lineAt(text, bodyStart) + p.line - 1, message: `In the <script>: ${p.message}` };

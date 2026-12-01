@@ -83,6 +83,17 @@ export const envKeyName = (id) => `mcpenv:${id}`;
 
 /** Names the program needs from Windows itself; replacing them would stop it from starting. */
 const RESERVED = new Set(["PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]);
+/** Names that make Node, Python or macOS load other code when a program starts (mirrors BLOCKED_ENV in src-tauri/src/mcp.rs). */
+const BLOCKED_ENV = new Set(["NODE_OPTIONS", "NODE_PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PYTHONUSERBASE", "PYTHONEXECUTABLE"]);
+
+/** Pure: why a tool server's environment variable name can't be used, or "" when it's allowed. */
+export function envKeyProblem(name) {
+  const upper = String(name ?? "").trim().toUpperCase();
+  if (!/^[A-Z_][A-Z0-9_]*$/.test(upper)) return "That name can't be used: use letters, numbers and _ only, starting with a letter (for example MESHY_API_KEY).";
+  if (RESERVED.has(upper)) return `${name} is set by Windows and can't be replaced. Use the name from the server's instructions.`;
+  if (BLOCKED_ENV.has(upper) || upper.startsWith("DYLD_")) return `${name} can't be set for a tool server because it changes which code or libraries run. Remove it and use the setting name from the server's instructions.`;
+  return "";
+}
 
 /**
  * Pure: read "NAME=value". Blank means no key.
@@ -97,8 +108,8 @@ export function parseEnvLine(text) {
   // (["']) catches the opening quote; \1 means "the same quote again" at the end.
   const value = at > 0 ? line.slice(at + 1).trim().replace(/^(["'])(.*)\1$/, "$2") : "";
   if (!name || !value) return { env: {}, error: "Type the key as NAME=value, for example MESHY_API_KEY=your-key (the server's instructions say which name to use)." };
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return { env: {}, error: "That name can't be used: use letters, numbers and _ only, starting with a letter (for example MESHY_API_KEY)." };
-  if (RESERVED.has(name.toUpperCase())) return { env: {}, error: `${name} is set by Windows and can't be replaced. Use the name from the server's instructions.` };
+  const bad = envKeyProblem(name);
+  if (bad) return { env: {}, error: bad };
   return { env: { [name]: value }, error: "" };
 }
 

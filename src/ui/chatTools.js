@@ -43,10 +43,11 @@ export async function chatTools(chat, { role = null } = {}) {
   const servers = serversFor(state.settings.mcpServers, chat?.projectName ?? null, role);
   if (!servers.length) return { tools: [], servers: [], problems: [] };
   // Never hold up an answer for long: servers that haven't listed their tools in 25 s are skipped this time.
+  let timer;
   const { tools, problems } = await Promise.race([
     toolsFor(servers),
-    new Promise((resolve) => setTimeout(() => resolve({ tools: [], problems: ["The tool servers took too long to answer, so this answer has no tools."] }), 25000)),
-  ]);
+    new Promise((resolve) => (timer = setTimeout(() => resolve({ tools: [], problems: ["The tool servers took too long to answer, so this answer has no tools."] }), 25000))),
+  ]).finally(() => clearTimeout(timer));
   return { tools, servers, problems, prompt: toolsPrompt(tools) };
 }
 
@@ -68,7 +69,7 @@ function askToRun(chat, call, tool, modelName, key, priceNote, safety = null) {
         safety ? h("p", { role: "alert" }, h("b", {}, "Physical safety: "), safety.detail) : null,
         h("p", {}, h("b", {}, modelName), " wants to use ", h("b", {}, call.name), "."),
         tool?.description ? h("p", { class: "faint" }, tool.description.slice(0, 400)) : null,
-        priceNote ? h("p", { class: "faint" }, priceNote, " With \"Always allow\", later uses of this tool in this chat run without asking, each costing about the same.") : null,
+        priceNote ? h("p", { class: "faint" }, priceNote, safety ? "" : " With \"Always allow\", later uses of this tool in this chat run without asking, each costing about the same.") : null,
         h("p", { class: "faint" }, "With these details:"),
         pre,
       ],
@@ -146,7 +147,11 @@ export async function runWithTools({ chat, messages, tools, servers, sendOnce, m
       // Each tool use means one more AI call (it re-reads the conversation and the result): say what that costs.
       const priceNote = priceOf ? priceOf(convo) : "";
       // A tool that starts, heats or moves a 3D printer asks every time, even after "Always allow".
-      const safety = printGate(call.name, call.args, modelName, [server.name, server.command, server.url, tool.description].filter(Boolean).join(" "));
+      // Non-secret program settings (e.g. PRINTER_TYPE=octoprint) help spot printer servers too.
+      const envHints = Object.entries(server.env ?? {})
+        .filter(([k]) => !/key|token|secret|pass|auth|cred/i.test(k))
+        .map(([k, v]) => `${k}=${v}`);
+      const safety = printGate(call.name, call.args, modelName, [server.name, server.command, server.url, ...envHints, tool.description].filter(Boolean).join(" "));
       const allowed = chat.allowedTools?.includes(key) && !safety ? "always" : await askToRun(chat, call, tool, modelName, key, priceNote, safety);
       stopped();
       if (allowed === "deny") outcome = "The person didn't allow this tool use. Carry on without it, or ask them.";

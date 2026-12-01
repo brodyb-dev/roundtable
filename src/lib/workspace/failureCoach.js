@@ -99,13 +99,27 @@ export function pickCoachModel(usable = [], preferred = null) {
   return deep?.id ?? null;
 }
 
-/** Pure: the "Suggested prompt" from a coach's answer (its "> " quote lines), or "". */
+/** Pure: the "Suggested prompt" from a coach's answer (its "> " quote lines up to the next ## heading), or "". */
 export function suggestedPrompt(answer) {
   const text = String(answer ?? "");
   const at = text.search(/suggested prompt/i);
-  const from = at >= 0 ? text.slice(at) : text;
+  let from = at >= 0 ? text.slice(at) : text;
+  if (at >= 0) {
+    const nl = from.indexOf("\n");
+    from = nl >= 0 ? from.slice(nl + 1) : "";
+    const nextHeading = from.search(/^##\s/m);
+    if (nextHeading >= 0) from = from.slice(0, nextHeading);
+  }
   const quoted = from.split(/\r?\n/).filter((l) => /^\s*>/.test(l)).map((l) => l.replace(/^\s*>\s?/, "").trimEnd());
   return quoted.join("\n").trim();
+}
+
+/** Pure: format a string safely as a single-line YAML frontmatter value (quoted when it has special chars). */
+function yamlScalar(value) {
+  const s = String(value ?? "").replace(/\r?\n/g, " ").trim();
+  if (!s) return '""';
+  if (/[:#"'\\[\]{},&*?|>!%@`]|^[-?]\s/.test(s)) return JSON.stringify(s);
+  return s;
 }
 
 // ---------- Lessons from a hard task ----------
@@ -123,9 +137,10 @@ export function lessonDraft(task, { project = "", date = "", outcome = "passed",
   const lines = what.split("\n").map((l) => l.replace(/^-\s*/, "").trim()).filter(Boolean).slice(0, 4);
   const summary = outcome === "passed" ? `Task ${task.n} passed only after the Reviewer sent it back (${rounds} ${rounds === 1 ? "round" : "rounds"}).` : `Task ${task.n} got stuck after ${rounds} ${rounds === 1 ? "round" : "rounds"}.`;
   const body = `${outcome === "passed" ? "What the Reviewer caught first" : "What kept failing"} in "${shorten(task.title, 100)}":\n${lines.map((l) => `- ${shorten(l, 200)}`).join("\n")}\nNext time: check these before handing the work to the Reviewer.`;
+  const cleanProject = String(project ?? "").replace(/\r?\n/g, " ").trim();
   return {
     summary,
-    learning: { file: `learnings/${slug}.md`, text: `---\nlearned_by: Roundtable (from a review)\nproject: ${project}\ndate: ${date}\ntags: [lesson]\n---\n\n# Lesson: ${shorten(task.title, 80)}\n\n${body}\n` },
-    correction: { file: "corrections.md", text: `\n- ${date} (${project}): ${lines.map((l) => shorten(l, 160)).join("; ")}. Check this before handing work to the Reviewer.\n` },
+    learning: { file: `learnings/${slug}.md`, text: `---\nlearned_by: Roundtable (from a review)\nproject: ${yamlScalar(project)}\ndate: ${date}\ntags: [lesson]\n---\n\n# Lesson: ${shorten(task.title, 80)}\n\n${body}\n` },
+    correction: { file: "corrections.md", text: `\n- ${date} (${cleanProject}): ${lines.map((l) => shorten(l, 160)).join("; ")}. Check this before handing work to the Reviewer.\n` },
   };
 }
