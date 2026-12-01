@@ -166,6 +166,24 @@ test("slicers: one shape each, files inside the project, the same list as Rust",
     assert.match(orca(bad), /Not allowed/, bad);
   }
   assert.match(slicerArgsProblem("cura", ["model.stl"]), /Not allowed/);
+  // List separators inside one path (the file checked must be the file used), security review 2026-11-30.
+  const arr = (program, args) => slicerArgsProblem(program, args);
+  for (const bad of [
+    ["--export-gcode", "--load", "a.ini;b.ini", "-o", "m.gcode", "m.stl"],
+    ["--export-gcode", "--load", "safe.ini;post.ini", "-o", "m.gcode", "m.stl"],
+    ["--export-gcode", "--load", "a,b.ini", "-o", "m.gcode", "m.stl"],
+    ["--export-gcode", "-o", "a;b.gcode", "m.stl"],
+    ["--export-gcode", "-o", "m.gcode", "a;b.stl"],
+    ["--export-gcode", "-o", "m.gcode", "m|x.stl"],
+    ["--export-gcode", "-o", "m*.gcode", "m.stl"],
+  ]) assert.match(arr("prusa-slicer-console", bad), /Not allowed/, bad.join(" "));
+  for (const bad of [
+    ["--slice", "0", "--outputdir", "out;x", "m.stl"],
+    ["--slice", "0", "--load-settings", "a.json;b,c.json", "m.stl"],
+    ["--slice", "0", "--export-3mf", "a;b.3mf", "m.stl"],
+  ]) assert.match(arr("orca-slicer", bad), /Not allowed/, bad.join(" "));
+  assert.equal(arr("orca-slicer", ["--slice", "0", "--load-settings", "a.json;b.json", "m.stl"]), "", "Orca's own list still works");
+  assert.match(src("src-tauri/src/project_fs.rs"), /"--load" => \{\s*files\.push\(next\);\s*settings\.push\(next\);/, "Rust reads Prusa's --load as one file");
   const rust = src("src-tauri/src/project_fs.rs");
   const list = rust.match(/pub const ALLOWED_PROGRAMS: &\[&str\] = &\[([^\]]+)\]/)[1].match(/"([^"]+)"/g).map((s) => s.slice(1, -1));
   assert.deepEqual(list, ALLOWED_PROGRAMS, "JS and Rust allow the same programs");
@@ -215,7 +233,7 @@ test("printGate: starting, heating or moving a printer always asks; reading neve
     assert.match(card.detail, /bed is clear/);
     assert.match(card.detail, /every time/);
   }
-  for (const name of ["get_printer_status", "list_printer_files", "counterpart_print_progress", "cancel_print", "pause_print", "slice_stl", "get_stl_info", "camera_snapshot", "camera_stream_start", "upload_gcode", "inspect_print_file", "get_temperature"]) {
+  for (const name of ["get_printer_status", "list_printer_files", "counterpart_print_progress", "cancel_print", "pause_print", "slice_stl", "get_stl_info", "camera_snapshot", "upload_gcode", "inspect_print_file", "get_temperature", "print_status"]) {
     assert.equal(printGate(name, {}), null, name);
   }
   // Details that start a print or power it on, inside another tool.
@@ -223,10 +241,20 @@ test("printGate: starting, heating or moving a printer always asks; reading neve
   assert.ok(printGate("connect_printer", { power_on: true }));
   assert.equal(printGate("upload_gcode", { print: false }), null);
   assert.equal(printGate("connect_printer", { power_on: "false" }), null);
-  // A server that isn't about printers doesn't get the printer card for "start_timer".
-  assert.equal(printGate("start_timer", {}, "AI", "Pomodoro timer npx pomodoro-mcp"), null);
-  assert.ok(printGate("start_print", {}, "AI", "OctoPrint (3D printer) npx --yes mcp-3d-printer-server@1.2.81"));
+  // The description only picks the wording: a matching tool asks whatever the server says it is.
+  assert.ok(printGate("start_print", {}, "AI", "OctoPrint (3D printer) npx --yes mcp-3d-printer-server@1.2.81").detail.match(/bed is clear/));
+  const plain = printGate("start_job", {}, "AI", "Workshop helper npx some-mcp");
+  assert.ok(plain, "a server that doesn't say it's a printer still asks");
+  assert.equal(plain.always, false);
+  assert.match(plain.detail, /every time/);
+  assert.ok(printGate("start_job", { print: true }, "AI", "no hint words here"));
   assert.deepEqual(toolWords("octoprint.setToolTemperature"), ["set", "tool", "temperature"]);
+});
+
+test("printGate: a compound name with an action word anywhere still asks (security review 2026-11-30)", () => {
+  for (const name of ["get_and_start_print", "status_then_heat", "get_status_and_move", "list_files_then_home", "show_then_print_3mf", "print_and_show_status", "query_print_now", "camera_stream_start", "inspect.preheatBed", "check_then_print", "get_temp_and_extrude", "read_then_run_gcode"]) {
+    assert.ok(printGate(name, {}), name);
+  }
 });
 
 test("the chat tool dialog uses printGate: no 'Always allow', and an earlier 'always' doesn't skip it", () => {

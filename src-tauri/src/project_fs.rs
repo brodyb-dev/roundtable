@@ -1186,13 +1186,20 @@ pub const SLICERS: &[&str] = &["prusa-slicer-console", "orca-slicer"];
 /// settings, including a "post-processing script" (a program the slicer starts).
 const SLICER_INPUTS: &[&str] = &["stl", "obj"];
 
+/// One slicer file or folder path: inside the project, and with no list separators (";" ","
+/// "|"), wildcards or quotes in it. A slicer could read "a.ini;b.ini" as one name or as two,
+/// so a path that could mean either is refused: the file checked is always the file used.
+fn slicer_path_ok(path: &str) -> bool {
+    inside_project(path) && !path.chars().any(|c| c.is_control() || matches!(c, ';' | ',' | '|' | '*' | '?' | '"' | '<' | '>'))
+}
+
 /// A plain, visible project file with one of these endings ("model.STL" counts).
 fn file_with_ending(path: &str, endings: &[&str]) -> bool {
     let lower = path.to_ascii_lowercase();
-    inside_project(path) && endings.iter().any(|e| lower.ends_with(&format!(".{e}")))
+    slicer_path_ok(path) && endings.iter().any(|e| lower.ends_with(&format!(".{e}")))
 }
 
-/// "a.json;b.json": every part a project .json file.
+/// Orca's "a.json;b.json" (its only list option): every part one project .json file.
 fn json_list_ok(v: &str) -> bool {
     v.split(';').all(|f| file_with_ending(f, &["json"]))
 }
@@ -1226,7 +1233,7 @@ pub fn slicer_args_problem(program: &str, args: &[String]) -> Option<String> {
             (true, "-o" | "--output") => Some(|v| file_with_ending(v, &["gcode", "bgcode"])),
             (false, "--slice") => Some(|v| !v.is_empty() && v.len() <= 2 && v.chars().all(|c| c.is_ascii_digit())),
             (false, "--load-settings" | "--load-filaments") => Some(json_list_ok),
-            (false, "--outputdir") => Some(inside_project),
+            (false, "--outputdir") => Some(slicer_path_ok),
             (false, "--export-3mf") => Some(|v| file_with_ending(v, &["3mf"])),
             (false, "--arrange" | "--orient") => Some(|v| v == "0" || v == "1"),
             _ => None,
@@ -1267,7 +1274,14 @@ fn slicer_files(args: &[String]) -> (Vec<&str>, Vec<&str>) {
         let a = args[i].as_str();
         let next = args.get(i + 1).map(String::as_str).unwrap_or("");
         match a {
-            "--load" | "--load-settings" | "--load-filaments" => {
+            // PrusaSlicer's --load takes ONE file; only Orca's two options are ";" lists.
+            // (slicer_args_problem already refused ";" inside any single path.)
+            "--load" => {
+                files.push(next);
+                settings.push(next);
+                i += 1;
+            }
+            "--load-settings" | "--load-filaments" => {
                 for f in next.split(';') {
                     files.push(f);
                     settings.push(f);
@@ -2340,10 +2354,41 @@ mod tests {
         let (files, settings) = slicer_files(&orca_args);
         assert_eq!(files, vec!["a.json", "b.json", "out", "m.stl"]);
         assert_eq!(settings, vec!["a.json", "b.json"]);
+        // PrusaSlicer's --load is ONE file: never split, so the file checked is the file loaded.
+        let prusa_args = v(&["--export-gcode", "--load", "printer.ini", "-o", "m.gcode", "m.stl"]);
+        assert_eq!(slicer_files(&prusa_args).1, vec!["printer.ini"]);
+        assert!(slicer_args_problem("prusa-slicer-console", &v(&["--export-gcode", "--load", "a.ini", "--load", "b.ini", "-o", "m.gcode", "m.stl"])).is_none(), "--load twice is fine");
+        assert!(slicer_files(&v(&["--load", "a.ini;b.ini"])).1 == vec!["a.ini;b.ini"], "even unchecked, --load is never split");
         assert!(slicer_settings_problem("p.ini", "layer_height = 0.2\nPOST_PROCESS = calc.exe").is_some());
         assert!(slicer_settings_problem("p.json", "{\"post-process\": [\"x\"]}").is_some());
         assert!(slicer_settings_problem("p.ini", "layer_height = 0.2\nfill_density = 15%").is_none());
         assert!(slicer_settings_problem("p.json", "{\"layer_height\": \"0.2\", \"name\": \"My \\\"best\\\" PLA\"}").is_none());
+    }
+
+    #[test]
+    fn slicer_paths_cant_hide_a_second_file() {
+        // Security review 2026-11-30: a ";" (or another list separator) in one path could make the
+        // slicer load a file that wasn't checked. Refused in every slicer path.
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for bad in [
+            vec!["--export-gcode", "--load", "a.ini;b.ini", "-o", "m.gcode", "m.stl"],
+            vec!["--export-gcode", "--load", "safe.ini;post.ini", "-o", "m.gcode", "m.stl"],
+            vec!["--export-gcode", "--load", "a,b.ini", "-o", "m.gcode", "m.stl"],
+            vec!["--export-gcode", "-o", "a;b.gcode", "m.stl"],
+            vec!["--export-gcode", "-o", "m.gcode", "a;b.stl"],
+            vec!["--export-gcode", "-o", "m.gcode", "m|x.stl"],
+            vec!["--export-gcode", "-o", "m*.gcode", "m.stl"],
+        ] {
+            assert!(slicer_args_problem("prusa-slicer-console", &v(&bad)).is_some(), "{bad:?}");
+        }
+        for bad in [
+            vec!["--slice", "0", "--outputdir", "out;x", "m.stl"],
+            vec!["--slice", "0", "--load-settings", "a.json;b,c.json", "m.stl"],
+            vec!["--slice", "0", "--export-3mf", "a;b.3mf", "m.stl"],
+        ] {
+            assert!(slicer_args_problem("orca-slicer", &v(&bad)).is_some(), "{bad:?}");
+        }
+        assert!(slicer_args_problem("orca-slicer", &v(&["--slice", "0", "--load-settings", "a.json;b.json", "m.stl"])).is_none(), "Orca's own list still works");
     }
 
     #[test]
