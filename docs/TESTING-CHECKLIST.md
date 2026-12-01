@@ -245,6 +245,9 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **In a run:** in a 3D print project whose goal (or the "Printer" line of printing.md) names "Bambu Lab P1S", let the Builder export a part that doesn't fit: the conversation shows "Free fit check before review (no AI, $0)" with the measured size, and the Reviewer isn't called that round. With a part that only fits turned, a "Free fit check" note says how to place it, and the Reviewer's verdict talks about the measured numbers.
 - [ ] **No printer named:** the task is never sent back; the note says no printer is named in the goal or printing.md, and the Reviewer is told to ask which printer.
 - [ ] **Not a print project:** a website with a 3D model file (e.g. `assets/scene.obj`) gets no fit check and no fit rule.
+- [ ] **Team-named printer:** with no printer in the goal or printing.md when the run starts, a printer the Builder writes into printing.md shows as "written down by the team, not by you" and never sends the task back.
+- [ ] **Export nudge:** if the Builder changes model.scad but doesn't export the STL again, it's sent back once ("export the STL again"), not round and round.
+- [ ] **Bambu Lab H2D:** a 310 mm wide part in Preview says which nozzle and the exact left-edge position, never "centred".
 - [ ] **Big file:** an STL over 25 MB says "too large to measure (over 25 MB)" with the binary-STL tip, and isn't sent back.
 
 ## 5. Cost tracker vs the real bill
