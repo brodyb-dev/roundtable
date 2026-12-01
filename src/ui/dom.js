@@ -122,12 +122,17 @@ export function announce(message) {
   setTimeout(() => (live.textContent = message), 50);
 }
 
-/** Save text as a file through the browser's download feature. */
-export function downloadText(fileName, text, type = "text/markdown") {
-  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+/** Save a Blob (PNG picture, STL model, G-code...) through the browser's download feature. */
+export function downloadBlob(fileName, blob) {
+  const url = URL.createObjectURL(blob);
   const a = h("a", { href: url, download: fileName });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** Save text as a file through the browser's download feature. */
+export function downloadText(fileName, text, type = "text/markdown") {
+  downloadBlob(fileName, new Blob([text], { type: `${type};charset=utf-8` }));
 }

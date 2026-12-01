@@ -8,7 +8,7 @@
 //   - the print bed as a grid, the size in mm, and whether it fits the bed
 // Drag (or the arrow keys) to turn it; the wheel (or + and -) zooms.
 
-import { h } from "./dom.js";
+import { h, icon, downloadBlob } from "./dom.js";
 import { parseStl, parseGcode, edgeCheck, bedProblem, formatDuration, toView, BEDS } from "../lib/print3d.js";
 import "../styles/preview3d.css";
 
@@ -20,6 +20,8 @@ const DRAG_CAP = 12000;
 let cached = { key: "", data: null };
 // How each file was being looked at (angle, zoom, layer, bed), so a redraw keeps it.
 const views = new Map();
+// Unique id counter so two simultaneous previews of the same G-code never share a DOM id.
+let nextSliderId = 1;
 
 const defaultView = () => ({ yaw: -0.7, pitch: 0.55, zoom: 1, wire: false, bed: BEDS[0].id, layer: null });
 
@@ -41,9 +43,9 @@ async function load(io, folder, path, stamp) {
   let data;
   if (/\.stl$/i.test(path)) {
     const model = parseStl(buffer);
-    data = { kind: "stl", ...model, edges: edgeCheck(model.triangles) };
+    data = { kind: "stl", ...model, edges: edgeCheck(model.triangles), buffer };
   } else {
-    data = { kind: "gcode", ...parseGcode(new TextDecoder().decode(buffer)) };
+    data = { kind: "gcode", ...parseGcode(new TextDecoder().decode(buffer)), buffer };
   }
   cached = { key, data };
   return data;
@@ -51,15 +53,21 @@ async function load(io, folder, path, stamp) {
 
 /**
  * The 3D preview for one file.
- * @param {{ io: object, folder: string, path: string, stamp?: string, canOpen?: boolean, onMessage?: (text: string) => void }} o
+ * @param {{ io: object, folder: string, path: string, stamp?: string, canOpen?: boolean, compact?: boolean, onMessage?: (text: string) => void }} o
  *   io: the project file system (projectIO()); stamp: size and time, so a changed file is read again
- *   canOpen: show "Open in slicer" (desktop app only)
+ *   canOpen: show "Open in Bambu Studio" and "Open in slicer" (desktop app only)
+ *   compact: sleeker height for inline preview inside a Result card
  * @returns {HTMLElement}
  */
-export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, onMessage = () => {} }) {
+export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, compact = false, onMessage = () => {} }) {
   const key = `${folder}/${path}`;
   const view = views.get(key) ?? defaultView();
   views.set(key, view);
+
+  const fileName = String(path).split("/").pop() || "model.stl";
+  const extMatch = fileName.match(/(\.[^.]+)$/);
+  const ext = extMatch ? extMatch[1].toLowerCase() : ".stl";
+  const stem = extMatch ? fileName.slice(0, -extMatch[1].length) : fileName;
 
   const canvas = h("canvas", { class: "p3d-canvas", tabindex: "0", role: "img", "aria-label": `3D view of ${path}. Drag or use the arrow keys to turn it, plus and minus to zoom, 0 to reset.` });
   const readout = h("p", { class: "p3d-readout", role: "status" }, "Reading the file...");
@@ -68,15 +76,18 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
   const wire = h("button", { type: "button", class: "btn", "aria-pressed": String(view.wire) }, "Wireframe");
   const reset = h("button", { type: "button", class: "btn" }, "Reset view");
   const bed = h("select", { class: "input p3d-bed", "aria-label": "Print bed size" }, BEDS.map((b) => h("option", { value: b.id, selected: b.id === view.bed ? true : null }, `Bed ${b.label}`)));
-  const open = canOpen ? h("button", { type: "button", class: "btn" }, "Open in slicer") : null;
+  const savePng = h("button", { type: "button", class: "btn", disabled: true, title: "Save a PNG picture of this 3D view" }, icon("image"), "Save PNG");
+  const downloadFile = h("button", { type: "button", class: "btn", title: `Download ${fileName}` }, icon("download"), `Download ${ext}`);
+  const openBambu = canOpen ? h("button", { type: "button", class: "btn btn-primary", title: "Open in Bambu Studio (or your default slicer if Bambu Studio isn't installed)" }, "Open in Bambu Studio") : null;
+  const open = canOpen ? h("button", { type: "button", class: "btn", title: "Open in your default slicer (PrusaSlicer, OrcaSlicer, Cura...)" }, "Open in slicer") : null;
   const hint = h(
     "p",
     { class: "faint p3d-hint" },
     /\.stl$/i.test(path)
-      ? "To make G-code, ask @Builder to slice it (PrusaSlicer or OrcaSlicer; it asks you before it runs), or press Open in slicer."
-      : "To print, open it in your slicer or printer app. A printer connected under Settings > Tools always asks you before it heats or starts.",
+      ? "To make G-code, ask @Builder to slice it (PrusaSlicer or OrcaSlicer; it asks you before it runs), download the STL, or open it in Bambu Studio."
+      : "To print, open it in Bambu Studio or your slicer/printer app. A printer connected under Settings > Tools always asks you before it heats or starts.",
   );
-  const box = h("div", { class: "p3d" }, h("div", { class: "p3d-tools" }, wire, reset, bed, open), canvas, layerBox, readout, problems, hint);
+  const box = h("div", { class: `p3d${compact ? " is-compact" : ""}` }, h("div", { class: "p3d-tools" }, wire, reset, bed, savePng, downloadFile, openBambu, open), canvas, layerBox, readout, problems, hint);
 
   let data = null;
   let dragging = null; // { x, y } while the mouse button is down
@@ -103,6 +114,38 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
     view.bed = bed.value;
     showReadout();
     redraw();
+  });
+  savePng.addEventListener("click", () => {
+    if (!data) return;
+    const cssW = Math.max(canvas.clientWidth || 640, 640);
+    const cssH = Math.max(canvas.clientHeight || 420, 420);
+    const scale = 2; // crisp 2x snapshot
+    const off = document.createElement("canvas");
+    off.width = Math.round(cssW * scale);
+    off.height = Math.round(cssH * scale);
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() || "#181a20";
+    paint(off, data, view, false, { cssW, cssH, dpr: scale, background: bg });
+    off.toBlob((blob) => {
+      if (!blob) return onMessage("Couldn't create the PNG picture. Try again.");
+      downloadBlob(`${stem}-preview.png`, blob);
+    }, "image/png");
+  });
+  downloadFile.addEventListener("click", async () => {
+    try {
+      const bytes = data?.buffer ?? (await io.readBytes(folder, path));
+      const mime = /\.stl$/i.test(path) ? "model/stl" : "text/plain;charset=utf-8";
+      downloadBlob(fileName, new Blob([bytes], { type: mime }));
+    } catch (err) {
+      onMessage(`Couldn't download ${path} (${err?.message ?? err}). Try again.`);
+    }
+  });
+  openBambu?.addEventListener("click", async () => {
+    try {
+      if (io.openInSlicer) await io.openInSlicer(folder, path, "bambu");
+      else await io.openInApp(folder, path);
+    } catch (err) {
+      onMessage(`Couldn't open ${path} in Bambu Studio (${err?.message ?? err}). Install Bambu Studio (or another slicer), then try again.`);
+    }
   });
   open?.addEventListener("click", async () => {
     try {
@@ -173,8 +216,9 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
     const count = data.layers.length;
     if (count < 2) return;
     if (view.layer == null || view.layer >= count) view.layer = count - 1;
-    const label = h("label", { for: `p3d-layer-${key}` }, "");
-    const slider = h("input", { type: "range", id: `p3d-layer-${key}`, class: "p3d-slider", min: "0", max: String(count - 1), step: "1", value: String(view.layer) });
+    const sliderId = `p3d-layer-${nextSliderId++}`;
+    const label = h("label", { for: sliderId }, "");
+    const slider = h("input", { type: "range", id: sliderId, class: "p3d-slider", min: "0", max: String(count - 1), step: "1", value: String(view.layer) });
     const say = () => (label.textContent = `Layer ${view.layer + 1} / ${count} (${data.layers[view.layer].z.toFixed(2)} mm)`);
     slider.addEventListener("input", () => {
       view.layer = Number(slider.value);
@@ -189,6 +233,7 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
   load(io, folder, path, stamp)
     .then((d) => {
       data = d;
+      savePng.disabled = false;
       showReadout();
       if (d.problems.length) {
         problems.append(...d.problems.map((t) => h("li", {}, t)));
@@ -203,11 +248,11 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
   return box;
 }
 
-/** Draw the picture once. `quick`: fewer pieces (while dragging). */
-function paint(canvas, data, view, quick) {
-  const dpr = window.devicePixelRatio || 1;
-  const cssW = canvas.clientWidth || 600;
-  const cssH = canvas.clientHeight || 380;
+/** Draw the picture once. `quick`: fewer pieces (while dragging). `opts`: offscreen snapshot size and opaque background. */
+function paint(canvas, data, view, quick, opts = {}) {
+  const dpr = opts.dpr ?? (window.devicePixelRatio || 1);
+  const cssW = opts.cssW ?? (canvas.clientWidth || 600);
+  const cssH = opts.cssH ?? (canvas.clientHeight || 380);
   if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
     canvas.width = Math.round(cssW * dpr);
     canvas.height = Math.round(cssH * dpr);
@@ -215,7 +260,12 @@ function paint(canvas, data, view, quick) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cssW, cssH);
+  if (opts.background) {
+    ctx.fillStyle = opts.background;
+    ctx.fillRect(0, 0, cssW, cssH);
+  } else {
+    ctx.clearRect(0, 0, cssW, cssH);
+  }
   const teal = themeRgb("--dendrite", "#5fd4d0");
   const amber = themeRgb("--spark", "#f2b45a");
   const grid = themeRgb("--muted", "#8a8f98");

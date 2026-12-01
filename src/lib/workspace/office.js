@@ -40,6 +40,7 @@ export const BREAK_SPOTS = [
 export const COUCH_BACK = 240;
 export const COUCH_FRONT = 267;
 export const DOOR = { x: 7, y: 67 }; // the front door (left wall), with the mail slot
+export const DOOR_ENTRY = { x: 2, y: 67 }; // the doorway threshold where visitors enter and leave
 export const TRAY = { x: 8, y: 86 }; // the approvals tray by the door
 export const TRAY_STAND = { x: 18, y: 88 };
 
@@ -167,9 +168,53 @@ function nearestFree([q, r]) {
   return [q, r];
 }
 
+/** True when a straight line from p to q stays on walkable floor with corner clearance (+/-1.5 units). */
+function clearLine(p, q) {
+  const dist = Math.hypot(q.x - p.x, q.y - p.y);
+  if (dist < 0.5) return walkable(p) && walkable(q);
+  const steps = Math.max(2, Math.ceil(dist / 2));
+  for (let i = 0; i <= steps; i++) {
+    const f = i / steps;
+    const x = p.x + (q.x - p.x) * f;
+    const y = p.y + (q.y - p.y) * f;
+    if (!walkable({ x, y })) return false;
+    if (!walkable({ x: x + 1.5, y }) || !walkable({ x: x - 1.5, y }) || !walkable({ x, y: y + 1.5 }) || !walkable({ x, y: y - 1.5 })) return false;
+  }
+  return true;
+}
+
+/**
+ * Pure: smooth a grid route using greedy line-of-sight string-pulling, so people walk in clean
+ * straight lines around furniture instead of stair-stepped zig-zags.
+ * Keeps every intermediate point walkable, and guarantees at least 3 points for routes >= 12 units.
+ */
+export function smoothPath(pts) {
+  if (!pts || pts.length <= 2) return pts ? pts.map((p) => ({ ...p })) : [];
+  const out = [{ ...pts[0] }];
+  let i = 0;
+  while (i < pts.length - 1) {
+    let next = i + 1;
+    for (let j = pts.length - 1; j > i + 1; j--) {
+      if (clearLine(pts[i], pts[j])) {
+        next = j;
+        break;
+      }
+    }
+    out.push({ ...pts[next] });
+    i = next;
+  }
+  // Keep at least one walkable interior waypoint on routes >= 12 units (matches existing route invariants).
+  if (out.length === 2 && Math.hypot(out[0].x - out[1].x, out[0].y - out[1].y) >= 12) {
+    const mid = { x: (out[0].x + out[1].x) / 2, y: (out[0].y + out[1].y) / 2 };
+    const fallback = pts.slice(1, -1).find(walkable) ?? mid;
+    out.splice(1, 0, walkable(mid) ? mid : { ...fallback });
+  }
+  return out;
+}
+
 /**
  * Pure: the walking route from a to b, around the furniture and through the doorways.
- * Returns points from a to b; [a, b] when there is no way (it never happens in this plan).
+ * Returns smoothed points from a to b; [a, b] when there is no way (it never happens in this plan).
  */
 export function route(a, b) {
   const [sq, sr] = nearestFree(cellOf(a));
@@ -202,7 +247,7 @@ export function route(a, b) {
     dir = d;
   });
   pts.push(b);
-  return pts;
+  return smoothPath(pts);
 }
 
 export const pathLength = (pts) => pts.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - pts[i].x, p.y - pts[i].y), 0);
@@ -308,7 +353,7 @@ export function seatActivity(project, { busy = false, liveSeat = null } = {}) {
     else if (busy && liveSeat === seat.name) a = { status: "answering", tone: "run", atWork: true };
     else if (seat.role === "lead") {
       const st = run?.status;
-      a = st === "planning" ? { status: "planning", tone: "run" } : st === "questions" ? { status: "asking you", tone: "warn" } : st === "done" ? { status: "summed up", tone: "ok" } : run?.plan ? { status: "planned", tone: "ok" } : { status: "ready", tone: "wait" };
+      a = st === "planning" ? { status: "planning", tone: "run" } : st === "questions" ? { status: "asking you", tone: "warn" } : st === "done" ? { status: "Results published", tone: "ok" } : run?.plan ? { status: "planned", tone: "ok" } : { status: "ready", tone: "wait" };
       a.atWork = true; // the Lead stays in its office
     } else if (working && (working.seat === key || working.compareWith === key) && working.state === "working") a = { status: "working", tone: "run", atWork: true }; // compareWith: the second Builder in a comparison
     else if (working && (working.checker ?? "reviewer") === key && working.state === "review") a = { status: "checking", tone: "run", atWork: true };
@@ -488,8 +533,10 @@ export function planBoard(tasks = [], { rows = 4, current = null, finished = fal
   const done = tasks.filter((t) => t.state === "passed").length;
   const markOf = (t) => (t.state === "passed" ? "x" : ["working", "review"].includes(t.state) ? ">" : " ");
   const now = current ?? tasks.findIndex((t) => t.state !== "passed");
-  const start = Math.max(0, Math.min(tasks.length - rows, (now < 0 ? tasks.length : now) - 1));
-  const lines = tasks.slice(start, start + rows).map((t) => ({ text: `[${markOf(t)}] ${t.n}. ${String(t.title ?? "").slice(0, 60)}`, mark: markOf(t) }));
+  const taskRows = finished ? Math.max(1, rows - 1) : rows;
+  const start = Math.max(0, Math.min(tasks.length - taskRows, (now < 0 ? tasks.length : now) - 1));
+  const lines = tasks.slice(start, start + taskRows).map((t) => ({ text: `[${markOf(t)}] ${t.n}. ${String(t.title ?? "").slice(0, 60)}`, mark: markOf(t) }));
+  if (finished) lines.push({ text: "[x] Results: check Output", mark: "x" });
   return { title: finished || (tasks.length && done === tasks.length) ? "PLAN: all done!" : `PLAN (${done} / ${tasks.length} done)`, lines };
 }
 
@@ -500,12 +547,52 @@ export function planBoard(tasks = [], { rows = 4, current = null, finished = fal
  * The four facings, as seen on screen:
  *   "l" +y (down-left, toward you: face and badge show)   "r" +x (down-right: face shows)
  *   "b" -y (up-right, away from you: back of the head)    "u" -x (up-left, away: back of the head, turned a quarter)
- * A step too small to tell keeps the previous facing (no flicker while standing still).
+ * Uses a micro-step deadband (0.05) and 1.35x axis hysteresis around 45-degree diagonals so
+ * floating-point ties never flicker 90 degrees back and forth.
  */
 export function walkFacing(dx, dy, prev = "l") {
-  if (Math.abs(dx) + Math.abs(dy) <= 0.01) return prev;
-  if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? "r" : "u";
+  const ax = Math.abs(dx), ay = Math.abs(dy);
+  if (ax + ay <= 0.05) return prev;
+  const HYST = 1.35;
+  const prevX = prev === "r" || prev === "u";
+  const prevY = prev === "l" || prev === "b";
+  if (prevX && ax * HYST >= ay) return dx >= 0 ? "r" : "u";
+  if (prevY && ay * HYST >= ax) return dy >= 0 ? "l" : "b";
+  if (ax > ay) return dx > 0 ? "r" : "u";
   return dy > 0 ? "l" : "b";
+}
+
+/** Pure: true when two facings are exact 180-degree opposites (allowed to reverse without cooldown). */
+export const oppositeFacing = (a, b) => (a === "l" && b === "b") || (a === "b" && b === "l") || (a === "r" && b === "u") || (a === "u" && b === "r");
+
+/**
+ * Pure: advance a walking actor along `actor.pts` for `dt` seconds with smooth ease-in/out near
+ * the start and end (first/last 8 units), a 6-unit lookahead heading, and a 0.25s facing-hold
+ * cooldown to prevent rapid 90-degree twitching while still allowing immediate 180-degree reversals.
+ * Returns true when the actor has reached the end of the route.
+ */
+export function advanceAlong(actor, baseSpeed, dt) {
+  if (!actor?.pts) return true;
+  if (!actor.len) return true;
+  const len = actor.len;
+  const rem = Math.max(0, len - actor.dist);
+  const ramp = Math.min(1, Math.min(actor.dist, rem) / 8);
+  const ease = 0.45 + 0.55 * ramp;
+  actor.dist = Math.min(len, actor.dist + baseSpeed * ease * dt);
+  const pos = along(actor.pts, actor.dist / len);
+  const ahead = along(actor.pts, Math.min(1, (actor.dist + 6) / len));
+  // Near the very end of the route (less than 0.2 units left to look ahead), fall back to the actual step delta.
+  const dx = Math.abs(ahead.x - pos.x) + Math.abs(ahead.y - pos.y) > 0.1 ? ahead.x - pos.x : pos.x - actor.x;
+  const dy = Math.abs(ahead.x - pos.x) + Math.abs(ahead.y - pos.y) > 0.1 ? ahead.y - pos.y : pos.y - actor.y;
+  actor.faceHold = Math.max(0, (actor.faceHold ?? 0) - dt);
+  const nextFace = walkFacing(dx, dy, actor.face ?? "l");
+  if (nextFace !== actor.face && (actor.faceHold <= 0 || oppositeFacing(actor.face, nextFace))) {
+    actor.face = nextFace;
+    actor.faceHold = 0.25;
+  }
+  actor.x = pos.x;
+  actor.y = pos.y;
+  return actor.dist >= len;
 }
 
 /** Pure: true for the two facings that turn away from the viewer (no eyes, badge or visor glint drawn). */
@@ -554,6 +641,127 @@ export const GUESTS = [
   { name: "Visiting pilot", look: { color: "#d9822b", skin: SKIN_TONES[3], hair: "#2b1d14", look: "pilot", jacket: null } },
 ];
 OFFICE_PHRASES.guest = ["This visor sees a lot.", "Quiet town. Too quiet.", "Just landed. Coffee?", "Nice office. Very calm.", "Weather's turning, I feel it.", "Just visiting, don't mind me."];
+
+/** Pure: pick the next visitor index, always different from `prevIndex` when there are 2+ guests. */
+export function nextGuestIndex(prevIndex, count = GUESTS.length, rand = Math.random) {
+  if (count <= 1) return 0;
+  const pick = Math.floor(Math.min(0.999999, Math.max(0, rand())) * (count - 1));
+  return prevIndex >= 0 && pick >= prevIndex ? pick + 1 : pick;
+}
+
+/** Pure: pick a walkable spot inside the break room (room 2) for a visitor to stroll to. */
+export function pickBreakSpot(rand = Math.random) {
+  for (let i = 0; i < 30; i++) {
+    const p = { x: 200 + rand() * 54, y: 18 + rand() * 116 };
+    if (walkable(p) && roomOf(p) === 2) return p;
+  }
+  return { x: 226, y: 86 };
+}
+
+/**
+ * Pure: smooth opacity (0..1) as someone walks through the front door near DOOR_ENTRY.
+ * Returns 0 when absent or "away", 0 at DOOR_ENTRY (x <= 2), and 1 once inside (x >= 10 or clear of the doorway).
+ */
+export function doorFadeAlpha(p) {
+  if (!p || p.state === "away") return 0;
+  if (p.x >= 10 || Math.abs(p.y - DOOR_ENTRY.y) >= 12) return 1;
+  return Math.max(0, Math.min(1, (p.x - DOOR_ENTRY.x) / (10 - DOOR_ENTRY.x)));
+}
+
+/**
+ * Pure: initial visitor state for the door-entry lifecycle ("away" | "entering" | "visiting" | "leaving").
+ * Starts outside ("away") with a short cooldown so the visitor walks in through the front door,
+ * or calmly inside the break room when `startInside` is true (reduced motion).
+ */
+export function createGuestState({ index = null, rand = Math.random, startInside = false } = {}) {
+  const picked = index ?? Math.floor(Math.min(0.999999, Math.max(0, rand())) * GUESTS.length);
+  const g = GUESTS[picked] ?? GUESTS[0];
+  if (startInside) {
+    return { state: "visiting", index: picked, name: g.name, look: g.look, x: 226, y: 86, pts: null, dist: 0, len: 0, face: "l", faceHold: 0, pause: 3, stay: 45, awayTimer: 0 };
+  }
+  return { state: "away", index: picked, name: g.name, look: g.look, x: DOOR_ENTRY.x, y: DOOR_ENTRY.y, pts: null, dist: 0, len: 0, face: "r", faceHold: 0, pause: 0, stay: 0, awayTimer: 1.5 + rand() * 2.5 };
+}
+
+/**
+ * Pure: advance the visitor lifecycle by `dt` seconds.
+ *   away -> (pick different guest, spawn at DOOR_ENTRY) -> entering (walk to break room)
+ *        -> visiting (stroll and pause in break room until stay expires while idle and not talking)
+ *        -> leaving (walk back to DOOR_ENTRY) -> away (cooldown outside door)
+ * Guests never swap appearance while inside the office.
+ */
+export function stepGuest(gu, dt, { speed = 22, strollSpeed = 18, talking = false, rand = Math.random } = {}) {
+  if (gu.state === "away") {
+    gu.awayTimer -= dt;
+    if (gu.awayTimer <= 0) {
+      gu.index = nextGuestIndex(gu.index, GUESTS.length, rand);
+      const g = GUESTS[gu.index] ?? GUESTS[0];
+      gu.name = g.name;
+      gu.look = g.look;
+      gu.state = "entering";
+      gu.x = DOOR_ENTRY.x;
+      gu.y = DOOR_ENTRY.y;
+      gu.face = "r";
+      gu.faceHold = 0;
+      const dest = pickBreakSpot(rand);
+      gu.pts = route(DOOR_ENTRY, dest);
+      gu.len = pathLength(gu.pts);
+      gu.dist = 0;
+      gu.stay = 30 + rand() * 30;
+    }
+    return gu;
+  }
+  if (gu.state === "entering") {
+    if (!gu.pts) {
+      const dest = pickBreakSpot(rand);
+      gu.pts = route({ x: gu.x, y: gu.y }, dest);
+      gu.len = pathLength(gu.pts);
+      gu.dist = 0;
+    }
+    if (advanceAlong(gu, speed, dt)) {
+      gu.pts = null;
+      gu.state = "visiting";
+      gu.pause = 3 + rand() * 5;
+    }
+    return gu;
+  }
+  if (gu.state === "visiting") {
+    gu.stay -= dt;
+    if (gu.pts) {
+      if (advanceAlong(gu, strollSpeed, dt)) {
+        gu.pts = null;
+        gu.pause = 3 + rand() * 6;
+      }
+    } else if (gu.stay <= 0 && !talking) {
+      gu.state = "leaving";
+      gu.pts = route({ x: gu.x, y: gu.y }, DOOR_ENTRY);
+      gu.len = pathLength(gu.pts);
+      gu.dist = 0;
+    } else if ((gu.pause -= dt) <= 0) {
+      const dest = pickBreakSpot(rand);
+      gu.pts = route({ x: gu.x, y: gu.y }, dest);
+      gu.len = pathLength(gu.pts);
+      gu.dist = 0;
+      gu.pause = 2;
+    }
+    return gu;
+  }
+  if (gu.state === "leaving") {
+    if (!gu.pts) {
+      gu.pts = route({ x: gu.x, y: gu.y }, DOOR_ENTRY);
+      gu.len = pathLength(gu.pts);
+      gu.dist = 0;
+    }
+    if (advanceAlong(gu, speed, dt)) {
+      gu.pts = null;
+      gu.state = "away";
+      gu.x = DOOR_ENTRY.x;
+      gu.y = DOOR_ENTRY.y;
+      gu.awayTimer = 6 + rand() * 8;
+    }
+    return gu;
+  }
+  return gu;
+}
 
 /**
  * Pure: a line about the project itself, from its plan (no AI call): the task being worked on, how many

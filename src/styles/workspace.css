@@ -464,12 +464,23 @@
   white-space: pre-wrap;
 }
 .ws-welcome {
-  margin: auto;
-  max-width: 560px;
-  padding: var(--s5);
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s4);
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: var(--s4);
+}
+.ws-welcome-hero {
+  width: min(580px, 100%);
   display: grid;
   gap: var(--s3);
   justify-items: start;
+}
+.ws-welcome-office {
+  width: min(880px, 100%);
 }
 .ws-welcome h2 {
   margin: 0;
@@ -941,6 +952,15 @@
 
 /* ---------- Team | Output (v1.0.3) ---------- */
 .ws-view { margin-right: var(--s2); }
+.ws-dot-ok {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  vertical-align: middle;
+}
 .ws-boardview {
   flex: 1;
   min-height: 0;
@@ -1087,7 +1107,7 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-answer { border-left: 2px solid var(--seat, var(--accent)); padding: 2px 0 2px var(--s3); display: grid; gap: 4px; }
 .ws-made-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s2); padding: 6px var(--s3); background: var(--raised); border-radius: var(--r-sm); }
 .ws-made-row code { font: 12px var(--mono); }
-.ws-made-btns { display: flex; gap: 6px; }
+.ws-made-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .ws-peek { margin: 0; padding: var(--s3); max-height: 260px; overflow: auto; background: var(--surface); border: 1px solid var(--divider); border-radius: var(--r-sm); font: 12px/1.5 var(--mono); color: var(--muted); white-space: pre-wrap; }
 .ws-result-btns { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .ws-fold > summary { cursor: pointer; color: var(--muted); padding: var(--s2) 0; font-size: 13px; }
@@ -1126,7 +1146,7 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-office-scene.is-zoomed { cursor: grab; }
 .ws-office-scene.is-grab { cursor: grabbing; }
 .ws-office-scene.is-drop { outline: 3px dashed var(--warn); outline-offset: -3px; }
-.ws-office-zoomer { position: absolute; inset: 0; transform-origin: 0 0; }
+.ws-office-zoomer { --s: 2; position: absolute; inset: 0; transform-origin: 0 0; }
 .ws-office-zoomer canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
 .ws-office-ov { --s: 2; position: absolute; inset: 0; pointer-events: none; }
 /* The whiteboard: a title and 4 lines in mixed case, as big as fits its 48 x 24 office-pixel board (was 2.5, all capitals). */
@@ -1145,6 +1165,9 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-office-bub { position: absolute; transform: translate(-50%, calc(-100% - 6px)); max-width: 46%; font-size: calc(var(--s) * 4.2px); line-height: 1.35; background: #f4f4f6; color: #16161a; padding: 2px 8px; border-radius: 6px; box-shadow: 0 0 0 2px var(--c, var(--accent)); text-align: center; }
 .ws-office-bub[hidden], .ws-office-away[hidden], .ws-office-extra[hidden] { display: none; }
 .ws-office-bub.is-ok { --c: var(--ok); }
+.ws-office-bub.is-click { pointer-events: auto; z-index: 3; border: 0; font-family: inherit; font-weight: 600; cursor: pointer; }
+.ws-office-bub.is-click:hover { filter: brightness(0.95); }
+.ws-office-bub.is-click:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--c, var(--ok)), var(--focus); }
 .ws-office-bub.is-warn, .ws-office-bub.is-note { --c: var(--warn); }
 .ws-office-bub.is-droid { --c: #7aa7ff; }
 .ws-office-bub.is-ghost { --c: #9be36b; }
@@ -1192,12 +1215,56 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-line.k-checks { stroke: color-mix(in srgb, var(--warn) 70%, transparent); stroke-dasharray: 5 4; }
 .ws-line.k-talks { stroke: var(--synapse, var(--accent)); stroke-width: 2; stroke-dasharray: 1 4; stroke-linecap: round; }
 .ws-line.is-on { stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: none; }
-.ws-card { position: relative; width: min(240px, 100%); }
+.ws-card { position: relative; width: min(240px, 100%); display: flex; flex-direction: column; gap: 6px; }
 .ws-card > .ws-node { width: 100%; border-left-color: var(--job); background: linear-gradient(color-mix(in srgb, var(--job) 10%, transparent), color-mix(in srgb, var(--job) 10%, transparent)), var(--surface); /* solid, so the lines run between the cards, not over them */ border-color: color-mix(in srgb, var(--job) 35%, var(--divider)); border-left: 3px solid var(--job); }
 .ws-card > .ws-node .ws-node-ava { border-color: var(--job); color: var(--job); }
-.ws-link-handle { position: absolute; top: -10px; right: 10px; z-index: 2; min-width: 28px; height: 24px; padding: 0 7px; border-radius: var(--r-pill); border: 1px solid color-mix(in srgb, var(--job) 60%, var(--divider)); background: var(--card-bg); color: var(--text); font-size: 13px; line-height: 1; cursor: grab; touch-action: none; }
-.ws-link-handle:focus-visible { outline: none; box-shadow: var(--focus); }
+.ws-card-actions { position: absolute; top: -11px; right: 10px; z-index: 2; display: inline-flex; align-items: center; gap: 4px; }
+.ws-card-btn, .ws-link-handle { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 24px; padding: 0 7px; border-radius: var(--r-pill); border: 1px solid color-mix(in srgb, var(--job) 60%, var(--divider)); background: var(--card-bg, var(--surface)); color: var(--text); font-size: 13px; line-height: 1; }
+.ws-card-btn { cursor: pointer; padding: 0 6px; }
+.ws-card-btn .icon { width: 13px; height: 13px; }
+.ws-card-btn:hover, .ws-link-handle:hover { border-color: var(--accent); color: var(--accent); }
+.ws-card-btn:focus-visible, .ws-link-handle:focus-visible { outline: none; box-shadow: var(--focus); }
+.ws-link-handle { cursor: grab; touch-action: none; }
 .ws-link-handle.is-dragging { cursor: grabbing; border-color: var(--accent); }
+
+/* Lead done CTA button (sibling of button.ws-node, never nested) */
+.ws-card-cta { width: 100%; justify-content: center; }
+.ws-card-cta.is-ok { border-color: var(--ok); color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, var(--surface)); font-weight: 600; }
+.ws-card-cta.is-ok:hover { background: color-mix(in srgb, var(--ok) 18%, var(--surface)); }
+
+/* Inline "+ Add agent" card at the end of the team row */
+.ws-card-add { min-height: 108px; border: 1.5px dashed var(--control-border); border-radius: var(--r-md); background: color-mix(in srgb, var(--surface) 70%, transparent); justify-content: center; }
+.ws-card-add-btn { width: 100%; height: 100%; min-height: 106px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+.ws-card-add-btn:hover:not(:disabled) { color: var(--text); background: var(--raised); }
+.ws-card-add-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.ws-card-add-btn:focus-visible { outline: none; box-shadow: var(--focus); }
+.ws-card-add.is-picking { padding: var(--s2) var(--s3); gap: 6px; border-style: solid; border-color: var(--accent); background: var(--surface); }
+.ws-card-add-title { font-size: 12px; color: var(--muted); }
+.ws-card-role-btn { width: 100%; justify-content: flex-start; font-size: 13px; }
+.ws-card-add-cancel { align-self: center; font-size: 12px; }
+
+/* Planning-phase expanded note cards (run.status === "ready") */
+.ws-board.is-planning { gap: 44px; }
+.ws-card.is-planning { width: min(360px, 100%); }
+.ws-card.is-lead.is-planning { width: min(560px, 100%); }
+.ws-node.is-planning { gap: var(--s2); padding: var(--s3); }
+.ws-card-plan-model { display: flex; align-items: center; gap: var(--s2); font-size: 12px; }
+.ws-plan-seat-model { flex: 1; min-width: 0; }
+.ws-plan-est { margin: 0; font-size: 12px; }
+.ws-card-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+.ws-card-task { display: grid; gap: 4px; padding: var(--s2); border-radius: var(--r-sm); background: color-mix(in srgb, var(--raised) 85%, transparent); border: 1px solid var(--divider); font-size: 13px; }
+.ws-card-task-head { display: flex; align-items: baseline; gap: 6px; }
+.ws-plan-checks { font-size: 12px; }
+.ws-plan-checks summary { cursor: pointer; color: var(--muted); }
+.ws-plan-checks ul { margin: 4px 0 0; padding-left: 16px; display: grid; gap: 2px; }
+.ws-card-task-btns { display: flex; gap: var(--s3); font-size: 12px; }
+.ws-card-checks-note { margin: 0; padding-top: 4px; border-top: 1px solid var(--divider); font-size: 12px; color: var(--muted); }
+.ws-card-idle { margin: 0; font-size: 12px; }
+.ws-plan-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s3); padding: var(--s2) var(--s3); border: 1px solid var(--accent); border-radius: var(--r-md); background: var(--surface); }
+
+/* Inline 3D preview inside Result card */
+.ws-mainfile-3d { max-height: none; overflow: visible; padding: var(--s2); }
+.ws-mainfile-3d-body { min-width: 0; }
 .ws-lines-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: center; font-size: 12px; color: var(--muted); max-width: 720px; text-align: center; }
 .ws-lines-legend i { display: inline-block; width: 22px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--accent); }
 .ws-lines-legend i.k-hands { border-top-color: color-mix(in srgb, var(--text) 45%, transparent); }
