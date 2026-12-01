@@ -68,4 +68,4 @@ Fixed already: fix rounds now respect "Don't give me tasks" (541d7c7). The rest,
 - Not done: Anthropic prompt caching (F3 only reorders prompts); "one budget per project" for Autopilot; renaming the Researcher seat.
 
 ## H. Tomorrow (2026-11-30)
-The list is in docs/CLAUDE-HANDOFF.md, "Next session: fixes for tomorrow" (17 items). Nothing built yet.
+The list is in handoff/history/2026-12-01-claude-handoff.md, "Next session: fixes for tomorrow" (17 items). Nothing built yet.

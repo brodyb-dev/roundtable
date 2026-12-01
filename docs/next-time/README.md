@@ -17,4 +17,4 @@ then delete the file here.
 
 - `KNOWN_ISSUES.md`: bugs we know about
 - `FIX-LIST.md`: fixes already planned
-- `CLAUDE-HANDOFF.md`: the current handoff and next-session plan
+- `../../handoff/CURRENT.md`: the current handoff and next-session plan

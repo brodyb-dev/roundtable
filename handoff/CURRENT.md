@@ -1,0 +1,46 @@
+# Roundtable: start here (updated 2026-12-01)
+
+Read this file, then `CLAUDE.md` (project rules). Open `handoff/REFERENCE.md` only for the section you need (stack, commands, code map, patterns, safety, pitfalls, workflow). Older handoffs are in `handoff/history/`, newest first.
+
+## What this is
+A Windows desktop app (Tauri v2 + Rust + vanilla JS) where several AIs (Ollama local, Claude, DeepSeek, Gemini and more) chat, compare answers and work as a project team (Lead plans, Builder makes files, Reviewer checks), with a Markdown "Brain" of notes. The owner's plain-English guide is `READ.md`; the public pitch is `README.md`; the plan is `ROADMAP.md`.
+
+## Status right now
+- Version **1.0.3**, branch `master`, HEAD `218a577`. **Not pushed**: `origin/master` is still `c96cc04`. Ask the owner before pushing (GitHub is the backup).
+- **Installed** at `A:\Program Files\Roundtable` from the `218a577` build (2026-12-01). The same installer is copied to `handoff/installer/` (not in git).
+- App data backup before that install: `C:\Users\brody\Documents\roundtable-backup-2026-12-01-fitcheck`.
+- Tests at `218a577`: `npm test` 836/836, `cargo test` 62 + 1 ignored (no Rust change since), `npm run test:ui` 132/133 (the one failure is only "Ollama not running": `localhost:11434` refused).
+- `src-tauri/target` was cleaned on 2026-12-01 (freed 27 GB), so the next `cargo test` / `tauri build` is a full rebuild (a few minutes).
+
+## Newest work (2026-12-01)
+- **Measured 3D fit check** (commits `eb0fc99`..`218a577`, 4 reviewer rounds, final verdict Ready). Before any paid review, `src/lib/workspace/fitGate.js` measures every .stl/.obj against the named printer's real plate, blocked areas and height (`BEDS` in `src/lib/print3d.js`, numbers from Bambu Studio 02.09.00.89 profiles; the P1S has an 18 x 28 mm blocked front-left corner). A part that can't fit goes back to the Builder for free. A part that only fits turned or moved passes, with exact slicer advice. Only a printer the person named counts (goal, or a printing.md Printer line they wrote); one the team guessed is shown as "please confirm". The Reviewer must use measured numbers (`REVIEW_FIT_RULE` in `plan.js`). Tests: `tests/fitGate.test.js` (34). Hand-check list: `docs/TESTING-CHECKLIST.md` section **4r**.
+- Why: the "laptop-stand" project (254 x 210 x 56.8 mm) was passed three times by the Reviewer from documented numbers, but centred on a P1S it covers the blocked corner. Fix for that print: turn it 180 degrees in Bambu Studio (1 mm spare, no brim/skirt), or move it back 5 mm.
+- Earlier the same night (Gemini session, `da1026d`..`5498ba7`): ambient office, smooth walking, note-card planner, results-published cue, Bambu Studio buttons, visitor door, Preview pop-out, Gemini pricing. Details: `handoff/history/2026-11-30-gemini-handoff.md`.
+
+## Next steps (agree with the owner first)
+1. Owner hand checks: `docs/TESTING-CHECKLIST.md` **4r** (fit check), then **4q**, 4p, 4o and older.
+2. Pick the first batch of the owner-approved proposals: Quick-Add Rules **R1-R7**, Features **F1-F6**, UI chips **U1-U5** (full text: `handoff/history/2026-11-30-gemini-handoff.md` section 7; research in `docs/research/obsidian-and-token-savings.md`).
+3. Older open items 12-17 (office arcade nods, wall clock, token board readability, hand-off audit, token audit): `handoff/history/2026-12-01-claude-handoff.md`, section "Next session: fixes for tomorrow".
+4. Optional nit from the fit-check review: when the team guessed the printer correctly, the run note should tell the person to name it in the goal (re-saving the same Printer line doesn't count).
+5. Parking lot for problems spotted but not fixed: `docs/next-time/` (one file per problem). Bigger lists: `docs/FIX-LIST.md`, `docs/KNOWN_ISSUES.md`, `docs/ideas/BACKLOG.md`.
+
+## Decisions made (don't re-ask)
+- Growth Mode default stays **Manual**; "corrections" always wait for an OK.
+- The Lead stays on a cheaper mid-tier AI. The spend pill is on Home only (no top-bar ticker).
+- Training principles: only ones whose source was checked (7 now).
+- The 5 mm print margin is a "tight" warning, not a fail; P1S/P1P/X1 max height is 250 mm (inherited in the Bambu profiles).
+- Minor fixes keep version 1.0.3; the owner decides version bumps.
+
+## Quick commands (full list: REFERENCE.md section 3)
+```
+cd A:/roundtable && npm test && npm run build && npm run test:ui
+export PATH="$HOME/.cargo/bin:$PATH" && cargo test --manifest-path src-tauri/Cargo.toml
+npx tauri build --bundles nsis        # then install with -Verb RunAs (REFERENCE.md section 3)
+```
+
+## Rules that bite most often
+- Never read `api-keys.json`. Ask before deleting, moving or overwriting owner data. No new dependencies, no emoji, no telemetry.
+- Subagents never launch browsers or the app; the main session runs `test:ui`.
+- Always `npm run build` before `npm run test:ui`.
+- Installer hashes never match `target\release\roundtable.exe` (Tauri patches a bundle-type marker into it): compare file times, not hashes.
+- Never put a bare `cat >` with no stdin in a Git Bash command (it hangs).
