@@ -23,6 +23,8 @@ const tauriIO = {
   openFolder: (folder = "") => invoke("project_open", { folder }),
   /** Open a 3D model or G-code file with the app Windows uses for it ("Open in slicer"). */
   openInApp: (folder, path) => invoke("project_open_file", { folder, path }),
+  /** Open a 3D model or G-code file in a specific slicer (e.g. "bambu"), falling back to the default app. */
+  openInSlicer: (folder, path, slicer = null) => invoke("project_open_file", { folder, path, slicer }),
   /** A file's raw bytes (an ArrayBuffer), for the 3D preview. */
   readBytes: (folder, path) => invoke("project_read_bytes", { folder, path }),
   exportZip: (folder) => invoke("project_export_zip", { folder }),
@@ -52,9 +54,9 @@ export function cleanFilePath(rel) {
   return parts.join("/");
 }
 
-/** Windows' reserved device names ("CON", "nul.txt", "COM1"...), never usable as file names. */
+/** Windows' reserved device names ("CON", "CON .md", "nul.txt", "COM1"...), never usable as file names. */
 export function isDeviceName(part) {
-  const stem = String(part).split(".")[0].toUpperCase();
+  const stem = String(part ?? "").split(".")[0].trimEnd().toUpperCase();
   return ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].includes(stem) || /^(COM|LPT)\d$/.test(stem);
 }
 
@@ -137,10 +139,15 @@ export function memoryIO(start = {}) {
     },
     async openFolder() {},
     opened: [], // files "opened in their app", for tests
+    openedSlicers: [], // { folder, path, slicer } for tests
     async openInApp(folder, path) {
       if (!/\.(stl|3mf|obj|amf|step|stp|gcode|bgcode)$/i.test(String(path))) throw new Error("Roundtable only opens 3D model and G-code files this way.");
       if (!project(folder).has(safe(path))) throw new Error(`${path} isn't in the project any more.`);
       this.opened.push(`${folder}/${path}`);
+    },
+    async openInSlicer(folder, path, slicer = null) {
+      await this.openInApp(folder, path);
+      this.openedSlicers.push({ folder, path, slicer });
     },
     async readBytes(folder, path) {
       const files = project(folder);

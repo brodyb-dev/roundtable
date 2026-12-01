@@ -32,11 +32,12 @@ export const DEFAULT_SETTINGS = {
   experiments: { cache: false, symbols: false, tokenMeter: false, insights: false },
   keepAlive: "1m", // how long Ollama keeps a model in memory after answering: 0, "1m" or "5m"
   wizardDone: false,
-  lastSeenVersion: null,
+  lastSeenVersion: null, // for "What's new" after an update
   teamRunLimit: 1, // dollars per Team run before it pauses (0 = no limit)
+  failureCoach: true, // "Explain this failure" button on stuck or errored project tasks (Settings)
   mcpServers: [], // tool servers (Settings > Tools): { id, name, kind, url|command, on, projects } (tokens live with the API keys)
   brainGroomLocal: false, // opt-in: a local model suggests Brain clean-ups when idle
-  brainGroomDay: null, // the last day the idle clean-up ran (local date) // for "What's new" after an update
+  brainGroomDay: null, // the last day the idle clean-up ran (local date)
   cloudOnly: false, // chose "Skip, use cloud only" in the wizard
   sidebarCollapsed: false,
   compareModelIds: [],

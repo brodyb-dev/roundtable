@@ -27,7 +27,7 @@ export function branchRecord(from, folder, checkpoint) {
     kind: from.kind,
     goal: from.goal ?? "",
     checks: [...(from.checks ?? [])],
-    seats: (from.seats ?? []).map((s) => ({ ...s })), // a copy: changing a seat here leaves the original alone
+    seats: structuredClone(from.seats ?? []), // deep copy: changing a seat here leaves the original alone
   });
   for (const key of KEPT_SWITCHES) if (from[key] !== undefined) record[key] = from[key];
   record.branchOf = { folder: from.folder, name: from.name, checkpoint: checkpoint.label };
