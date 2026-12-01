@@ -27,3 +27,6 @@ roundtable-data.json
 .DS_Store
 Thumbs.db
 *.log
+
+# Newest installer copy kept for handoff (binary, not in git)
+handoff/installer/
