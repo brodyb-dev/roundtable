@@ -115,6 +115,7 @@ export function filesFor(folder) {
   return {
     list: () => io.listFiles(folder),
     read: (path) => io.readFile(folder, path),
+    readBytes: (path) => io.readBytes(folder, path), // raw bytes, for the free fit check of binary STL models
     write: (path, text) => io.writeFile(folder, path, text),
     remove: (path) => io.deleteFile(folder, path),
     checkpoint: (label, paths) => io.checkpoint(folder, label, paths),

@@ -237,6 +237,13 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Gemini API pricing (2026-12-01):** open Add an AI > Gemini (or Settings > Pricing): Gemini 4 / 3.x / 2.5 models have built-in pricing with no "unknown price" error.
 - [ ] **3D STL Z-buffer, material swatches & Preview Pop-out (2026-12-01):** open a thin-walled `.stl` with cutouts in Preview: solid outer walls cleanly block inner cutouts (no see-through bleed), default color is high-contrast **Slate Grey**, switching material swatches (e.g. Bambu Orange, Matte Charcoal) redraws crisply. Click **Pop out** on an HTML website preview or 3D STL preview (or the inline 3D Result card): opens a large full-window modal with file switcher and `Esc`/Close restore.
 
+## 4r. Measured 3D fit check before review (2026-12-01)
+
+- [ ] **Preview tab, real printers:** open the laptop-stand `model.stl` (254 x 210 x 56.8 mm) in Preview and pick **Bambu Lab P1S (256 x 256 mm)** in the bed list: the readout says it fits only if placed right ("turn it 180 degrees about Z so the narrow end faces the front", and that it's under the 5 mm safety margin). Pick **Bambu Lab A1 mini**: it says it's bigger than the 180 x 180 mm plate. The old "220 x 220 mm" and "256 x 256 mm" beds are still in the list.
+- [ ] **In Bambu Studio (by hand):** import the same STL with the P1S profile: centred it overlaps the grey front-left box; rotate it 180 degrees (or move it back so its front edge is 28 mm or more from the plate front) and the warning goes away.
+- [ ] **In a run:** in a 3D print project whose printing.md names "Bambu Lab P1S", let the Builder export a part that doesn't fit: the conversation shows "Free fit check before review (no AI, $0)" with the measured size, and the Reviewer isn't called that round. With a part that only fits turned, a "Free fit check" note says how to place it, and the Reviewer's verdict talks about the measured numbers.
+- [ ] **No printer named:** the note says the printer is unknown and that it was checked against a generic 256 x 256 mm bed.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.

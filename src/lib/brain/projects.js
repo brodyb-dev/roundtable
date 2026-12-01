@@ -55,7 +55,7 @@ export const PROJECT_KINDS = [
     id: "print3d",
     name: "3D print or CAD part",
     brief: "A part for a 3D printer: an OpenSCAD model with its sizes at the top, exported as an STL.",
-    checks: ["Every size the part needs is at the top of the model, in millimetres", "The model exports to an STL with no errors", "The part is one closed solid (no holes or loose pieces in the mesh)", "It fits the printer's bed, and the readme says which way up to print it and whether it needs supports", "A readme says how to open, change and print it"],
+    checks: ["Every size the part needs is at the top of the model, in millimetres", "The model exports to an STL with no errors", "The part is one closed solid (no holes or loose pieces in the mesh)", "The measured STL fits the named printer's printable area (blocked areas and a 5 mm margin included), and the readme says which way up to print it and whether it needs supports", "A readme says how to open, change and print it"],
   },
   {
     id: "sheet",

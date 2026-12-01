@@ -5,11 +5,12 @@
 //   - a model: its triangles, lit by a two-light studio rig and occluded per pixel (so inner cutouts
 //     never show through solid outer walls), or as a wireframe
 //   - G-code: the printed lines of each layer, up to the layer picked on the slider
-//   - the print bed as a grid, the size in mm, and whether it fits the bed
+//   - the print bed as a grid, the size in mm, and whether it fits the printer (print3d.js fitOnBed: the same
+//     measured check the run uses before review, so the two never disagree)
 // Drag (or the arrow keys) to turn it; the wheel (or + and -) zooms.
 
 import { h, icon, downloadBlob } from "./dom.js";
-import { parseStl, parseGcode, edgeCheck, bedProblem, formatDuration, toView, rasterizeModel, BEDS, MATERIALS } from "../lib/print3d.js";
+import { parseStl, parseGcode, edgeCheck, bedProblem, fitOnBed, fitSummary, footprintOf, formatDuration, toView, rasterizeModel, BEDS, MATERIALS } from "../lib/print3d.js";
 import "../styles/preview3d.css";
 
 /** Most triangles or line pieces drawn per picture (fewer while dragging), so small laptops keep up. */
@@ -45,7 +46,8 @@ async function load(io, folder, path, stamp) {
   let data;
   if (/\.stl$/i.test(path)) {
     const model = parseStl(buffer);
-    data = { kind: "stl", ...model, edges: edgeCheck(model.triangles), buffer };
+    // outline: the model seen from above, worked out once (the fit check reuses it when the bed changes)
+    data = { kind: "stl", ...model, edges: edgeCheck(model.triangles), outline: footprintOf(model.triangles), buffer };
   } else {
     data = { kind: "gcode", ...parseGcode(new TextDecoder().decode(buffer)), buffer };
   }
@@ -77,7 +79,7 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
   const layerBox = h("div", { class: "p3d-layers", hidden: true });
   const wire = h("button", { type: "button", class: "btn", "aria-pressed": String(view.wire) }, "Wireframe");
   const reset = h("button", { type: "button", class: "btn" }, "Reset view");
-  const bed = h("select", { class: "input p3d-bed", "aria-label": "Print bed size" }, BEDS.map((b) => h("option", { value: b.id, selected: b.id === view.bed ? true : null }, `Bed ${b.label}`)));
+  const bed = h("select", { class: "input p3d-bed", "aria-label": "Print bed size" }, BEDS.map((b) => h("option", { value: b.id, selected: b.id === view.bed ? true : null }, b.match ? b.label : `Bed ${b.label}`)));
   const isStl = /\.stl$/i.test(path);
   const material = isStl
     ? h(
@@ -212,7 +214,9 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
     const b = BEDS.find((x) => x.id === view.bed) ?? BEDS[0];
     const [x, y, z] = data.bounds.size;
     const size = `Size: ${x.toFixed(1)} x ${y.toFixed(1)} x ${z.toFixed(1)} mm`;
-    const fits = bedProblem(data.bounds.size, b) || "Fits the bed";
+    // A model: the measured fit (outline, height, blocked areas, safety margin). G-code is already placed by the
+    // slicer, so only its size is compared with the bed.
+    const fits = data.kind === "stl" ? fitSummary(fitOnBed(data.triangles, b, { outline: data.outline })) : bedProblem(data.bounds.size, b) || "Fits the bed";
     if (data.kind === "stl") {
       const closed = !data.edges.checked ? "Not checked for holes (very big model)" : data.edges.openEdges ? `${data.edges.openEdges.toLocaleString("en-US")} open edges (holes: the slicer may print it wrong)` : "Closed model (no holes)";
       readout.textContent = [size, `Triangles: ${data.count.toLocaleString("en-US")}`, fits, closed].join("  |  ");
