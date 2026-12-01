@@ -21,7 +21,10 @@ import { cleanFilePath } from "./fs.js";
 export const MAX_ACTIONS = 25;
 
 /** Programs a project command may start (the same list as ALLOWED_PROGRAMS in project_fs.rs). */
-export const ALLOWED_PROGRAMS = ["python", "py", "node", "npm", "git", "openscad"];
+export const ALLOWED_PROGRAMS = ["python", "py", "node", "npm", "git", "openscad", "prusa-slicer-console", "orca-slicer"];
+
+/** The 3D-print slicers in ALLOWED_PROGRAMS: they only run in the shapes slicerArgsProblem() allows. */
+export const SLICERS = ["prusa-slicer-console", "orca-slicer"];
 
 /** The instructions given to a seat that may change files. */
 export const ACTIONS_HOW = `You can change the project's files. To create or replace a file, write its WHOLE new text in a block:
@@ -32,7 +35,7 @@ To change PART of an existing file (best for small fixes: much cheaper than rewr
 <rt-edit path="folder/name.ext"><find>exact text that is in the file now</find><replace>the new text</replace></rt-edit>
 (Several find/replace pairs can go in one rt-edit. Each "find" must appear exactly once in the file.)
 To delete a file: <rt-delete path="name.ext"/>
-To run a command in the project folder (python, py, node, npm, git or openscad only): <rt-run>python main.py</rt-run> (export a 3D model: <rt-run>openscad -o model.stl model.scad</rt-run>)
+To run a command in the project folder (python, py, node, npm, git, openscad or a slicer only): <rt-run>python main.py</rt-run> (export a 3D model: <rt-run>openscad -o model.stl model.scad</rt-run>; a picture of it: <rt-run>openscad -o model.png --imgsize 800,600 --autocenter --viewall model.scad</rt-run>; G-code: <rt-run>prusa-slicer-console --export-gcode --load printer.ini -o model.gcode model.stl</rt-run>)
 Rules: paths are relative to the project folder; never write outside it; no secrets or keys in files; the person approves deletes and commands before they happen. Outside the blocks, say briefly what you changed and why.`;
 
 /**
@@ -94,20 +97,45 @@ const insideProject = (p) => {
 };
 /** "-D width=40" or "-D solid=true": a name and a plain number or true/false (no strings, no paths). */
 const defineOk = (d) => /^[A-Za-z_]\w*=(true|false|-?\d+(\.\d+)?)$/.test(String(d ?? ""));
+/** "--imgsize 800,600": two whole numbers from 1 to 4096 (a picture of the model). */
+const imgsizeOk = (v) => /^\d{1,4},\d{1,4}$/.test(String(v ?? "")) && String(v).split(",").every((n) => Number(n) >= 1 && Number(n) <= 4096);
+/** "--camera 0,0,0,55,0,25,140": 6 or 7 plain numbers (where the picture is taken from). */
+const cameraOk = (v) => {
+  const parts = String(v ?? "").split(",");
+  return (parts.length === 6 || parts.length === 7) && parts.every((n) => /^-?\d+(\.\d+)?$/.test(n));
+};
+/** OpenSCAD picture options that take a value, and the check for that value. */
+// A Map, not a plain {} object: a plain object would also "have" names like "constructor".
+const SCAD_PICTURE_VALUES = new Map([
+  ["--imgsize", imgsizeOk],
+  ["--camera", cameraOk],
+]);
+/** OpenSCAD picture options with no value. */
+const SCAD_PICTURE_FLAGS = ["--autocenter", "--viewall"];
 
 /**
  * Pure: why an OpenSCAD command can't run, or "" when it can. It runs in one shape only:
  * openscad -o out.stl [--export-format stl] [-D name=number] model.scad
+ * plus, for a picture (out.png): --imgsize W,H  --camera numbers  --autocenter  --viewall
  * Every other option is refused (some start other programs or write elsewhere), so the files it
  * reads and writes are named inside the project. The same rule is in project_fs.rs (openscad_args_problem).
  */
 export function openscadArgsProblem(args = []) {
-  const refuse = (what) => `Roundtable runs openscad only as "openscad -o out.stl model.scad" (with --export-format or -D name=number if needed), with files inside the project. Not allowed: "${what}".`;
+  const refuse = (what) => `Roundtable runs openscad only as "openscad -o out.stl model.scad" (with --export-format or -D name=number if needed, and --imgsize, --camera, --autocenter or --viewall for a .png picture), with files inside the project. Not allowed: "${what}".`;
   let out = false;
   let input = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     const next = args[i + 1];
+    // "--imgsize=800,600" is the same as "--imgsize 800,600".
+    const [flag, joined] = a.startsWith("--") && a.includes("=") ? [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)] : [a, undefined];
+    if (SCAD_PICTURE_FLAGS.includes(a)) continue;
+    if (SCAD_PICTURE_VALUES.has(flag)) {
+      const value = joined ?? next;
+      if (!SCAD_PICTURE_VALUES.get(flag)(value)) return refuse(value ?? a);
+      if (joined === undefined) i++;
+      continue;
+    }
     if (a === "-o") {
       if (!insideProject(next)) return refuse(next ?? a);
       out = true;
@@ -123,6 +151,65 @@ export function openscadArgsProblem(args = []) {
     else return refuse(a);
   }
   return out && input ? "" : refuse("a command without both -o and a .scad file");
+}
+
+/** A project file with one of these endings ("model.STL" counts). */
+const fileWithEnding = (p, endings) => insideProject(p) && endings.some((e) => String(p).toLowerCase().endsWith(`.${e}`));
+/**
+ * Model files a slicer may read. Plain shapes only: a .3mf project can carry its own slicer
+ * settings, including a "post-processing script" (a program the slicer starts), so it's refused.
+ */
+const SLICER_INPUTS = ["stl", "obj"];
+
+/**
+ * Pure: why a slicer command can't run, or "" when it can. Two programs, each in one shape:
+ *   prusa-slicer-console --export-gcode [--load printer.ini ...] -o out.gcode model.stl
+ *   orca-slicer --slice 0 [--load-settings "a.json;b.json"] [--load-filaments f.json]
+ *               [--outputdir out] [--export-3mf out.3mf] [--arrange 1] [--orient 1] model.stl
+ * Every file is a plain, visible file inside the project. Any other option is refused (some
+ * upload to printers, change the slicer's own settings folder or start other programs).
+ * project_fs.rs has the same rule (slicer_args_problem) and also refuses settings files that
+ * name a post-processing script.
+ */
+export function slicerArgsProblem(program, args = []) {
+  const shape = program === "orca-slicer" ? 'orca-slicer --slice 0 [--load-settings "a.json;b.json"] model.stl' : "prusa-slicer-console --export-gcode --load printer.ini -o model.gcode model.stl";
+  const refuse = (what) => `Roundtable runs ${program} only as "${shape}", with files inside the project. Not allowed: "${what}".`;
+  if (!SLICERS.includes(program)) return refuse(program);
+  const jsonList = (v) => String(v ?? "").split(";").every((f) => fileWithEnding(f, ["json"]));
+  let input = false;
+  let action = false; // --export-gcode (Prusa) or --slice (Orca)
+  let output = program === "orca-slicer"; // Orca writes next to the project by itself; Prusa needs -o
+  // Options that take a value, and the check for that value (per program).
+  const valueChecks =
+    program === "prusa-slicer-console"
+      ? { "--load": (v) => fileWithEnding(v, ["ini"]), "-o": (v) => fileWithEnding(v, ["gcode", "bgcode"]), "--output": (v) => fileWithEnding(v, ["gcode", "bgcode"]) }
+      : {
+          "--slice": (v) => /^\d{1,2}$/.test(String(v ?? "")),
+          "--load-settings": jsonList,
+          "--load-filaments": jsonList,
+          "--outputdir": insideProject,
+          "--export-3mf": (v) => fileWithEnding(v, ["3mf"]),
+          "--arrange": (v) => v === "0" || v === "1",
+          "--orient": (v) => v === "0" || v === "1",
+        };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const next = args[i + 1];
+    if (program === "prusa-slicer-console" && (a === "--export-gcode" || a === "-g")) {
+      action = true; // an option with no value
+    } else if (Object.hasOwn(valueChecks, a)) {
+      if (!valueChecks[a](next)) return refuse(next ?? a);
+      if (a === "-o" || a === "--output") output = true;
+      if (a === "--slice") action = true;
+      i++; // the value was checked: skip it
+    } else if (!a.startsWith("-") && fileWithEnding(a, SLICER_INPUTS)) {
+      input = true; // the model file
+    } else {
+      return refuse(a);
+    }
+  }
+  if (!action || !output || !input) return refuse(program === "orca-slicer" ? "a command without --slice and a .stl file" : "a command without --export-gcode, -o out.gcode and a .stl file");
+  return "";
 }
 
 /** True for commands that install things (they always ask, and say so). */
@@ -217,7 +304,7 @@ export function takeActions(answer) {
     } else {
       const command = runLine.trim().replace(/\s+/g, " ");
       const parsed = parseCommand(command);
-      const scad = parsed?.program === "openscad" ? openscadArgsProblem(parsed.args) : "";
+      const scad = parsed?.program === "openscad" ? openscadArgsProblem(parsed.args) : SLICERS.includes(parsed?.program) ? slicerArgsProblem(parsed.program, parsed.args) : "";
       if (!parsed) problems.push(`"${command}" wasn't run: only ${ALLOWED_PROGRAMS.join(", ")} can run in a project.`);
       else if (scad) problems.push(scad);
       else add({ type: "run", command, ...parsed });

@@ -36,7 +36,10 @@ import { suggestSeating, seatBadge, canEditFiles, mentionedSeat, AGENT_TOOLS, SE
 import { rangeText, callCost, dollars, limitFrom, DEFAULT_LIMIT } from "../lib/workspace/costGuard.js";
 import { isLocalModel } from "../lib/pricing.js";
 import { DEFAULT_CAP, FILE_BUDGET } from "../lib/workspace/loop.js";
+import { explainButton, lessonButtons } from "./failureCoachUi.js";
 import { TEMPLATES } from "../lib/workspace/templates.js";
+import { is3dFile } from "../lib/print3d.js";
+import { branchFromCheckpoint } from "../lib/workspace/branch.js";
 import { pushGate } from "../lib/workspace/gates.js";
 import { notesFor, queueSuggestions, writeNote, notesForSeats, saveLearning } from "../lib/brain/store.js";
 import { findReusableAssets, searchNotes, GROWTH_MODES, DEFAULT_GROWTH_MODE } from "../lib/workspace/seatBrain.js";
@@ -1119,6 +1122,8 @@ function seatTitle(seat) {
 }
 
 const seatColor = (p, role) => p.seats.find((s) => s.role === role)?.color ?? "#8a92a0";
+/** Save the project, then redraw (failureCoachUi.js's buttons change a message or the run). */
+const saveAndDraw = async (proj) => (await saveProject(proj), draw());
 
 function messageView(p, m) {
   if (m.from === "you") return h("div", { class: "ws-msg is-you" }, h("div", { class: "ws-msg-text" }, m.kind === "note" ? `Note for the ${m.to}${m.readAt ? " (read)" : ""}: ${m.text}` : m.text));
@@ -1133,6 +1138,7 @@ function messageView(p, m) {
     h("div", { class: "ws-msg-who" }, who, m.cost ? h("span", { class: "faint" }, ` · $${m.cost.toFixed(3)}`) : null),
     body,
     m.kind === "answer" ? saveAnswerButton(p, m) : null,
+    m.kind === "lesson" ? lessonButtons(p, m, saveAndDraw) : null, // a hard task's lesson: one click sends it to Brain suggestions
     m.checks ? h("ul", { class: "ws-checks" }, m.checks.map((c) => h("li", {}, h("span", { class: c.pass ? "ws-pass" : "ws-fail" }, c.pass ? "PASS" : "FAIL"), ` ${c.check}`, c.why ? h("span", { class: "faint" }, ` · ${c.why}`) : null))) : null,
     m.chips?.length ? h("div", { class: "ws-chips" }, h("span", { class: "faint" }, "From your Brain:"), m.chips.map((c) => h("button", { type: "button", class: "ws-brainchip", onclick: () => showInBrain({ path: c, view: "note" }) }, c))) : null,
     m.brainQueued?.length ? h("p", { class: "faint" }, `Suggested for your Brain (waiting for your OK on the Brain page): ${m.brainQueued.join(", ")}`) : null,
@@ -1224,8 +1230,8 @@ function actionBar(p) {
   // What the rest of the plan may cost, shown before you press Continue or Try again.
   const left = (run.plan?.tasks ?? []).filter((t) => t.state !== "passed" && t.seat !== "you");
   const leftCost = left.length ? h("span", { class: "faint" }, `What's left: ${rangeText(estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: left, seats: p.seats, cap: run.cap, asks: Boolean(p.allowAsk), promptChars: p.run?.promptChars, fixRound: Boolean(p.runToEnd) }))}`) : null;
-  if (["paused", "stopped"].includes(run.status)) return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Continue"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"), leftCost);
-  if (run.status === "stuck") return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Try again"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"), leftCost);
+  if (["paused", "stopped"].includes(run.status)) return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Continue"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"), explainButton(p, () => deps(p), saveAndDraw), leftCost);
+  if (run.status === "stuck") return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Try again"), h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"), explainButton(p, () => deps(p), saveAndDraw), leftCost);
   return null;
 }
 
@@ -1798,9 +1804,34 @@ function timelineDialog(p) {
           await saveProject(p);
         }
       });
-    } }, "Go back"));
+    } }, "Go back"), tryAnotherWayButton(p, id, label, when, () => close()));
   });
-  const close = infoDialog({ title: "Checkpoints", content: h("div", {}, h("p", { class: "muted" }, "Taken before every change the table made. Newest first."), h("ul", { class: "ws-plain" }, rows)), actions: [h("button", { type: "button", class: "btn", onclick: () => close() }, "Close")] });
+  const close = infoDialog({ title: "Checkpoints", content: h("div", {}, h("p", { class: "muted" }, "Taken before every change the table made. Newest first. \"Try another way\" starts a copy of the project from that point and leaves this one as it is."), h("ul", { class: "ws-plain" }, rows)), actions: [h("button", { type: "button", class: "btn", onclick: () => close() }, "Close")] });
+}
+
+/**
+ * "Try another way": a new project with the files from before this checkpoint (the same goal,
+ * seats and switches), so a different AI or request can be tried without losing this project.
+ */
+function tryAnotherWayButton(p, id, label, when, closeTimeline) {
+  return h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, title: "Start a copy of the project from this point; this project stays as it is", onclick: async () => {
+    const ok = await confirmDialog({ title: "Try another way from here?", message: `Makes a new project, "${p.name} (another way)", with the files as they were before "${label}". This project, its files and its checkpoints stay exactly as they are. In the new one you can pick a different AI for a seat or write a different request.`, confirmLabel: "Make the copy" });
+    if (!ok) return;
+    closeTimeline();
+    let copy = null;
+    await step(async () => {
+      try {
+        copy = await branchFromCheckpoint(p, id, { label, when });
+      } catch (err) {
+        showMessage(`Couldn't make the copy: ${err?.message ?? err}`);
+      }
+    });
+    // Opened after step() is done: a project can't be opened while the table is busy.
+    if (copy) {
+      announce(`Made ${copy.name}`);
+      await openProject(copy.folder);
+    }
+  } }, "Try another way");
 }
 
 /** Delete the open project (after a confirm). Its files are moved aside, not erased. */
@@ -1894,9 +1925,19 @@ function pushDialog(p) {
 }
 
 function previewTab(p) {
-  const pages = ws.files.map(([path]) => path).filter((x) => /\.html?$/i.test(x));
-  if (!pages.length) return [strip("06", "Preview"), h("p", { class: "faint ws-pad" }, "Nothing to preview yet. Pages (.html files) show here once the Builder makes them. For a Python script, ask @Builder to run it.")];
+  // Pages (.html) and 3D-print files (.stl models, .gcode prints) can be previewed.
+  const pages = ws.files.map(([path]) => path).filter((x) => /\.html?$/i.test(x) || is3dFile(x));
+  if (!pages.length) return [strip("06", "Preview"), h("p", { class: "faint ws-pad" }, "Nothing to preview yet. Pages (.html files) and 3D-print files (.stl, .gcode) show here once the Builder makes them. For a Python script, ask @Builder to run it.")];
   const current = ws.previewPage && pages.includes(ws.previewPage) ? ws.previewPage : pages.includes("index.html") ? "index.html" : pages[0];
+  if (is3dFile(current)) {
+    // The 3D preview (src/ui/preview3d.js) loads only when a 3D file is shown.
+    const row = ws.files.find(([path]) => path === current) ?? [];
+    const holder = h("div", { class: "ws-preview-3d" });
+    import("./preview3d.js")
+      .then(({ preview3dPanel }) => holder.append(preview3dPanel({ io: projectIO(), folder: p.folder, path: current, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), onMessage: showMessage })))
+      .catch((err) => holder.append(h("p", { class: "faint ws-pad" }, `The 3D preview couldn't load (${err?.message ?? err}).`)));
+    return [strip("06", "3D preview"), h("div", { class: "ws-pad ws-preview-tools" }, previewPicker(pages, current)), holder];
+  }
   const url = projectIO().previewUrl(p.folder, current);
   const frame = h("iframe", { class: "ws-preview", title: `Preview of ${current}`, sandbox: "allow-scripts allow-forms", ...(url ? { src: `${url}?t=${Date.now()}` } : {}) });
   if (!url) {

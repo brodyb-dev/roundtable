@@ -405,6 +405,47 @@ fn open_in_files(target: &Path) -> Result<(), String> {
     Command::new(program).arg(target).spawn().map(|_| ()).map_err(|e| format!("Couldn't open it ({e})."))
 }
 
+/// File types "Open in slicer" may hand to their app (3D models and G-code). Nothing that runs
+/// by itself when opened (.exe, .bat, .html...) is on the list.
+const OPEN_IN_APP: &[&str] = &["stl", "3mf", "obj", "amf", "step", "stp", "gcode", "bgcode"];
+
+/// True for a project file "Open in slicer" may open with its app.
+pub fn can_open_in_app(rel: &str) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    OPEN_IN_APP.iter().any(|e| lower.ends_with(&format!(".{e}")))
+}
+
+/// "Open in slicer": open one 3D model or G-code file of the project with the app Windows
+/// uses for it (PrusaSlicer, OrcaSlicer, Bambu Studio, Cura...), the same way File Explorer would.
+#[tauri::command]
+pub fn project_open_file(app: tauri::AppHandle, folder: String, path: String) -> Result<(), String> {
+    if !can_open_in_app(&path) {
+        return Err(format!("Roundtable only opens 3D model and G-code files this way ({}).", OPEN_IN_APP.join(", ")));
+    }
+    let file = safe_file(&project_dir(&projects_root(&app)?, &folder)?, &path)?;
+    if !file.is_file() {
+        return Err(format!("{path} isn't in the project any more."));
+    }
+    open_in_files(&file)
+}
+
+/// A project file's raw bytes (a binary .stl for the 3D preview), up to `max` bytes.
+pub fn read_bytes(project: &Path, rel: &str, max: u64) -> Result<Vec<u8>, String> {
+    let path = safe_file(project, rel)?;
+    let meta = std::fs::metadata(&path).map_err(|_| format!("{rel} isn't in the project any more."))?;
+    if meta.len() > max {
+        return Err(format!("{rel} is too big to preview here (over {} MB). Open it in your slicer instead.", max / (1024 * 1024)));
+    }
+    std::fs::read(&path).map_err(|e| format!("Couldn't read {rel} ({e})."))
+}
+
+/// The 3D preview's file, sent to JavaScript as raw bytes (an ArrayBuffer there, no base64).
+#[tauri::command(async)]
+pub fn project_read_bytes(app: tauri::AppHandle, folder: String, path: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = read_bytes(&project_dir(&projects_root(&app)?, &folder)?, &path, MAX_DROP_BYTES)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 // ---------- Checkpoints ----------
 // Before the AIs change files, the files they're about to touch are copied to
 //   %APPDATA%\com.brucietheg.roundtable\checkpoints\<project>\<time in ms>\
@@ -535,6 +576,84 @@ pub fn restore_checkpoint(project: &Path, store: &Path, id: &str) -> Result<Vec<
     Ok(changed)
 }
 
+/// True when checkpoint `a` was taken at or after checkpoint `b` (ids are times in ms).
+fn same_or_newer(a: &str, b: &str) -> bool {
+    a.len() > b.len() || (a.len() == b.len() && a >= b)
+}
+
+/// Copy one file, making its folder first. Both paths were checked by checked_path.
+fn copy_into(src: &Path, dest: &Path, rel: &str) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Couldn't copy {rel} ({e})."))?;
+    }
+    std::fs::copy(src, dest).map(|_| ()).map_err(|e| format!("Couldn't copy {rel} ({e})."))
+}
+
+/// "Try another way": a NEW project folder with the files as they were before checkpoint `id`.
+/// The project itself and its checkpoints are not changed at all.
+///
+/// How: copy the project's files as they are now, then walk back through the checkpoints,
+/// newest first, down to `id`, putting each one's saved files back in the copy (the same steps
+/// as pressing Undo again and again, but on the copy). Returns the new folder's name.
+pub fn branch_from_checkpoint(root: &Path, folder: &str, store: &Path, id: &str, stamp_name: &str) -> Result<String, String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) || !store.join(id).join("index.txt").is_file() {
+        return Err("That checkpoint isn't there any more.".to_string());
+    }
+    let project = project_dir(root, folder)?;
+    if !project.is_dir() {
+        return Err("That project folder isn't there any more.".to_string());
+    }
+    let files = checkpoint_files(&project)?; // the same files a whole-project checkpoint copies
+    // The new name: "<folder>-<stamp_name>" ("bakery-site-try"), cut so create_project can add "-2".
+    let base: String = folder.chars().take(50).collect();
+    let new_folder = create_project(root, &format!("{}-{stamp_name}", base.trim_end_matches(['-', '_'])))?;
+    let dest = project_dir(root, &new_folder)?;
+    let result = (|| -> Result<(), String> {
+        let mut total = 0u64;
+        for rel in &files {
+            let src = checked_path(&project, rel, true)?;
+            total += std::fs::metadata(&src).map(|m| m.len()).unwrap_or(0);
+            if total > MAX_TOTAL {
+                return Err("The project is too big to copy (over 50 MB).".to_string());
+            }
+            copy_into(&src, &checked_path(&dest, rel, true)?, rel)?;
+        }
+        // Newest first, down to the chosen checkpoint (checkpoint_ids lists newest first).
+        for cid in checkpoint_ids(store).into_iter().filter(|cid| same_or_newer(cid, id)) {
+            let dir = store.join(&cid);
+            let Ok(text) = std::fs::read_to_string(dir.join("index.txt")) else { continue };
+            let mut lines = text.lines();
+            lines.next(); // the label
+            let all = lines.next() == Some("all");
+            let mut kept = std::collections::HashSet::new();
+            for (flag, rel) in lines.filter_map(|l| l.split_once('\t')) {
+                let target = checked_path(&dest, rel, true)?;
+                kept.insert(rel.to_string());
+                if flag == "1" {
+                    copy_into(&checked_path(&dir.join("files"), rel, true)?, &target, rel)?;
+                } else if target.is_file() {
+                    std::fs::remove_file(&target).map_err(|e| format!("Couldn't remove {rel} from the copy ({e})."))?;
+                }
+            }
+            if all {
+                // A whole-project checkpoint: files made after it aren't in the copy either.
+                for rel in checkpoint_files(&dest)? {
+                    if !kept.contains(&rel) {
+                        std::fs::remove_file(checked_path(&dest, &rel, true)?).map_err(|e| format!("Couldn't remove {rel} from the copy ({e})."))?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        // Only the half-made copy (a folder made just now) is removed; the project is untouched.
+        let _ = std::fs::remove_dir_all(&dest);
+        return Err(format!("{e} Nothing was changed in \"{folder}\"."));
+    }
+    Ok(new_folder)
+}
+
 fn now_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
 }
@@ -556,6 +675,14 @@ pub fn checkpoint_list(app: tauri::AppHandle, folder: String) -> Result<Vec<(Str
 pub fn checkpoint_restore(app: tauri::AppHandle, folder: String, id: String) -> Result<Vec<String>, String> {
     let project = project_dir(&projects_root(&app)?, &folder)?;
     restore_checkpoint(&project, &checkpoints_root(&app)?.join(&folder), &id)
+}
+
+/// "Try another way": a new project with the files as they were before checkpoint `id`.
+/// Returns the new project's folder name. The JavaScript side writes its record.
+#[tauri::command(async)]
+pub fn checkpoint_branch(app: tauri::AppHandle, folder: String, id: String) -> Result<String, String> {
+    project_dir(&projects_root(&app)?, &folder)?; // checks the name before it's used as a path
+    branch_from_checkpoint(&projects_root(&app)?, &folder, &checkpoints_root(&app)?.join(&folder), &id, "try")
 }
 
 // ---------- Export as zip ----------
@@ -797,7 +924,7 @@ pub fn canvas_write(app: tauri::AppHandle, name: String, html: String) -> Result
 // the project folder, with a time limit. The JavaScript side shows the exact
 // command and waits for the person's Approve click before calling this.
 
-pub const ALLOWED_PROGRAMS: &[&str] = &["python", "py", "node", "npm", "git", "openscad"];
+pub const ALLOWED_PROGRAMS: &[&str] = &["python", "py", "node", "npm", "git", "openscad", "prusa-slicer-console", "orca-slicer"];
 
 /// Read a program's output, keeping only the first MAX_OUTPUT bytes (the rest is read and dropped,
 /// so a chatty program can't fill the PC's memory, and it never blocks on a full pipe).
@@ -954,7 +1081,8 @@ fn openscad_files(args: &[String]) -> Vec<&str> {
                 files.extend(args.get(i + 1).map(String::as_str));
                 i += 1;
             }
-            "--export-format" | "-D" => i += 1,
+            "--export-format" | "-D" | "--imgsize" | "--camera" => i += 1,
+            a if a.starts_with('-') => {} // --autocenter, --viewall, --imgsize=800,600: not files
             a => files.push(a),
         }
         i += 1;
@@ -962,17 +1090,58 @@ fn openscad_files(args: &[String]) -> Vec<&str> {
     files
 }
 
-/// OpenSCAD is only run in one shape: `openscad -o out.stl [--export-format stl] [-D name=number] model.scad`.
+/// A plain number like "12", "-3" or "0.5" (no exponent, no "inf"). The same rule as actions.js.
+fn plain_number(s: &str) -> bool {
+    let digits = s.strip_prefix('-').unwrap_or(s);
+    let (whole, frac) = match digits.split_once('.') {
+        Some((w, f)) => (w, Some(f)),
+        None => (digits, None),
+    };
+    !whole.is_empty() && whole.chars().all(|c| c.is_ascii_digit()) && frac.is_none_or(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// `--imgsize 800,600`: two whole numbers from 1 to 4096 (a picture of the model).
+fn imgsize_ok(v: &str) -> bool {
+    let parts: Vec<&str> = v.split(',').collect();
+    parts.len() == 2 && parts.iter().all(|p| !p.is_empty() && p.len() <= 4 && p.chars().all(|c| c.is_ascii_digit()) && p.parse::<u32>().is_ok_and(|n| (1..=4096).contains(&n)))
+}
+
+/// `--camera 0,0,0,55,0,25,140`: 6 or 7 plain numbers (where the picture is taken from).
+fn camera_ok(v: &str) -> bool {
+    let parts: Vec<&str> = v.split(',').collect();
+    (parts.len() == 6 || parts.len() == 7) && parts.iter().all(|p| plain_number(p))
+}
+
+/// OpenSCAD is only run in one shape: `openscad -o out.stl [--export-format stl] [-D name=number] model.scad`,
+/// plus, for a picture (out.png): `--imgsize W,H`, `--camera numbers`, `--autocenter`, `--viewall`.
 /// Every other option is refused (some start other programs or write elsewhere), so the files it
 /// reads and writes are named inside the project. The same rule is in actions.js (openscadArgsProblem).
 pub fn openscad_args_problem(args: &[String]) -> Option<String> {
     const FORMATS: &[&str] = &["stl", "binstl", "asciistl", "off", "amf", "3mf", "png", "svg", "dxf", "pdf"];
-    let refuse = |what: &str| Some(format!("Roundtable runs openscad only as \"openscad -o out.stl model.scad\" (with --export-format or -D name=number if needed), with files inside the project. Not allowed: \"{what}\"."));
+    let refuse = |what: &str| Some(format!("Roundtable runs openscad only as \"openscad -o out.stl model.scad\" (with --export-format or -D name=number if needed, and --imgsize, --camera, --autocenter or --viewall for a .png picture), with files inside the project. Not allowed: \"{what}\"."));
     let (mut out, mut input) = (false, false);
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
         let next = args.get(i + 1).map(String::as_str);
+        // "--imgsize=800,600" is the same as "--imgsize 800,600".
+        let (flag, joined) = match a.split_once('=') {
+            Some((f, v)) if a.starts_with("--") => (f, Some(v)),
+            _ => (a, None),
+        };
+        if a == "--autocenter" || a == "--viewall" {
+            i += 1;
+            continue;
+        }
+        if flag == "--imgsize" || flag == "--camera" {
+            let value = joined.or(next);
+            let ok = value.is_some_and(|v| if flag == "--imgsize" { imgsize_ok(v) } else { camera_ok(v) });
+            if !ok {
+                return refuse(value.unwrap_or(a));
+            }
+            i += if joined.is_some() { 1 } else { 2 };
+            continue;
+        }
         match a {
             "-o" => match next {
                 Some(p) if inside_project(p) => { out = true; i += 1; }
@@ -1004,6 +1173,233 @@ fn define_ok(d: &str) -> bool {
     let name_ok = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     let value_ok = value == "true" || value == "false" || value.parse::<f64>().is_ok_and(|v| v.is_finite());
     name_ok && value_ok
+}
+
+// ---------- 3D-print slicers ----------
+// A slicer turns a model (.stl) into G-code a printer follows. Two are allowed, each in one
+// shape (the same rule as slicerArgsProblem in actions.js). They never talk to a printer.
+
+/// The slicers in ALLOWED_PROGRAMS.
+pub const SLICERS: &[&str] = &["prusa-slicer-console", "orca-slicer"];
+
+/// Model files a slicer may read. Plain shapes only: a .3mf project can carry its own slicer
+/// settings, including a "post-processing script" (a program the slicer starts).
+const SLICER_INPUTS: &[&str] = &["stl", "obj"];
+
+/// A plain, visible project file with one of these endings ("model.STL" counts).
+fn file_with_ending(path: &str, endings: &[&str]) -> bool {
+    let lower = path.to_ascii_lowercase();
+    inside_project(path) && endings.iter().any(|e| lower.ends_with(&format!(".{e}")))
+}
+
+/// "a.json;b.json": every part a project .json file.
+fn json_list_ok(v: &str) -> bool {
+    v.split(';').all(|f| file_with_ending(f, &["json"]))
+}
+
+/// Why a slicer command can't run, or None. Shapes:
+///   prusa-slicer-console --export-gcode [--load printer.ini ...] -o out.gcode model.stl
+///   orca-slicer --slice 0 [--load-settings "a.json;b.json"] [--load-filaments f.json]
+///               [--outputdir out] [--export-3mf out.3mf] [--arrange 1] [--orient 1] model.stl
+/// Any other option is refused (some upload to printers, change the slicer's own settings
+/// folder or start other programs).
+pub fn slicer_args_problem(program: &str, args: &[String]) -> Option<String> {
+    let shape = if program == "orca-slicer" { "orca-slicer --slice 0 [--load-settings \"a.json;b.json\"] model.stl" } else { "prusa-slicer-console --export-gcode --load printer.ini -o model.gcode model.stl" };
+    let refuse = |what: &str| Some(format!("Roundtable runs {program} only as \"{shape}\", with files inside the project. Not allowed: \"{what}\"."));
+    if !SLICERS.contains(&program) {
+        return refuse(program);
+    }
+    let prusa = program == "prusa-slicer-console";
+    let (mut input, mut action, mut output) = (false, false, !prusa); // Orca writes in the project by itself; Prusa needs -o
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let next = args.get(i + 1).map(String::as_str);
+        if prusa && (a == "--export-gcode" || a == "-g") {
+            action = true; // an option with no value
+            i += 1;
+            continue;
+        }
+        // Options that take a value, and the check for that value.
+        let check: Option<fn(&str) -> bool> = match (prusa, a) {
+            (true, "--load") => Some(|v| file_with_ending(v, &["ini"])),
+            (true, "-o" | "--output") => Some(|v| file_with_ending(v, &["gcode", "bgcode"])),
+            (false, "--slice") => Some(|v| !v.is_empty() && v.len() <= 2 && v.chars().all(|c| c.is_ascii_digit())),
+            (false, "--load-settings" | "--load-filaments") => Some(json_list_ok),
+            (false, "--outputdir") => Some(inside_project),
+            (false, "--export-3mf") => Some(|v| file_with_ending(v, &["3mf"])),
+            (false, "--arrange" | "--orient") => Some(|v| v == "0" || v == "1"),
+            _ => None,
+        };
+        match check {
+            Some(ok) => {
+                if !next.is_some_and(ok) {
+                    return refuse(next.unwrap_or(a));
+                }
+                if a == "-o" || a == "--output" {
+                    output = true;
+                }
+                if a == "--slice" {
+                    action = true;
+                }
+                i += 2; // the value was checked: skip it
+            }
+            None if !a.starts_with('-') && file_with_ending(a, SLICER_INPUTS) => {
+                input = true; // the model file
+                i += 1;
+            }
+            None => return refuse(a),
+        }
+    }
+    if !action || !output || !input {
+        return refuse(if prusa { "a command without --export-gcode, -o out.gcode and a .stl file" } else { "a command without --slice and a .stl file" });
+    }
+    None
+}
+
+/// The files and folders a slicer command names (inputs, outputs, settings), for the link check,
+/// and the settings files on their own (to look inside them). Only meaningful after
+/// slicer_args_problem said the command is fine.
+fn slicer_files(args: &[String]) -> (Vec<&str>, Vec<&str>) {
+    let (mut files, mut settings) = (Vec::new(), Vec::new());
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let next = args.get(i + 1).map(String::as_str).unwrap_or("");
+        match a {
+            "--load" | "--load-settings" | "--load-filaments" => {
+                for f in next.split(';') {
+                    files.push(f);
+                    settings.push(f);
+                }
+                i += 1;
+            }
+            "-o" | "--output" | "--outputdir" | "--export-3mf" => {
+                files.push(next);
+                i += 1;
+            }
+            "--slice" | "--arrange" | "--orient" => i += 1,
+            _ if a.starts_with('-') => {}
+            _ => files.push(a),
+        }
+        i += 1;
+    }
+    (files, settings)
+}
+
+/// A setting's name with only its letters and digits, in lower case:
+/// "Post_Process", "post-process" and "post process" all become "postprocess".
+fn setting_key(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Every string in a JSON text, decoded the way a JSON reader decodes it (so "\u0070ost"
+/// becomes "post"), each with `true` when it's a key (a ":" follows it). Err when the text
+/// isn't readable JSON strings (a broken escape, a string that never ends): such a file is refused.
+/// No extra crate: only strings matter here, and JSON strings have one simple shape.
+fn json_strings(text: &str) -> Result<Vec<(String, bool)>, ()> {
+    let mut out = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '"' {
+            continue; // brackets, commas, numbers, true/false: not strings
+        }
+        let mut s = String::new();
+        loop {
+            match chars.next().ok_or(())? {
+                '"' => break,
+                '\\' => match chars.next().ok_or(())? {
+                    '"' => s.push('"'),
+                    '\\' => s.push('\\'),
+                    '/' => s.push('/'),
+                    'b' => s.push('\u{8}'),
+                    'f' => s.push('\u{c}'),
+                    'n' => s.push('\n'),
+                    'r' => s.push('\r'),
+                    't' => s.push('\t'),
+                    'u' => {
+                        let hex: String = (0..4).filter_map(|_| chars.next()).collect();
+                        let code = u32::from_str_radix(&hex, 16).map_err(|_| ())?;
+                        if hex.len() != 4 {
+                            return Err(());
+                        }
+                        // Half of a surrogate pair (an emoji etc.) can't be a letter of a setting name.
+                        s.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                    }
+                    _ => return Err(()),
+                },
+                ch => s.push(ch),
+            }
+        }
+        while chars.peek().is_some_and(|c| c.is_whitespace()) {
+            chars.next();
+        }
+        let is_key = chars.peek() == Some(&':');
+        out.push((s, is_key));
+    }
+    Ok(out)
+}
+
+/// The settings in a slicer settings file as (name, value) pairs.
+/// .ini (PrusaSlicer): "name = value" lines, "#" comments. .json (OrcaSlicer): every key with
+/// the string after it (its value, or the first item of a list). Err when a .json can't be read.
+fn slicer_settings(name: &str, text: &str) -> Result<Vec<(String, String)>, ()> {
+    if name.to_ascii_lowercase().ends_with(".json") {
+        let strings = json_strings(text)?;
+        let mut pairs = Vec::new();
+        for (i, (s, is_key)) in strings.iter().enumerate() {
+            if *is_key {
+                let value = strings.get(i + 1).filter(|(_, k)| !k).map(|(v, _)| v.clone()).unwrap_or_default();
+                pairs.push((s.clone(), value));
+            }
+        }
+        return Ok(pairs);
+    }
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with(';'))
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect())
+}
+
+/// Why a slicer settings file can't be used, or None.
+///   - A post-processing setting (`post_process = C:\x.bat`) makes the slicer start that
+///     program after slicing. Names are compared by their letters only, after JSON escapes
+///     are decoded, so "post-process", "Post Process" and "\u0070ost_process" are caught too.
+///   - An output file name pattern (`filename_format`) with a folder in it could write outside the project.
+///   - A .json file that can't be read is refused (what Roundtable can't read, it can't check).
+pub fn slicer_settings_problem(name: &str, text: &str) -> Option<String> {
+    let Ok(pairs) = slicer_settings(name, text) else {
+        return Some(format!("{name} isn't a settings file Roundtable can read (it may be damaged), so it won't slice with it. Export the settings from your slicer again."));
+    };
+    for (key, value) in pairs {
+        let k = setting_key(&key);
+        if k.contains("postprocess") {
+            return Some(format!("{name} has a post-processing setting ({key}: it would start another program after slicing), so Roundtable won't slice with it. Remove that setting, then try again."));
+        }
+        if k.contains("filenameformat") && (value.contains('/') || value.contains('\\') || value.contains("..") || value.contains(':')) {
+            return Some(format!("{name} names the output file with a folder in it ({key}), which could save outside the project. Use a plain file name pattern, then try again."));
+        }
+    }
+    None
+}
+
+/// Where a project program is installed (PATH and the usual folders). The slicers' Windows
+/// installers don't add themselves to PATH, so their install folders are looked in too.
+fn find_project_program(program: &str) -> Option<PathBuf> {
+    if let Some(found) = crate::cli::find_program(program) {
+        return Some(found);
+    }
+    let sub = match program {
+        "prusa-slicer-console" => r"Prusa3D\PrusaSlicer",
+        "orca-slicer" => "OrcaSlicer",
+        _ => return None,
+    };
+    let pf = std::env::var_os("ProgramFiles")?;
+    let exe = PathBuf::from(pf).join(sub).join(format!("{program}.exe"));
+    exe.is_file().then_some(exe)
 }
 
 /// Git commands Roundtable won't run, and why (in plain words). `args` are the
@@ -1266,10 +1662,28 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
             safe_file(&project, file)?;
         }
     }
-    let exe = crate::cli::find_program(&program).ok_or_else(|| match program.as_str() {
+    if SLICERS.contains(&program.as_str()) {
+        if let Some(problem) = slicer_args_problem(&program, &args) {
+            return Err(problem);
+        }
+        let (files, settings) = slicer_files(&args);
+        for file in files {
+            safe_file(&project, file)?;
+        }
+        // Settings files are read here first: one that starts a post-processing program is refused.
+        for file in settings {
+            let text = read_file(&project, file)?;
+            if let Some(problem) = slicer_settings_problem(file, &text) {
+                return Err(problem);
+            }
+        }
+    }
+    let exe = find_project_program(&program).ok_or_else(|| match program.as_str() {
         "git" => "Git isn't installed. Install it from git-scm.com (or run: winget install Git.Git), then try again.".to_string(),
         "python" | "py" => "Python isn't installed. Install it from python.org (or run: winget install Python.Python.3.12), then try again.".to_string(),
         "openscad" => "OpenSCAD isn't installed. Install it from openscad.org (or run: winget install OpenSCAD.OpenSCAD), then try again.".to_string(),
+        "prusa-slicer-console" => "PrusaSlicer isn't installed. Install it from prusa3d.com (or run: winget install Prusa3D.PrusaSlicer), then try again.".to_string(),
+        "orca-slicer" => "OrcaSlicer isn't installed. Install it from github.com/SoftFever/OrcaSlicer (or run: winget install SoftFever.OrcaSlicer), then try again.".to_string(),
         _ => "Node.js isn't installed. Install it from nodejs.org, then try again.".to_string(),
     })?;
     // On Windows openscad.exe is the window app; openscad.com next to it is the console one, whose
@@ -1855,5 +2269,170 @@ mod tests {
         for bad in ["cmd", "powershell", "bash", "rm", "del", "C:\\Windows\\System32\\cmd.exe", "python.exe", ""] {
             assert!(!program_allowed(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn openscad_picture_options_are_checked() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(openscad_args_problem(&v(&["-o", "model.png", "--imgsize", "800,600", "--autocenter", "--viewall", "model.scad"])).is_none());
+        assert!(openscad_args_problem(&v(&["-o", "model.png", "--imgsize=800,600", "--camera=0,0,0,55,0,25,140", "model.scad"])).is_none());
+        assert!(openscad_args_problem(&v(&["-o", "model.png", "--camera", "10,10,10,0,0,0", "model.scad"])).is_none());
+        for bad in [
+            vec!["-o", "m.png", "--imgsize", "0,600", "model.scad"],
+            vec!["-o", "m.png", "--imgsize", "99999,600", "model.scad"],
+            vec!["-o", "m.png", "--imgsize", "800", "model.scad"],
+            vec!["-o", "m.png", "--imgsize", "../x", "model.scad"],
+            vec!["-o", "m.png", "--imgsize"],
+            vec!["-o", "m.png", "--camera", "1,2,3", "model.scad"],
+            vec!["-o", "m.png", "--camera", "1,2,3,4,5,inf", "model.scad"],
+            vec!["-o", "m.png", "--camera=1e5,2,3,4,5,6", "model.scad"],
+            vec!["-o", "m.png", "--autocenter=1", "model.scad"],
+            vec!["-o", "m.png", "--colorscheme", "x", "model.scad"],
+        ] {
+            assert!(openscad_args_problem(&v(&bad)).is_some(), "{bad:?}");
+        }
+        // The link check skips the options and their values, and keeps the files.
+        assert_eq!(openscad_files(&v(&["-o", "m.png", "--imgsize", "8,6", "--viewall", "--camera=1,2,3,4,5,6", "a.scad"])), vec!["m.png", "a.scad"]);
+    }
+
+    #[test]
+    fn slicers_stay_in_the_project() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let prusa = |a: &[&str]| slicer_args_problem("prusa-slicer-console", &v(a));
+        let orca = |a: &[&str]| slicer_args_problem("orca-slicer", &v(a));
+        assert!(prusa(&["--export-gcode", "--load", "printer.ini", "-o", "model.gcode", "model.stl"]).is_none());
+        assert!(prusa(&["-g", "-o", "out/model.bgcode", "parts/Model.STL"]).is_none());
+        assert!(orca(&["--slice", "0", "--load-settings", "m.json;p.json", "--outputdir", "out", "model.stl"]).is_none());
+        assert!(orca(&["--slice", "1", "--load-filaments", "pla.json", "--arrange", "1", "--orient", "0", "--export-3mf", "sliced.3mf", "a.obj"]).is_none());
+        for bad in [
+            vec!["--export-gcode", "-o", "model.gcode"],                                  // no model
+            vec!["--export-gcode", "model.stl"],                                          // no -o
+            vec!["-o", "model.gcode", "model.stl"],                                       // no --export-gcode
+            vec!["--export-gcode", "-o", "C:\\x.gcode", "model.stl"],                     // outside
+            vec!["--export-gcode", "-o", "..\\x.gcode", "model.stl"],
+            vec!["--export-gcode", "-o", "m.gcode", "model.3mf"],                         // a 3mf can carry scripts
+            vec!["--export-gcode", "-o", "m.gcode", "--post-process", "calc", "m.stl"],   // starts a program
+            vec!["--export-gcode", "-o", "m.gcode", "--datadir", "x", "m.stl"],
+            vec!["--export-gcode", "-o", "m.gcode", "--load", ".roundtable/x.ini", "m.stl"],
+            vec!["--export-gcode", "-o", "m.gcode", "--load", "printer.json", "m.stl"],
+            vec!["--export-gcode", "-o", "NUL.gcode", "m.stl"],
+            vec!["--export-gcode", "-o", "m.exe", "m.stl"],
+            vec!["--export-gcode", "--load=printer.ini", "-o", "m.gcode", "m.stl"],
+        ] {
+            assert!(prusa(&bad).is_some(), "{bad:?}");
+        }
+        for bad in [
+            vec!["model.stl"],                                         // no --slice
+            vec!["--slice", "x", "model.stl"],
+            vec!["--slice", "0", "--outputdir", "C:\\out", "model.stl"],
+            vec!["--slice", "0", "--load-settings", "a.json;C:\\b.json", "model.stl"],
+            vec!["--slice", "0", "--load-settings", "a.json;../b.json", "model.stl"],
+            vec!["--slice", "0", "--arrange", "2", "model.stl"],
+            vec!["--slice", "0", "--export-gcode", "model.stl"],       // a Prusa option
+            vec!["--slice", "0", "--datadir", "x", "model.stl"],
+            vec!["--slice", "0", "project.3mf"],
+        ] {
+            assert!(orca(&bad).is_some(), "{bad:?}");
+        }
+        assert!(slicer_args_problem("cura", &v(&["model.stl"])).is_some());
+        assert!(program_allowed("prusa-slicer-console") && program_allowed("orca-slicer"));
+        let orca_args = v(&["--slice", "0", "--load-settings", "a.json;b.json", "--outputdir", "out", "m.stl"]);
+        let (files, settings) = slicer_files(&orca_args);
+        assert_eq!(files, vec!["a.json", "b.json", "out", "m.stl"]);
+        assert_eq!(settings, vec!["a.json", "b.json"]);
+        assert!(slicer_settings_problem("p.ini", "layer_height = 0.2\nPOST_PROCESS = calc.exe").is_some());
+        assert!(slicer_settings_problem("p.json", "{\"post-process\": [\"x\"]}").is_some());
+        assert!(slicer_settings_problem("p.ini", "layer_height = 0.2\nfill_density = 15%").is_none());
+        assert!(slicer_settings_problem("p.json", "{\"layer_height\": \"0.2\", \"name\": \"My \\\"best\\\" PLA\"}").is_none());
+    }
+
+    #[test]
+    fn slicer_settings_cant_hide_a_post_processing_script() {
+        // Spellings and JSON escapes that decode to the same setting name.
+        for bad in [
+            r#"{"\u0070ost_process": ["calc.exe"]}"#,                  // \u0070 is "p"
+            r#"{"post\u005fprocess": "calc.exe"}"#,                    // \u005f is "_"
+            r#"{"POST\u002DPROCESS": "calc.exe"}"#,                    // \u002D is "-"
+            r#"{"Post Process" : "calc.exe"}"#,
+            r#"{"a": 1, "nested": {"post_process": ["calc.exe"]}}"#,   // deeper down
+            r#"{"post_process":"calc.exe"}"#,
+        ] {
+            assert!(slicer_settings_problem("p.json", bad).is_some(), "{bad}");
+        }
+        for bad in ["Post-Process = calc.exe", "  post process=calc.exe", "postprocess = x"] {
+            assert!(slicer_settings_problem("p.ini", bad).is_some(), "{bad}");
+        }
+        // Files that can't be read are refused rather than guessed at.
+        for broken in [r#"{"layer_height": "0.2"#, r#"{"a\q": 1}"#, r#"{"\u00": 1}"#, r#"{"\u12zz": 1}"#] {
+            assert!(slicer_settings_problem("p.json", broken).is_some(), "{broken}");
+        }
+        // An output name with a folder in it could save outside the project.
+        assert!(slicer_settings_problem("p.ini", "filename_format = ..\\..\\x.gcode").is_some());
+        assert!(slicer_settings_problem("p.json", r#"{"filename_format": "C:/Users/x.gcode"}"#).is_some());
+        assert!(slicer_settings_problem("p.ini", "filename_format = {input_filename_base}.gcode").is_none());
+        // Words in a value are fine (only setting names count), e.g. a note that mentions it.
+        assert!(slicer_settings_problem("p.ini", "notes = no post processing needed").is_none());
+    }
+
+    #[test]
+    fn only_3d_files_open_in_their_app() {
+        for ok in ["model.stl", "out/Model.3MF", "a.gcode", "b.obj", "c.step"] {
+            assert!(can_open_in_app(ok), "{ok}");
+        }
+        for bad in ["index.html", "run.bat", "x.exe", "model.stl.exe", "notes.md", "model"] {
+            assert!(!can_open_in_app(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn preview_bytes_stay_inside_and_are_capped() {
+        let p = temp("bytes-read");
+        write_bytes(&p, "m.stl", &[0u8, 1, 2, 255]).unwrap();
+        assert_eq!(read_bytes(&p, "m.stl", 100).unwrap(), vec![0u8, 1, 2, 255]);
+        assert!(read_bytes(&p, "m.stl", 3).unwrap_err().contains("too big"));
+        assert!(read_bytes(&p, "../m.stl", 100).is_err());
+        assert!(read_bytes(&p, "missing.stl", 100).is_err());
+        let _ = std::fs::remove_dir_all(&p);
+    }
+
+    #[test]
+    fn branching_copies_the_files_from_before_a_checkpoint_and_leaves_the_project_alone() {
+        let root = temp("branch-root");
+        let store = temp("branch-store");
+        let folder = create_project(&root, "shop").unwrap();
+        let p = project_dir(&root, &folder).unwrap();
+        write_file(&p, "index.html", "v1").unwrap();
+        write_file(&p, "old.txt", "old").unwrap();
+        let before_two = snapshot(&p);
+        // Change 2: the table edits index.html and deletes old.txt.
+        let two = save_checkpoint(&p, &store, 2, "Builder: task 2", Some(&["index.html".to_string(), "old.txt".to_string()])).unwrap();
+        write_file(&p, "index.html", "v2").unwrap();
+        delete_file(&p, "old.txt").unwrap();
+        // Change 3: a whole-project run adds new.txt and edits index.html again.
+        let three = save_checkpoint(&p, &store, 3, "Claude Code run", None).unwrap();
+        write_file(&p, "index.html", "v3").unwrap();
+        write_file(&p, "new.txt", "new").unwrap();
+        let now = snapshot(&p);
+        let ids_before = list_checkpoints(&store);
+
+        let b = branch_from_checkpoint(&root, &folder, &store, &two, "try").unwrap();
+        assert_eq!(b, "shop-try");
+        assert_eq!(snapshot(&root.join(&b)), before_two, "the copy has the files as they were before change 2");
+        assert_eq!(snapshot(&p), now, "the project itself is unchanged");
+        assert_eq!(list_checkpoints(&store), ids_before, "no checkpoint was added or removed");
+
+        let b3 = branch_from_checkpoint(&root, &folder, &store, &three, "try").unwrap();
+        assert_eq!(b3, "shop-try-2", "a second branch gets its own folder");
+        assert_eq!(read_file(&root.join(&b3), "index.html").unwrap(), "v2");
+        assert!(read_file(&root.join(&b3), "new.txt").is_err(), "a file made after the checkpoint isn't in the copy");
+
+        // Bad ids and names are refused, and nothing is made.
+        for bad in ["", "abc", "999", "../2"] {
+            assert!(branch_from_checkpoint(&root, &folder, &store, bad, "try").is_err(), "{bad}");
+        }
+        assert!(branch_from_checkpoint(&root, "../shop", &store, &two, "try").is_err());
+        assert_eq!(list_projects(&root).len(), 3);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&store);
     }
 }

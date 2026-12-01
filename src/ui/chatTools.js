@@ -10,6 +10,7 @@ import { state, saveChats } from "../state.js";
 import { infoDialog } from "./focus.js";
 import { serversFor, toolsFor, callTool } from "../lib/mcp/servers.js";
 import { toolsPrompt, takeToolCall, resultText, resultImages } from "../lib/mcp/protocol.js";
+import { printGate } from "../lib/workspace/gates.js";
 
 export const MAX_TOOL_ROUNDS = 5;
 
@@ -34,9 +35,12 @@ export function maskOldResults(convo, resultAt) {
   });
 }
 
-/** The tools a chat may use (none when no server is on). */
-export async function chatTools(chat) {
-  const servers = serversFor(state.settings.mcpServers, chat?.projectName ?? null);
+/**
+ * The tools a chat may use (none when no server is on).
+ * `role`: the answering agent's role ("builder"), so servers kept to other seats are left out.
+ */
+export async function chatTools(chat, { role = null } = {}) {
+  const servers = serversFor(state.settings.mcpServers, chat?.projectName ?? null, role);
   if (!servers.length) return { tools: [], servers: [], problems: [] };
   // Never hold up an answer for long: servers that haven't listed their tools in 25 s are skipped this time.
   const { tools, problems } = await Promise.race([
@@ -46,27 +50,32 @@ export async function chatTools(chat) {
   return { tools, servers, problems, prompt: toolsPrompt(tools) };
 }
 
-/** Ask the person: run this tool? Resolves "once", "always" or "deny". */
-function askToRun(chat, call, tool, modelName, key, priceNote) {
+/**
+ * Ask the person: run this tool? Resolves "once", "always" or "deny".
+ * `safety`: a printGate() card (the tool starts, heats or moves a 3D printer): its warning is
+ * shown and "Always allow" isn't offered, so it asks every time.
+ */
+function askToRun(chat, call, tool, modelName, key, priceNote, safety = null) {
   return new Promise((resolve) => {
     let answer = "deny";
     const pre = h("pre", { class: "tool-args" }, JSON.stringify(call.args ?? {}, null, 2));
     const once = h("button", { type: "button", class: "btn btn-primary" }, "Allow once");
-    const always = h("button", { type: "button", class: "btn" }, "Always allow in this chat");
+    const always = safety ? null : h("button", { type: "button", class: "btn" }, "Always allow in this chat");
     const deny = h("button", { type: "button", class: "btn" }, "Don't allow");
     const close = infoDialog({
-      title: "Use a tool?",
+      title: safety?.title ?? "Use a tool?",
       content: [
+        safety ? h("p", { role: "alert" }, h("b", {}, "Physical safety: "), safety.detail) : null,
         h("p", {}, h("b", {}, modelName), " wants to use ", h("b", {}, call.name), "."),
         tool?.description ? h("p", { class: "faint" }, tool.description.slice(0, 400)) : null,
         priceNote ? h("p", { class: "faint" }, priceNote, " With \"Always allow\", later uses of this tool in this chat run without asking, each costing about the same.") : null,
         h("p", { class: "faint" }, "With these details:"),
         pre,
       ],
-      actions: [deny, always, once],
+      actions: [deny, always, once].filter(Boolean),
     });
     once.addEventListener("click", () => ((answer = "once"), close()));
-    always.addEventListener("click", () => ((answer = "always"), close()));
+    always?.addEventListener("click", () => ((answer = "always"), close()));
     deny.addEventListener("click", () => close());
     // The panel closes on Esc too; resolve when it's gone.
     const dialog = once.closest("dialog");
@@ -136,7 +145,9 @@ export async function runWithTools({ chat, messages, tools, servers, sendOnce, m
       const key = `${server.id}:${tool.name}`;
       // Each tool use means one more AI call (it re-reads the conversation and the result): say what that costs.
       const priceNote = priceOf ? priceOf(convo) : "";
-      const allowed = chat.allowedTools?.includes(key) ? "always" : await askToRun(chat, call, tool, modelName, key, priceNote);
+      // A tool that starts, heats or moves a 3D printer asks every time, even after "Always allow".
+      const safety = printGate(call.name, call.args, modelName, [server.name, server.command, server.url, tool.description].filter(Boolean).join(" "));
+      const allowed = chat.allowedTools?.includes(key) && !safety ? "always" : await askToRun(chat, call, tool, modelName, key, priceNote, safety);
       stopped();
       if (allowed === "deny") outcome = "The person didn't allow this tool use. Carry on without it, or ask them.";
       else {

@@ -45,7 +45,7 @@ const STARTERS = {
   // With OpenSCAD installed, the Builder can export the STL itself: <rt-run>openscad -o model.stl model.scad</rt-run>
   print3d: (name) => ({
     "model.scad": `// ${name.replace(/[\r\n]/g, " ")}\n// Every size in millimetres. Change these, then export: openscad -o model.stl model.scad\n\nwidth = 40;\ndepth = 30;\nheight = 10;\nwall = 2;\n\n// The table will build the part here.\ncube([width, depth, height]);\n`,
-    "printing.md": "# Printing checklist\n\n- Printer and bed size:\n- Material (PLA, PETG...):\n- Which way up it prints, and whether it needs supports:\n- Exported STL checked as one closed solid (no holes or loose pieces):\n",
+    "printing.md": "# Printing checklist\n\n- Printer and bed size:\n- Material (PLA, PETG...):\n- Which way up it prints, and whether it needs supports:\n- Exported STL checked as one closed solid (no holes or loose pieces):\n- Looked at on the Preview tab (size, fits the bed, \"Closed model\"):\n",
   }),
   sheet: () => ({
     "data.csv": "item,quantity,unit_price_usd,total_usd\n",
