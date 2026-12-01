@@ -28,7 +28,7 @@
 **State right now:**
 - **Tests:** `npm test` **802 / 802**, `cargo test` **62 passed + 1 ignored**, `npm run build` OK, `npm run test:ui` **133 / 133**, `node scripts/dev/pg.mjs` 100% pass, visual screenshots verified (1920x1080 office, Expanded office, Geordi VISOR, BSG arcade, dark/light wall clock, Z-buffered laptop-stand STL, HTML & STL Preview pop-outs).
 - **Git:** committed LOCALLY on `master`. **NOT pushed** (`origin/master` is still `c96cc04`). Ask the owner before pushing.
-- **Installed app:** rebuilding & clean-installing Windows NSIS `.exe` to `A:\Program Files\Roundtable` (see final install note below once complete).
+- **Installed app / installer ready:** fresh NSIS installer built at `A:\roundtable\src-tauri\target\release\bundle\nsis\Roundtable_1.0.3_x64-setup.exe` (4.89 MiB, built from `e0ee014`). App data backed up at `C:\Users\brody\Documents\roundtable-backup-2026-12-01` (`Roaming: 114 files`, `Local: 342 files`). Because `A:\Program Files\Roundtable` requires Windows UAC elevation (blocked in non-interactive terminal), the owner runs the installer directly (or via an Administrator PowerShell) to replace the `85199ed` binary in `A:\Program Files\Roundtable`.
 - **Next session:** (1) Owner hand-checks `docs/TESTING-CHECKLIST.md` **4q** on the freshly installed app; (2) Pick the first batch from the owner-approved proposals in `docs/GEMINI-HANDOFF-2026-11-30.md` Section 7 (`R1-R7`, `F1-F6`, `U1-U5`); (3) Ask before pushing to GitHub.
 
 ---
