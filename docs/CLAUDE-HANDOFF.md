@@ -1,5 +1,11 @@
 # Claude handoff: read this first next session
 
+## 0b. Measured 3D fit check before review (2026-12-01)
+
+- **Why:** a Reviewer passed "fits the bed" three times for the laptop-stand STL (254 x 210 x 56.8 mm) from the Builder's notes; centred on a Bambu Lab P1S its front edge covers the 18 x 28 mm blocked area at the front-left of the plate.
+- **What:** `src/lib/print3d.js` `BEDS` now holds real printers (numbers from the Bambu Studio 02.09.00.89 profiles, sources in a comment; P1S/P1P/X1C/X1E are 250 mm high in the slicer profile, not 256) and `fitOnBed()` (convex hull of the model seen from above; tries centred, turned 180/90/270, then moved in 1 mm steps; 5 mm `FIT_MARGIN` first, then no margin = "tight" pass with a brim/skirt warning). `src/lib/workspace/fitGate.js` finds the printer in the project text, measures every .stl/.obj, and writes the Builder feedback / Reviewer facts / run note. `loop.js` runs it after the syntax gate (`measuredFit`); `plan.js` adds `REVIEW_FIT_RULE` (Reviewer) and `PRINT_FIT_RULE` (Lead). The Preview tab readout uses the same `fitOnBed`.
+- **Tests:** `tests/fitGate.test.js` (16), fixture `tests/fixtures/laptop-stand.stl` (copy of the real OpenSCAD export). Checklist section **4r**.
+
 ## 0a. NEWEST: Gemini continuation + owner office/planner/3D session, 2026-11-30 late night (read this first)
 
 **Full detailed notes:** `docs/GEMINI-HANDOFF-2026-11-30.md`

@@ -43,6 +43,7 @@ import { takeSuggestions, SUGGEST_HOW } from "../brain/suggest.js";
 import { seatSystem, takeBrainLookups, runLookups, takeBrainLearnings, processLearnings, lifelinesRemaining, PAID_LIFELINES } from "./seatBrain.js";
 import { friendlyError } from "../errors.js";
 import { syntaxProblems, gateFeedback } from "./syntaxGate.js";
+import { fitCheck, fitFacts, fitFeedback, fitRunNote, fitMatters, FIT_FILES } from "./fitGate.js";
 import { projectOutline } from "./outline.js";
 import { lessonDraft } from "./failureCoach.js";
 
@@ -88,6 +89,22 @@ export function resumeState(project) {
     project.run.pausedFor = "closed";
   }
   return project;
+}
+
+/**
+ * Roundtable's own measurement of the project's 3D models (fitGate.js fitCheck), or null when the project
+ * has no .stl/.obj file and isn't a 3D print project (then there's nothing to say about fitting a printer).
+ * The printer is looked for in the project's name and goal, printing.md and the readme.
+ */
+export async function measuredFit(project, deps) {
+  const rows = await deps.files.list();
+  const paths = rows.map(([p]) => p);
+  if (project.kind !== "print3d" && !paths.some((p) => FIT_FILES.test(p))) return null;
+  const texts = [project.name ?? "", project.goal ?? ""];
+  for (const p of paths.filter((x) => /^(printing\.md|readme(\.md|\.txt)?)$/i.test(x))) texts.push(await deps.files.read(p).catch(() => ""));
+  // Raw bytes when the file system can give them (binary STL); else the text reader, which is fine for text STL and OBJ.
+  const readBytes = deps.files.readBytes ? (p) => deps.files.readBytes(p) : (p) => deps.files.read(p);
+  return fitCheck(paths, readBytes, { projectText: texts.join("\n"), sizes: new Map(rows.map(([p, bytes]) => [p, bytes])) });
 }
 
 /**
@@ -536,6 +553,28 @@ async function doTask(project, deps, task) {
         continue;
       }
     }
+    // Free fit check (fitGate.js, $0, no AI): Roundtable measures the project's .stl/.obj files itself and checks
+    // them against the printer named in the project (its printable area, height and blocked areas, with a safety
+    // margin). A part that can't fit goes straight back to the Builder with the measured numbers; otherwise the
+    // Reviewer gets those numbers, so it never judges "fits the bed" from what the docs say.
+    let fit = null;
+    if (reviewer?.modelId) {
+      fit = await measuredFit(project, deps).catch(() => null);
+      if (fit?.pass === false && seat.role === "builder" && fitMatters(task, work.written)) {
+        task.round++;
+        task.gateFailed = "fit";
+        task.feedback = fitFeedback(fit);
+        task.lessonFrom ??= task.feedback;
+        say(project, deps, { from: "app", kind: "note", task: task.n, text: `Free fit check before review (no AI, $0): the model doesn't fit the printer, so task ${task.n} went straight back to the ${seat.name} instead of paying the ${reviewer.name} (round ${task.round} of ${run.cap}).\n${task.feedback}` });
+        await saveNow(project, deps);
+        continue;
+      }
+      const runNote = fitRunNote(fit);
+      if (runNote && runNote !== task.fitNoted) {
+        task.fitNoted = runNote; // said once, not again every round
+        say(project, deps, { from: "app", kind: "note", task: task.n, text: runNote });
+      }
+    }
     task.gateFailed = false;
     // Review
     if (!reviewer?.modelId) {
@@ -554,7 +593,7 @@ async function doTask(project, deps, task) {
     const notes = pendingNotes(project, reviewer);
     // A Builder's files are shown to the Reviewer, so its long explanation is clipped (it'd be paid for twice).
     const said = note ? `Its whole result is saved in ${note} (shown below).` : seat.role === "builder" ? clip(work.text, WORKER_TEXT_CHARS) : work.text;
-    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: said, workerHandoff: work.handoff }) + notes.text;
+    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: said, workerHandoff: work.handoff, fitFacts: fit ? fitFacts(fit) : "" }) + notes.text;
     // The Reviewer gets the person's rules ("(Reviewer)" and "(Every agent)"), corrections and its Brain slice
     // too; before, it judged with none of them and passed work that broke a rule. The question stays the same
     // every round, so the instructions do too (cheaper on rounds 2 and 3).
@@ -629,7 +668,7 @@ async function doTask(project, deps, task) {
   task.state = "failed";
   run.status = "stuck";
   // The last round's failures; when only the free syntax check failed (no Reviewer verdict), say that instead.
-  const failing = task.gateFailed ? ["the code has syntax errors (see the free check above)"] : (task.lastReview ?? []).filter((c) => !c.pass).map((c) => c.check);
+  const failing = task.gateFailed === "fit" ? ["the model doesn't fit the printer (see the free fit check above)"] : task.gateFailed ? ["the code has syntax errors (see the free check above)"] : (task.lastReview ?? []).filter((c) => !c.pass).map((c) => c.check);
   offerLesson(project, deps, task, "stuck"); // before the stuck message, so "what's failing" stays the last word
   say(project, deps, { from: "app", kind: "stuck", text: stuckMessage(task, failing, run.cap) });
   await saveNow(project, deps);

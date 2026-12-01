@@ -5,17 +5,45 @@
 //   parseGcode(text)   printer instructions (.gcode) -> the lines it prints, layer by layer,
 //                      plus the time and filament the slicer wrote at the top
 //   toView(...)        turn a 3D point into a point on the screen for a given angle
+//   fitOnBed(...)      will a model really print on a printer (area, height, blocked corner, margin)?
+//                      Used by the Preview tab and the free fit check before review (workspace/fitGate.js).
 // src/ui/preview3d.js draws them on a <canvas>.
 //
 // New idea used here: typed arrays (Float32Array, DataView). They hold plain numbers in one
 // block of memory, which is how binary files are laid out, and they use far less memory
 // than a normal array of numbers (a 25 MB model would otherwise slow a small laptop down).
 
-/** Print beds the person can pick (millimetres). w x d is the plate, h the most height. */
+/**
+ * Print beds and printers (millimetres). w x d is the printable area of the plate, h the most height.
+ * Plate positions are the slicer's: x to the right, y toward the back, 0,0 at the plate's FRONT-LEFT corner.
+ * blocked: areas of the plate the printer can't print on, as { x0, y0, x1, y1, where }.
+ * match: words in a project's text that name the printer (fitGate.js detectPrinter); the generic beds have none.
+ *
+ * Where the numbers come from: Bambu Studio's own printer profiles (version 02.09.00.89, in
+ * C:\Program Files\Bambu Studio\resources\profiles\BBL\machine):
+ *   "Bambu Lab P1S / P1P / X1 Carbon / X1E 0.4 nozzle.json" set bed_exclude_area 0x0, 18x0, 18x28, 0x28 (an
+ *     18 x 28 mm box at the front-left) and inherit fdm_bbl_3dp_001_common.json (printable_area 0..256 x 0..256),
+ *     which inherits fdm_machine_common.json (printable_height 250). So the slicer allows 250 mm high on these,
+ *     not the 256 in the brochure.
+ *   "Bambu Lab A1 0.4 nozzle.json": printable_height 256, bed_exclude_area empty, area 256 x 256 (inherited).
+ *   "Bambu Lab A1 mini 0.4 nozzle.json": printable_area 0..180 x 0..180, printable_height 180, no blocked area.
+ * Prusa MK4 / MK4S: not in this Bambu Studio install; 250 x 210 x 220 mm is Prusa's published build volume.
+ * The first two ids ("220", "256") are the older generic beds; keep them (the Preview tab saves the id).
+ */
 export const BEDS = [
-  { id: "220", label: "220 x 220 mm", w: 220, d: 220, h: 250 },
-  { id: "256", label: "256 x 256 mm", w: 256, d: 256, h: 256 },
+  { id: "220", label: "220 x 220 mm", name: "a generic 220 x 220 mm bed", w: 220, d: 220, h: 250, blocked: [] },
+  { id: "256", label: "256 x 256 mm", name: "a generic 256 x 256 mm bed", w: 256, d: 256, h: 256, blocked: [] },
+  { id: "bambu-p1s", label: "Bambu Lab P1S (256 x 256 mm)", name: "Bambu Lab P1S", w: 256, d: 256, h: 250, blocked: [{ x0: 0, y0: 0, x1: 18, y1: 28, where: "front-left" }], match: /\bp1s\b/i },
+  { id: "bambu-p1p", label: "Bambu Lab P1P (256 x 256 mm)", name: "Bambu Lab P1P", w: 256, d: 256, h: 250, blocked: [{ x0: 0, y0: 0, x1: 18, y1: 28, where: "front-left" }], match: /\bp1p\b/i },
+  { id: "bambu-x1e", label: "Bambu Lab X1E (256 x 256 mm)", name: "Bambu Lab X1E", w: 256, d: 256, h: 250, blocked: [{ x0: 0, y0: 0, x1: 18, y1: 28, where: "front-left" }], match: /\bx1e\b/i },
+  { id: "bambu-x1c", label: "Bambu Lab X1 Carbon (256 x 256 mm)", name: "Bambu Lab X1 Carbon", w: 256, d: 256, h: 250, blocked: [{ x0: 0, y0: 0, x1: 18, y1: 28, where: "front-left" }], match: /\bx1c\b|\bx1[\s-]*carbon\b|\bbambu(?:\s*lab)?\s*x1\b/i },
+  { id: "bambu-a1-mini", label: "Bambu Lab A1 mini (180 x 180 mm)", name: "Bambu Lab A1 mini", w: 180, d: 180, h: 180, blocked: [], match: /\ba1[\s-]*mini\b/i },
+  { id: "bambu-a1", label: "Bambu Lab A1 (256 x 256 mm)", name: "Bambu Lab A1", w: 256, d: 256, h: 256, blocked: [], match: /\ba1\b(?![\s-]*mini)/i },
+  { id: "prusa-mk4", label: "Prusa MK4 (250 x 210 mm)", name: "Prusa MK4", w: 250, d: 210, h: 220, blocked: [], match: /\bmk4s?\b/i },
 ];
+
+/** Room to leave between the part and every plate edge or blocked area (mm), for a brim, skirt or a slightly-off plate. */
+export const FIT_MARGIN = 5;
 
 /** High-contrast filament/material swatches for the 3D STL preview (Slate Grey is default). */
 export const MATERIALS = [
@@ -142,6 +170,221 @@ export function bedProblem(size, bed) {
   if (!flat) return `It's wider than the ${bed.label} bed.`;
   if (z > bed.h) return `It's taller than this printer can print (${bed.h} mm).`;
   return "";
+}
+
+// ---- Will a model really fit the plate? (fitOnBed: used by the free fit check before review and the Preview tab) ----
+//
+// New idea used here: a "convex hull". Picture pins at every corner of the model seen from above, and a
+// rubber band snapped around them: the band is the hull. The model's footprint always lies inside it, so
+// a hull that stays clear of a blocked area means the model does too. The plain box around the model is
+// a cruder outline: a tapered part (wide front, narrow back) can clear a corner that its box can't.
+//
+// The plate check then tries the places a person would put the part in the slicer: centred as the slicer
+// places it, turned 180/90/270 degrees and centred, then moved (in 1 mm steps, nearest to the centre first).
+
+/** Float noise, not a real overlap (a hundredth of a millimetre). */
+const FIT_EPS = 0.01;
+/** Turns to try, in the order they're suggested (180 first: it keeps the long side along the same axis). */
+const TURNS = [0, 180, 90, 270];
+
+/** The convex hull of 2D points [[x, y], ...]: its corners in order around the outline (Andrew's monotone chain). */
+export function convexHull(points) {
+  const pts = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (pts.length < 3) return pts;
+  // cross > 0: going o -> a -> b turns left. A corner that turns right (or goes straight) isn't on the hull.
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (list) => {
+    const out = [];
+    for (const p of list) {
+      while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], p) <= 0) out.pop();
+      out.push(p);
+    }
+    out.pop(); // the last point starts the other half
+    return out;
+  };
+  return [...half(pts), ...half([...pts].reverse())];
+}
+
+/** The model's outline seen from above: the hull of every corner's x, y (rounded to 1/100 mm, so repeats are dropped). */
+export function footprintOf(xyz) {
+  const seen = new Set();
+  const pts = [];
+  for (let i = 0; i + 2 < xyz.length; i += 3) {
+    const x = Math.round(xyz[i] * 100) / 100;
+    const y = Math.round(xyz[i + 1] * 100) / 100;
+    const key = `${x},${y}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pts.push([x, y]);
+  }
+  return convexHull(pts);
+}
+
+/** Points turned about Z by 0, 90, 180 or 270 degrees counterclockwise (seen from above). */
+function turnPoints(pts, turn) {
+  const t = { 0: ([x, y]) => [x, y], 90: ([x, y]) => [-y, x], 180: ([x, y]) => [-x, -y], 270: ([x, y]) => [y, -x] }[turn];
+  return pts.map(t);
+}
+
+/** An outline turned and moved so its box is centred on 0,0, with half its width and depth. */
+function centredShape(outline, turn) {
+  const pts = turnPoints(outline, turn);
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+  const moved = pts.map(([x, y]) => [x - cx, y - cy]);
+  return { turn, pts: moved, halfW: (Math.max(...xs) - Math.min(...xs)) / 2, halfD: (Math.max(...ys) - Math.min(...ys)) / 2 };
+}
+
+/**
+ * Does a convex outline (centred on 0,0, placed with its centre at px, py) overlap a rectangle?
+ * Two convex shapes don't touch when a straight line can be drawn between them ("separating axis" test):
+ * the lines worth trying are the rectangle's sides and each edge of the outline.
+ */
+function overlapsRect(shape, px, py, r) {
+  // Move the rectangle instead of every point of the outline (same answer, less work).
+  const x0 = r.x0 - px, x1 = r.x1 - px, y0 = r.y0 - py, y1 = r.y1 - py;
+  if (shape.halfW <= x0 + FIT_EPS || -shape.halfW >= x1 - FIT_EPS || shape.halfD <= y0 + FIT_EPS || -shape.halfD >= y1 - FIT_EPS) return false;
+  const corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const pts = shape.pts;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const nx = a[1] - b[1]; // the edge's normal: at right angles to it
+    const ny = b[0] - a[0];
+    const len = Math.hypot(nx, ny);
+    if (len < 1e-9) continue;
+    let pMin = Infinity, pMax = -Infinity, rMin = Infinity, rMax = -Infinity;
+    for (const p of pts) (pMin = Math.min(pMin, p[0] * nx + p[1] * ny)), (pMax = Math.max(pMax, p[0] * nx + p[1] * ny));
+    for (const c of corners) (rMin = Math.min(rMin, c[0] * nx + c[1] * ny)), (rMax = Math.max(rMax, c[0] * nx + c[1] * ny));
+    if (pMax <= rMin + FIT_EPS * len || rMax <= pMin + FIT_EPS * len) return false;
+  }
+  return true;
+}
+
+/** True when the shape, with its centre at px, py, stays `margin` mm clear of every blocked area. */
+function clearOfBlocked(shape, px, py, bed, margin) {
+  return (bed.blocked ?? []).every((b) => !overlapsRect(shape, px, py, { x0: b.x0 - margin, y0: b.y0 - margin, x1: b.x1 + margin, y1: b.y1 + margin }));
+}
+
+/** Where the centre can go so the box stays `margin` mm inside the plate: { lo: [x, y], hi: [x, y] }, or null. */
+function centreRange(shape, bed, margin) {
+  const lo = [margin + shape.halfW, margin + shape.halfD];
+  const hi = [bed.w - margin - shape.halfW, bed.d - margin - shape.halfD];
+  return lo[0] <= hi[0] + FIT_EPS && lo[1] <= hi[1] + FIT_EPS ? { lo, hi } : null;
+}
+
+/** Steps of 1 mm from the centre out to lo and hi (both ends included). */
+function stepsAround(centre, lo, hi) {
+  const out = [Math.min(Math.max(centre, lo), hi)];
+  for (let k = 1; centre - k > lo - 1 || centre + k < hi + 1; k++) {
+    if (centre + k < hi) out.push(centre + k);
+    if (centre - k > lo) out.push(centre - k);
+  }
+  if (!out.includes(lo)) out.push(lo);
+  if (!out.includes(hi)) out.push(hi);
+  return out;
+}
+
+/** The first place the shape fits (centred first, then moved, nearest to the centre), or null. */
+function findSpot(shapes, bed, margin, { moves = true } = {}) {
+  const cx = bed.w / 2;
+  const cy = bed.d / 2;
+  const ok = (s, x, y) => clearOfBlocked(s, x, y, bed, margin);
+  for (const s of shapes) if (centreRange(s, bed, margin) && ok(s, cx, cy)) return { shape: s, x: cx, y: cy };
+  if (!moves) return null;
+  for (const s of shapes) {
+    const range = centreRange(s, bed, margin);
+    if (!range) continue;
+    const xs = stepsAround(cx, range.lo[0], range.hi[0]);
+    const ys = stepsAround(cy, range.lo[1], range.hi[1]);
+    const spots = [];
+    for (const x of xs) for (const y of ys) spots.push([x, y, (x - cx) ** 2 + (y - cy) ** 2]);
+    spots.sort((a, b) => a[2] - b[2]);
+    for (const [x, y] of spots) if (ok(s, x, y)) return { shape: s, x, y };
+  }
+  return null;
+}
+
+const mm = (n) => `${(Math.round(n * 10) / 10).toFixed(1)}`;
+
+/** "the front-left 18 x 28 mm area" for each blocked area of a bed, joined with "and". */
+export function blockedText(bed) {
+  return (bed.blocked ?? []).map((b) => `the ${b.where ? `${b.where} ` : ""}${b.x1 - b.x0} x ${b.y1 - b.y0} mm area`).join(" and ");
+}
+
+/** True when the front of the placed shape is clearly narrower than its back (a tapered part's narrow end). */
+function narrowEndAtFront(shape) {
+  const widthNear = (atY) => {
+    const xs = shape.pts.filter((p) => Math.abs(p[1] - atY) <= 1).map((p) => p[0]);
+    return xs.length ? Math.max(...xs) - Math.min(...xs) : 0;
+  };
+  return widthNear(-shape.halfD) < widthNear(shape.halfD) - 1;
+}
+
+/** What to do in the slicer to place the part like `spot`, in plain words ("" when the slicer's own placement is fine). */
+function placementText(spot, bed) {
+  const s = spot.shape;
+  const steps = [];
+  if (s.turn === 180) steps.push(`turn it 180 degrees about Z${narrowEndAtFront(s) ? " so the narrow end faces the front" : " so the back faces the front"}`);
+  else if (s.turn) steps.push(`turn it ${s.turn} degrees counterclockwise about Z (seen from above)`);
+  const dx = spot.x - bed.w / 2;
+  const dy = spot.y - bed.d / 2;
+  if (dy > FIT_EPS) steps.push(`move it back ${mm(dy)} mm so its front edge is at least ${mm(spot.y - s.halfD)} mm from the front of the plate`);
+  if (dy < -FIT_EPS) steps.push(`move it forward ${mm(-dy)} mm so its back edge is at least ${mm(bed.d - spot.y - s.halfD)} mm from the back of the plate`);
+  if (dx > FIT_EPS) steps.push(`move it right ${mm(dx)} mm so its left edge is at least ${mm(spot.x - s.halfW)} mm from the left side of the plate`);
+  if (dx < -FIT_EPS) steps.push(`move it left ${mm(-dx)} mm so its right edge is at least ${mm(bed.w - spot.x - s.halfW)} mm from the right side of the plate`);
+  if (!steps.length) return "";
+  const text = steps.join(", then ");
+  return `In the slicer, ${text}${Math.abs(dx) <= FIT_EPS && Math.abs(dy) <= FIT_EPS ? " (keep it centred on the plate)" : ""}.`;
+}
+
+/**
+ * Will this model print on this bed? Measures the real triangles (not anyone's notes).
+ * @param {Float32Array|number[]} xyz  x,y,z numbers (parseStl's triangles, or a model's corners)
+ * @param {object} bed  an entry of BEDS
+ * @param {{ margin?: number, outline?: number[][] }} [o]  margin: mm to keep clear (FIT_MARGIN); outline: a hull already worked out
+ * @returns {{ fits: boolean, size: number[], bed: object, margin: number, reason?: "empty"|"tall"|"big"|"blocked",
+ *   problem?: string, turn?: number, moved?: boolean, tight?: boolean, spare?: number, note?: string, alternative?: string }}
+ *   note: what to do in the slicer ("" when the slicer's own centred placement is fine)
+ *   tight: it only fits with less than `margin` to spare; spare: mm to the nearest plate edge where it's placed
+ */
+export function fitOnBed(xyz, bed, { margin = FIT_MARGIN, outline = null } = {}) {
+  const size = boundsOf(xyz ?? []).size;
+  const base = { size, bed, margin };
+  if (!xyz?.length) return { ...base, fits: false, reason: "empty", problem: "It has no triangles, so there's nothing to measure." };
+  if (size[2] > bed.h + FIT_EPS) return { ...base, fits: false, reason: "tall", problem: `It's ${mm(size[2])} mm tall, but ${bed.name ?? bed.label} prints at most ${bed.h} mm high.` };
+  const hull = outline ?? footprintOf(xyz);
+  const shapes = TURNS.map((t) => centredShape(hull, t));
+  // The safety margin first; then with no margin at all ("it fits, but only just").
+  for (const m of margin > 0 ? [margin, 0] : [0]) {
+    const spot = findSpot(shapes, bed, m);
+    if (!spot) continue;
+    const s = spot.shape;
+    const spare = Math.min(spot.x - s.halfW, bed.w - spot.x - s.halfW, spot.y - s.halfD, bed.d - spot.y - s.halfD);
+    const tight = m < margin;
+    let note = placementText(spot, bed);
+    // Turned: say too whether moving it (without turning) also works, so the person can pick.
+    let alternative = "";
+    if (s.turn) {
+      const plain = findSpot([shapes[0]], bed, m);
+      if (plain) alternative = placementText(plain, bed).replace(/^In the slicer, /, "Or, without turning it, ");
+    }
+    if (tight) note = `${note ? `${note} ` : ""}It only fits with less than the ${margin} mm safety margin (${mm(Math.max(0, spare))} mm to the nearest plate edge), so turn off the brim and skirt.`;
+    return { ...base, fits: true, turn: s.turn, moved: spot.x !== bed.w / 2 || spot.y !== bed.d / 2, tight, spare, note, alternative };
+  }
+  const anyFits = shapes.some((s) => centreRange(s, bed, 0));
+  if (!anyFits) return { ...base, fits: false, reason: "big", problem: `It's ${mm(size[0])} x ${mm(size[1])} mm across, bigger than the ${bed.w} x ${bed.d} mm plate whichever way it's turned.` };
+  return { ...base, fits: false, reason: "blocked", problem: `It always covers ${blockedText(bed)} where this printer can't print, whichever way it's turned (0, 90, 180, 270 degrees) or moved on the plate.` };
+}
+
+/** One line for a readout: "Fits Bambu Lab P1S" / "Fits Bambu Lab P1S if turned..." / the problem. */
+export function fitSummary(fit) {
+  if (!fit.fits) return fit.problem;
+  const who = fit.bed.name ?? fit.bed.label;
+  if (!fit.note) return `Fits ${who} as the slicer places it (${mm(fit.spare)} mm to the nearest edge)`;
+  return `Fits ${who} only if placed right: ${fit.note}`;
 }
 
 /** "1h 2m 3s", "34m 5s", "1d 2h" (as slicers write it) -> seconds, or null. */
