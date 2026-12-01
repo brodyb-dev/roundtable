@@ -1,5 +1,34 @@
 # Claude handoff: read this first next session
 
+## 0a. NEWEST: Gemini continuation + owner office/planner/3D session, 2026-11-30 late night (read this first)
+
+**Full detailed notes:** `docs/GEMINI-HANDOFF-2026-11-30.md`
+**Obsidian & token-saving research:** `docs/research/obsidian-and-token-savings.md`
+**AI agent ecosystem, open-source GitHub links, context/safety loops & test matrix:** `docs/research/ai-agent-ecosystem-and-loops.md`
+
+**What was done after `da1026d`:**
+- Finished every leftover from section 0 below:
+  - Fixed the MEDIUM `isPrinterAction` / `printGate` security bypasses (`src/lib/workspace/gates.js`, `src/ui/chatTools.js`, `scripts/dev/pg.mjs` — printer servers now default to ASK unless strictly report/stop; pass-through nouns, hardware/temp words, dotted prefixes, and nested/command/gcode args all ask).
+  - Completed the interrupted code review over `c96cc04..da1026d` and fixed all 8 should-fixes (`paths.js` Windows device names, `state.js` `failureCoach: true`, `actions.js` `insideProject` + empty `find`, `servers.js` `BLOCKED_ENV` + `DYLD_*` parity, `syntaxGate.js` EOF regex / `++`/`--` / CRLF / `<script>` string & regex scanning, `failureCoach.js` YAML quoting & heading stop, `branch.js` `structuredClone`, `chatTools.js` timer & wording).
+  - Added `docs/TESTING-CHECKLIST.md` section **4q** and updated `READ.md` (owner guide).
+- Built all 8 owner requests via a 2-builder bake-off + Comparison Reviewer + Final Integrator + Final Verification Reviewer (**PASS**, 0 regressions, zero emoji, zero new deps, Claude's exact vanilla JS/Rust style preserved):
+  1. **Ambient & persistent office:** live ambient office on Projects Welcome screen (`folder: "__ambient__"`); Team view stays up across idle/planning/ready/running/done (auto-switches to Output only on Lead questions).
+  2. **Smooth human-like NPC movement:** `smoothPath()` string-pulling, `walkFacing()` `1.35x` diagonal hysteresis, `advanceAlong()` ease-in/out + 6-unit lookahead + `0.25s` `faceHold`, 4-beat stride.
+  3. **Pixel-art fixes:** Captain America's shield crisp 5-point star polygon inside `7.8/5.8/4.1` rings; solid steel fridge (narrowed kitchen window `214..226`, replaced post-furniture `evenodd` night window cutout with uniform night wash).
+  4. **Team board note cards:** pencil Edit button + `⟷` link handle on every card, inline `+ Add agent` card on `.r-team`.
+  5. **Lead completion & whiteboard cue:** Lead done status `"Results published"` (`RESULTS PUBLISHED` pill + `Check Output` CTA), green dot on `Output` button, clickable office `Results published · Check Output` bubble (on `zoomer`, WCAG-valid), whiteboard `[x] Results: check Output`.
+  6. **Planning-phase note cards (`run.status === "ready"`):** inline AI pickers and full per-seat task editors embedded inside the note cards (Lead, team seats, You, Unassigned fallback without `data-key`), collapsing back to clean regular note cards once running/done.
+  7. **3D Print Studio & Bambu Studio:** **Download .stl/.gcode**, **Save PNG** (2x opaque snapshot), **Open in Bambu Studio** (Rust `project_open_file` optional `slicer` checks standard Windows Bambu Studio install dirs with clean default-slicer fallback), plus inline 3D preview & buttons on `resultCard`.
+  8. **Visitor door lifecycle:** pure state machine (`away -> entering -> visiting -> leaving -> away`) through `DOOR_ENTRY = { x: 2, y: 67 }` with smooth fade and wall fading; never swaps character in place.
+
+**State right now:**
+- **Tests:** `npm test` **797 / 797**, `cargo test` **62 passed + 1 ignored**, `npm run build` OK, `npm run test:ui` **133 / 133**, `node scripts/dev/pg.mjs` 100% pass, visual screenshots verified.
+- **Git:** committed LOCALLY on `master`. **NOT pushed** (`origin/master` is still `c96cc04`). Ask the owner before pushing.
+- **Installed app:** `A:\Program Files\Roundtable` is still on `85199ed`. Rebuild (`npx tauri build --bundles nsis`) and clean-install when the owner wants to test the new features on desktop.
+- **Next session:** (1) Rebuild & clean-install if the owner wants to test `4q`; (2) Owner hand-checks `docs/TESTING-CHECKLIST.md` **4q**; (3) Review `docs/research/obsidian-and-token-savings.md` quick wins (3 real Brain/Obsidian bugs + multi-block Claude prompt caching) and agree on the next fix list before touching code; (4) Ask before pushing to GitHub.
+
+---
+
 ## 0. NEWEST: audit session, 2026-11-30 late night (read this first)
 
 **What the owner asked:** apply Gemini's audit (all of P0-P3, incl. 3D Print Studio) and the owner's 3 next-time notes, clean up the folder, clean install on this PC, write the handoff, and **do NOT push to GitHub until the owner says** (GitHub is the backup).
