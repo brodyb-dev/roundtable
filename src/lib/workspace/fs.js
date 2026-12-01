@@ -21,12 +21,18 @@ const tauriIO = {
   readMeta: (folder) => invoke("project_meta_read", { folder }),
   writeMeta: (folder, text) => invoke("project_meta_write", { folder, text }),
   openFolder: (folder = "") => invoke("project_open", { folder }),
+  /** Open a 3D model or G-code file with the app Windows uses for it ("Open in slicer"). */
+  openInApp: (folder, path) => invoke("project_open_file", { folder, path }),
+  /** A file's raw bytes (an ArrayBuffer), for the 3D preview. */
+  readBytes: (folder, path) => invoke("project_read_bytes", { folder, path }),
   exportZip: (folder) => invoke("project_export_zip", { folder }),
   run: (folder, program, args, runId) => invoke("project_run", { folder, program, args, runId }),
   stopRun: (runId) => invoke("project_run_stop", { runId }),
   checkpoint: (folder, label, paths = null) => invoke("checkpoint_save", { folder, label, paths }),
   listCheckpoints: (folder) => invoke("checkpoint_list", { folder }),
   restoreCheckpoint: (folder, id) => invoke("checkpoint_restore", { folder, id }),
+  /** "Try another way": a new project folder with the files from before checkpoint `id`. Returns its folder name. */
+  branchCheckpoint: (folder, id) => invoke("checkpoint_branch", { folder, id }),
   /** The Preview tab's address for a file (Windows uses http://<scheme>.localhost). */
   previewUrl(folder, path = "index.html") {
     const file = path.split("/").map(encodeURIComponent).join("/");
@@ -130,6 +136,22 @@ export function memoryIO(start = {}) {
       metas.set(folder, text);
     },
     async openFolder() {},
+    opened: [], // files "opened in their app", for tests
+    async openInApp(folder, path) {
+      if (!/\.(stl|3mf|obj|amf|step|stp|gcode|bgcode)$/i.test(String(path))) throw new Error("Roundtable only opens 3D model and G-code files this way.");
+      if (!project(folder).has(safe(path))) throw new Error(`${path} isn't in the project any more.`);
+      this.opened.push(`${folder}/${path}`);
+    },
+    async readBytes(folder, path) {
+      const files = project(folder);
+      const p = safe(path);
+      if (!files.has(p)) throw new Error(`${p} isn't in the project any more.`);
+      // The stand-in keeps bytes as a "binary string" (one character per byte).
+      const text = files.get(p);
+      const bytes = new Uint8Array(text.length);
+      for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i) & 0xff;
+      return bytes.buffer;
+    },
     async exportZip(folder) {
       project(folder);
       return `Downloads/${folder}.zip`;
@@ -167,6 +189,26 @@ export function memoryIO(start = {}) {
         for (const p of [...files.keys()]) if (!kept.has(p)) (files.delete(p), changed.push(p));
       }
       return changed;
+    },
+    async branchCheckpoint(folder, id) {
+      // Like checkpoint_branch in Rust: copy the files, then put back every checkpoint from the newest down to `id`.
+      const list = checkpoints.get(folder) ?? []; // newest first
+      const at = list.findIndex((c) => c.id === id);
+      if (at < 0) throw new Error("That checkpoint isn't there any more.");
+      const copy = new Map(project(folder));
+      for (const entry of list.slice(0, at + 1)) {
+        for (const f of entry.files) {
+          if (f.text === null) copy.delete(f.path);
+          else copy.set(f.path, f.text);
+        }
+        if (entry.kind === "all") {
+          const kept = new Set(entry.files.map((f) => f.path));
+          for (const p of [...copy.keys()]) if (!kept.has(p)) copy.delete(p);
+        }
+      }
+      const name = await this.createProject(`${folder.slice(0, 50).replace(/[-_]+$/, "")}-try`);
+      projects.set(name, copy);
+      return name;
     },
     previewUrl() {
       return null; // no preview address outside the desktop app; the Preview tab shows the page's text instead

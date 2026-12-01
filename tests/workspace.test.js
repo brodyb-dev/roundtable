@@ -637,6 +637,6 @@ test("openscad may run (after Approve) only as -o out.stl model.scad, with files
 });
 
 test("ready-made tool servers are local programs with what they need written out", () => {
-  assert.equal(MCP_PRESETS.length, 4);
+  assert.equal(MCP_PRESETS.length, 6); // + OctoPrint and Moonraker (3D Print Studio, 2026-11-30)
   for (const p of MCP_PRESETS) assert.ok(p.name && p.command && p.needs && p.what, p.id);
 });

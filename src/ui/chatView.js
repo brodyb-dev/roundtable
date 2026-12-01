@@ -1149,7 +1149,8 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
     // Tools from Settings > Tools (MCP). Discussion turns don't get tools.
     // Tools (MCP) code is only loaded when a tool server is switched on.
     const toolMod = !messagesOverride && (state.settings.mcpServers ?? []).some((s) => s.on) ? await import("./chatTools.js") : null;
-    const tooling = toolMod ? await toolMod.chatTools(chat) : { tools: [], servers: [] };
+    // role: servers kept to other seats (Settings > Tools) aren't offered to this agent.
+    const tooling = toolMod ? await toolMod.chatTools(chat, { role: persona ? roleOf(persona) : null }) : { tools: [], servers: [] };
     const system = [systemWithBrain(instructions, steady, { suggest }), tooling.prompt].filter(Boolean).join("\n\n");
     const sendOnce = (msgs) =>
       send({

@@ -1,7 +1,9 @@
 // servers.js – connections to MCP tool servers (Settings > Tools).
 //
 // A server is saved in settings.mcpServers as
-//   { id, name, kind: "http" | "stdio", url?, command?, on, projects: [] }
+//   { id, name, kind: "http" | "stdio", url?, command?, on, projects: [], roles?: [], env?: {} }
+// `roles` empty = every seat; otherwise only agents with those roles get its tools.
+// `env`: plain program settings (like PRINTER_HOST=octopi.local), never secrets.
 // The access token (if any) is saved with the API keys as "mcp:<id>"; a local
 // program's key (NAME=value, optional) as "mcpenv:<id>".
 // `projects` empty = every chat; otherwise only chats/projects with those names.
@@ -23,7 +25,50 @@ export const MCP_PRESETS = [
   { id: "freecad", name: "FreeCAD (CAD)", command: "uvx freecad-mcp --only-text-feedback", needs: "uv (Python), FreeCAD, and the FreeCAD MCP addon running inside FreeCAD", what: "Make and change parts in FreeCAD. It can also run Python code inside FreeCAD." },
   { id: "excel", name: "Excel files", command: "npx --yes @negokaz/excel-mcp-server", needs: "Node.js 20 or newer", what: "Read and write .xlsx spreadsheets: sheets, values and formulas." },
   { id: "word", name: "Word documents", command: "uvx --from office-word-mcp-server word_mcp_server", needs: "uv (Python)", what: "Create and edit .docx documents: headings, tables and formatting." },
+  // 3D printers on your network (mcp-3d-printer-server 1.2.81 on npm, checked 2026-11-30; one
+  // package for both, PRINTER_TYPE picks which). The printer's address goes in "Program settings",
+  // its API key in "Key for the program" (API_KEY=..., locked with your keys). Starting, heating or
+  // moving the printer always asks you first (printGate in workspace/gates.js).
+  {
+    id: "octoprint",
+    name: "OctoPrint (3D printer)",
+    command: "npx --yes mcp-3d-printer-server@1.2.81",
+    env: { PRINTER_TYPE: "octoprint", PRINTER_HOST: "octopi.local", PRINTER_PORT: "80" },
+    needs: "Node.js 20 or newer, and OctoPrint running on your network (its API key from OctoPrint > Settings > API)",
+    what: "See the printer's status, upload G-code and, only after you say yes each time, start a print or heat the printer.",
+  },
+  {
+    id: "moonraker",
+    name: "Klipper / Moonraker (3D printer)",
+    command: "npx --yes mcp-3d-printer-server@1.2.81",
+    env: { PRINTER_TYPE: "klipper", PRINTER_HOST: "mainsailos.local", PRINTER_PORT: "7125" },
+    needs: "Node.js 20 or newer, and Moonraker running on your network (Mainsail or Fluidd)",
+    what: "See the printer's status, upload G-code and, only after you say yes each time, start a print or heat the printer.",
+  },
 ];
+
+/**
+ * Pure: read "Program settings": one NAME=value per line (blank lines skipped).
+ * These are plain settings like a printer's address, kept in the settings file, so the
+ * Key field (locked) is for secrets. Returns the first problem in plain words, or "".
+ * @returns {{ env: object, error: string }}
+ */
+export function parseEnvLines(text) {
+  const env = {};
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const one = parseEnvLine(line);
+    if (one.error) return { env: {}, error: `Program settings: ${one.error}` };
+    Object.assign(env, one.env);
+  }
+  return { env, error: "" };
+}
+
+/** Pure: a server's program settings as text for the form ("NAME=value" lines). */
+export const envText = (env) =>
+  Object.entries(env ?? {})
+    .map(([k, v]) => `${k}=${v}`)
+    .join("\n");
 
 /** A server's access token is kept with the API keys (locked on Windows), never in settings. */
 const tokenOf = (server) => state.apiKeys?.[`mcp:${server.id}`] ?? "";
@@ -75,9 +120,30 @@ const slug = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").re
 /** The short name the AI uses for a server ("GitHub tools" -> "github_tools"). */
 export const serverHandle = (server) => slug(server.name);
 
-/** Servers that apply to a chat (on, and either for all projects or for this one). */
-export function serversFor(all, projectName = null) {
-  return (all ?? []).filter((s) => s.on && (!s.projects?.length || (projectName && s.projects.includes(projectName))));
+/**
+ * Seat roles a server can be kept to (Settings > Tools > "Only for these seats").
+ * "custom" is every other agent (one the person made).
+ */
+export const SEAT_SCOPES = [
+  { role: "lead", label: "Lead" },
+  { role: "builder", label: "Builder" },
+  { role: "reviewer", label: "Reviewer" },
+  { role: "researcher", label: "Researcher" },
+  { role: "custom", label: "Other agents" },
+];
+
+/**
+ * Servers that apply to a chat: on; for all projects or for this one; and for every seat or
+ * for this seat's role. A server's `roles` empty (the default, and every server saved before
+ * this setting) = every seat. Only the servers kept here have their tool lists sent to the AI,
+ * so keeping a server to the seats that need it saves those tokens on every other seat's turn.
+ * @param {object[]} all  settings.mcpServers
+ * @param {string|null} [projectName]
+ * @param {string|null} [role]  the answering agent's role ("builder"); null = a plain chat with
+ *   no agent, which gets every server (seat scoping is about agents' seats)
+ */
+export function serversFor(all, projectName = null, role = null) {
+  return (all ?? []).filter((s) => s.on && (!s.projects?.length || (projectName && s.projects.includes(projectName))) && (!s.roles?.length || !role || s.roles.includes(role)));
 }
 
 // ---------- local (stdio) ----------
