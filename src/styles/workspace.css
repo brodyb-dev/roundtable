@@ -443,9 +443,68 @@
 }
 .ws-composer {
   display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2) var(--s4) var(--s3);
+  border-top: 1px solid var(--divider);
+}
+.ws-composer-row {
+  display: flex;
   gap: var(--s2);
   align-items: flex-end;
-  padding: var(--s3) var(--s4) var(--s4);
+}
+.ws-compose-to {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  font-size: 12.5px;
+}
+.ws-compose-label {
+  font-size: 12px;
+}
+.ws-compose-hint {
+  font-size: 12px;
+  margin-left: auto;
+}
+.ws-questions-card {
+  max-width: 820px;
+  border: 1px solid var(--spark);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  padding: var(--s3);
+  display: grid;
+  gap: 8px;
+}
+.ws-questions-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--spark);
+}
+.ws-questions-body {
+  font-size: 13.5px;
+}
+.ws-questions-body p:first-child,
+.ws-questions-body ol:first-child {
+  margin-top: 0;
+}
+.ws-questions-body p:last-child,
+.ws-questions-body ol:last-child {
+  margin-bottom: 0;
+}
+.ws-questions-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  font-size: 12.5px;
+}
+.ws-office-bub.is-warn {
+  border-color: var(--spark);
+  color: var(--spark);
 }
 .ws-input {
   flex: 1;
