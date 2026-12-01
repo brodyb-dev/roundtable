@@ -1,27 +1,41 @@
 # Claude handoff: read this first next session
 
-## 0. NEWEST: audit session, 2026-11-30 late night (session stopped early, owner tired)
+## 0. NEWEST: audit session, 2026-11-30 late night (read this first)
 
-The owner asked: apply Gemini's audit (`docs/audit-2026-11-30/`, all of P0-P3, owner OK'd every P3 extra incl. 3D Print Studio) and the owner's notes (`docs/next-time/`), clean up the folder, then confirm it runs with a **clean install on this PC**, write handoff docs, and **do NOT push to GitHub until the owner says** (GitHub is the backup).
+**What the owner asked:** apply Gemini's audit (all of P0-P3, incl. 3D Print Studio) and the owner's 3 next-time notes, clean up the folder, clean install on this PC, write the handoff, and **do NOT push to GitHub until the owner says** (GitHub is the backup).
 
-**Committed locally (NOT pushed; origin/master is still c96cc04):**
-- 8625031 Rust security (P1-1) | 85086e9 providers/MCP/prompt cache, Ollama num_ctx (P1-2) | b142612 rules reach every seat, spend limits, workspace fixes (P0-1, P0-2, P1-3) | 06778cf UI leaks + dead code (P2) | e580006 repo tidy (old docs to `docs/archive/`, patch files/draft/zip removed; still in git history) | f91b33b office + Brain annex (owner notes: walk facing, annex hub links) | f3b78eb learning + harness + "Explain this failure" chat | 3c3f7b1 3D Print Studio, per-seat MCP scoping, "Try another way" from a checkpoint.
-- At 3c3f7b1: npm test 778/778, cargo test 60 + 1 ignored, build OK, test:ui 133/133.
+**State right now:**
+- All work committed LOCALLY on master (8625031..HEAD). **NOT pushed**: origin/master is still c96cc04. Ask before pushing.
+- **Installed:** clean install (silent uninstall + silent NSIS install, both with `-Verb RunAs`) of 1.0.3 built at 85199ed, to `A:\Program Files\Roundtable`. Launched OK (47 MB RAM at start); settings (73 files) and Brain (25 notes) kept.
+- **Backup taken before the install:** `C:\Users\brody\Documents\roundtable-backup-2026-11-30-audit` (Roaming, Local, Brain, Projects; 452 files).
+- Tests at 85199ed: npm test 779/779, cargo test 61 + 1 ignored, build OK; test:ui 133/133 (last run at 3c3f7b1).
 
-**Unfinished when the session stopped (do these first, in order):**
-1. **Security fixes in progress (uncommitted, may be half done):** an automated review flagged 3 issues in 3c3f7b1. Check `git status`/`git diff`; finish and test them:
-   - HIGH `src-tauri/src/project_fs.rs` slicer args: Prusa `--load` takes ONE path but the check splits on `;`. Split only for Orca `--load-settings`/`--load-filaments`; refuse `;` in any single slicer path (Rust and JS `slicerArgsProblem`).
-   - MEDIUM `src/lib/workspace/gates.js` printGate: printer action words anywhere in a tool name must trigger the gate (READ_ONLY_FIRST exemption lets `get_and_start_print` through); and `if (about && !PRINTER_HINT.test(about)) return null;` fails open: always ask when name/args match.
-2. **Independent `reviewer` pass over c96cc04..HEAD** was started but its result was not received. Run it again, fix blockers/should-fixes.
-3. Then: back up app data (a fresh backup is already at `C:\Users\brody\Documents\roundtable-backup-2026-11-30-audit`, 452 files: Roaming, Local, Brain, Projects), build (`npx tauri build --bundles nsis`), **clean install** (uninstall + silent NSIS install, both need `-Verb RunAs`; data kept), launch and smoke-check.
-4. Update `READ.md` (owner guide) and `docs/TESTING-CHECKLIST.md` with a section 4q for the new features (list below); delete the three `docs/next-time/2026-11-30-*.md` notes once the owner confirms the fixes on screen.
-5. Ask the owner before pushing.
+**What was built (one commit each):**
+- 8625031 Rust security: git/openscad path checks, symlink guards, MCP env denylist, cancellable CLI timer, merged base64 decoder.
+- 85086e9 Providers/MCP/prompt cache: **Ollama num_ctx by RAM** (it was silently cutting prompts at about 2k tokens; proved live), cache-hit billing, safe stream parsing, MCP SSE/ping/disconnect, steady chat system prompt.
+- b142612 Rules reach every seat (mandatory rules block never evicted, newest corrections kept), sub-cent spend limits, unknown-price handling, rt-edit order, @builder-2, queue fixes.
+- 06778cf UI leaks + dead code (topbar ticker, AGENT_PORTRAITS, layoutMap etc. removed); the agent-mode CLI Builder gets seat rules.
+- e580006 and 04fd1ea Repo tidy: old docs in `docs/archive/` (index in its README); applied patches, zip and drafts removed; Gemini's audit folder, docs/reference and the 3 solved next-time notes deleted after being applied (all in git history: `git show c96cc04..04fd1ea --stat`).
+- f91b33b Office (people face the way they walk, readable boards + reader cards + token sparkline, pixel fixes) and Brain annex (tethers to Core, labels, live line, click a dot to open, real project folder).
+- f3b78eb Learning (newest dated notes win ties, learnings/ reused, lesson suggestions after hard tasks, free "Test my rules" on Train), "Explain this failure" chat on stuck tasks (Settings toggle), free syntax gate before review, project outline, Brain health check.
+- 3c3f7b1 3D Print Studio (.stl/.gcode preview, Open in slicer, prusa-slicer/orca allowlists, OpenSCAD picture flags, OctoPrint/Moonraker presets, printGate), per-seat MCP scoping, "Try another way" from a checkpoint.
+- 85199ed Security fixes from the automated review: Prusa `--load` is one path and list separators are refused in slicer paths; printGate always asks when a tool name or args look like start/heat/move, whatever the server description says.
+
+**Next session, in order:**
+1. Run the `reviewer` over c96cc04..HEAD (a run was started but stopped before reporting). Fix blockers and should-fixes, commit.
+2. Write `docs/TESTING-CHECKLIST.md` section 4q and add the new features to `READ.md` (owner guide).
+3. The owner hand-checks the installed app; fix what they find, rebuild, clean install.
+4. Ask the owner before pushing.
 
 **New things to hand-check (TESTING-CHECKLIST 4q, to write):** office people face the way they walk; whiteboard/token board reader cards + sparkline; Brain annex tethers, labels, live line, click a dot opens the note; "Explain this failure" button on stuck tasks (opens a chat); lesson suggestion buttons after a fix round; Train "Test my rules" (Ollama only); Brain "Check Brain health"; .stl/.gcode preview + Open in slicer; MCP "Only for these seats"; printer presets ask every time; Checkpoints "Try another way"; sub-cent spend limit ($0.005).
 
 **Behavior changes the owner should know:** unknown-price AI blocks the first @message send (send again to go ahead); old chat attachments past 2 turns and old tool outputs are trimmed (note says to re-attach); Team Reviewer steps get attachments only if their task names the file; office zoom resets after leaving Projects; Workspace seats still get no MCP tools (only chat agents do; owner decision).
 
-**Known leftovers:** "Use as new goal" button (Mockup 4) and "Slice"/"Send to printer" buttons (Mockup 5) not built; failure-coach paid follow-ups aren't counted in project spend; burn sparkline history is memory-only; `failureCoach` not in DEFAULT_SETTINGS (treated as on); `src/lib/brain/paths.js` lacks the device-name check Rust has.
+**Known leftovers:** "Use as new goal" button (Mockup 4) and "Slice"/"Send to printer" buttons (Mockup 5) not built; failure-coach paid follow-ups aren't counted in project spend; burn sparkline history is memory-only; `failureCoach` not in DEFAULT_SETTINGS (treated as on); `src/lib/brain/paths.js` lacks the device-name check Rust has; wall-board text is still small at 1x zoom (the reader cards are the readable view).
+
+**Audit claims that were wrong:** checkpoints are file copies, not git; Workspace seats never had MCP tools; `fetch -u` is harmless (only clone/ls-remote `-u` are refused); only the 5 code-loading PYTHON* env names are blocked.
+
+**Dev helpers from this session:** `scripts/dev/` (screenshots, free Ollama checks; see its README), before/after screenshots in `docs/screenshots/2026-11-30/`, the shared builder brief in `docs/archive/builder-brief-2026-11-30.md`. Workflow that worked: one shared brief file plus parallel `software-engineer` builders with strict file ownership; the manager commits each batch. Pitfall again: Python heredocs in Git Bash break on backslashes; use the Edit tool for docs.
 
 ---
 
