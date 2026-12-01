@@ -67,7 +67,7 @@ export const OBSTACLES = [
   { x: 172, y: 130, w: 14, d: 14 }, // the copier, at the end of the wall
   { x: 4, y: 82, w: 8, d: 8 }, // the approvals tray
   { x: 66, y: 22, w: 7, d: 8 }, // the pile of failed checks, by the Lead's door
-  { x: 67, y: 1, w: 6, d: 5 }, // the laser sword stand, against the back wall
+  { x: 65, y: 6, w: 4, d: 4 }, // the laser sword stand, by the Lead's office wall (clear of Desk 1 on screen)
   { x: 196, y: 0, w: 40, d: 10 }, { x: 240, y: 0, w: 16, d: 12 }, // kitchen counter, fridge
   { x: 193, y: 40, w: 10, d: 30 }, { x: 212, y: 49, w: 12, d: 14 }, // couch, coffee table (a gap before the arcade)
   { x: 228, y: 98, w: 22, d: 12 }, // dining table
@@ -84,7 +84,7 @@ export const OBSTACLES = [
  * x, y, z: where the hover point is (office units).
  */
 export const OFFICE_NODS = [
-  { id: "towel", x: 197, y: 42, z: 13, tip: "A towel, folded on the couch, with 42 on it. Never travel without one." },
+  { id: "towel", x: 197, y: 68, z: 10, tip: "A towel, folded on the couch, with 42 on it. Never travel without one." },
   { id: "dinos", x: 140, y: 110, z: 10, tip: "Two toy dinosaurs on the meeting table, mid-argument." },
   { id: "cube", x: 155, y: 137, z: 6, tip: "A grey weighted cube with a pink heart. It just sits there, being supportive." },
   { id: "terminal", x: 246, y: 101, z: 13, tip: "An old green-screen terminal. The numbers on it feel scary for no reason." },
@@ -461,8 +461,9 @@ function wrap(text, width) {
  * whole goal (or its short version) is on the board, so the page can offer to shorten it.
  * @returns {{ lines: string[], fits: boolean }}
  */
-export function whiteboardLines(text, { width = 24, lines = 6 } = {}) {
-  const clean = String(text ?? "").replace(/\s+/g, " ").trim().toUpperCase();
+export function whiteboardLines(text, { width = 24, lines = 6, upper = true } = {}) {
+  const words = String(text ?? "").replace(/\s+/g, " ").trim();
+  const clean = upper ? words.toUpperCase() : words; // the office's board uses mixed case (easier to read when small)
   if (!clean) return { lines: [], fits: true };
   const full = wrap(clean, width);
   if (full.length <= lines) return { lines: full, fits: true };
@@ -471,6 +472,66 @@ export function whiteboardLines(text, { width = 24, lines = 6 } = {}) {
   const cut = short.slice(0, lines);
   cut[lines - 1] = `${cut[lines - 1].slice(0, width - 3).trimEnd()}...`;
   return { lines: cut, fits: false };
+}
+
+/** The status words of a task, as on the plan tab (for the whiteboard's reader card). */
+export const TASK_STATE_WORDS = { todo: "TO DO", working: "WORKING", review: "REVIEW", passed: "PASSED", failed: "FAILED", yours: "YOUR TURN", "needs-you": "NEEDS YOU" };
+
+/**
+ * Pure: the plan as it is written on the office whiteboard: a title ("PLAN (1 / 3 done)") and up to
+ * `rows` task lines, "[x]" done, "[>]" being worked on or checked, "[ ]" still to do. With more tasks
+ * than rows, the lines shown are the ones around the task being worked on (the board can't scroll).
+ * `current`: the index of the task being worked on (else the first one not passed); `finished`: the run is done.
+ * @returns {{ title: string, lines: {text: string, mark: "x"|">"|" "}[] }}
+ */
+export function planBoard(tasks = [], { rows = 4, current = null, finished = false } = {}) {
+  const done = tasks.filter((t) => t.state === "passed").length;
+  const markOf = (t) => (t.state === "passed" ? "x" : ["working", "review"].includes(t.state) ? ">" : " ");
+  const now = current ?? tasks.findIndex((t) => t.state !== "passed");
+  const start = Math.max(0, Math.min(tasks.length - rows, (now < 0 ? tasks.length : now) - 1));
+  const lines = tasks.slice(start, start + rows).map((t) => ({ text: `[${markOf(t)}] ${t.n}. ${String(t.title ?? "").slice(0, 60)}`, mark: markOf(t) }));
+  return { title: finished || (tasks.length && done === tasks.length) ? "PLAN: all done!" : `PLAN (${done} / ${tasks.length} done)`, lines };
+}
+
+// ---------- walking: which way a person faces ----------
+
+/**
+ * Pure: the facing for a step of (dx, dy) office units, so people always walk forward (owner note 2026-11-30).
+ * The four facings, as seen on screen:
+ *   "l" +y (down-left, toward you: face and badge show)   "r" +x (down-right: face shows)
+ *   "b" -y (up-right, away from you: back of the head)    "u" -x (up-left, away: back of the head, turned a quarter)
+ * A step too small to tell keeps the previous facing (no flicker while standing still).
+ */
+export function walkFacing(dx, dy, prev = "l") {
+  if (Math.abs(dx) + Math.abs(dy) <= 0.01) return prev;
+  if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? "r" : "u";
+  return dy > 0 ? "l" : "b";
+}
+
+/** Pure: true for the two facings that turn away from the viewer (no eyes, badge or visor glint drawn). */
+export const facesAway = (facing) => facing === "b" || facing === "u";
+
+// ---------- the token board's burn-rate graph ----------
+
+export const BURN_POINTS = 24;
+
+/**
+ * Pure: a sparkline (a tiny line graph) of tokens used per step, like a stock tracker.
+ * `history` is a list of token counts (one per AI call or update), oldest first; only the last
+ * BURN_POINTS are drawn. Returns SVG-ready numbers for a `width` x `height` box (y grows down).
+ * @returns {{ points: string, area: string, last: {x: number, y: number}|null, max: number, count: number, rising: boolean }}
+ */
+export function tokenSparkline(history = [], { width = 100, height = 30, pad = 2 } = {}) {
+  const vals = (history ?? []).map((v) => Math.max(0, Number(v) || 0)).slice(-BURN_POINTS);
+  if (!vals.length) return { points: "", area: "", last: null, max: 0, count: 0, rising: false };
+  const max = Math.max(...vals) || 1;
+  const stepX = vals.length > 1 ? (width - 2 * pad) / (vals.length - 1) : 0;
+  const r1 = (n) => Math.round(n * 10) / 10;
+  const pts = vals.map((v, i) => ({ x: r1(pad + i * stepX), y: r1(height - pad - (v / max) * (height - 2 * pad)) }));
+  if (pts.length === 1) pts.unshift({ x: pad, y: pts[0].y }); // one value: a flat line, not a lone dot
+  const points = pts.map((p) => `${p.x},${p.y}`).join(" ");
+  const area = `M ${pts[0].x} ${height - pad} L ${pts.map((p) => `${p.x} ${p.y}`).join(" L ")} L ${pts.at(-1).x} ${height - pad} Z`;
+  return { points, area, last: pts.at(-1), max: Math.max(...vals), count: vals.length, rising: vals.length > 1 && vals.at(-1) >= vals.at(-2) };
 }
 
 // ---------- small talk: short random phrases the office people say now and then ----------
@@ -529,10 +590,10 @@ export function officePhrase(tone, rand = Math.random) {
 /**
  * Pure: the numbers for the office's stock-market-style token board, from a project's per-AI usage
  * ({ modelId: { inTok, outTok, cost } }). Rows are sorted by tokens, biggest first.
- * @returns {{ total: number, cost: number, rows: {label: string, tokens: number}[] }}
+ * @returns {{ total: number, cost: number, rows: {id: string, label: string, tokens: number, cost: number}[] }}
  */
 export function tokenBoard(usage = {}, labelOf = (id) => id) {
-  const rows = Object.entries(usage ?? {}).map(([id, u]) => ({ label: labelOf(id) ?? id, tokens: (u?.inTok ?? 0) + (u?.outTok ?? 0), cost: u?.cost ?? 0 })).filter((r) => r.tokens > 0).sort((a, b) => b.tokens - a.tokens);
+  const rows = Object.entries(usage ?? {}).map(([id, u]) => ({ id, label: labelOf(id) ?? id, tokens: (u?.inTok ?? 0) + (u?.outTok ?? 0), cost: u?.cost ?? 0 })).filter((r) => r.tokens > 0).sort((a, b) => b.tokens - a.tokens);
   return { total: rows.reduce((n, r) => n + r.tokens, 0), cost: rows.reduce((n, r) => n + r.cost, 0), rows };
 }
 
