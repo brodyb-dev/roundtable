@@ -20,6 +20,7 @@ import { skillsFrom } from "./skills.js";
 import { pickNotes } from "./context.js";
 import { meaningMatchesQuick, MAX_MEANING } from "./meaning.js";
 import { planMigration } from "./migrate.js";
+import { MAX_NOTE_BYTES } from "./health.js";
 
 // ---------- Where the files are ----------
 
@@ -519,10 +520,15 @@ function readOrder(path) {
  * Read the notes (small ones only), for picking context and skills.
  * Notes that look like they hold a key or password are left out (and named),
  * so a key typed into a note in Notepad never reaches an AI.
- * @returns {{ files: {path, text}[], blocked: string[] }}
+ * Notes over `maxBytes` (20 KB) are left out too, and NAMED in `tooBig` (before, they vanished from every
+ * prompt without a word); the Brain page and "Check Brain health" show them.
+ * @returns {{ files: {path, text}[], blocked: string[], tooBig: string[] }}
  */
-async function readAll({ limit = 200, maxBytes = 20_000 } = {}) {
-  const list = (await listNotes())
+async function readAll({ limit = 200, maxBytes = MAX_NOTE_BYTES } = {}) {
+  const all = await listNotes();
+  const tooBig = all.filter((f) => f.bytes > maxBytes && /\.md$/i.test(f.path) && !isArchived(f.path)).map((f) => f.path).sort();
+  if (tooBig.length && tooBig.join() !== warnedTooBig && (warnedTooBig = tooBig.join())) console.warn(`Roundtable: ${tooBig.length === 1 ? "this note is" : "these notes are"} over ${maxBytes / 1000} KB, so no AI is sent ${tooBig.length === 1 ? "it" : "them"}: ${tooBig.join(", ")}`);
+  const list = all
     .filter((f) => f.bytes <= maxBytes)
     .sort((a, b) => readOrder(a.path) - readOrder(b.path) || a.path.localeCompare(b.path))
     .slice(0, limit);
@@ -551,8 +557,9 @@ async function readAll({ limit = 200, maxBytes = 20_000 } = {}) {
     else if (isPrivateNote(f.path, text) || isArchived(f.path)) { privateNotes.push(f.path); searchOnly.push({ path: f.path, text }); } // archived: kept on the PC, never sent
     else files.push({ path: f.path, text });
   }
-  return { files, blocked, unreadable, private: privateNotes, searchOnly };
+  return { files, blocked, unreadable, private: privateNotes, searchOnly, tooBig };
 }
+let warnedTooBig = ""; // the console warning is written once per list of too-big notes, not on every question
 
 /** Notes in archive/ (Tidy up's Archive, and the old archive/deleted/): kept on the PC, out of the way. */
 export function isArchived(path) {

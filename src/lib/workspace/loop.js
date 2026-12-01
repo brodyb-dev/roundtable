@@ -42,6 +42,9 @@ import { systemWithBrain } from "../brain/context.js";
 import { takeSuggestions, SUGGEST_HOW } from "../brain/suggest.js";
 import { seatSystem, takeBrainLookups, runLookups, takeBrainLearnings, processLearnings, lifelinesRemaining, PAID_LIFELINES } from "./seatBrain.js";
 import { friendlyError } from "../errors.js";
+import { syntaxProblems, gateFeedback } from "./syntaxGate.js";
+import { projectOutline } from "./outline.js";
+import { lessonDraft } from "./failureCoach.js";
 
 export const DEFAULT_CAP = 3;
 /** About how much of the project's text goes into a prompt (characters). The Builder gets more. */
@@ -151,6 +154,11 @@ export async function fileContext(files, budget = FILE_BUDGET, about = "", { tas
   for (const [, block] of blocks) lines.push(block);
   if (partial.size) lines.push(`\nShortened here: ${[...partial].join(", ")}. Judge what you can see; don't replace these whole files, because you've only seen their start.`);
   const hidden = rows.map(([p]) => p).filter((p) => !shown.has(p) && !partial.has(p) && !leftOut(p)); // left out on purpose isn't "no room"
+  // The outline (outline.js, about 150 tokens): for the files NOT shown in full, their size and what they
+  // hold at a glance, right under the file names, so a seat knows the whole layout without their text.
+  const outlineRows = rows.filter(([p]) => hidden.includes(p) || partial.has(p)).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const outline = outlineRows.length ? await projectOutline(outlineRows, (p) => files.read(p), (p) => TEXT_FILE.test(p)) : [];
+  if (outline.length) lines.splice(1, 0, `Outline of the files not shown in full (size, and what they hold):\n${outline.join("\n")}`);
   if (hidden.length) lines.push(`\nNot shown here (no room left, or not text): ${hidden.join(", ")}. Don't replace these files: you haven't seen their text. If the task needs one, say so and the person can ask for it.`);
   return { text: lines.join("\n"), shown };
 }
@@ -513,6 +521,22 @@ async function doTask(project, deps, task) {
     const work = resumed ? { status: "done", text: resumed.text, changed: true, answer: resumed.text, note: resumed.note, handoff: resumed.handoff } : await workOn(project, deps, seat, task);
     resumed = null;
     if (work.status !== "done") return work.status;
+    // Free syntax check (syntaxGate.js, $0, no AI): a .js/.json/.html/.scad file the Builder just wrote that is
+    // plainly broken goes straight back to it with the exact line, instead of paying a Reviewer to find it.
+    // It counts as a round, so a Builder that can't fix it still stops after `cap` rounds.
+    if (reviewer?.modelId && work.written?.length) {
+      const problems = await syntaxProblems(work.written, (p) => deps.files.read(p));
+      if (problems.length) {
+        task.round++;
+        task.gateFailed = true;
+        task.feedback = `The free syntax check found broken code (fix it first):\n${gateFeedback(problems)}`;
+        task.lessonFrom ??= task.feedback;
+        say(project, deps, { from: "app", kind: "note", task: task.n, text: `Free check before review (no AI, $0): ${problems.length === 1 ? "a file has" : `${problems.length} files have`} broken code, so task ${task.n} went straight back to the ${seat.name} instead of paying the ${reviewer.name} (round ${task.round} of ${run.cap}).\n${gateFeedback(problems)}` });
+        await saveNow(project, deps);
+        continue;
+      }
+    }
+    task.gateFailed = false;
     // Review
     if (!reviewer?.modelId) {
       task.state = "passed";
@@ -564,10 +588,13 @@ async function doTask(project, deps, task) {
       task.state = "passed";
       task.feedback = undefined;
       await learnFrom(project, deps, seat, task);
+      // It passed only after being sent back: offer the lesson (one click sends it to Brain suggestions).
+      if (task.lessonFrom) offerLesson(project, deps, task, "passed");
       deps.emit?.({ type: "task", task });
       return "passed";
     }
     task.feedback = verdict.checks.filter((c) => !c.pass).map((c) => `- ${c.check}${c.why ? `: ${c.why}` : ""}`).join("\n");
+    task.lessonFrom ??= task.feedback; // what the Reviewer caught first: the lesson, if the task passes later
     // The seat changed nothing and only asked for something (or said nothing): another round
     // would cost money and end the same way, so stop and ask the person (KNOWN_ISSUES #4).
     if (!work.changed && (!work.answer.trim() || asksForSomething(work.answer))) {
@@ -601,9 +628,24 @@ async function doTask(project, deps, task) {
   }
   task.state = "failed";
   run.status = "stuck";
-  say(project, deps, { from: "app", kind: "stuck", text: stuckMessage(task, (task.lastReview ?? []).filter((c) => !c.pass).map((c) => c.check), run.cap) });
+  // The last round's failures; when only the free syntax check failed (no Reviewer verdict), say that instead.
+  const failing = task.gateFailed ? ["the code has syntax errors (see the free check above)"] : (task.lastReview ?? []).filter((c) => !c.pass).map((c) => c.check);
+  offerLesson(project, deps, task, "stuck"); // before the stuck message, so "what's failing" stays the last word
+  say(project, deps, { from: "app", kind: "stuck", text: stuckMessage(task, failing, run.cap) });
   await saveNow(project, deps);
   return "stuck";
+}
+
+/**
+ * A lesson from a hard task (failureCoach.js), shown as a message with "Suggest for learnings" and
+ * "Suggest for corrections.md" buttons. Nothing is written here: a click sends it to Brain suggestions,
+ * and it's saved only when the person approves it there. Free (no AI call).
+ */
+function offerLesson(project, deps, task, outcome) {
+  const draft = lessonDraft(task, { project: project.name, date: today(deps.now ? deps.now() : new Date()), outcome, firstFeedback: outcome === "passed" ? task.lessonFrom : task.feedback });
+  task.lessonFrom = undefined;
+  if (!draft) return;
+  say(project, deps, { from: "app", kind: "lesson", task: task.n, text: `${draft.summary} Keep the lesson for next time? It goes to Brain suggestions and is saved only when you approve it there.`, lesson: { learning: draft.learning, correction: draft.correction } });
 }
 
 /**
@@ -1027,6 +1069,7 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };
   const before = await fileSnapshot(deps.files);
   let wrote = 0;
+  const written = new Set(); // the files this round saved (the free syntax check reads them before review)
   let text;
   let cost;
   let lines = [];
@@ -1096,7 +1139,7 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
         if (attemptDir) for (const a of taken.actions) if (a.path && !a.path.startsWith(attemptDir)) (a.type === "edit" && (a.from = a.path)), (a.path = attemptDir + String(a.path).replace(/^[\\/]+/, ""));
         // Count the writes and deletes that really happen ({ ...x } copies an object, so only
         // this call's `files` is swapped), since a rewrite can keep a file's size.
-        const counting = { ...deps.files, write: async (p, t) => (await deps.files.write(p, t), wrote++), remove: async (p) => (await deps.files.remove(p), wrote++) };
+        const counting = { ...deps.files, write: async (p, t) => (await deps.files.write(p, t), written.add(p), wrote++), remove: async (p) => (await deps.files.remove(p), wrote++) };
         lines = await applyActions(project, { ...deps, files: counting }, taken.actions, `${seat.name}: task ${task.n}`, seat.name, { shown });
         lines.push(...taken.problems);
       }
@@ -1133,7 +1176,9 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   // it only holds the answer, which is judged by its words.) answer: the AI's own words.
   const changed = wrote > 0 || filesChanged(before, await fileSnapshot(deps.files), seat.role === "builder" ? "" : notesPath(task));
   if (handoff) await addToTeamLog(project, deps, `- Task ${task.n}, ${seat.name}: ${handoff}`); // after the check above: the log isn't "work"
-  return { status: "done", text: said, changed, answer: text || result || "", note: saved, handoff };
+  // written: what this round saved, plus what changed size (an app in agent mode edits files itself). Builders only.
+  const writtenNow = seat.role === "builder" ? [...new Set([...written, ...(fallbackFiles ?? [])])] : [];
+  return { status: "done", text: said, changed, answer: text || result || "", note: saved, handoff, written: writtenNow };
 }
 
 /** The team log (notes/team-log.md): the last 8 hand-off notes, newest last, cleared with each new plan. Every seat reads it. */

@@ -8,7 +8,8 @@
 
 import { state, saveSettings, usableModels } from "../state.js";
 import { send } from "../lib/providers/index.js";
-import { readAllNotes, proposeChange } from "../lib/brain/store.js";
+import { readAllNotes, proposeChange, listNotes } from "../lib/brain/store.js";
+import { brainHealth, healthLines } from "../lib/brain/health.js";
 import { helperSystem, takeTidy, tidyRequest } from "../lib/brain/helper.js";
 import { listProjects } from "../lib/workspace/projects.js";
 
@@ -37,9 +38,12 @@ async function maybeGroom() {
   running = new AbortController();
   try {
     const projects = await listProjects().catch(() => []);
-    const question = tidyRequest(projects.map((p) => ({ name: p.name, status: p.status, modified: p.modified ? new Date(p.modified * 1000).toLocaleDateString() : "unknown" })));
     const { files, blocked } = await readAllNotes();
     if (!files.length) return;
+    // The free health check's findings (too big, replaced by a newer note, broken links) go with the request,
+    // so the local model can suggest the merge or archive that fixes each one.
+    const health = healthLines(await checkBrainHealth().catch(() => ({ tooBig: [], nearCutoff: [], superseded: [], broken: [] })));
+    const question = withHealth(tidyRequest(projects.map((p) => ({ name: p.name, status: p.status, modified: p.modified ? new Date(p.modified * 1000).toLocaleDateString() : "unknown" }))), health);
     const { system } = helperSystem({ files, question, blocked });
     const res = await send({ modelId: model, system, messages: [{ role: "user", content: question }], kind: "chat", signal: running.signal, category: "brain-groom" });
     for (const c of takeTidy(res.text).changes) {
@@ -51,6 +55,20 @@ async function maybeGroom() {
   } finally {
     running = null;
   }
+}
+
+/**
+ * "Check Brain health" (Brain page): free, on this PC, no AI. Reads every note's size and text and returns
+ * health.js's report: notes over or near the 20 KB cutoff, older dated notes a newer one replaces, broken [[links]].
+ */
+export async function checkBrainHealth() {
+  const [list, { files }] = await Promise.all([listNotes(), readAllNotes()]);
+  return brainHealth({ list, files });
+}
+
+/** Pure: the Tidy up request with the health check's findings added (unchanged when there are none). */
+export function withHealth(question, lines = []) {
+  return lines.length ? `${question}\n\nA free check found these (fix them first, with a merge, an archive or a shorter note):\n${lines.slice(0, 8).map((l) => `- ${l}`).join("\n")}` : question;
 }
 
 /** Start listening for quiet time (cheap: one timer, reset on input). */
