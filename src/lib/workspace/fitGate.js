@@ -15,7 +15,7 @@
 //   - printer not named: never sent back; the Reviewer gets the measured size and "ask the person which printer"
 //   - otherwise the Reviewer gets the measured facts, and what to do in the slicer when it only fits turned or moved
 
-import { parseStl, fitOnBed, blockedText, BEDS, FIT_MARGIN } from "../print3d.js";
+import { parseStl, fitOnBed, blockedText, isPlainBed, BEDS, FIT_MARGIN } from "../print3d.js";
 import { PROJECT_KINDS } from "../brain/projects.js";
 
 /** Model files the check measures. */
@@ -136,6 +136,7 @@ export function modelNumbers(path, data) {
  *   "older files"); sizes: file sizes in bytes (to skip ones too big to read)
  * @returns {Promise<{ printer, margin, models: object[], skipped: string[], pass: boolean|null, sendBack: boolean }>}
  *   models: { path, size, fit, problems, older }; pass: null when there was nothing to measure;
+ *   changed: the model files written or changed this round (measured or not)
  *   sendBack: the person named the printer (printer.trusted) and a model from this round doesn't fit (send the
  *   task back to its Builder). pass is false too for a model that only might fit (fit.unsure).
  */
@@ -161,7 +162,9 @@ export async function fitCheck(paths, readBytes, { printer = findPrinter(), fres
   }
   const pass = models.length ? models.every((m) => m.fit.fits && !m.fit.unsure) : null;
   const sendBack = Boolean(printer.named && printer.trusted) && models.some((m) => !m.older && !m.fit.fits);
-  return { printer, margin, models, skipped, pass, sendBack };
+  // Every model file this round wrote or changed, measured or not (a fresh export too big to measure still counts).
+  const changed = paths.filter((p) => FIT_FILES.test(p) && fresh.has(p));
+  return { printer, margin, models, skipped, pass, sendBack, changed };
 }
 
 /** "Bambu Lab P1S (named in the goal: "P1S")", the team-named sentence, or the unknown-printer sentence. */
@@ -189,7 +192,7 @@ function modelLines(result) {
       const verdict = result.printer.named && result.printer.trusted ? "DOES NOT FIT" : `would not fit ${bed.name}`;
       return `- ${name} measures ${sizeText(size)}: ${verdict}. ${bed.name}: ${areaText(bed, result.margin)}. ${fit.problem}${issues}`;
     }
-    const where = fit.note ? `${fit.note}${fit.alternative ? ` ${fit.alternative}` : ""}` : "It fits where the slicer puts it (centred).";
+    const where = fit.note ? `${fit.note}${fit.alternative ? ` ${fit.alternative}` : ""}` : `It fits where the slicer places it${isPlainBed(bed) ? " (centred)" : ""}; nothing about placing it needs writing down.`;
     const verdict = fit.unsure ? `MIGHT fit ${bed.name} (tight, and its outline is a sample: check it in the slicer)` : `fits ${bed.name}`;
     return `- ${name} measures ${sizeText(size)}: ${verdict}. ${where} Margin left: ${mm(fit.spare)} mm to the nearest plate edge.${issues}`;
   });
@@ -236,7 +239,7 @@ export function fitRunNote(result) {
     if (parts.length) lines.push(`${m.path} (${sizeText(m.size)}${m.older ? ", older file" : ""}): ${parts.join(" ")}`);
   }
   for (const s of result.skipped ?? []) lines.push(`Not measured: ${s}.`);
-  if (result.printer.named && !result.printer.trusted && result.models?.length) lines.unshift(`The printer (${result.printer.bed.name}) was written down by the team, not by you, so nothing is sent back for it. If it's right, put it in the goal or on the "Printer" line of printing.md yourself.`);
+  if (result.printer.named && !result.printer.trusted && result.models?.length) lines.unshift(`The printer (${result.printer.bed.name}) was written down by the team, not by you, so nothing is sent back for it. If it's right, put it in the goal (counts at once) or change the "Printer" line of printing.md yourself (counts from the next plan).`);
   if (!result.printer.named && result.models?.length) lines.unshift("No printer is named in the goal or printing.md, so the fit wasn't checked for a real printer. Name it there (for example on the \"Printer\" line of printing.md).");
   if (!lines.length) return "";
   const who = result.printer.named ? result.printer.bed.name : "no named printer";
