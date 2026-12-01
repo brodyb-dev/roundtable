@@ -36,10 +36,11 @@ import { suggestSeating, seatBadge, canEditFiles, mentionedSeat, AGENT_TOOLS, SE
 import { rangeText, callCost, dollars, limitFrom, DEFAULT_LIMIT } from "../lib/workspace/costGuard.js";
 import { isLocalModel } from "../lib/pricing.js";
 import { DEFAULT_CAP, FILE_BUDGET } from "../lib/workspace/loop.js";
-import { explainButton, lessonButtons } from "./failureCoachUi.js";
+import { explainButton, lessonButtons, askCoachFollowUp, coachActionButtons, setExplainOpenOutput } from "./failureCoachUi.js";
 import { TEMPLATES } from "../lib/workspace/templates.js";
 import { is3dFile, BEDS, CUSTOM_BED_ID, CUSTOM_BED_LIMITS, bedVolumeLabel, customBed, resolveBed } from "../lib/print3d.js";
 import { isPrintProject, detectPrinter } from "../lib/workspace/fitGate.js";
+import { RULES_FILE, normalizeRestrictions, isLockedFile, restrictionCounts, rulesMarkdown } from "../lib/workspace/restrictions.js";
 import { branchFromCheckpoint } from "../lib/workspace/branch.js";
 import { pushGate } from "../lib/workspace/gates.js";
 import { notesFor, queueSuggestions, writeNote, notesForSeats, saveLearning } from "../lib/brain/store.js";
@@ -73,7 +74,8 @@ const ws = {
   waiting: new Map(), // approval card id -> resolve(boolean)
   live: null, // { seat, text } while an AI is answering
   draft: "",
-  target: "team", // unified composer recipient: "team" (whole team / plan / Lead answers) or a seat key ("lead", "builder"...)
+  target: "team", // unified composer recipient: "team" (whole team / plan / Lead answers), "coach", or a seat key ("lead", "builder"...)
+  rightCollapsed: false, // collapsible Files & Preview right pane for full-width Office
   previewPage: null,
   addingSeat: false, // inline "+ Add agent" card role picker on the Team board
   controller: null, // aborts the AI answer being written (Stop)
@@ -82,6 +84,10 @@ const ws = {
 export function initWorkspace(container) {
   viewEl = container;
   on("mode", leaveProjectsPage);
+  setExplainOpenOutput(() => {
+    ws.view = "output";
+    ws.target = "coach";
+  });
 }
 
 /** Another page opened: the office, the Brain annex and the board's size watcher stop until Projects shows again. */
@@ -131,14 +137,8 @@ function columns() {
  * Each tab has its own key, so (for example) the Preview only reloads when the files change.
  */
 function panelKey(p) {
-  const run = p.run;
-  const tasks = run?.plan?.tasks?.map((t) => [t.state, t.round, t.lastReview?.map((c) => c.pass)]);
-  const byTab = {
-    plan: [ws.busy, p.limit, p.cap, p.spentTotal, p.checks, p.autopilot, p.runToEnd, p.coach, p.noYouTasks, p.allowAsk, p.askWrites, p.printBed, run?.status, run?.spent, run?.limit, tasks, p.seats.map((s) => [seatKey(s), s.modelId, s.agentId]), run?.plan?.tasks?.map((t) => [t.seat, t.checker, t.compareWith])], // the switches redraw the tab too (Autopilot turns on three of them)
-    files: [ws.busy, ws.files, ws.checkpoints.map((c) => c[0]), ws.openFile?.path, ws.openFile?.text, p.undone],
-    preview: [ws.files, ws.previewPage, ws.previewBump],
-  };
-  return JSON.stringify([p.folder, ws.panel, byTab[ws.panel]]);
+  const locked = normalizeRestrictions(p).lockedFiles;
+  return JSON.stringify([p.folder, ws.busy, ws.files, ws.checkpoints.map((c) => c[0]), ws.openFile?.path, ws.openFile?.text, ws.previewPage, ws.previewBump, p.undone, locked, p.printBed]);
 }
 
 function draw() {
@@ -149,18 +149,17 @@ function draw() {
   const old = c.center.querySelector(".ws-msgs");
   const atBottom = !old || old.scrollHeight - old.scrollTop - old.clientHeight < 60;
   const keepTop = old?.scrollTop ?? 0; // where the person was reading
-  c.root.classList.toggle("no-right", !p);
-  // The project list lives in the app's list column; the page's left column shows the open project's seats.
+  c.root.classList.toggle("no-right", !p || ws.rightCollapsed);
+  // The project list lives in the app's list column; Projects always uses Team mode (use Chats for single-AI simple chats).
   renderKeepingFocus(listBody("projects"), projectList());
-  const simple = p && modeOf(p) === "simple";
-  c.root.classList.toggle("no-left", !simple); // Team mode: the seats are boxes on the Team board
-  c.left.hidden = !simple;
-  renderKeepingFocus(c.left, simple ? whoAnswers(p) : null);
-  c.center.setAttribute("aria-label", p ? `Conversation: ${p.name}` : "Workspace");
+  c.root.classList.add("no-left");
+  c.left.hidden = true;
+  renderKeepingFocus(c.left, null);
+  c.center.setAttribute("aria-label", p ? `Project: ${p.name}` : "Workspace");
   renderKeepingFocus(c.center, p ? conversation(p) : welcome());
-  c.right.hidden = !p;
-  const key = p ? panelKey(p) : null;
-  if (p && key !== c.key) renderKeepingFocus(c.right, projectPanel(p));
+  c.right.hidden = !p || ws.rightCollapsed;
+  const key = p && !ws.rightCollapsed ? panelKey(p) : null;
+  if (p && !ws.rightCollapsed && key !== c.key) renderKeepingFocus(c.right, projectPanel(p));
   c.key = key;
   const list = c.center.querySelector(".ws-msgs");
   // At the bottom: follow new messages. Reading further up: stay put (it used to jump to the top).
@@ -593,15 +592,23 @@ function statusText(run) {
 
 function conversation(p) {
   const run = p.run;
-  const team = modeOf(p) === "team";
-  const view = team ? currentView(p) : "output";
-  // strip() takes one item for its right end, so the switches go in together.
-  // Undo is one click away in the header too, not only on the Files tab. Hidden while a run is mid-way
-  // (working, paused or stuck), where undoing would leave the plan saying work was done that's gone.
+  const view = currentView(p);
+  // Undo is one click away in the header too. Hidden while a run is mid-way (working, paused or stuck).
   const midRun = ["running", "planning", "paused", "stuck"].includes(run?.status);
   const canUndo = undoableCheckpoints(p).length > 0 && !ws.busy && !midRun;
   const undoBtn = canUndo ? h("button", { type: "button", class: "btn btn-ghost ws-head-undo", title: "Put the files back as they were before the last change", onclick: () => undoLast(p) }, "Undo last change") : null;
-  const head = strip("03", p.name, h("span", { class: "ws-head-end" }, undoBtn, team ? viewSwitch(view, p) : null, modeSwitch(p), team ? h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run)) : null));
+  const filesToggle = h(
+    "button",
+    {
+      type: "button",
+      class: "btn btn-ghost ws-head-files",
+      "aria-pressed": String(!ws.rightCollapsed),
+      title: ws.rightCollapsed ? "Show Files and Preview panel" : "Hide Files panel for a wider Office view",
+      onclick: () => ((ws.rightCollapsed = !ws.rightCollapsed), draw()),
+    },
+    ws.rightCollapsed ? `Files (${ws.files.length})` : "Hide files",
+  );
+  const head = strip("03", p.name, h("span", { class: "ws-head-end" }, undoBtn, viewSwitch(view, p), filesToggle, h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run))));
   let body;
   if (view === "team") {
     // Approvals and Lead questions sit right at the top of Team / Office view, so you can read and reply without jumping tabs.
@@ -612,11 +619,11 @@ function conversation(p) {
     if (ws.live) msgs.push(h("div", { class: "ws-msg is-live", style: `--seat:${seatColor(p, ws.live.role)}` }, h("div", { class: "ws-msg-who" }, h("b", {}, ws.live.seat), " · ", modelLabel(ws.live.modelId), " · writing..."), h("div", { class: "ws-msg-text md", "aria-busy": "true" }, liveText(ws.live.text))));
     // While an AI writes, only this bubble changes (updateLive), so the page stays light on slow PCs.
     msgs.unshift(h("div", { class: "ws-goalbox" }, h("span", { class: "ws-mono faint" }, "GOAL"), h("p", {}, p.goal || "Tell the table what to make: type it below.")));
-    const result = team && run?.status === "done" && run.plan ? resultCard(p) : null;
+    const result = run?.status === "done" && run.plan ? resultCard(p) : null;
     let content = msgs;
     if (result) {
       // The answer first; the whole conversation (with the checks) folded under it.
-      // Newer messages than the summary (an @Builder reply, an error): open the fold so they're seen.
+      // Newer messages than the summary (an @Builder reply, a Failure Coach reply, an error): open the fold so they're seen.
       const summaryAt = p.messages.findLastIndex((m) => m.kind === "summary");
       const newer = summaryAt >= 0 && summaryAt < p.messages.length - 1;
       const fold = h("details", { class: "ws-fold", open: (ws.convOpen ?? newer) ? true : null }, h("summary", {}, `Full conversation and checks (${p.messages.length} messages)`), msgs);
@@ -629,8 +636,9 @@ function conversation(p) {
     "div",
     { class: "ws-conv" },
     head,
+    guardrailsRibbon(p),
     body,
-    team && view === "output" && ws.busy ? statusStrip(p) : null,
+    view === "output" && ws.busy ? statusStrip(p) : null,
     composer(p),
     usageStrip(p),
   );
@@ -687,7 +695,6 @@ function focusComposer(target = "team", prefill = "") {
 /** True when the Team board is showing its expanded planning note cards (run.status === "ready"). */
 function isPlanningBoard(p) {
   return (
-    modeOf(p) === "team" &&
     currentView(p) === "team" &&
     (state.settings.officeShow ?? "both") !== "office" &&
     p.run?.status === "ready" &&
@@ -1336,11 +1343,12 @@ function resultCard(p) {
     }
   }
   const openIt = (path) => async () => {
-    ws.panel = "files";
+    ws.rightCollapsed = false;
     await openFile(p, path);
   };
   const preview = (path) => () => {
-    ws.panel = "preview";
+    ws.rightCollapsed = false;
+    ws.openFile = null;
     ws.previewPage = path;
     draw();
   };
@@ -1556,6 +1564,7 @@ function messageView(p, m) {
     h("div", { class: "ws-msg-who" }, who, m.cost ? h("span", { class: "faint" }, ` · $${m.cost.toFixed(3)}`) : null),
     body,
     m.kind === "answer" ? saveAnswerButton(p, m) : null,
+    m.kind === "coach" ? coachActionButtons(p, m, (suggested) => applyCoachFix(p, suggested)) : null,
     m.kind === "lesson" ? lessonButtons(p, m, saveAndDraw) : null, // a hard task's lesson: one click sends it to Brain suggestions
     m.checks ? h("ul", { class: "ws-checks" }, m.checks.map((c) => h("li", {}, h("span", { class: c.pass ? "ws-pass" : "ws-fail" }, c.pass ? "PASS" : "FAIL"), ` ${c.check}`, c.why ? h("span", { class: "faint" }, ` · ${c.why}`) : null))) : null,
     m.chips?.length ? h("div", { class: "ws-chips" }, h("span", { class: "faint" }, "From your Brain:"), m.chips.map((c) => h("button", { type: "button", class: "ws-brainchip", onclick: () => showInBrain({ path: c, view: "note" }) }, c))) : null,
@@ -1604,13 +1613,20 @@ function approvalCard(m) {
   );
 }
 
+/** Apply a Failure Coach's suggested prompt right inside the project and start a fresh plan. */
+function applyCoachFix(p, suggested) {
+  const clean = String(suggested ?? "").trim();
+  if (!clean || ws.busy) return;
+  p.goal = clean;
+  p.messages.push({ id: `y${Date.now().toString(36)}`, from: "you", kind: "goal", text: `Updated goal from Failure Coach:\n${clean}`, at: new Date().toISOString() });
+  ws.target = "team";
+  step(() => intake(p, deps(p)));
+}
+
 /** The buttons under the conversation for the run's state: Run, Continue, Try again, Stop. */
 function actionBar(p) {
   const run = p.run;
   if (ws.busy) return h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn", onclick: stopNow }, icon("stop"), "Stop"));
-  if (modeOf(p) === "simple") { // a team plan from before stays on the Plan tab; here it's just the conversation
-    return p.goal ? h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn", title: "The Lead plans tasks, the Builder and Researcher work, the Reviewer checks. Costs more.", onclick: () => ((p.mode = "team"), step(() => intake(p, deps(p)))) }, "Plan and run with the team"), h("span", { class: "faint" }, "For tasks, a to-do list and checked work. Costs more than asking here.")) : null;
-  }
   if (!run || ["idle", "done"].includes(run.status)) {
     if (!p.goal) return null;
     const lead = p.seats.find((s) => s.role === "lead");
@@ -1684,33 +1700,34 @@ function statusStrip(p) {
 }
 
 function composer(p) {
-  const simple = modeOf(p) === "simple";
   const questions = p.run?.status === "questions";
+  const hasCoach = (p.messages ?? []).some((m) => m.kind === "coach");
   const activeSeats = p.seats.filter((s) => s.modelId);
-  const validTargets = new Set(["team", ...activeSeats.map(seatKey)]);
+  const validTargets = new Set(["team", ...(hasCoach ? ["coach"] : []), ...activeSeats.map(seatKey)]);
   if (!validTargets.has(ws.target)) ws.target = "team";
-  const pickedSeat = !simple && ws.target !== "team" ? activeSeats.find((s) => seatKey(s) === ws.target) ?? null : null;
+  const talkingCoach = hasCoach && ws.target === "coach";
+  const pickedSeat = !talkingCoach && ws.target !== "team" ? activeSeats.find((s) => seatKey(s) === ws.target) ?? null : null;
   const running = p.run?.status === "running";
   // When targeting a specific seat while the team is actively running, the composer stays open for dropping a desk note!
   const canDropMidRun = Boolean(pickedSeat && running);
   const disabled = ws.busy && !canDropMidRun;
-  const answeringLead = questions && (!pickedSeat || pickedSeat.role === "lead");
+  const answeringLead = questions && !talkingCoach && (!pickedSeat || pickedSeat.role === "lead");
   const placeholder = answeringLead
     ? "Answer the Lead's questions..."
-    : simple
-      ? "Ask anything about this project. One AI answers and remembers this conversation."
+    : talkingCoach
+      ? "Ask the Failure Coach a follow-up question (stays in Output)..."
       : pickedSeat
         ? running
           ? `Drop a note on the ${pickedSeat.name}'s desk (read at their next step)`
           : `Message the ${pickedSeat.name} directly (answers right away)`
         : "Talk to the team, pick a seat above, or type @Builder to message one seat";
-  const btnLabel = answeringLead ? "Answer" : canDropMidRun ? "Drop note" : "Send";
+  const btnLabel = answeringLead ? "Answer" : talkingCoach ? "Ask coach" : canDropMidRun ? "Drop note" : "Send";
 
   const box = h("textarea", {
     class: "input ws-input",
     rows: 2,
     placeholder,
-    "aria-label": answeringLead ? "Answer the Lead's questions" : pickedSeat ? `Message ${pickedSeat.name}` : "Message the team",
+    "aria-label": answeringLead ? "Answer the Lead's questions" : talkingCoach ? "Ask Failure Coach" : pickedSeat ? `Message ${pickedSeat.name}` : "Message the team",
     disabled: disabled ? true : null,
   });
   box.value = ws.draft;
@@ -1719,16 +1736,15 @@ function composer(p) {
   const sendIt = () => {
     const text = box.value.trim();
     if (!text || disabled) return;
+    if (talkingCoach) {
+      ws.draft = "";
+      box.value = "";
+      return step(() => askCoachFollowUp(p, () => deps(p), text, saveAndDraw));
+    }
     const mention = mentionedSeat(text, p.seats);
     if (mention && !answeringLead) {
       ws.draft = "";
       return step(() => messageSeat(p, deps(p), mention.seat, mention.text));
-    }
-    // Simple mode: one AI answers right away, remembering this project's conversation.
-    if (simple && !questions) {
-      ws.draft = "";
-      if (!p.goal) p.goal = text; // the first message is the goal
-      return step(() => simpleAnswer(p, deps(p), text));
     }
     if (answeringLead) {
       ws.draft = "";
@@ -1768,74 +1784,72 @@ function composer(p) {
     }
   });
 
-  // In Team mode, one unified recipient bar replaces the old separate office note box.
-  let targetBar = null;
-  if (!simple) {
-    const officeVisible = currentView(p) === "team" && (state.settings.officeShow ?? "both") !== "boxes";
-    const env = officeVisible
-      ? h("div", {
-          class: "ws-office-env",
-          draggable: "true",
-          title: "Drag onto anyone in the office to drop your message on their desk",
-          "aria-label": "Drag onto anyone in the office to drop your message on their desk",
-        })
-      : null;
-    if (env) {
-      env.innerHTML = '<svg viewBox="0 0 24 18" width="22" height="16" aria-hidden="true"><rect x="1" y="1" width="22" height="16" rx="2" fill="#fff6dc" stroke="#8a6a3a" stroke-width="1.5"/><path d="M2 2l10 8 10-8" fill="none" stroke="#8a6a3a" stroke-width="1.5"/><circle cx="12" cy="12" r="2" fill="#c0392b"/></svg>';
-      env.addEventListener("dragstart", (e) => {
-        e.dataTransfer.setData("application/x-roundtable-note", "1");
-        e.dataTransfer.effectAllowed = "copy";
-      });
-    }
-    const choices = [
-      { key: "team", label: questions ? "Answer Lead" : "Team" },
-      ...activeSeats.map((s) => ({ key: seatKey(s), label: s.name })),
-    ];
-    const buttons = choices.map(({ key, label }) => {
-      const on = ws.target === key;
-      const btn = h(
-        "button",
-        {
-          type: "button",
-          role: "radio",
-          "aria-checked": String(on),
-          tabindex: on ? "0" : "-1",
-          "data-target": key,
-        },
-        label,
-      );
-      btn.addEventListener("click", () => {
-        ws.target = key;
-        draw();
-        setTimeout(() => viewEl?.querySelector(".ws-composer .ws-input")?.focus(), 0);
-      });
-      return btn;
+  // One unified recipient bar replaces the old separate office note box.
+  const officeVisible = currentView(p) === "team" && (state.settings.officeShow ?? "both") !== "boxes";
+  const env = officeVisible
+    ? h("div", {
+        class: "ws-office-env",
+        draggable: "true",
+        title: "Drag onto anyone in the office to drop your message on their desk",
+        "aria-label": "Drag onto anyone in the office to drop your message on their desk",
+      })
+    : null;
+  if (env) {
+    env.innerHTML = '<svg viewBox="0 0 24 18" width="22" height="16" aria-hidden="true"><rect x="1" y="1" width="22" height="16" rx="2" fill="#fff6dc" stroke="#8a6a3a" stroke-width="1.5"/><path d="M2 2l10 8 10-8" fill="none" stroke="#8a6a3a" stroke-width="1.5"/><circle cx="12" cy="12" r="2" fill="#c0392b"/></svg>';
+    env.addEventListener("dragstart", (e) => {
+      e.dataTransfer.setData("application/x-roundtable-note", "1");
+      e.dataTransfer.effectAllowed = "copy";
     });
-    const group = h("div", { class: "ws-office-to", role: "radiogroup", "aria-label": "Send message to" }, buttons);
-    group.addEventListener("keydown", (e) => {
-      const stepDir = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-      if (!stepDir) return;
-      const idx = buttons.indexOf(document.activeElement);
-      if (idx < 0) return;
-      e.preventDefault();
-      const next = buttons[(idx + stepDir + buttons.length) % buttons.length];
-      ws.target = next.dataset.target;
-      draw();
-      setTimeout(() => viewEl?.querySelector(`.ws-compose-to button[data-target="${CSS.escape(ws.target)}"]`)?.focus(), 0);
-    });
-    targetBar = h(
-      "div",
-      { class: "ws-compose-to" },
-      env,
-      h("span", { class: "faint ws-compose-label" }, "To:"),
-      group,
-      officeVisible && pickedSeat && running ? h("span", { class: "faint ws-compose-hint" }, "Droid delivers to their desk") : null,
-    );
   }
+  const choices = [
+    { key: "team", label: questions ? "Answer Lead" : "Team" },
+    ...(hasCoach ? [{ key: "coach", label: "Failure Coach" }] : []),
+    ...activeSeats.map((s) => ({ key: seatKey(s), label: s.name })),
+  ];
+  const buttons = choices.map(({ key, label }) => {
+    const on = ws.target === key;
+    const btn = h(
+      "button",
+      {
+        type: "button",
+        role: "radio",
+        "aria-checked": String(on),
+        tabindex: on ? "0" : "-1",
+        "data-target": key,
+      },
+      label,
+    );
+    btn.addEventListener("click", () => {
+      ws.target = key;
+      draw();
+      setTimeout(() => viewEl?.querySelector(".ws-composer .ws-input")?.focus(), 0);
+    });
+    return btn;
+  });
+  const group = h("div", { class: "ws-office-to", role: "radiogroup", "aria-label": "Send message to" }, buttons);
+  group.addEventListener("keydown", (e) => {
+    const stepDir = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!stepDir) return;
+    const idx = buttons.indexOf(document.activeElement);
+    if (idx < 0) return;
+    e.preventDefault();
+    const next = buttons[(idx + stepDir + buttons.length) % buttons.length];
+    ws.target = next.dataset.target;
+    draw();
+    setTimeout(() => viewEl?.querySelector(`.ws-compose-to button[data-target="${CSS.escape(ws.target)}"]`)?.focus(), 0);
+  });
+  const targetBar = h(
+    "div",
+    { class: "ws-compose-to" },
+    env,
+    h("span", { class: "faint ws-compose-label" }, "To:"),
+    group,
+    officeVisible && pickedSeat && running ? h("span", { class: "faint ws-compose-hint" }, "Droid delivers to their desk") : null,
+  );
 
   return h(
     "div",
-    { class: `ws-composer${targetBar ? " is-unified" : ""}` },
+    { class: "ws-composer is-unified" },
     targetBar,
     h("div", { class: "ws-composer-row" }, box, h("button", { type: "button", class: "btn btn-primary", disabled: disabled ? true : null, onclick: sendIt }, icon("send"), btnLabel)),
   );
@@ -2166,12 +2180,147 @@ function deps(p) {
   };
 }
 
-// ---------- Right panel: Plan | Files | Preview | Run map ----------
+// ---------- Guardrails Ribbon (restrictions, locked files, build volume, budget & run mode) ----------
+
+async function syncRulesFile(p) {
+  try {
+    await projectIO().writeFile(p.folder, RULES_FILE, rulesMarkdown(p));
+    await refreshFiles();
+  } catch {
+    /* RULES.md is a plain-English mirror; the project record still enforces every rule */
+  }
+}
+
+/** Compact always-visible strip of active project guardrails right under the project header. */
+function guardrailsRibbon(p) {
+  const counts = restrictionCounts(p);
+  const printProj = isPrintProject(p.kind, p.goal);
+  const bed = printProj && p.printBed ? resolveBed(p.printBed, null) : null;
+  const volLabel = bed ? `Volume: ${bed.custom ? "Custom" : bed.name} (${bed.w}x${bed.d}x${bed.h})` : "Volume: Auto";
+  const rulesLabel = counts.activeRules ? `Rules: ${counts.activeRules}` : "+ Rules";
+  const lockLabel = counts.lockedFiles ? `Locked: ${counts.lockedFiles}` : "Lock files";
+  const budgetLabel = `Limit: ${dollars(p.limit ?? DEFAULT_LIMIT)} · ${p.cap ?? DEFAULT_CAP}r`;
+  const modeBits = [p.autopilot ? "Autopilot" : p.runToEnd ? "Run to end" : null, p.askWrites ? "Ask writes" : null].filter(Boolean);
+  const modeLabel = modeBits.length ? modeBits.join(" · ") : "Run controls";
+
+  const chip = (label, active, title, onclick) =>
+    h("button", { type: "button", class: `ws-guard-chip${active ? " is-set" : ""}`, title, onclick }, label);
+
+  return h(
+    "div",
+    { class: "ws-guardrails", role: "region", "aria-label": "Project guardrails and restrictions" },
+    h("span", { class: "ws-mono faint ws-guard-tag" }, "GUARDRAILS"),
+    printProj ? chip(volLabel, Boolean(bed), "Set the printer or custom build volume boundary (hard-enforced)", () => openVolumeDialog(p)) : null,
+    chip(rulesLabel, counts.activeRules > 0, "Add or toggle Do-Not-Cross project rules (synced to RULES.md)", () => openRulesDialog(p)),
+    chip(lockLabel, counts.lockedFiles > 0, "Lock files read-only so agents cannot edit or delete them", () => openLockedFilesDialog(p)),
+    chip(budgetLabel, false, "Set spending limit and review rounds per task", () => openRunControlsDialog(p)),
+    chip(modeLabel, Boolean(p.autopilot || p.askWrites), "Autopilot, approval gates, and team options", () => openRunControlsDialog(p)),
+  );
+}
+
+function openVolumeDialog(p) {
+  const close = infoDialog({
+    title: "Printer & build volume boundary",
+    content: h("div", { class: "ws-new" }, printBedControl(p)),
+    actions: [h("button", { type: "button", class: "btn btn-primary", onclick: async () => { await syncRulesFile(p); close(); draw(); } }, "Done")],
+  });
+}
+
+function openRulesDialog(p) {
+  const data = normalizeRestrictions(p);
+  const listEl = h("ul", { class: "ws-rules-list" });
+  const input = h("input", { class: "input", type: "text", placeholder: "Add a Do-Not-Cross rule (e.g. Keep total weight under 150 g, No external libraries)", "aria-label": "New project rule" });
+  const saveRules = async () => {
+    p.restrictions = { rules: data.rules, lockedFiles: data.lockedFiles };
+    await saveProject(p);
+    await syncRulesFile(p);
+    draw();
+  };
+  const renderList = () => {
+    if (!data.rules.length) {
+      listEl.replaceChildren(h("li", { class: "faint" }, "No project rules yet. Add any hard boundary you want the Lead, Builder and Reviewer to obey."));
+      return;
+    }
+    listEl.replaceChildren(
+      ...data.rules.map((r, i) => {
+        const box = h("input", { type: "checkbox", checked: r.on ? true : null, "aria-label": `Enable rule: ${r.text}` });
+        box.addEventListener("change", () => ((r.on = box.checked), saveRules()));
+        const del = h("button", { type: "button", class: "btn-text", "aria-label": `Remove rule: ${r.text}`, onclick: () => { data.rules.splice(i, 1); renderList(); saveRules(); } }, "Remove");
+        return h("li", { class: "ws-rule-row" }, h("label", {}, box, ` ${r.text}`), del);
+      }),
+    );
+  };
+  const addRule = () => {
+    const text = input.value.trim();
+    if (!text) return;
+    data.rules.push({ text, on: true });
+    input.value = "";
+    renderList();
+    saveRules();
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addRule(); } });
+  renderList();
+  const close = infoDialog({
+    title: "Do-Not-Cross project rules",
+    content: h(
+      "div",
+      { class: "ws-new" },
+      h("p", { class: "muted" }, `Every enabled rule is injected into the Lead, Builder and Reviewer prompts and saved to ${RULES_FILE}.`),
+      h("div", { class: "ws-rule-add" }, input, h("button", { type: "button", class: "btn btn-primary", onclick: addRule }, "Add")),
+      listEl,
+    ),
+    actions: [h("button", { type: "button", class: "btn", onclick: () => close() }, "Close")],
+  });
+  setTimeout(() => input.focus(), 0);
+}
+
+function openLockedFilesDialog(p) {
+  const data = normalizeRestrictions(p);
+  const paths = ws.files.map(([path]) => path).filter((path) => path !== RULES_FILE);
+  const listEl = paths.length
+    ? h(
+        "ul",
+        { class: "ws-rules-list" },
+        paths.map((path) => {
+          const box = h("input", { type: "checkbox", checked: isLockedFile(path, data.lockedFiles) ? true : null, "aria-label": `Lock ${path} read-only` });
+          box.addEventListener("change", async () => {
+            const set = new Set(data.lockedFiles);
+            if (box.checked) set.add(path);
+            else for (const existing of [...set]) if (existing.toLowerCase() === path.toLowerCase()) set.delete(existing);
+            data.lockedFiles = [...set];
+            p.restrictions = { rules: data.rules, lockedFiles: data.lockedFiles };
+            await saveProject(p);
+            await syncRulesFile(p);
+            draw();
+          });
+          return h("li", { class: "ws-rule-row" }, h("label", {}, box, " ", h("span", { class: "ws-mono" }, path)));
+        }),
+      )
+    : h("p", { class: "faint" }, "No project files to lock yet. Once files exist in the folder, tick any file here to make it strictly read-only.");
+  const close = infoDialog({
+    title: "Protected files (read-only lock)",
+    content: h("div", { class: "ws-new" }, h("p", { class: "muted" }, "Agents can read locked files, but Roundtable hard-blocks any edit, overwrite, or delete on them."), listEl),
+    actions: [h("button", { type: "button", class: "btn", onclick: () => close() }, "Close")],
+  });
+}
+
+function openRunControlsDialog(p) {
+  const close = infoDialog({
+    title: "Budget, rounds & run controls",
+    content: h(
+      "div",
+      { class: "ws-new" },
+      runSettings(p),
+      p.run?.status === "done" ? h("button", { type: "button", class: "btn", onclick: () => { close(); saveAsTemplate(p); } }, "Save project as a template") : null,
+    ),
+    actions: [h("button", { type: "button", class: "btn btn-primary", onclick: () => close() }, "Done")],
+  });
+}
+
+// ---------- Right panel: single unified Files & Preview pane (zero tabs) ----------
 
 function projectPanel(p) {
-  const tab = (id, label) => h("button", { type: "button", role: "tab", class: `ws-tab${ws.panel === id ? " is-on" : ""}`, "aria-selected": String(ws.panel === id), onclick: () => ((ws.panel = id), draw()) }, label);
-  const body = { plan: planTab, files: filesTab, preview: previewTab }[ws.panel]?.(p) ?? planTab(p);
-  return h("div", { class: "ws-panel" }, h("div", { class: "ws-tabs", role: "tablist", "aria-label": "Project panel" }, tab("plan", "Plan"), tab("files", "Files"), tab("preview", "Preview")), h("div", { class: "ws-panel-body", role: "tabpanel" }, body));
+  return h("div", { class: "ws-panel" }, h("div", { class: "ws-panel-body" }, filesAndPreviewPane(p)));
 }
 
 /** A checkbox with a short explanation under it. */
@@ -2356,6 +2505,112 @@ async function undoLast(p) {
       await saveProject(p);
     }
   });
+}
+
+/** Unified Files & Preview pane: file list, locked-file badges, inline 3D/HTML/code preview, Pop out, and Checkpoints. */
+function filesAndPreviewPane(p) {
+  const io = projectIO();
+  const locked = normalizeRestrictions(p).lockedFiles;
+  const previewable = ws.files.map(([path]) => path).filter((x) => /\.html?$/i.test(x) || is3dFile(x));
+  const activePreview = ws.previewPage && previewable.includes(ws.previewPage) ? ws.previewPage : previewable.find((x) => /\.stl$/i.test(x)) ?? (previewable.includes("index.html") ? "index.html" : previewable[0] ?? null);
+  const popBtn = activePreview
+    ? h("button", { type: "button", class: "btn-text", title: "Open a larger view of this preview", onclick: (e) => openPreviewPopout(p, activePreview, previewable, e.currentTarget) }, "Pop out")
+    : null;
+
+  const pickFile = (path) => {
+    if (/\.html?$/i.test(path) || is3dFile(path)) {
+      ws.openFile = null;
+      ws.previewPage = path;
+      draw();
+      return;
+    }
+    openFile(p, path);
+  };
+
+  const list = ws.files.length
+    ? h(
+        "ul",
+        { class: "ws-files" },
+        ws.files.map(([path, bytes]) => {
+          const isOn = ws.openFile?.path === path || (!ws.openFile && activePreview === path);
+          const isLocked = isLockedFile(path, locked);
+          return h(
+            "li",
+            {},
+            h(
+              "button",
+              { type: "button", class: `ws-file${isOn ? " is-on" : ""}`, onclick: () => pickFile(path) },
+              path,
+              h("span", { class: "faint" }, ` ${formatBytes(bytes)}`),
+              isLocked ? h("span", { class: "ws-file-locked", title: "Locked read-only in Guardrails" }, "LOCKED") : null,
+              bytes > FILE_BUDGET ? h("span", { class: "ws-file-long", title: "The Reviewer only reads the first part of a file this long." }, " long") : null,
+            ),
+          );
+        }),
+      )
+    : h("p", { class: "faint ws-pad" }, "No files yet. Drag files onto this page, or press Add files.");
+
+  let detail = null;
+  if (ws.openFile) {
+    detail = h(
+      "div",
+      { class: "ws-viewer" },
+      h(
+        "div",
+        { class: "ws-viewer-head" },
+        h("b", {}, ws.openFile.path),
+        h("span", { class: "faint" }, isLockedFile(ws.openFile.path, locked) ? " · locked read-only" : " · read only"),
+        activePreview ? h("button", { type: "button", class: "btn-text", style: "margin-left:auto", onclick: () => ((ws.openFile = null), draw()) }, "Show preview") : null,
+      ),
+      h("pre", { class: "ws-code" }, ws.openFile.text.split("\n").map((line, i) => h("span", { class: "ws-line" }, h("span", { class: "ws-ln", "aria-hidden": "true" }, String(i + 1)), line, "\n"))),
+    );
+  } else if (activePreview) {
+    if (is3dFile(activePreview)) {
+      const row = ws.files.find(([path]) => path === activePreview) ?? [];
+      const holder = h("div", { class: "ws-preview-3d" });
+      import("./preview3d.js")
+        .then(({ preview3dPanel }) => {
+          if (!holder.isConnected) return;
+          holder.append(preview3dPanel({ io: projectIO(), folder: p.folder, path: activePreview, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), bedSpec: projectBedSpec(p), onBedChange: (spec) => setProjectBed(p, spec), onMessage: showMessage }));
+        })
+        .catch((err) => holder.append(h("p", { class: "faint ws-pad" }, `The 3D preview couldn't load (${err?.message ?? err}).`)));
+      detail = h("div", { class: "ws-inline-preview" }, h("div", { class: "ws-inline-preview-head" }, h("span", { class: "ws-mono faint" }, `3D PREVIEW · ${activePreview}`), previewable.length > 1 ? previewPicker(previewable, activePreview) : null, popBtn), holder);
+    } else {
+      const url = projectIO().previewUrl(p.folder, activePreview);
+      const frame = h("iframe", { class: "ws-preview", title: `Preview of ${activePreview}`, sandbox: "allow-scripts allow-forms", ...(url ? { src: `${url}?t=${Date.now()}` } : {}) });
+      if (!url) projectIO().readFile(p.folder, activePreview).then((text) => (frame.srcdoc = text)).catch(() => {});
+      const reloadBtn = h("button", { type: "button", class: "btn-text", onclick: () => ((ws.previewBump = (ws.previewBump ?? 0) + 1), draw()) }, "Reload");
+      detail = h("div", { class: "ws-inline-preview" }, h("div", { class: "ws-inline-preview-head" }, h("span", { class: "ws-mono faint" }, `PREVIEW · ${activePreview}`), previewable.length > 1 ? previewPicker(previewable, activePreview) : null, h("span", { class: "ws-preview-head-actions" }, popBtn, reloadBtn)), frame);
+    }
+  }
+
+  const undoable = undoableCheckpoints(p);
+  const undo = () => undoLast(p);
+  return [
+    strip("04", "Files & Preview", h("span", { class: "ws-head-end" }, h("span", { class: "faint" }, `${ws.files.length}`), popBtn)),
+    h(
+      "div",
+      { class: "ws-pad ws-file-tools" },
+      addFilesButton(),
+      h("button", { type: "button", class: "btn", disabled: !ws.checkpoints.length ? true : null, onclick: () => timelineDialog(p) }, `Checkpoints (${ws.checkpoints.length})`),
+      h("button", { type: "button", class: "btn", disabled: !undoable.length || ws.busy ? true : null, onclick: undo }, "Undo"),
+      isTauri() ? h("button", { type: "button", class: "btn", onclick: () => io.openFolder(p.folder) }, icon("folder"), "Folder") : null,
+      h(
+        "details",
+        { class: "ws-more-actions" },
+        h("summary", { class: "btn" }, "More"),
+        h(
+          "div",
+          { class: "ws-more-menu" },
+          h("button", { type: "button", class: "btn", onclick: () => exportZip(p) }, "Export as zip"),
+          h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: () => pushDialog(p) }, "Push to GitHub"),
+          h("button", { type: "button", class: "btn btn-danger", disabled: ws.busy ? true : null, onclick: () => removeProject(p) }, "Delete project"),
+        ),
+      ),
+    ),
+    list,
+    detail,
+  ];
 }
 
 function filesTab(p) {

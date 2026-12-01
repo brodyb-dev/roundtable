@@ -44,6 +44,7 @@ import { seatSystem, takeBrainLookups, runLookups, takeBrainLearnings, processLe
 import { friendlyError } from "../errors.js";
 import { syntaxProblems, gateFeedback } from "./syntaxGate.js";
 import { fitCheck, fitFacts, fitFeedback, fitRunNote, findPrinter, isPrintProject, buildBoundaryRule, asByteArray, FIT_FILES, FIT_MAX_BYTES } from "./fitGate.js";
+import { restrictionsPrompt, normalizeRestrictions, isLockedFile } from "./restrictions.js";
 import { projectOutline } from "./outline.js";
 import { lessonDraft } from "./failureCoach.js";
 
@@ -202,7 +203,7 @@ export async function fileContext(files, budget = FILE_BUDGET, about = "", { tas
   const blocks = []; // [path, text block]: picked in priority order, sent in A-Z order (see below)
   let left = budget;
   let othersLeft = othersBudget;
-  const own = (path) => path.startsWith("notes/") || /^(plan|readme)\.md$/i.test(path); // the project's own notes and plan
+  const own = (path) => path.startsWith("notes/") || /^(plan|readme|rules)\.md$/i.test(path); // the project's own notes, rules and plan
   // "Resume.pdf.txt" (the text of a dropped PDF or Word file) counts as named when "Resume.pdf" is.
   const base = (path) => path.replace(/\.(pdf|docx)\.txt$/i, ".$1");
   const mentioned = (path) => (own(path) || about.includes(path) || about.includes(path.split("/").pop()) || about.includes(base(path).split("/").pop()) ? 0 : 1);
@@ -492,7 +493,8 @@ export async function intake(project, deps, { answers = "" } = {}) {
   const nameOf = (k) => seatByKey(project.seats, k)?.name ?? k;
   const links = (project.links ?? []).map((l) => `${nameOf(l.a)} <-> ${nameOf(l.b)}`);
   const buildBoundary = buildBoundaryRule(await activePrinter(project, deps, files));
-  const prompt = intakePrompt({ goal: project.goal, projectName: project.name, kind: project.kind, checks: project.checks, files, seats: working.map((s) => ({ ...s, title: deps.agent?.(s.agentId)?.name ? `${s.name}, working as ${deps.agent(s.agentId).name}` : s.name })), answers: project.run.answers, coach: Boolean(project.coach), noYou: Boolean(project.noYouTasks), links, wantChecks: Boolean(project.autopilot) && !project.checks?.length, buildBoundary });
+  const restrictions = restrictionsPrompt(project);
+  const prompt = intakePrompt({ goal: project.goal, projectName: project.name, kind: project.kind, checks: project.checks, files, seats: working.map((s) => ({ ...s, title: deps.agent?.(s.agentId)?.name ? `${s.name}, working as ${deps.agent(s.agentId).name}` : s.name })), answers: project.run.answers, coach: Boolean(project.coach), noYou: Boolean(project.noYouTasks), links, wantChecks: Boolean(project.autopilot) && !project.checks?.length, buildBoundary, restrictions });
   const system = systemWithBrain(ROLE_HOW.lead, notes);
   if (!(await canSpend(project, deps, lead.modelId, system + prompt, "plan"))) return;
   let res;
@@ -713,7 +715,7 @@ ${task.feedback}` });
     const notes = pendingNotes(project, reviewer);
     // A Builder's files are shown to the Reviewer, so its long explanation is clipped (it'd be paid for twice).
     const said = note ? `Its whole result is saved in ${note} (shown below).` : seat.role === "builder" ? clip(work.text, WORKER_TEXT_CHARS) : work.text;
-    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: said, workerHandoff: work.handoff, fitFacts: fitText }) + notes.text;
+    const prompt = reviewPrompt({ goal: project.goal, task, files, workerText: said, workerHandoff: work.handoff, fitFacts: fitText, restrictions: restrictionsPrompt(project) }) + notes.text;
     // The Reviewer gets the person's rules ("(Reviewer)" and "(Every agent)"), corrections and its Brain slice
     // too; before, it judged with none of them and passed work that broke a rule. The question stays the same
     // every round, so the instructions do too (cheaper on rounds 2 and 3).
@@ -818,10 +820,11 @@ async function leadRescue(project, deps, task, why, workerAnswer = "") {
   const current = seatByKey(project.seats, task.seat);
   // Only seats with the same job, and not the task's checker (a Researcher can't build files; nobody checks their own work).
   const doers = project.seats.filter((s) => s.modelId && s.role === (current?.role ?? "builder") && seatKey(s) !== (task.checker ?? "reviewer"));
+  const restrictions = restrictionsPrompt(project);
   const prompt = `You lead the team. Task ${task.n} ("${task.title}") is stuck: ${why}
 Done checks now:
 ${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
-${task.feedback ? `What the checker said:\n${task.feedback}\n` : ""}${workerAnswer ? `What the worker said: ${shorten(workerAnswer, 600)}\n` : ""}Seats that can do tasks: ${doers.map((s) => `${seatKey(s)} (${s.name})`).join(", ")}
+${restrictions ? `\n${restrictions}\n` : ""}${task.feedback ? `What the checker said:\n${task.feedback}\n` : ""}${workerAnswer ? `What the worker said: ${shorten(workerAnswer, 600)}\n` : ""}Seats that can do tasks: ${doers.map((s) => `${seatKey(s)} (${s.name})`).join(", ")}
 
 The person is the boss and shouldn't have to step in if the team can fix this. Pick ONE:
 - "retry": same seat, with a clearer instruction in "note"
@@ -1094,7 +1097,7 @@ function wantedTasks(project, task) {
  * The worker's prompt. editsFirst: a seat that changes files is told, on a fix round, to change only the
  * parts that need it (<rt-edit>), which costs far fewer output tokens than rewriting whole files.
  */
-function workPrompt(project, task, files, { savesFor = false, shown = null, teammates = [], manyAsks = false, editsFirst = false, buildBoundary = "" } = {}) {
+function workPrompt(project, task, files, { savesFor = false, shown = null, teammates = [], manyAsks = false, editsFirst = false, buildBoundary = "", restrictions = "" } = {}) {
   const results = project.run.results ?? [];
   const wanted = wantedTasks(project, task);
   // Teamwork (owner request 2026-11-29): each seat leaves a short note for the next, and reads the notes left for it.
@@ -1127,7 +1130,7 @@ ${files}
 
 Your task (${task.n} of ${project.run.plan.tasks.length}): ${task.title}${savesFor ? `\nYou don't change files: write your whole result as your answer. Roundtable saves it to ${notesPath(task)} for you, and that counts as saved in the project. Keep it short (about 500 words at most; put comparisons in a small table): every extra word costs the person money.` : ""}
 It's done when every check passes:
-${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}${buildBoundary ? `\n\n${buildBoundary}` : ""}
+${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}${buildBoundary ? `\n\n${buildBoundary}` : ""}${restrictions ? `\n\n${restrictions}` : ""}
 ${task.feedback ? `\nThe Reviewer sent it back. Fix these:\n${task.feedback}\n${editsFirst ? `${FIX_ROUND_HOW}\n` : ""}` : ""}${passing(task)}${earlier ? `\nWhat the team did before:\n${earlier}\n` : ""}${teamwork}`;
 }
 
@@ -1219,7 +1222,8 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   const earlierLookups = task.lookedUp ? `\n\nWhat you looked up in the Brain earlier:\n${task.lookedUp}\nYou already looked things up; don't look anything up again.` : "";
   const editsFirst = seat.role === "builder" && !agentMode && !attemptDir; // an app in agent mode edits files its own way; a comparison makes new files
   const buildBoundary = buildBoundaryRule(await activePrinter(project, deps));
-  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown, teammates, manyAsks: left > 1, editsFirst, buildBoundary }) + earlierAnswer + earlierLookups + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
+  const restrictions = restrictionsPrompt(project);
+  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown, teammates, manyAsks: left > 1, editsFirst, buildBoundary, restrictions }) + earlierAnswer + earlierLookups + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
   const kind = seat.role === "builder" ? "build" : "research";
   const base = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   // Every seat gets its own small slice of the Brain (an app in agent mode too, without the tags it can't use).
@@ -1397,6 +1401,15 @@ export function madeLines(made = {}) {
  */
 export async function applyActions(project, deps, actions, label, seatName = "An AI", { shown = null, onRejectRun = null } = {}) {
   const lines = [];
+  const locked = normalizeRestrictions(project).lockedFiles;
+  if (locked.length) {
+    // Hard boundary: locked files are strictly read-only and can never be modified or deleted by an agent.
+    actions = actions.filter((a) => {
+      if (!["write", "edit", "delete"].includes(a.type) || !isLockedFile(a.path, locked)) return true;
+      lines.push(`${a.path} wasn't changed: it is locked read-only in Project restrictions. Unlock it in Guardrails if you want the team to edit it.`);
+      return false;
+    });
+  }
   if (shown) {
     // A file the AI never saw (too big for its prompt) is never replaced blindly.
     const existing = new Set((await deps.files.list()).map(([p]) => p));
@@ -1494,7 +1507,8 @@ async function fixRound(project, deps) {
       fitText = fitFacts({ error: String(err?.message ?? err) });
     }
   }
-  const prompt = reviewPrompt({ goal: project.goal, task: pseudo, files, workerText, fitFacts: fitText });
+  const restrictions = restrictionsPrompt(project);
+  const prompt = reviewPrompt({ goal: project.goal, task: pseudo, files, workerText, fitFacts: fitText, restrictions });
   let verdict = run.finalVerdict ?? null; // checked already, then paused before the fix was planned: don't pay again
   // The Lead checks the whole project with its rules, corrections and Brain slice (before, it had none).
   const checkSystem = verdict ? "" : await seatSystem(ROLE_HOW.reviewer, { deps, seat: lead, question: `${project.name} ${project.goal}`, systemWithBrain, learn: false, lookups: false });
@@ -1520,7 +1534,7 @@ async function fixRound(project, deps) {
   const fixFiles = (await deps.files.list()).map(([p]) => p);
   const buildBoundary = buildBoundaryRule(await activePrinter(project, deps, fixFiles));
   const fixGoal = `${project.goal}\n\nThe work so far is done, but these project done checks still fail. Plan only the tasks needed to fix them:\n${verdict.checks.filter((c) => !c.pass).map((c) => `- ${c.check}${c.why ? ` (${c.why})` : ""}`).join("\n")}`;
-  const fixPrompt = intakePrompt({ goal: fixGoal, projectName: project.name, kind: project.kind, files: fixFiles, seats: working, coach: Boolean(project.coach), noYou: Boolean(project.noYouTasks), links: (project.links ?? []).map((l) => `${seatByKey(project.seats, l.a)?.name ?? l.a} <-> ${seatByKey(project.seats, l.b)?.name ?? l.b}`), buildBoundary });
+  const fixPrompt = intakePrompt({ goal: fixGoal, projectName: project.name, kind: project.kind, files: fixFiles, seats: working, coach: Boolean(project.coach), noYou: Boolean(project.noYouTasks), links: (project.links ?? []).map((l) => `${seatByKey(project.seats, l.a)?.name ?? l.a} <-> ${seatByKey(project.seats, l.b)?.name ?? l.b}`), buildBoundary, restrictions });
   const leadSystem = await seatSystem(ROLE_HOW.lead, { deps, seat: lead, question: fixGoal, systemWithBrain, learn: false, lookups: false }); // the Lead plans with its Brain slice (code mode, the seat budget)
   if (!(await canSpend(project, deps, lead.modelId, leadSystem + fixPrompt, "plan"))) return "paused";
   try {
@@ -1591,8 +1605,9 @@ export async function messageSeat(project, deps, seat, text, { viaOffice = false
   const recent = project.messages.slice(-8, -1).map((m) => `${m.from === "you" ? "Person" : m.seat ?? "App"}: ${String(m.text ?? "").slice(0, 600)}`).join("\n");
   const notes = pendingNotes(project, seat); // notes left on this seat's desk while the team worked
   const buildBoundary = buildBoundaryRule(await activePrinter(project, deps));
+  const restrictions = restrictionsPrompt(project);
   // What stays the same (project, goal, files) first, so providers can reuse it more cheaply; the conversation last.
-  const prompt = `Project: ${project.name}\nGoal: ${project.goal}${buildBoundary ? `\n\n${buildBoundary}` : ""}\n\n${files}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}${notes.text}`;
+  const prompt = `Project: ${project.name}\nGoal: ${project.goal}${buildBoundary ? `\n\n${buildBoundary}` : ""}${restrictions ? `\n\n${restrictions}` : ""}\n\n${files}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}${notes.text}`;
   const base = builder ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   const question = `${project.name} ${project.goal} ${text}`;
   const system = builder && deps.isAgent?.(seat.modelId) ? await agentSystem(deps, seat, question) : await seatSystem(base, { deps, seat, question, systemWithBrain, learn: false, lookups: false });
