@@ -488,6 +488,18 @@ class Office {
     this.done.addEventListener("click", () => { if (this.expanded) this.setExpanded(false); this.ctx?.onOpenOutput?.(); });
     this.zoomer.append(this.done);
     this.place(this.done, P(176, 130, 16));
+    this.askBub = document.createElement("button");
+    this.askBub.type = "button";
+    this.askBub.className = "ws-office-bub is-warn is-click";
+    this.askBub.textContent = "Lead has questions · Reply";
+    this.askBub.title = "Answer the Lead's questions";
+    this.askBub.hidden = true;
+    this.askBub.addEventListener("click", () => {
+      if (this.expanded) this.setExpanded(false);
+      this.ctx?.onFocusNote?.("team", "");
+    });
+    this.zoomer.append(this.askBub);
+    this.place(this.askBub, P(176, 130, 16));
     this.beep = add("ws-office-bub is-droid", "bweep!");
     this.nom = add("ws-office-bub is-ghost", "nom nom");
     this.noteBub = add("ws-office-bub is-note");
@@ -603,7 +615,14 @@ class Office {
       const r = this.zoomer.getBoundingClientRect();
       const x = ((e.clientX - r.left) / r.width) * W, y = ((e.clientY - r.top) / r.height) * H;
       const near = this.seats.filter((s) => this.actors[seatKey(s)]).map((s) => { const a = this.actors[seatKey(s)], q = P(a.x, a.y, 10); return { s, d: Math.hypot(q.x - x, q.y - y) }; }).sort((a, b) => a.d - b.d)[0];
-      if (near) { this.noteTo = seatKey(near.s); this.syncTo(); this.sendNote(); }
+      if (!near) return;
+      if (this.ctx?.unifiedComposer && !this.expanded && this.ctx?.onDropOnSeat) {
+        this.ctx.onDropOnSeat(near.s);
+        return;
+      }
+      this.noteTo = seatKey(near.s);
+      this.syncTo();
+      this.sendNote();
     });
     // only draw while it's on screen and the window is visible
     this.io = typeof IntersectionObserver === "function" ? new IntersectionObserver((es) => { this.visible = es.some((x) => x.isIntersecting); this.kick(); }) : null;
@@ -896,7 +915,8 @@ class Office {
   update(p, ctx) {
     this.project = p;
     this.ctx = ctx;
-    if (this.mailWrap) this.mailWrap.hidden = Boolean(ctx?.ambient || !ctx?.onNote);
+    // When the page provides one unified composer below the office, hide the duplicate mail bar here.
+    if (this.mailWrap) this.mailWrap.hidden = Boolean(ctx?.ambient || !ctx?.onNote || (ctx?.unifiedComposer && !this.expanded));
     this.seats = p.seats ?? [];
     const { places, extra } = seatPlaces(this.seats);
     this.places = places;
@@ -1572,6 +1592,7 @@ class Office {
     if (plane) talk.push({ x: plane.x, y: plane.y - 2, label: plane.label, col: "#ff8a80" });
     this.bubs.forEach((b, i) => { const m = talk[i]; b.hidden = !m; if (!m) return; b.textContent = m.label; b.style.setProperty("--c", m.col); this.place(b, { x: Math.max(60, Math.min(W - 60, m.x)), y: m.y }); });
     this.done.hidden = this.project?.run?.status !== "done";
+    if (this.askBub) this.askBub.hidden = this.project?.run?.status !== "questions";
     this.trayBub.hidden = !(this.ctx?.approvals > 0);
     const d = this.dr;
     this.beep.hidden = !(d.beep > 0);
@@ -1619,11 +1640,15 @@ class Office {
       send.className = "btn btn-primary";
       send.textContent = "Send the Lead a note";
       send.addEventListener("click", () => {
+        this.pile.classList.remove("is-open");
+        if (this.expanded) this.setExpanded(false);
+        if (this.ctx?.unifiedComposer && this.ctx?.onFocusNote) {
+          this.ctx.onFocusNote(this.leadKey, "About the failing checks: ");
+          return;
+        }
         this.noteTo = this.leadKey;
         this.syncTo();
         this.noteInput.value = this.noteInput.value || "About the failing checks: ";
-        this.pile.classList.remove("is-open");
-        if (this.expanded) this.setExpanded(false);
         this.noteInput.focus();
       });
       const list = document.createElement("ul");

@@ -73,6 +73,7 @@ const ws = {
   waiting: new Map(), // approval card id -> resolve(boolean)
   live: null, // { seat, text } while an AI is answering
   draft: "",
+  target: "team", // unified composer recipient: "team" (whole team / plan / Lead answers) or a seat key ("lead", "builder"...)
   previewPage: null,
   addingSeat: false, // inline "+ Add agent" card role picker on the Team board
   controller: null, // aborts the AI answer being written (Stop)
@@ -291,6 +292,7 @@ async function openProject(folder) {
   ws.panel = "plan";
   ws.view = null;
   ws.convOpen = null;
+  ws.target = "team";
   ws.addingSeat = false;
   await refreshFiles();
   draw();
@@ -475,11 +477,14 @@ function seatCard(p, seat) {
   );
 }
 
-/** Add an agent (when cards are hidden in Office-only view) and "Use suggested seating" (under the Team board). */
+/** Add an agent (when cards are hidden in Office-only view) and "Use suggested seating" (during setup/adjustments). */
 function tableTools(p) {
+  const cardsHidden = (state.settings.officeShow ?? "both") === "office";
+  const st = p.run?.status ?? "idle";
+  // Keep setup controls visible while planning/adjusting; avoid cluttering the bottom while running or done.
+  if (["running", "done"].includes(st) && !cardsHidden) return null;
   const models = usableModels();
   const suggestion = suggestSeating(models);
-  const cardsHidden = (state.settings.officeShow ?? "both") === "office";
   return h("div", { class: "ws-board-tools" }, cardsHidden ? addSeatButton(p) : null, h("p", { class: "faint" }, suggestion.reason), h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: async () => {
     for (const st of p.seats) st.modelId = suggestion.seats.find((x) => x.role === st.role)?.modelId ?? st.modelId;
     await saveProject(p);
@@ -599,9 +604,9 @@ function conversation(p) {
   const head = strip("03", p.name, h("span", { class: "ws-head-end" }, undoBtn, team ? viewSwitch(view, p) : null, modeSwitch(p), team ? h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run)) : null));
   let body;
   if (view === "team") {
-    // An approval waiting while the board shows: it goes on top, so the run never sits on a hidden question.
+    // Approvals and Lead questions sit right at the top of Team / Office view, so you can read and reply without jumping tabs.
     const waiting = p.messages.filter((m) => m.kind === "approval" && m.gate?.state === "waiting" && ws.waiting.has(m.id));
-    body = h("div", { class: "ws-boardview" }, waiting.map((m) => approvalCard(m)), teamArea(p), actionBar(p), tableTools(p));
+    body = h("div", { class: "ws-boardview" }, waiting.map((m) => approvalCard(m)), leadQuestionsCard(p), teamArea(p), actionBar(p), tableTools(p));
   } else {
     const msgs = p.messages.map((m) => messageView(p, m));
     if (ws.live) msgs.push(h("div", { class: "ws-msg is-live", style: `--seat:${seatColor(p, ws.live.role)}` }, h("div", { class: "ws-msg-who" }, h("b", {}, ws.live.seat), " · ", modelLabel(ws.live.modelId), " · writing..."), h("div", { class: "ws-msg-text md", "aria-busy": "true" }, liveText(ws.live.text))));
@@ -633,13 +638,50 @@ function conversation(p) {
 
 /**
  * Team mode's middle (unless the person picked one): keep the Team view (office + board) visible
- * across idle, planning, ready, running, waiting, paused, stopped and done; only auto-switch to
- * Output when the Lead is asking questions.
+ * across every state — including when the Lead asks questions, which now show inline above the office
+ * so you can read and reply without jumping tabs.
  */
 function currentView(p) {
   if (ws.view) return ws.view;
-  if (p.run?.status === "questions") return "output";
   return "team";
+}
+
+/** Inline card shown in Team / Office view whenever the Lead is waiting on your answers. */
+function leadQuestionsCard(p) {
+  if (p.run?.status !== "questions") return null;
+  const qMsg = [...(p.messages ?? [])].reverse().find((m) => m.kind === "questions");
+  if (!qMsg) return null;
+  const lead = p.seats.find((s) => s.role === "lead");
+  return h(
+    "div",
+    { class: "ws-questions-card", role: "region", "aria-label": "Questions from the Lead" },
+    h(
+      "div",
+      { class: "ws-questions-head" },
+      h("span", { class: "ws-mono" }, "THE LEAD HAS QUESTIONS"),
+      h("span", { class: "faint" }, `${qMsg.seat ?? lead?.name ?? "Lead"}${qMsg.modelId ? ` · ${modelLabel(qMsg.modelId)}` : ""}`),
+    ),
+    h("div", { class: "ws-questions-body md" }, md(qMsg.text)),
+    h(
+      "div",
+      { class: "ws-questions-foot" },
+      h("span", { class: "faint" }, "Answer in the box below to let the Lead build the plan."),
+      h("button", { type: "button", class: "btn btn-primary", onclick: () => focusComposer("team", "") }, "Reply below"),
+    ),
+  );
+}
+
+/** Focus the single unified project composer, optionally targeting a seat and prefilling text. */
+function focusComposer(target = "team", prefill = "") {
+  ws.target = target || "team";
+  if (prefill && !ws.draft.trim()) ws.draft = prefill;
+  draw();
+  setTimeout(() => {
+    const inp = viewEl?.querySelector(".ws-composer .ws-input");
+    if (!inp) return;
+    inp.focus({ preventScroll: false });
+    inp.setSelectionRange?.(inp.value.length, inp.value.length);
+  }, 0);
 }
 
 /** True when the Team board is showing its expanded planning note cards (run.status === "ready"). */
@@ -690,7 +732,20 @@ function teamArea(p) {
   // still redraws this page in the background; the office comes back when Projects opens again).
   const noOffice = show === "boxes" || state.mode !== "workspace";
   if (noOffice) stopOffice();
-  const office = noOffice ? null : officeFor(p, { busy: ws.busy, liveSeat: ws.live?.seat ?? null, approvals, onNote: (seat, text) => deskNote(p, seat, text), onShortenGoal: () => shortenBoardGoal(p), onOpenOutput: () => ((ws.view = "output"), draw()), labelOf: modelLabel });
+  const office = noOffice
+    ? null
+    : officeFor(p, {
+        busy: ws.busy,
+        liveSeat: ws.live?.seat ?? null,
+        approvals,
+        unifiedComposer: true,
+        onNote: (seat, text) => deskNote(p, seat, text),
+        onDropOnSeat: (seat) => dropDraftOnSeat(p, seat),
+        onFocusNote: (target, prefill) => focusComposer(target, prefill),
+        onShortenGoal: () => shortenBoardGoal(p),
+        onOpenOutput: () => ((ws.view = "output"), draw()),
+        labelOf: modelLabel,
+      });
   // The Brain annex sits beside the office: who's who at the table, and lines to the notes they use.
   const annex = brainAnnex(p, { labelOf: modelLabel, redraw: draw });
   return h("div", { class: `ws-team-area${show === "office" ? " is-office-only" : ""}` }, switcher, h("div", { class: `ws-office-row${state.settings.brainAnnex === false ? " annex-closed" : ""}` }, office, annex), show === "office" ? null : teamBoard(p));
@@ -727,6 +782,21 @@ ${p.goal}`;
   } catch (err) {
     showMessage(`Couldn't shorten the goal: ${err?.message ?? err}. Check that the AI is set up (Settings), then try again.`);
   }
+}
+
+/** Handle dragging the envelope from the unified composer onto a person in the office. */
+function dropDraftOnSeat(p, seat) {
+  const key = seatKey(seat);
+  const text = ws.draft.trim();
+  if (!text) {
+    focusComposer(key, "");
+    announce(`Write your message for the ${seat.name} in the box below, then press Drop note or drag the envelope again.`);
+    return;
+  }
+  if (deskNote(p, seat, text) === false) return;
+  ws.draft = "";
+  ws.target = key;
+  draw();
 }
 
 /**
@@ -846,18 +916,11 @@ function leadPlanNode(p, lead) {
       h("span", { class: "ws-pill p-ok" }, "PLAN READY"),
     ),
     h("div", { class: "ws-card-plan-model" }, h("span", { class: "faint" }, "AI"), seatPlanModelSelect(p, lead)),
-    h("p", { class: "faint ws-plan-est" }, `Estimated ${rangeText(run.estimate ?? { low: 0, high: 0 })} · stops at ${dollars(run.limit)} to ask${run.estimate?.unknown ? " (AIs with no known price aren't counted toward the limit)" : ""}`),
     h("p", { class: "ws-how" }, howItWorks(tasks)),
     yours.length ? null : h("p", { class: "ws-handsoff" }, h("b", {}, "Hands-off: "), "the team does every task. You just press Run and check the result."),
     yours.length || p.noYouTasks
       ? h("div", { class: "ws-plan-you" }, check("Don't give me tasks", "Takes you off the team: the Lead gives every task to an AI. Press Plan again to use it now, or remove your tasks below.", Boolean(p.noYouTasks), async (on) => ((p.noYouTasks = on), await saveProject(p), draw())))
       : null,
-    h(
-      "div",
-      { class: "ws-actions" },
-      h("button", { type: "button", class: "btn btn-primary", onclick: () => step(() => runPlan(p, deps(p))) }, "Run"),
-      h("button", { type: "button", class: "btn", onclick: () => step(() => intake(p, deps(p))) }, "Plan again"),
-    ),
   );
 }
 
@@ -1552,7 +1615,7 @@ function actionBar(p) {
     if (!p.goal) return null;
     const lead = p.seats.find((s) => s.role === "lead");
     const cost = callCost(lead?.modelId, "x".repeat(6000 + p.goal.length), "plan", state.settings.priceOverrides ?? {});
-    const onTeamDone = run?.status === "done" && currentView(p) === "team";
+    const onTeamDone = run?.status === "done" && currentView(p) === "team" && (state.settings.officeShow ?? "both") === "office";
     return h(
       "div",
       { class: "ws-actions" },
@@ -1621,36 +1684,71 @@ function statusStrip(p) {
 }
 
 function composer(p) {
+  const simple = modeOf(p) === "simple";
   const questions = p.run?.status === "questions";
+  const activeSeats = p.seats.filter((s) => s.modelId);
+  const validTargets = new Set(["team", ...activeSeats.map(seatKey)]);
+  if (!validTargets.has(ws.target)) ws.target = "team";
+  const pickedSeat = !simple && ws.target !== "team" ? activeSeats.find((s) => seatKey(s) === ws.target) ?? null : null;
+  const running = p.run?.status === "running";
+  // When targeting a specific seat while the team is actively running, the composer stays open for dropping a desk note!
+  const canDropMidRun = Boolean(pickedSeat && running);
+  const disabled = ws.busy && !canDropMidRun;
+  const answeringLead = questions && (!pickedSeat || pickedSeat.role === "lead");
+  const placeholder = answeringLead
+    ? "Answer the Lead's questions..."
+    : simple
+      ? "Ask anything about this project. One AI answers and remembers this conversation."
+      : pickedSeat
+        ? running
+          ? `Drop a note on the ${pickedSeat.name}'s desk (read at their next step)`
+          : `Message the ${pickedSeat.name} directly (answers right away)`
+        : "Talk to the team, pick a seat above, or type @Builder to message one seat";
+  const btnLabel = answeringLead ? "Answer" : canDropMidRun ? "Drop note" : "Send";
+
   const box = h("textarea", {
     class: "input ws-input",
     rows: 2,
-    placeholder: questions ? "Answer the Lead's questions" : modeOf(p) === "simple" ? "Ask anything about this project. One AI answers and remembers this conversation." : "Talk to the table, or @Builder (or another seat) to talk to one seat",
-    "aria-label": "Message the table",
-    disabled: ws.busy ? true : null,
+    placeholder,
+    "aria-label": answeringLead ? "Answer the Lead's questions" : pickedSeat ? `Message ${pickedSeat.name}` : "Message the team",
+    disabled: disabled ? true : null,
   });
   box.value = ws.draft;
   box.addEventListener("input", () => (ws.draft = box.value));
+
   const sendIt = () => {
     const text = box.value.trim();
-    if (!text || ws.busy) return;
-    ws.draft = "";
+    if (!text || disabled) return;
     const mention = mentionedSeat(text, p.seats);
-    if (mention) return step(() => messageSeat(p, deps(p), mention.seat, mention.text));
+    if (mention && !answeringLead) {
+      ws.draft = "";
+      return step(() => messageSeat(p, deps(p), mention.seat, mention.text));
+    }
     // Simple mode: one AI answers right away, remembering this project's conversation.
-    if (modeOf(p) === "simple" && !questions) {
+    if (simple && !questions) {
+      ws.draft = "";
       if (!p.goal) p.goal = text; // the first message is the goal
       return step(() => simpleAnswer(p, deps(p), text));
     }
-    if (questions) {
+    if (answeringLead) {
+      ws.draft = "";
+      ws.target = "team";
       p.messages.push({ id: `y${Date.now()}`, from: "you", kind: "answers", text, at: new Date().toISOString() });
       return step(() => intake(p, deps(p), { answers: text }));
     }
+    // Specific seat selected: messages directly when free, or drops a desk note while the team is running.
+    if (pickedSeat) {
+      if (deskNote(p, pickedSeat, text) === false) return;
+      ws.draft = "";
+      box.value = "";
+      return;
+    }
+    ws.draft = "";
     // A new request: it becomes the goal for the next plan.
     if (p.run?.plan && ["ready", "paused", "stopped", "stuck", "waiting"].includes(p.run.status)) {
       // Also while the table waits on your task: a change of mind (new details, other options) must be possible.
       const waitingNote = p.run.status === "waiting" ? 'The table is waiting on your task. To finish that task instead, press "Mark done". ' : "";
-      return confirmDialog({ title: "Start a new plan?", message: `${waitingNote}This replaces the current plan with a new one for this request; the Lead sees your earlier goal and the notes made so far. Files the table already made are kept. To talk to one seat without replanning, start the message with @Builder (or another seat's name).`, confirmLabel: "New plan" }).then((ok) => {
+      return confirmDialog({ title: "Start a new plan?", message: `${waitingNote}This replaces the current plan with a new one for this request; the Lead sees your earlier goal and the notes made so far. Files the table already made are kept. To talk to one seat without replanning, pick that seat above or start with @Builder.`, confirmLabel: "New plan" }).then((ok) => {
         if (!ok) return (ws.draft = text), draw();
         p.messages.push({ id: `y${Date.now()}`, from: "you", kind: "goal", text, at: new Date().toISOString() });
         p.goal = `${p.goal}\n\nNext request: ${text}`;
@@ -1669,7 +1767,78 @@ function composer(p) {
       sendIt();
     }
   });
-  return h("div", { class: "ws-composer" }, box, h("button", { type: "button", class: "btn btn-primary", disabled: ws.busy ? true : null, onclick: sendIt }, icon("send"), "Send"));
+
+  // In Team mode, one unified recipient bar replaces the old separate office note box.
+  let targetBar = null;
+  if (!simple) {
+    const officeVisible = currentView(p) === "team" && (state.settings.officeShow ?? "both") !== "boxes";
+    const env = officeVisible
+      ? h("div", {
+          class: "ws-office-env",
+          draggable: "true",
+          title: "Drag onto anyone in the office to drop your message on their desk",
+          "aria-label": "Drag onto anyone in the office to drop your message on their desk",
+        })
+      : null;
+    if (env) {
+      env.innerHTML = '<svg viewBox="0 0 24 18" width="22" height="16" aria-hidden="true"><rect x="1" y="1" width="22" height="16" rx="2" fill="#fff6dc" stroke="#8a6a3a" stroke-width="1.5"/><path d="M2 2l10 8 10-8" fill="none" stroke="#8a6a3a" stroke-width="1.5"/><circle cx="12" cy="12" r="2" fill="#c0392b"/></svg>';
+      env.addEventListener("dragstart", (e) => {
+        e.dataTransfer.setData("application/x-roundtable-note", "1");
+        e.dataTransfer.effectAllowed = "copy";
+      });
+    }
+    const choices = [
+      { key: "team", label: questions ? "Answer Lead" : "Team" },
+      ...activeSeats.map((s) => ({ key: seatKey(s), label: s.name })),
+    ];
+    const buttons = choices.map(({ key, label }) => {
+      const on = ws.target === key;
+      const btn = h(
+        "button",
+        {
+          type: "button",
+          role: "radio",
+          "aria-checked": String(on),
+          tabindex: on ? "0" : "-1",
+          "data-target": key,
+        },
+        label,
+      );
+      btn.addEventListener("click", () => {
+        ws.target = key;
+        draw();
+        setTimeout(() => viewEl?.querySelector(".ws-composer .ws-input")?.focus(), 0);
+      });
+      return btn;
+    });
+    const group = h("div", { class: "ws-office-to", role: "radiogroup", "aria-label": "Send message to" }, buttons);
+    group.addEventListener("keydown", (e) => {
+      const stepDir = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!stepDir) return;
+      const idx = buttons.indexOf(document.activeElement);
+      if (idx < 0) return;
+      e.preventDefault();
+      const next = buttons[(idx + stepDir + buttons.length) % buttons.length];
+      ws.target = next.dataset.target;
+      draw();
+      setTimeout(() => viewEl?.querySelector(`.ws-compose-to button[data-target="${CSS.escape(ws.target)}"]`)?.focus(), 0);
+    });
+    targetBar = h(
+      "div",
+      { class: "ws-compose-to" },
+      env,
+      h("span", { class: "faint ws-compose-label" }, "To:"),
+      group,
+      officeVisible && pickedSeat && running ? h("span", { class: "faint ws-compose-hint" }, "Droid delivers to their desk") : null,
+    );
+  }
+
+  return h(
+    "div",
+    { class: `ws-composer${targetBar ? " is-unified" : ""}` },
+    targetBar,
+    h("div", { class: "ws-composer-row" }, box, h("button", { type: "button", class: "btn btn-primary", disabled: disabled ? true : null, onclick: sendIt }, icon("send"), btnLabel)),
+  );
 }
 
 // ---------- Plan helpers (the final phase) ----------

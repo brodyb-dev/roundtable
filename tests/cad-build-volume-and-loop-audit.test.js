@@ -421,3 +421,34 @@ test("UI wiring: pop-out frames build table, custom table inputs exist in Previe
   assert.match(ws, /Printer \/ build volume/);
   assert.match(ws, /onBedChange: \(spec\) => setProjectBed\(p, spec\)/);
 });
+
+test("UI wiring: single unified talk-to-team composer, inline Lead questions in Office/Team view, and condensed redundancies", () => {
+  const ws = src("src/ui/workspaceView.js");
+  const off = src("src/ui/officeView.js");
+  const css = src("src/styles/workspace.css");
+
+  // Single unified composer hides the duplicate office mail bar while keeping envelope drag-drop and seat pills.
+  assert.match(ws, /unifiedComposer: true/);
+  assert.match(ws, /onDropOnSeat:/);
+  assert.match(ws, /onFocusNote:/);
+  assert.match(ws, /ws-compose-to/);
+  assert.match(ws, /Drop note/);
+  assert.match(off, /ctx\?\.unifiedComposer && !this\.expanded/);
+  assert.match(off, /this\.ctx\?\.onDropOnSeat/);
+  assert.match(off, /this\.ctx\?\.onFocusNote/);
+
+  // Lead questions stay in Office / Team view (no forced jump to Output) and show inline with reply focus.
+  assert.doesNotMatch(ws, /if \(p\.run\?\.status === "questions"\) return "output"/);
+  assert.match(ws, /leadQuestionsCard\(p\)/);
+  assert.match(ws, /THE LEAD HAS QUESTIONS/);
+  assert.match(ws, /Reply below/);
+  assert.match(off, /Lead has questions · Reply/);
+  assert.match(css, /\.ws-questions-card/);
+  assert.match(css, /\.ws-compose-to/);
+
+  // Condensed redundancies: single Run/Plan again in ws-plan-strip (no duplicate inside leadPlanNode),
+  // and Open Output in actionBar only when Office-only hides the board cards.
+  const leadPlanFn = ws.slice(ws.indexOf("function leadPlanNode("), ws.indexOf("function seatPlanNode("));
+  assert.doesNotMatch(leadPlanFn, /"Plan again"/, "no duplicate Run/Plan again inside leadPlanNode");
+  assert.match(ws, /onTeamDone = run\?\.status === "done" && currentView\(p\) === "team" && \(state\.settings\.officeShow \?\? "both"\) === "office"/);
+});
