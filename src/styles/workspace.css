@@ -715,6 +715,28 @@
   min-height: 30px;
   display: inline-block;
 }
+.ws-bed-box {
+  display: grid;
+  gap: 6px;
+  padding-bottom: var(--s2);
+  border-bottom: 1px solid var(--divider);
+}
+.ws-bed-box select {
+  width: auto;
+  max-width: 100%;
+}
+.ws-bed-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+.ws-bed-custom[hidden] {
+  display: none;
+}
+.ws-bed-custom .ws-num-input {
+  width: 74px;
+}
 
 /* Run map */
 .ws-map {

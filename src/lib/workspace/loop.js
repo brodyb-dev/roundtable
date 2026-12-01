@@ -43,7 +43,7 @@ import { takeSuggestions, SUGGEST_HOW } from "../brain/suggest.js";
 import { seatSystem, takeBrainLookups, runLookups, takeBrainLearnings, processLearnings, lifelinesRemaining, PAID_LIFELINES } from "./seatBrain.js";
 import { friendlyError } from "../errors.js";
 import { syntaxProblems, gateFeedback } from "./syntaxGate.js";
-import { fitCheck, fitFacts, fitFeedback, fitRunNote, findPrinter, isPrintProject, FIT_FILES } from "./fitGate.js";
+import { fitCheck, fitFacts, fitFeedback, fitRunNote, findPrinter, isPrintProject, buildBoundaryRule, asByteArray, FIT_FILES, FIT_MAX_BYTES } from "./fitGate.js";
 import { projectOutline } from "./outline.js";
 import { lessonDraft } from "./failureCoach.js";
 
@@ -111,15 +111,54 @@ export async function personPrinterAtStart(project, deps) {
   return found.named ? found.bed.id : "";
 }
 
-/** "path:bytes:modified" for every model file (.stl/.obj), to tell which ones a round wrote or changed. */
+/** Fast 32-bit FNV-1a content fingerprint so a resized binary STL of identical byte length still counts as changed. */
+function quickHash(data) {
+  const b = asByteArray(data);
+  const step = b.length > 262144 ? Math.ceil(b.length / 262144) : 1;
+  let h = 2166136261;
+  for (let i = 0; i < b.length; i += step) {
+    h ^= b[i];
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16);
+}
+
+/** "path:bytes:modified:hash" for one model file (.stl/.obj). */
+async function modelStampFor(files, row, readBytes) {
+  const [p, bytes, modified] = row;
+  let hash = "";
+  if (readBytes && (bytes ?? 0) <= FIT_MAX_BYTES) {
+    try {
+      hash = quickHash(await readBytes(p));
+    } catch {
+      /* unreadable file: fall back to size + mtime */
+    }
+  }
+  return `${p}:${bytes}:${modified ?? ""}:${hash}`;
+}
+
+/** "path:bytes:modified:hash" for every model file (.stl/.obj), to tell which ones a round wrote or changed. */
 export async function modelStamps(files) {
-  return new Set((await files.list()).filter(([p]) => FIT_FILES.test(p)).map(([p, bytes, modified]) => `${p}:${bytes}:${modified ?? ""}`));
+  const rows = (await files.list()).filter(([p]) => FIT_FILES.test(p));
+  const readBytes = files.readBytes ? (p) => files.readBytes(p) : files.read ? (p) => files.read(p) : null;
+  return new Set(await Promise.all(rows.map((row) => modelStampFor(files, row, readBytes))));
+}
+
+/**
+ * Active printer for a 3D print project (selected project.printBed first, then goal, printing.md, readme),
+ * or null when this isn't a 3D print project.
+ */
+async function activePrinter(project, deps, paths = null) {
+  if (!isPrintProject(project.kind, project.goal)) return null;
+  const docs = await printerDocs(deps.files, paths).catch(() => ({}));
+  return findPrinter({ selectedBed: project.printBed ?? null, goal: project.goal ?? "", ...docs, personPrinter: project.run?.personPrinter ?? "" });
 }
 
 /**
  * Roundtable's own measurement of the project's 3D models (fitGate.js fitCheck), or null when the project
  * isn't a 3D print project (then a model in it, like a website's scene.obj, is none of the fit check's business).
- * The printer: the goal first, then the "Printer:" line of printing.md, then the readme (fitGate.js findPrinter).
+ * The printer: the project's selected build volume first, then the goal, then the "Printer:" line of printing.md,
+ * then the readme (fitGate.js findPrinter).
  * @param {{ before?: Set<string>|null, written?: string[] }} [o]  before: modelStamps from before the round; models
  *   that differ are this round's work (only those can send the task back), as are models in `written` (the files the
  *   round wrote). Left out: every model counts as an older file.
@@ -128,13 +167,18 @@ export async function measuredFit(project, deps, { before = null, written = [] }
   if (!isPrintProject(project.kind, project.goal)) return null;
   const rows = await deps.files.list();
   const paths = rows.map(([p]) => p);
-  const docs = await printerDocs(deps.files, paths);
-  // Only the goal, or the printer the files named before the run (the person's), can send a task back.
-  const printer = findPrinter({ goal: project.goal ?? "", ...docs, personPrinter: project.run?.personPrinter ?? "" });
-  const fresh = new Set((written ?? []).filter((p) => FIT_FILES.test(p)));
-  if (before) for (const [p, bytes, modified] of rows) if (FIT_FILES.test(p) && !before.has(`${p}:${bytes}:${modified ?? ""}`)) fresh.add(p);
+  // Selected project build volume, goal, or the printer the files named before the run (the person's) can send a task back.
+  const printer = await activePrinter(project, deps, paths);
   // Raw bytes when the file system can give them (binary STL); else the text reader, which is fine for text STL and OBJ.
   const readBytes = deps.files.readBytes ? (p) => deps.files.readBytes(p) : (p) => deps.files.read(p);
+  const fresh = new Set((written ?? []).filter((p) => FIT_FILES.test(p)));
+  if (before) {
+    for (const row of rows) {
+      const p = row[0];
+      if (!FIT_FILES.test(p) || fresh.has(p)) continue;
+      if (!before.has(await modelStampFor(deps.files, row, readBytes))) fresh.add(p);
+    }
+  }
   return fitCheck(paths, readBytes, { printer, fresh, sizes: new Map(rows.map(([p, bytes]) => [p, bytes])) });
 }
 
@@ -447,7 +491,8 @@ export async function intake(project, deps, { answers = "" } = {}) {
   const files = (await deps.files.list()).map(([p]) => p);
   const nameOf = (k) => seatByKey(project.seats, k)?.name ?? k;
   const links = (project.links ?? []).map((l) => `${nameOf(l.a)} <-> ${nameOf(l.b)}`);
-  const prompt = intakePrompt({ goal: project.goal, projectName: project.name, kind: project.kind, checks: project.checks, files, seats: working.map((s) => ({ ...s, title: deps.agent?.(s.agentId)?.name ? `${s.name}, working as ${deps.agent(s.agentId).name}` : s.name })), answers: project.run.answers, coach: Boolean(project.coach), noYou: Boolean(project.noYouTasks), links, wantChecks: Boolean(project.autopilot) && !project.checks?.length });
+  const buildBoundary = buildBoundaryRule(await activePrinter(project, deps, files));
+  const prompt = intakePrompt({ goal: project.goal, projectName: project.name, kind: project.kind, checks: project.checks, files, seats: working.map((s) => ({ ...s, title: deps.agent?.(s.agentId)?.name ? `${s.name}, working as ${deps.agent(s.agentId).name}` : s.name })), answers: project.run.answers, coach: Boolean(project.coach), noYou: Boolean(project.noYouTasks), links, wantChecks: Boolean(project.autopilot) && !project.checks?.length, buildBoundary });
   const system = systemWithBrain(ROLE_HOW.lead, notes);
   if (!(await canSpend(project, deps, lead.modelId, system + prompt, "plan"))) return;
   let res;
@@ -501,7 +546,7 @@ export async function runPlan(project, deps) {
   if (run.status === "stuck" || run.pausedFor === "needs-you") {
     // Try again (or Continue after the person added what a seat asked for): a fresh set of rounds
     const t = run.plan.tasks[run.taskIndex];
-    if (t) (t.round = 0), (t.state = "todo"), (t.asked = false), (t.lifelinesUsed = 0), (t.paidAsks = 0), (t.askReply = undefined), (t.lookedUp = undefined), (t.rescued = false);
+    if (t) (t.round = 0), (t.state = "todo"), (t.asked = false), (t.lifelinesUsed = 0), (t.paidAsks = 0), (t.askReply = undefined), (t.lookedUp = undefined), (t.rescued = false), (t.exportNudged = false), (t.fitNoted = undefined), (t.gateFailed = false);
   }
   run.status = "running";
   run.pausedFor = undefined;
@@ -614,10 +659,11 @@ async function doTask(project, deps, task) {
         return needsPerson(project, deps, task, seat, work.answer);
       }
       // The Builder changed the .scad model but no STL changed: the file the check measures is out of date. Sent back
-      // once per task for free ("export it again"); a Builder that can't export isn't sent round and round.
+      // once per task for free ("export it again"); skipped when the person just rejected running the export command,
+      // and never sent round and round.
       const scadChanged = (work.written ?? []).some((p) => /\.scad$/i.test(p));
       const modelChanged = (fit?.changed ?? []).length > 0;
-      if (fit && !fit.error && seat.role === "builder" && scadChanged && !modelChanged && !task.exportNudged) {
+      if (fit && !fit.error && seat.role === "builder" && scadChanged && !modelChanged && !work.rejectedRun && !task.exportNudged) {
         task.exportNudged = true;
         task.round++;
         task.gateFailed = "export";
@@ -660,7 +706,8 @@ ${task.feedback}` });
     task.reviewPending = true; // the work is saved; if the run stops before the verdict, Continue reviews it instead of redoing it
     await saveNow(project, deps);
     deps.emit?.({ type: "task", task });
-    const { text: files, shown } = await fileContext(deps.files, FILE_BUDGET, `${task.title} ${task.checks.join(" ")} ${work.text}`);
+    const reviewTasks = new Set([...(task.uses ?? []), task.n]);
+    const { text: files, shown } = await fileContext(deps.files, FILE_BUDGET, `${task.title} ${task.checks.join(" ")} ${work.text}`, { tasks: reviewTasks, skipTeamLog: true });
     // A Researcher's whole answer is in its note, which the Reviewer sees below: don't send it twice.
     const note = shownNote(work.note, shown);
     const notes = pendingNotes(project, reviewer);
@@ -779,7 +826,7 @@ ${task.feedback ? `What the checker said:\n${task.feedback}\n` : ""}${workerAnsw
 The person is the boss and shouldn't have to step in if the team can fix this. Pick ONE:
 - "retry": same seat, with a clearer instruction in "note"
 - "reassign": give it to another seat ("seat" = its key)
-- "rewrite": the checks can't be met as written (e.g. they need the web); give better ones in "checks"
+- "rewrite": the checks can't be met as written (e.g. they need the web); give better ones in "checks"${task.gateFailed === "fit" ? " (NEVER use rewrite to waive or weaken a printer build-volume limit: the printer's physical build plate is a hard boundary that the model itself must be resized, reshaped, or split to fit)" : ""}
 - "person": only if it truly can't be done without the person
 Answer with JSON only: {"action": "retry", "seat": "", "checks": [], "note": "one short instruction"}`;
   // The Lead steps in with its rules, corrections and Brain slice (before, it had none of them).
@@ -1047,7 +1094,7 @@ function wantedTasks(project, task) {
  * The worker's prompt. editsFirst: a seat that changes files is told, on a fix round, to change only the
  * parts that need it (<rt-edit>), which costs far fewer output tokens than rewriting whole files.
  */
-function workPrompt(project, task, files, { savesFor = false, shown = null, teammates = [], manyAsks = false, editsFirst = false } = {}) {
+function workPrompt(project, task, files, { savesFor = false, shown = null, teammates = [], manyAsks = false, editsFirst = false, buildBoundary = "" } = {}) {
   const results = project.run.results ?? [];
   const wanted = wantedTasks(project, task);
   // Teamwork (owner request 2026-11-29): each seat leaves a short note for the next, and reads the notes left for it.
@@ -1064,8 +1111,9 @@ function workPrompt(project, task, files, { savesFor = false, shown = null, team
   if (older.length) handoffs.unshift(...older);
   const teamwork = `${handoffs.length ? `\nNotes from your teammates (take them into account, and say so briefly if one changes what you do):\n${handoffs.join("\n")}\n` : ""}
 At the very end of your answer, leave a short note for your teammates: <handoff>2 or 3 lines: what you assumed, and what the next person should check or watch out for</handoff>${teammates.length ? `\nIf you truly need something from a teammate first (${teammates.join(", ")}), you may ask ${manyAsks ? "a short question" : "ONE short question"} instead of doing the task: <rt-ask to="NAME">your question</rt-ask>. You'll get their answer and then do the task.` : ""}`;
+  // Exclude this task's own earlier failed round (r.n !== task.n): resending its own failed draft wastes tokens.
   const earlier = results
-    .filter((r) => wanted.has(r.n))
+    .filter((r) => wanted.has(r.n) && r.n !== task.n)
     .map((r) => (shownNote(r.note, shown) ? `Task ${r.n} (${r.seat}): its result is saved in ${r.note} (shown below).` : `Task ${r.n} (${r.seat}): ${r.text}`))
     .join("\n\n");
   // The parts that stay the same between rounds come first (project, goal, files); what changes
@@ -1079,7 +1127,7 @@ ${files}
 
 Your task (${task.n} of ${project.run.plan.tasks.length}): ${task.title}${savesFor ? `\nYou don't change files: write your whole result as your answer. Roundtable saves it to ${notesPath(task)} for you, and that counts as saved in the project. Keep it short (about 500 words at most; put comparisons in a small table): every extra word costs the person money.` : ""}
 It's done when every check passes:
-${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
+${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}${buildBoundary ? `\n\n${buildBoundary}` : ""}
 ${task.feedback ? `\nThe Reviewer sent it back. Fix these:\n${task.feedback}\n${editsFirst ? `${FIX_ROUND_HOW}\n` : ""}` : ""}${passing(task)}${earlier ? `\nWhat the team did before:\n${earlier}\n` : ""}${teamwork}`;
 }
 
@@ -1170,7 +1218,8 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   // The same for Brain look-ups (once per task): found before a pause or an earlier round, not looked up again.
   const earlierLookups = task.lookedUp ? `\n\nWhat you looked up in the Brain earlier:\n${task.lookedUp}\nYou already looked things up; don't look anything up again.` : "";
   const editsFirst = seat.role === "builder" && !agentMode && !attemptDir; // an app in agent mode edits files its own way; a comparison makes new files
-  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown, teammates, manyAsks: left > 1, editsFirst }) + earlierAnswer + earlierLookups + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
+  const buildBoundary = buildBoundaryRule(await activePrinter(project, deps));
+  const prompt = workPrompt(project, task, files, { savesFor: seat.role !== "builder", shown, teammates, manyAsks: left > 1, editsFirst, buildBoundary }) + earlierAnswer + earlierLookups + notes.text + (attemptDir ? `\n\nThis task is a comparison between two Builders. Put EVERY file you make inside the folder ${attemptDir} (same names you'd use at the top, e.g. ${attemptDir}index.html). Don't change anything outside it.` : "");
   const kind = seat.role === "builder" ? "build" : "research";
   const base = seat.role === "builder" ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   // Every seat gets its own small slice of the Brain (an app in agent mode too, without the tags it can't use).
@@ -1181,6 +1230,7 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   if (!(await canSpend(project, deps, seat.modelId, system + prompt, kind))) return { status: "paused" };
   const before = await fileSnapshot(deps.files);
   let wrote = 0;
+  let rejectedRun = false;
   const written = new Set(); // the files this round saved (the free syntax check reads them before review)
   let text;
   let cost;
@@ -1252,7 +1302,7 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
         // Count the writes and deletes that really happen ({ ...x } copies an object, so only
         // this call's `files` is swapped), since a rewrite can keep a file's size.
         const counting = { ...deps.files, write: async (p, t) => (await deps.files.write(p, t), written.add(p), wrote++), remove: async (p) => (await deps.files.remove(p), wrote++) };
-        lines = await applyActions(project, { ...deps, files: counting }, taken.actions, `${seat.name}: task ${task.n}`, seat.name, { shown });
+        lines = await applyActions(project, { ...deps, files: counting }, taken.actions, `${seat.name}: task ${task.n}`, seat.name, { shown, onRejectRun: () => (rejectedRun = true) });
         lines.push(...taken.problems);
       }
     }
@@ -1290,7 +1340,7 @@ async function workOn(project, deps, seat, task, { attemptDir = "" } = {}) {
   if (handoff) await addToTeamLog(project, deps, `- Task ${task.n}, ${seat.name}: ${handoff}`); // after the check above: the log isn't "work"
   // written: what this round saved, plus what changed size (an app in agent mode edits files itself). Builders only.
   const writtenNow = seat.role === "builder" ? [...new Set([...written, ...(fallbackFiles ?? [])])] : [];
-  return { status: "done", text: said, changed, answer: text || result || "", note: saved, handoff, written: writtenNow };
+  return { status: "done", text: said, changed, answer: text || result || "", note: saved, handoff, written: writtenNow, rejectedRun };
 }
 
 /** The team log (notes/team-log.md): the last 8 hand-off notes, newest last, cleared with each new plan. Every seat reads it. */
@@ -1345,7 +1395,7 @@ export function madeLines(made = {}) {
  * deletes and commands only after the person approves each one.
  * @returns {string[]} plain-words lines for the conversation
  */
-export async function applyActions(project, deps, actions, label, seatName = "An AI", { shown = null } = {}) {
+export async function applyActions(project, deps, actions, label, seatName = "An AI", { shown = null, onRejectRun = null } = {}) {
   const lines = [];
   if (shown) {
     // A file the AI never saw (too big for its prompt) is never replaced blindly.
@@ -1373,6 +1423,7 @@ export async function applyActions(project, deps, actions, label, seatName = "An
       if (!ok) {
         lines.push(a.type === "delete" ? `You said no, so ${a.path} was kept.` : a.type === "write" || a.type === "edit" ? `You said no, so ${a.path} wasn't saved.` : `You said no, so "${a.command}" didn't run.`);
         if (a.type === "delete") noteMade(project, a.path, "kept");
+        if (a.type === "run") onRejectRun?.(a);
         continue;
       }
     }
@@ -1430,17 +1481,32 @@ async function fixRound(project, deps) {
   const run = project.run;
   const lead = seatFor(project, "lead");
   if (!project.runToEnd || !lead?.modelId || !project.checks?.length || (run.fixRounds ?? 0) >= MAX_FIX_ROUNDS) return false;
-  const { text: files, shown } = await fileContext(deps.files, FILE_BUDGET, project.checks.join(" "));
+  const { text: files, shown } = await fileContext(deps.files, FILE_BUDGET, project.checks.join(" "), { skipTeamLog: true });
   const pseudo = { n: 0, title: "The whole project", checks: project.checks };
   // Results whose note is shown below are pointed to, not repeated (tokens cost money).
   const workerText = (run.results ?? []).map((r) => `Task ${r.n} (${r.seat}): ${shownNote(r.note, shown) ? `its result is saved in ${r.note} (shown below).` : r.text}`).join("\n");
-  const prompt = reviewPrompt({ goal: project.goal, task: pseudo, files, workerText });
+  // In a 3D print project, measure the models for the whole-project check too so the Lead never guesses fit.
+  let fitText = "";
+  if (isPrintProject(project.kind, project.goal)) {
+    try {
+      fitText = fitFacts(await measuredFit(project, deps));
+    } catch (err) {
+      fitText = fitFacts({ error: String(err?.message ?? err) });
+    }
+  }
+  const prompt = reviewPrompt({ goal: project.goal, task: pseudo, files, workerText, fitFacts: fitText });
   let verdict = run.finalVerdict ?? null; // checked already, then paused before the fix was planned: don't pay again
   // The Lead checks the whole project with its rules, corrections and Brain slice (before, it had none).
   const checkSystem = verdict ? "" : await seatSystem(ROLE_HOW.reviewer, { deps, seat: lead, question: `${project.name} ${project.goal}`, systemWithBrain, learn: false, lookups: false });
   if (!verdict && !(await canSpend(project, deps, lead.modelId, checkSystem + prompt, "review"))) return "paused";
   if (!verdict) try {
-    const res = await askSeat(project, deps, lead, { system: checkSystem, prompt, kind: "review" });
+    let res = await askSeat(project, deps, lead, { system: checkSystem, prompt, kind: "review" });
+    // An unreadable whole-project review would falsely fail every check and pay for an entire fix round: re-ask once first.
+    if (!readJson(res.text)?.checks && (await canSpend(project, deps, lead.modelId, checkSystem + prompt, "review"))) {
+      const again = await askSeat(project, deps, lead, { system: checkSystem, prompt: `${prompt}\n\nYour last answer couldn't be read. Reply with the JSON only.`, kind: "review" });
+      res = { text: again.text, cost: res.cost + again.cost };
+    }
+    if (run.status === "paused") return "paused";
     verdict = parseReview(res.text, pseudo);
     say(project, deps, { from: "lead", seat: lead.name, modelId: lead.modelId, kind: "review", checks: verdict.checks, text: verdict.pass ? "Every project done check passes." : `Run to the end: ${verdict.failing.length} project ${verdict.failing.length === 1 ? "check still fails" : "checks still fail"}, so I'm adding a fix round (${(run.fixRounds ?? 0) + 1} of ${MAX_FIX_ROUNDS}).`, cost: res.cost });
   } catch (err) {
@@ -1451,8 +1517,10 @@ async function fixRound(project, deps) {
   if (verdict.pass) return false;
   // Ask the Lead for a few fix tasks, aimed at the failing checks only.
   const working = project.seats.filter((s) => s.role !== "lead" && s.modelId);
+  const fixFiles = (await deps.files.list()).map(([p]) => p);
+  const buildBoundary = buildBoundaryRule(await activePrinter(project, deps, fixFiles));
   const fixGoal = `${project.goal}\n\nThe work so far is done, but these project done checks still fail. Plan only the tasks needed to fix them:\n${verdict.checks.filter((c) => !c.pass).map((c) => `- ${c.check}${c.why ? ` (${c.why})` : ""}`).join("\n")}`;
-  const fixPrompt = intakePrompt({ goal: fixGoal, projectName: project.name, kind: project.kind, files: (await deps.files.list()).map(([p]) => p), seats: working, coach: Boolean(project.coach), noYou: Boolean(project.noYouTasks), links: (project.links ?? []).map((l) => `${seatByKey(project.seats, l.a)?.name ?? l.a} <-> ${seatByKey(project.seats, l.b)?.name ?? l.b}`) });
+  const fixPrompt = intakePrompt({ goal: fixGoal, projectName: project.name, kind: project.kind, files: fixFiles, seats: working, coach: Boolean(project.coach), noYou: Boolean(project.noYouTasks), links: (project.links ?? []).map((l) => `${seatByKey(project.seats, l.a)?.name ?? l.a} <-> ${seatByKey(project.seats, l.b)?.name ?? l.b}`), buildBoundary });
   const leadSystem = await seatSystem(ROLE_HOW.lead, { deps, seat: lead, question: fixGoal, systemWithBrain, learn: false, lookups: false }); // the Lead plans with its Brain slice (code mode, the seat budget)
   if (!(await canSpend(project, deps, lead.modelId, leadSystem + fixPrompt, "plan"))) return "paused";
   try {
@@ -1522,8 +1590,9 @@ export async function messageSeat(project, deps, seat, text, { viaOffice = false
   const { text: files, shown } = await fileContext(deps.files, builder ? BUILDER_BUDGET : FILE_BUDGET, text);
   const recent = project.messages.slice(-8, -1).map((m) => `${m.from === "you" ? "Person" : m.seat ?? "App"}: ${String(m.text ?? "").slice(0, 600)}`).join("\n");
   const notes = pendingNotes(project, seat); // notes left on this seat's desk while the team worked
+  const buildBoundary = buildBoundaryRule(await activePrinter(project, deps));
   // What stays the same (project, goal, files) first, so providers can reuse it more cheaply; the conversation last.
-  const prompt = `Project: ${project.name}\nGoal: ${project.goal}\n\n${files}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}${notes.text}`;
+  const prompt = `Project: ${project.name}\nGoal: ${project.goal}${buildBoundary ? `\n\n${buildBoundary}` : ""}\n\n${files}\n\nRecent conversation:\n${recent || "(none)"}\n\nThe person says to you: ${text}${notes.text}`;
   const base = builder ? `${ROLE_HOW.builder}\n\n${ACTIONS_HOW}` : ROLE_HOW[seat.role] ?? ROLE_HOW.researcher;
   const question = `${project.name} ${project.goal} ${text}`;
   const system = builder && deps.isAgent?.(seat.modelId) ? await agentSystem(deps, seat, question) : await seatSystem(base, { deps, seat, question, systemWithBrain, learn: false, lookups: false });

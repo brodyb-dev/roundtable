@@ -15,7 +15,7 @@
 //   - printer not named: never sent back; the Reviewer gets the measured size and "ask the person which printer"
 //   - otherwise the Reviewer gets the measured facts, and what to do in the slicer when it only fits turned or moved
 
-import { parseStl, fitOnBed, blockedText, isPlainBed, BEDS, FIT_MARGIN } from "../print3d.js";
+import { parseStl, fitOnBed, blockedText, isPlainBed, resolveBed, BEDS, FIT_MARGIN } from "../print3d.js";
 import { PROJECT_KINDS } from "../brain/projects.js";
 
 /** Model files the check measures. */
@@ -61,16 +61,28 @@ export function printerLines(text) {
 }
 
 /**
- * Which printer does the project name? The goal first; then only the filled-in "Printer...:" line of printing.md
- * (the rest of that file is checklist text); the readme last.
+ * Which printer does the project name? A printer or custom build table explicitly selected on the project
+ * (`selectedBed`) wins first and is always trusted; else the goal; then only the filled-in "Printer...:" line of
+ * printing.md (the rest of that file is checklist text); the readme last.
  * The team writes printing.md and the readme too, and an AI may guess a printer there. So a printer counts as the
- * person's own (`trusted`, the only kind that can send a task back) when it's in the goal, or when it's the same
- * printer the files named before the run started (`personPrinter`, see loop.js intake).
- * @param {{ goal?: string, printing?: string, readme?: string, personPrinter?: string }} texts
+ * person's own (`trusted`, the only kind that can send a task back) when it's selected on the project, in the goal,
+ * or when it's the same printer the files named before the run started (`personPrinter`, see loop.js intake).
+ * @param {{ selectedBed?: string|object|null, goal?: string, printing?: string, readme?: string, personPrinter?: string }} texts
+ *   selectedBed: project.printBed (a bed id like "bambu-p1s" or `{ id: "custom", w, d, h }`), if picked by the person
  *   personPrinter: the bed id the project's files named when the run started ("" or left out: none)
- * @returns {{ bed, named, said, from: "goal"|"printing.md"|"readme"|"", trusted: boolean }}
+ * @returns {{ bed, named, said, from: "project"|"goal"|"printing.md"|"readme"|"", trusted: boolean }}
  */
-export function findPrinter({ goal = "", printing = "", readme = "", personPrinter = "" } = {}, fallbackId) {
+export function findPrinter({ selectedBed = null, goal = "", printing = "", readme = "", personPrinter = "" } = {}, fallbackId) {
+  const picked = resolveBed(selectedBed, null);
+  if (picked) {
+    return {
+      bed: picked,
+      named: true,
+      said: picked.custom ? `${picked.w} x ${picked.d} x ${picked.h} mm` : picked.name,
+      from: "project",
+      trusted: true,
+    };
+  }
   const tries = [["goal", goal], ["printing.md", printerLines(printing).join("\n")], ["readme", readme]];
   for (const [from, text] of tries) {
     const found = detectPrinter(text, fallbackId);
@@ -167,12 +179,32 @@ export async function fitCheck(paths, readBytes, { printer = findPrinter(), fres
   return { printer, margin, models, skipped, pass, sendBack, changed };
 }
 
-/** "Bambu Lab P1S (named in the goal: "P1S")", the team-named sentence, or the unknown-printer sentence. */
+/** "Bambu Lab P1S (named in the goal: "P1S")", the selected-bed sentence, the team-named sentence, or the unknown-printer sentence. */
 export function printerText(result) {
   const { bed, named, said, from, trusted } = result.printer;
+  if (named && from === "project") return `${bed.name} (selected build volume on this project)`;
   if (named && trusted) return `${bed.name} (named in the ${from || "project"}: "${said}")`;
   if (named) return `${bed.name} (printer named by the team in ${from}, not by the person: "${said}"; please confirm it with the person)`;
   return `not named in the goal or printing.md, so ask the person which printer. The sizes below are measured; the comparison with ${bed.name} is only for reference`;
+}
+
+/**
+ * Hard build-volume boundary instructions for the Lead, Builder and Reviewer when the person has set
+ * (or named) a trusted printer or custom build table. Returns "" when no trusted printer is set.
+ */
+export function buildBoundaryRule(printer, margin = FIT_MARGIN) {
+  if (!printer?.named || !printer?.trusted || !printer.bed) return "";
+  const b = printer.bed;
+  const who = printer.from === "project" ? `${b.name} (selected by the person)` : `${b.name} (from ${printer.from || "project"})`;
+  const blocked = (b.blocked ?? []).map((r) => `${r.where ? `${r.where} ` : ""}X=${r.x0}..${r.x1} mm, Y=${r.y0}..${r.y1} mm (${r.x1 - r.x0} x ${r.y1 - r.y0} mm)`).join("; ");
+  const reach = b.reach ? `; single-nozzle X reach: ${b.reach.map((r) => `${r.nozzle} ${r.x0}..${r.x1} mm`).join(", ")}` : "";
+  const safeW = Math.max(0, b.w - 2 * margin);
+  const safeD = Math.max(0, b.d - 2 * margin);
+  return `HARD BUILD VOLUME BOUNDARY (DO NOT CROSS):
+- Active printer / build table: ${who}.
+- Maximum build volume: ${b.w} x ${b.d} x ${b.h} mm (X <= ${b.w} mm, Y <= ${b.d} mm, Z <= ${b.h} mm)${reach}.
+- Recommended footprint with ${margin} mm safety margin on every side: ${safeW} x ${safeD} mm.${blocked ? `\n- Blocked keep-out zone on the plate (cannot print here): ${blocked}.` : ""}
+- Every exported .stl or .obj MUST fit strictly inside these boundaries. Do NOT cross this build volume — resize, reshape, or split the model into printable pieces if needed. Roundtable measures every exported model automatically and rejects anything that crosses this boundary.`;
 }
 
 /** "printable area 256 x 256 mm (with the 5 mm margin: 246 x 246 mm usable), at most 250 mm high, and the front-left 18 x 28 mm area is blocked" */
