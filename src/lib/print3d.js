@@ -31,12 +31,17 @@
  *   "Bambu Lab A1 mini 0.4 nozzle.json": printable_area 0..180 x 0..180, printable_height 180, no blocked area.
  *   "Bambu Lab P2S 0.4 nozzle.json": printable_height 256, bed_exclude_area empty, area 256 x 256 (inherited from 001 common).
  *   "Bambu Lab H2S 0.4 nozzle.json": printable_area 0..340 x 0..320, printable_height 340, bed_exclude_area empty.
+ *   "Bambu Lab H2C 0.4 nozzle.json": printable_area 0..330 x 0..320, extruder_printable_area left 0..325 / right 25..330,
+ *     extruder_printable_height 320 / 325 (320 used), best_object_pos 0.3x0.5.
  *   "Bambu Lab A2L 0.4 nozzle.json": printable_area 0..330 x 0..320, printable_height 325, bed_exclude_area empty.
  *   "Bambu Lab H2D 0.4 nozzle.json" (and "H2D Pro", same numbers): printable_area 0..350 x 0..320, but each of its two
  *     nozzles reaches only part of it (extruder_printable_area: left 0..325, right 25..350), so `reach` lists them and a
  *     one-nozzle part must sit inside one of them. fdm_bbl_3dp_002_common.json gives extruder_printable_height 320 / 325
  *     (320 used, the smaller) and best_object_pos 0.3x0.5 (where the slicer first puts a part: `place`).
  *   best_object_pos is 0.5x0.5 (the plate's centre) in fdm_machine_common.json; the A1 mini profile sets 0.7x0.5.
+ *   Other verified profiles from Bambu Studio 02.09.00.89 (Prusa, Creality, Elegoo, Voron):
+ *     Prusa MK3S 250 x 210 x 210, Prusa MINI 180 x 180 x 180, Creality Ender-3 V3 / K1 / K1C 220 x 220 x 250,
+ *     Creality K1 Max 300 x 300 x 300, Elegoo Neptune 4 225 x 225 x 265, Voron 2.4 300 (300 x 300 x 275) & 350 (350 x 350 x 325).
  * Prusa MK4 / MK4S: not in this Bambu Studio install; 250 x 210 x 220 mm is Prusa's published build volume.
  * The first two ids ("220", "256") are the older generic beds; keep them (the Preview tab saves the id).
  * A1 and X1 are short, common words ("cell A1", "Grade A1 steel"), so on their own they only count next to "Bambu"
@@ -54,9 +59,110 @@ export const BEDS = [
   { id: "bambu-p2s", label: "Bambu Lab P2S (256 x 256 mm)", name: "Bambu Lab P2S", w: 256, d: 256, h: 256, blocked: [], match: /\bp2s\b/i },
   { id: "bambu-h2s", label: "Bambu Lab H2S (340 x 320 mm)", name: "Bambu Lab H2S", w: 340, d: 320, h: 340, blocked: [], match: /\bh2s\b/i },
   { id: "bambu-h2d", label: "Bambu Lab H2D (350 x 320 mm)", name: "Bambu Lab H2D", w: 350, d: 320, h: 320, blocked: [], reach: [{ nozzle: "left", x0: 0, x1: 325 }, { nozzle: "right", x0: 25, x1: 350 }], place: [0.3, 0.5], match: /\bh2d\b/i },
+  { id: "bambu-h2c", label: "Bambu Lab H2C (330 x 320 mm)", name: "Bambu Lab H2C", w: 330, d: 320, h: 320, blocked: [], reach: [{ nozzle: "left", x0: 0, x1: 325 }, { nozzle: "right", x0: 25, x1: 330 }], place: [0.3, 0.5], match: /\bh2c\b/i },
   { id: "bambu-a2l", label: "Bambu Lab A2L (330 x 320 mm)", name: "Bambu Lab A2L", w: 330, d: 320, h: 325, blocked: [], match: /\ba2l\b/i },
   { id: "prusa-mk4", label: "Prusa MK4 (250 x 210 mm)", name: "Prusa MK4", w: 250, d: 210, h: 220, blocked: [], match: /\bmk4s?\b/i },
+  { id: "prusa-mk3s", label: "Prusa MK3S (250 x 210 mm)", name: "Prusa MK3S", w: 250, d: 210, h: 210, blocked: [], match: /\bmk3s?\+?\b/i },
+  { id: "prusa-mini", label: "Prusa MINI (180 x 180 mm)", name: "Prusa MINI", w: 180, d: 180, h: 180, blocked: [], match: /\bprusa[\s-]*mini\+?\b/i },
+  { id: "creality-ender3", label: "Creality Ender-3 / V3 (220 x 220 mm)", name: "Creality Ender-3", w: 220, d: 220, h: 250, blocked: [], match: /\bender[\s-]*3\b/i },
+  { id: "creality-k1-max", label: "Creality K1 Max (300 x 300 mm)", name: "Creality K1 Max", w: 300, d: 300, h: 300, blocked: [], match: /\bk1[\s-]*max\b/i },
+  { id: "creality-k1", label: "Creality K1 / K1C (220 x 220 mm)", name: "Creality K1", w: 220, d: 220, h: 250, blocked: [], match: /\bcreality[\s-]*k1c?\b|\bk1c\b/i },
+  { id: "elegoo-neptune4", label: "Elegoo Neptune 4 (225 x 225 mm)", name: "Elegoo Neptune 4", w: 225, d: 225, h: 265, blocked: [], match: /\bneptune[\s-]*4\b/i },
+  { id: "voron-24-300", label: "Voron 2.4 300 (300 x 300 mm)", name: "Voron 2.4 300", w: 300, d: 300, h: 275, blocked: [], match: /\bvoron(?:\s*2\.?4)?[\s-]*300\b/i },
+  { id: "voron-24-350", label: "Voron 2.4 350 (350 x 350 mm)", name: "Voron 2.4 350", w: 350, d: 350, h: 325, blocked: [], match: /\bvoron(?:\s*2\.?4)?[\s-]*350\b/i },
 ];
+
+/** Id and safe dimension limits (mm) for a user-customized build table. */
+export const CUSTOM_BED_ID = "custom";
+export const CUSTOM_BED_LIMITS = { min: 50, max: 2000 };
+
+/** Clean one custom dimension (mm), clamped into [50, 2000], rounded to 0.1 mm. */
+function cleanBedDim(value, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
+  const clamped = Math.min(CUSTOM_BED_LIMITS.max, Math.max(CUSTOM_BED_LIMITS.min, n));
+  return Math.round(clamped * 10) / 10;
+}
+
+/**
+ * Build a custom print-bed object with validated W x D x H mm dimensions.
+ * Works everywhere a preset from BEDS works (3D Preview, fitOnBed, fitGate, and agent boundaries).
+ */
+export function customBed({ w = 220, d = 220, h = 250, name = "" } = {}) {
+  const cw = cleanBedDim(w, 220);
+  const cd = cleanBedDim(d, 220);
+  const ch = cleanBedDim(h, 250);
+  const dims = `${cw} x ${cd} x ${ch} mm`;
+  const cleanName = String(name ?? "").trim();
+  return {
+    id: CUSTOM_BED_ID,
+    label: cleanName ? `${cleanName} (${dims})` : `Custom (${dims})`,
+    name: cleanName || `Custom build table (${dims})`,
+    w: cw,
+    d: cd,
+    h: ch,
+    blocked: [],
+    custom: true,
+  };
+}
+
+/**
+ * Resolve a bed specification (preset id string, saved `{ id: "custom", w, d, h }` object,
+ * or full bed object) into a verified bed object. Returns `fallback` when empty/unknown.
+ */
+export function resolveBed(spec, fallback = BEDS[0]) {
+  if (!spec) return fallback;
+  if (typeof spec === "string") return BEDS.find((b) => b.id === spec) ?? fallback;
+  if (typeof spec === "object") {
+    if (spec.id === CUSTOM_BED_ID || spec.custom) return customBed(spec);
+    if (spec.id) {
+      const preset = BEDS.find((b) => b.id === spec.id);
+      if (preset) return preset;
+    }
+    if (Number.isFinite(Number(spec.w)) && Number.isFinite(Number(spec.d))) return customBed(spec);
+  }
+  return fallback;
+}
+
+/** Dropdown label that shows the full 3D build volume (W x D x H mm). */
+export function bedVolumeLabel(bed) {
+  if (!bed) return "";
+  if (bed.custom) return bed.label;
+  const dims = `${bed.w} x ${bed.d} x ${bed.h} mm`;
+  return bed.match ? `${bed.name} (${dims})` : `Bed ${dims}`;
+}
+
+/**
+ * Camera center and framing radius for the 3D preview canvas.
+ * When `popout` or `fitToBed` is true, frames the full measured printer build table (W x D x H)
+ * so the build plate stays cleanly sized to the printer's real dimensions instead of blowing up
+ * around a small part, while still expanding if a model overhangs the plate.
+ */
+export function cameraFrame(bounds, bed, { popout = false, fitToBed = false, isGcode = false } = {}) {
+  const min = bounds?.min ?? [0, 0, 0];
+  const max = bounds?.max ?? [0, 0, 0];
+  const size = bounds?.size ?? [0, 0, 0];
+  const modelCx = (min[0] + max[0]) / 2;
+  const modelCy = (min[1] + max[1]) / 2;
+  const modelCz = (min[2] + max[2]) / 2;
+  const b = resolveBed(bed, BEDS[0]);
+  const x0 = isGcode ? 0 : modelCx - b.w / 2;
+  const y0 = isGcode ? 0 : modelCy - b.d / 2;
+  const modelRadius = Math.max(1, Math.hypot(size[0], size[1], size[2]) / 2);
+
+  if (popout || fitToBed) {
+    const cx = x0 + b.w / 2;
+    const cy = y0 + b.d / 2;
+    // Frame the bed footprint plus a comfortable share of build height (or full model height if taller).
+    const spanX = Math.max(b.w, size[0]);
+    const spanY = Math.max(b.d, size[1]);
+    const frameH = Math.max(size[2], Math.min(b.h * 0.45, 130));
+    const cz = min[2] + Math.min(Math.max(size[2], 20), b.h) * 0.45;
+    const radius = Math.max(modelRadius, Math.hypot(spanX, spanY, frameH) / 2);
+    return { cx, cy, cz, radius, x0, y0, framedToBed: true };
+  }
+  return { cx: modelCx, cy: modelCy, cz: modelCz, radius: modelRadius, x0, y0, framedToBed: false };
+}
 
 /** Room to leave between the part and every plate edge or blocked area (mm), for a brim, skirt or a slightly-off plate. */
 export const FIT_MARGIN = 5;

@@ -15,6 +15,25 @@
 .p3d-tools .p3d-color {
   width: auto;
 }
+.p3d-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  font-size: 13px;
+}
+.p3d-custom[hidden] {
+  display: none;
+}
+.p3d-dim {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.p3d-dim-input {
+  width: 78px;
+  padding: 4px 8px;
+}
 .p3d-canvas {
   width: 100%;
   height: 380px;

@@ -250,6 +250,13 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Bambu Lab H2D:** a 310 mm wide part in Preview says which nozzle and the exact left-edge position, never "centred".
 - [ ] **Big file:** an STL over 25 MB says "too large to measure (over 25 MB)" with the binary-STL tip, and isn't sent back.
 
+## 4s. CAD pop-out build table, custom build volume, hard agent boundary & run-loop audit (2026-12-01)
+
+- [ ] **Pop-out build table framing:** open a 3D `.stl` preview (Preview tab or inline Result card) and click **Pop out**: the full printer build table stays framed at its measured size (not blown up around a small model), shows the exact outer perimeter (256 x 256 mm, not truncated at 240 mm), dashed 5 mm margin guide, shaded blocked keep-out corner (e.g. Bambu Lab P1S front-left 18 x 28 mm), build-volume height cage, `FRONT` label, and corner volume badge. Toggle **Fit bed** off/on and press **Reset view** to confirm smooth framing.
+- [ ] **Verified standard printers & Custom build table:** switch between standard printers (Bambu Lab P1S / A1 mini / H2S / H2D / H2C, Prusa MK4 / MK3S / MINI, Creality Ender-3 / K1 / K1 Max, Elegoo Neptune 4, Voron 2.4 300/350) in either the 3D Preview or a 3D project's **Plan** tab (`Printer / build volume`): the plate size and fit readout update immediately. Pick **Custom build table...** and enter custom X / Y / Z mm values (e.g. `150 x 150 x 100`): the build table resizes live and saves on the project.
+- [ ] **Hard build-volume boundary for agents:** select a printer or custom table on a 3D print project, then press **Plan it** and **Run**: the Lead, Builder (from Round 1 and in `@Builder` messages), and Reviewer all receive the selected build volume as a hard boundary they cannot cross; any exported STL crossing it is rejected by the free fit check ($0) before calling the Reviewer.
+- [ ] **Run-loop token-waste guards:** verify multi-task runs no longer pay for duplicate review-only tasks assigned to Reviewer, Reviewer calls skip `notes/team-log.md` and unrelated earlier task notes, retry rounds do not repeat the task's own failed draft in "What the team did before", rejecting an `openscad` run does not trigger a wasted export-nudge round, and same-size binary STL re-exports are properly detected as changed.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.

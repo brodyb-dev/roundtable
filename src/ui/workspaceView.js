@@ -38,7 +38,8 @@ import { isLocalModel } from "../lib/pricing.js";
 import { DEFAULT_CAP, FILE_BUDGET } from "../lib/workspace/loop.js";
 import { explainButton, lessonButtons } from "./failureCoachUi.js";
 import { TEMPLATES } from "../lib/workspace/templates.js";
-import { is3dFile } from "../lib/print3d.js";
+import { is3dFile, BEDS, CUSTOM_BED_ID, CUSTOM_BED_LIMITS, bedVolumeLabel, customBed, resolveBed } from "../lib/print3d.js";
+import { isPrintProject, detectPrinter } from "../lib/workspace/fitGate.js";
 import { branchFromCheckpoint } from "../lib/workspace/branch.js";
 import { pushGate } from "../lib/workspace/gates.js";
 import { notesFor, queueSuggestions, writeNote, notesForSeats, saveLearning } from "../lib/brain/store.js";
@@ -132,7 +133,7 @@ function panelKey(p) {
   const run = p.run;
   const tasks = run?.plan?.tasks?.map((t) => [t.state, t.round, t.lastReview?.map((c) => c.pass)]);
   const byTab = {
-    plan: [ws.busy, p.limit, p.cap, p.spentTotal, p.checks, p.autopilot, p.runToEnd, p.coach, p.noYouTasks, p.allowAsk, p.askWrites, run?.status, run?.spent, run?.limit, tasks, p.seats.map((s) => [seatKey(s), s.modelId, s.agentId]), run?.plan?.tasks?.map((t) => [t.seat, t.checker, t.compareWith])], // the switches redraw the tab too (Autopilot turns on three of them)
+    plan: [ws.busy, p.limit, p.cap, p.spentTotal, p.checks, p.autopilot, p.runToEnd, p.coach, p.noYouTasks, p.allowAsk, p.askWrites, p.printBed, run?.status, run?.spent, run?.limit, tasks, p.seats.map((s) => [seatKey(s), s.modelId, s.agentId]), run?.plan?.tasks?.map((t) => [t.seat, t.checker, t.compareWith])], // the switches redraw the tab too (Autopilot turns on three of them)
     files: [ws.busy, ws.files, ws.checkpoints.map((c) => c[0]), ws.openFile?.path, ws.openFile?.text, p.undone],
     preview: [ws.files, ws.previewPage, ws.previewBump],
   };
@@ -1306,7 +1307,7 @@ function resultCard(p) {
     import("./preview3d.js")
       .then(({ preview3dPanel }) => {
         if (!holder.isConnected) return;
-        holder.replaceChildren(preview3dPanel({ io: projectIO(), folder: p.folder, path: main3d, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), compact: true, onMessage: showMessage }));
+        holder.replaceChildren(preview3dPanel({ io: projectIO(), folder: p.folder, path: main3d, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), compact: true, bedSpec: projectBedSpec(p), onBedChange: (spec) => setProjectBed(p, spec), onMessage: showMessage }));
       })
       .catch((err) => {
         if (!holder.isConnected) return;
@@ -2012,6 +2013,81 @@ function check(label, help, on, onChange) {
 }
 
 /** The project's run settings: when to stop and ask about money, and how many review rounds. */
+/** Active printer/build volume for 3D preview & agent boundary (project selection first, else goal match). */
+function projectBedSpec(p) {
+  if (p?.printBed) return p.printBed;
+  const found = detectPrinter(p?.goal ?? "");
+  return found.named ? found.bed.id : null;
+}
+
+/** Save the selected printer or custom build volume on the project record (syncs to Lead, Builder & Reviewer). */
+async function setProjectBed(p, spec, { redraw = false } = {}) {
+  if (!p) return;
+  p.printBed = spec || null;
+  await saveProject(p);
+  if (redraw) draw();
+}
+
+function printBedControl(p) {
+  if (!isPrintProject(p.kind, p.goal)) return null;
+  const current = p.printBed ? resolveBed(p.printBed, null) : null;
+  const currentVal = !current ? "" : current.custom ? CUSTOM_BED_ID : current.id;
+  const dims = current?.custom ? { w: current.w, d: current.d, h: current.h } : { w: 220, d: 220, h: 250 };
+  const picker = h(
+    "select",
+    { class: "input", "aria-label": "Printer and build volume boundary", disabled: ws.busy ? true : null },
+    [
+      h("option", { value: "", selected: currentVal === "" ? true : null }, "Auto (from goal or printing.md)"),
+      ...BEDS.map((b) => h("option", { value: b.id, selected: currentVal === b.id ? true : null }, bedVolumeLabel(b))),
+      h("option", { value: CUSTOM_BED_ID, selected: currentVal === CUSTOM_BED_ID ? true : null }, "Custom build table..."),
+    ],
+  );
+  const dim = (label, val) =>
+    h("input", {
+      type: "number",
+      class: "input ws-num-input",
+      min: String(CUSTOM_BED_LIMITS.min),
+      max: String(CUSTOM_BED_LIMITS.max),
+      step: "1",
+      value: String(val),
+      disabled: ws.busy ? true : null,
+      "aria-label": `${label} in millimetres`,
+    });
+  const wIn = dim("Custom build table width X", dims.w);
+  const dIn = dim("Custom build table depth Y", dims.d);
+  const hIn = dim("Custom build table height Z", dims.h);
+  const customRow = h(
+    "div",
+    { class: "ws-bed-custom", hidden: currentVal !== CUSTOM_BED_ID },
+    h("label", {}, "X ", wIn),
+    h("label", {}, "Y ", dIn),
+    h("label", {}, "Z ", hIn),
+    h("span", { class: "faint" }, "mm"),
+  );
+  picker.addEventListener("change", () => {
+    const val = picker.value;
+    if (!val) return setProjectBed(p, null, { redraw: true });
+    if (val === CUSTOM_BED_ID) {
+      const b = customBed({ w: wIn.value, d: dIn.value, h: hIn.value });
+      return setProjectBed(p, { id: CUSTOM_BED_ID, w: b.w, d: b.d, h: b.h }, { redraw: true });
+    }
+    return setProjectBed(p, val, { redraw: true });
+  });
+  for (const inp of [wIn, dIn, hIn]) {
+    inp.addEventListener("change", () => {
+      const b = customBed({ w: wIn.value, d: dIn.value, h: hIn.value });
+      wIn.value = String(b.w);
+      dIn.value = String(b.d);
+      hIn.value = String(b.h);
+      setProjectBed(p, { id: CUSTOM_BED_ID, w: b.w, d: b.d, h: b.h }, { redraw: true });
+    });
+  }
+  const activeNote = current
+    ? `Hard boundary active: ${current.w} x ${current.d} x ${current.h} mm${current.blocked?.length ? " (includes blocked plate zone)" : ""}. Given to the Lead, Builder and Reviewer — models crossing it are rejected for $0.`
+    : "Pick your printer (or a custom table) to enforce its build volume as a hard boundary for the Builder and Reviewer.";
+  return h("div", { class: "ws-bed-box" }, h("label", {}, "Printer / build volume ", picker), customRow, h("p", { class: "faint" }, activeNote));
+}
+
 function runSettings(p) {
   // Sub-cent limits work ($0.005): a typed amount keeps 4 decimals and is never rounded down to 0 (limitFrom).
   const limit = h("input", { class: "input ws-num-input", type: "number", min: "0.001", step: "0.005", value: String(p.limit ?? DEFAULT_LIMIT), "aria-label": "Stop to ask when a run would cost more than this many dollars", disabled: ws.busy ? true : null });
@@ -2029,6 +2105,7 @@ function runSettings(p) {
   return h(
     "div",
     { class: "ws-pad ws-run-settings" },
+    printBedControl(p),
     h("label", {}, "Stop and ask past $", limit, h("span", { class: "faint" }, " per run")),
     h("label", {}, "Review rounds per task: ", cap),
     check("Autopilot (recommended)", "The team runs the whole project like a company: the Lead writes the project's done checks, nobody gives you tasks, teammates can ask each other, and the team keeps going until the checks pass. It still stops at your spending limit.", Boolean(p.autopilot), async (on) => {
@@ -2330,7 +2407,7 @@ function openPreviewPopout(p, initialPath, pages, returnFocus) {
       import("./preview3d.js")
         .then(({ preview3dPanel }) => {
           if (!holder.isConnected) return;
-          holder.replaceChildren(preview3dPanel({ io: projectIO(), folder: p.folder, path: current, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), onMessage: showMessage }));
+          holder.replaceChildren(preview3dPanel({ io: projectIO(), folder: p.folder, path: current, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), popout: true, bedSpec: projectBedSpec(p), onBedChange: (spec) => setProjectBed(p, spec), onMessage: showMessage }));
         })
         .catch((err) => {
           if (!holder.isConnected) return;
@@ -2397,7 +2474,7 @@ function previewTab(p) {
     const row = ws.files.find(([path]) => path === current) ?? [];
     const holder = h("div", { class: "ws-preview-3d" });
     import("./preview3d.js")
-      .then(({ preview3dPanel }) => holder.append(preview3dPanel({ io: projectIO(), folder: p.folder, path: current, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), onMessage: showMessage })))
+      .then(({ preview3dPanel }) => holder.append(preview3dPanel({ io: projectIO(), folder: p.folder, path: current, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), bedSpec: projectBedSpec(p), onBedChange: (spec) => setProjectBed(p, spec), onMessage: showMessage })))
       .catch((err) => holder.append(h("p", { class: "faint ws-pad" }, `The 3D preview couldn't load (${err?.message ?? err}).`)));
     return [strip("06", "3D preview", popBtn), h("div", { class: "ws-pad ws-preview-tools" }, previewPicker(pages, current)), holder];
   }

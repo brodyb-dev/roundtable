@@ -10,7 +10,7 @@
 // Drag (or the arrow keys) to turn it; the wheel (or + and -) zooms.
 
 import { h, icon, downloadBlob } from "./dom.js";
-import { parseStl, parseGcode, edgeCheck, bedProblem, fitOnBed, fitSummary, footprint, formatDuration, toView, rasterizeModel, BEDS, MATERIALS } from "../lib/print3d.js";
+import { parseStl, parseGcode, edgeCheck, bedProblem, fitOnBed, fitSummary, footprint, formatDuration, toView, rasterizeModel, cameraFrame, resolveBed, customBed, bedVolumeLabel, BEDS, MATERIALS, FIT_MARGIN, CUSTOM_BED_ID, CUSTOM_BED_LIMITS } from "../lib/print3d.js";
 import "../styles/preview3d.css";
 
 /** Most triangles or line pieces drawn per picture (fewer while dragging), so small laptops keep up. */
@@ -19,14 +19,42 @@ const DRAG_CAP = 12000;
 
 // The last file read, so redrawing the Workspace doesn't read and parse it again.
 let cached = { key: "", data: null };
-// How each file was being looked at (angle, zoom, layer, bed, material), so a redraw keeps it.
+// How each file was being looked at (angle, zoom, layer, bed, custom dims, material), so a redraw keeps it.
 const views = new Map();
 // Reusable scratch canvas + typed arrays for Z-buffer rasterization (avoids allocating every drag frame).
 const rasterScratch = { canvas: null, rgba: null, zbuf: null };
 // Unique id counter so two simultaneous previews of the same G-code never share a DOM id.
 let nextSliderId = 1;
 
-const defaultView = () => ({ yaw: -0.7, pitch: 0.55, zoom: 1, wire: false, bed: BEDS[0].id, material: MATERIALS[0].id, layer: null });
+const defaultView = () => ({ yaw: -0.7, pitch: 0.55, zoom: 1, wire: false, bed: BEDS[0].id, custom: { w: 220, d: 220, h: 250 }, material: MATERIALS[0].id, layer: null, fitToBed: null });
+
+/** Active bed object for a view state (either a preset from BEDS or the user's custom dimensions). */
+function activeBed(view) {
+  if (view.bed === CUSTOM_BED_ID) return customBed(view.custom);
+  return resolveBed(view.bed, BEDS[0]);
+}
+
+/** Sync a view state with an external project bed spec (id string or `{ id: "custom", w, d, h }`). */
+function applyBedSpec(view, bedSpec) {
+  if (!bedSpec) return;
+  const b = resolveBed(bedSpec, null);
+  if (!b) return;
+  if (b.custom) {
+    view.bed = CUSTOM_BED_ID;
+    view.custom = { w: b.w, d: b.d, h: b.h };
+  } else {
+    view.bed = b.id;
+  }
+}
+
+/** Serializable bed spec for saving on the project record (`project.printBed`). */
+function specOf(view) {
+  if (view.bed === CUSTOM_BED_ID) {
+    const b = customBed(view.custom);
+    return { id: CUSTOM_BED_ID, w: b.w, d: b.d, h: b.h };
+  }
+  return view.bed;
+}
 
 /** A CSS colour from the theme ("--dendrite") as [r, g, b]. */
 function themeRgb(name, fallback) {
@@ -57,16 +85,22 @@ async function load(io, folder, path, stamp) {
 
 /**
  * The 3D preview for one file.
- * @param {{ io: object, folder: string, path: string, stamp?: string, canOpen?: boolean, compact?: boolean, onMessage?: (text: string) => void }} o
+ * @param {{ io: object, folder: string, path: string, stamp?: string, canOpen?: boolean, compact?: boolean, popout?: boolean, bedSpec?: string|object|null, onBedChange?: (spec: string|object) => void, onMessage?: (text: string) => void }} o
  *   io: the project file system (projectIO()); stamp: size and time, so a changed file is read again
  *   canOpen: show "Open in Bambu Studio" and "Open in slicer" (desktop app only)
  *   compact: sleeker height for inline preview inside a Result card
+ *   popout: expanded modal preview — defaults to framing the full measured build table
+ *   bedSpec: project's active printer/build volume (`project.printBed`), synced when changed
+ *   onBedChange: called whenever the person picks a printer or edits custom table dimensions
  * @returns {HTMLElement}
  */
-export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, compact = false, onMessage = () => {} }) {
+export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, compact = false, popout = false, bedSpec = null, onBedChange = null, onMessage = () => {} }) {
   const key = `${folder}/${path}`;
   const view = views.get(key) ?? defaultView();
+  applyBedSpec(view, bedSpec);
   views.set(key, view);
+  // Pop-out always starts framed to the measured printer build table; embedded panels keep their toggle.
+  let fitToBed = popout ? true : Boolean(view.fitToBed);
 
   const fileName = String(path).split("/").pop() || "model.stl";
   const extMatch = fileName.match(/(\.[^.]+)$/);
@@ -78,8 +112,37 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
   const problems = h("ul", { class: "p3d-problems", hidden: true });
   const layerBox = h("div", { class: "p3d-layers", hidden: true });
   const wire = h("button", { type: "button", class: "btn", "aria-pressed": String(view.wire) }, "Wireframe");
+  const fitBtn = h("button", { type: "button", class: "btn", "aria-pressed": String(fitToBed), title: "Frame the whole printer build table at its measured size" }, "Fit bed");
   const reset = h("button", { type: "button", class: "btn" }, "Reset view");
-  const bed = h("select", { class: "input p3d-bed", "aria-label": "Print bed size" }, BEDS.map((b) => h("option", { value: b.id, selected: b.id === view.bed ? true : null }, b.match ? b.label : `Bed ${b.label}`)));
+  const bed = h(
+    "select",
+    { class: "input p3d-bed", "aria-label": "Print bed size" },
+    [
+      ...BEDS.map((b) => h("option", { value: b.id, selected: b.id === view.bed ? true : null }, bedVolumeLabel(b))),
+      h("option", { value: CUSTOM_BED_ID, selected: view.bed === CUSTOM_BED_ID ? true : null }, "Custom build table..."),
+    ],
+  );
+  const dimInput = (axis, label, val) =>
+    h("input", {
+      type: "number",
+      class: "input p3d-dim-input",
+      min: String(CUSTOM_BED_LIMITS.min),
+      max: String(CUSTOM_BED_LIMITS.max),
+      step: "1",
+      value: String(val),
+      "aria-label": `${label} in millimetres`,
+    });
+  const cwIn = dimInput("w", "Build table width X", view.custom.w);
+  const cdIn = dimInput("d", "Build table depth Y", view.custom.d);
+  const chIn = dimInput("h", "Build table height Z", view.custom.h);
+  const customBox = h(
+    "div",
+    { class: "p3d-custom", hidden: view.bed !== CUSTOM_BED_ID },
+    h("span", { class: "faint" }, "Custom table (mm):"),
+    h("label", { class: "p3d-dim" }, "X", cwIn),
+    h("label", { class: "p3d-dim" }, "Y", cdIn),
+    h("label", { class: "p3d-dim" }, "Z", chIn),
+  );
   const isStl = /\.stl$/i.test(path);
   const material = isStl
     ? h(
@@ -96,10 +159,10 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
     "p",
     { class: "faint p3d-hint" },
     isStl
-      ? "To make G-code, ask @Builder to slice it (PrusaSlicer or OrcaSlicer; it asks you before it runs), download the STL, or open it in Bambu Studio."
+      ? `${onBedChange ? "Selected build table is saved as the hard boundary for the Builder and Reviewer. " : ""}To make G-code, ask @Builder to slice it (PrusaSlicer or OrcaSlicer; it asks you before it runs), download the STL, or open it in Bambu Studio.`
       : "To print, open it in Bambu Studio or your slicer/printer app. A printer connected under Settings > Tools always asks you before it heats or starts.",
   );
-  const box = h("div", { class: `p3d${compact ? " is-compact" : ""}` }, h("div", { class: "p3d-tools" }, wire, reset, bed, material, savePng, downloadFile, openBambu, open), canvas, layerBox, readout, problems, hint);
+  const box = h("div", { class: `p3d${compact ? " is-compact" : ""}${popout ? " is-popout" : ""}` }, h("div", { class: "p3d-tools" }, wire, fitBtn, reset, bed, material, savePng, downloadFile, openBambu, open), customBox, canvas, layerBox, readout, problems, hint);
 
   let data = null;
   let dragging = null; // { x, y } while the mouse button is down
@@ -109,7 +172,7 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      if (data && canvas.isConnected) paint(canvas, data, view, Boolean(dragging));
+      if (data && canvas.isConnected) paint(canvas, data, view, Boolean(dragging), { popout, fitToBed, boundaryActive: Boolean(onBedChange) });
     });
   };
 
@@ -118,15 +181,46 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
     wire.setAttribute("aria-pressed", String(view.wire));
     redraw();
   });
+  fitBtn.addEventListener("click", () => {
+    fitToBed = !fitToBed;
+    if (!popout) view.fitToBed = fitToBed;
+    fitBtn.setAttribute("aria-pressed", String(fitToBed));
+    redraw();
+  });
   reset.addEventListener("click", () => {
     Object.assign(view, { yaw: -0.7, pitch: 0.55, zoom: 1 });
+    if (popout) {
+      fitToBed = true;
+      fitBtn.setAttribute("aria-pressed", "true");
+    }
     redraw();
   });
+  const notifyBed = () => {
+    if (data) showReadout();
+    redraw();
+    onBedChange?.(specOf(view));
+  };
   bed.addEventListener("change", () => {
     view.bed = bed.value;
-    showReadout();
-    redraw();
+    customBox.hidden = view.bed !== CUSTOM_BED_ID;
+    notifyBed();
   });
+  const updateCustom = () => {
+    const b = customBed({ w: cwIn.value, d: cdIn.value, h: chIn.value });
+    view.custom = { w: b.w, d: b.d, h: b.h };
+    notifyBed();
+  };
+  for (const inp of [cwIn, cdIn, chIn]) {
+    inp.addEventListener("input", updateCustom);
+    inp.addEventListener("change", () => {
+      const b = customBed({ w: cwIn.value, d: cdIn.value, h: chIn.value });
+      cwIn.value = String(b.w);
+      cdIn.value = String(b.d);
+      chIn.value = String(b.h);
+      view.custom = { w: b.w, d: b.d, h: b.h };
+      notifyBed();
+    });
+  }
   material?.addEventListener("change", () => {
     view.material = material.value;
     redraw();
@@ -140,7 +234,7 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
     off.width = Math.round(cssW * scale);
     off.height = Math.round(cssH * scale);
     const bg = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() || "#181a20";
-    paint(off, data, view, false, { cssW, cssH, dpr: scale, background: bg });
+    paint(off, data, view, false, { cssW, cssH, dpr: scale, background: bg, popout, fitToBed, boundaryActive: Boolean(onBedChange) });
     off.toBlob((blob) => {
       if (!blob) return onMessage("Couldn't create the PNG picture. Try again.");
       downloadBlob(`${stem}-preview.png`, blob);
@@ -211,18 +305,19 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
   watcher?.observe(canvas);
 
   function showReadout() {
-    const b = BEDS.find((x) => x.id === view.bed) ?? BEDS[0];
+    const b = activeBed(view);
     const [x, y, z] = data.bounds.size;
     const size = `Size: ${x.toFixed(1)} x ${y.toFixed(1)} x ${z.toFixed(1)} mm`;
+    const vol = `Build volume: ${b.w} x ${b.d} x ${b.h} mm`;
     // A model: the measured fit (outline, height, blocked areas, safety margin). G-code is already placed by the
     // slicer, so only its size is compared with the bed.
     const fits = data.kind === "stl" ? fitSummary(fitOnBed(data.triangles, b, { outline: data.footprint.hull, sampled: data.footprint.sampled })) : bedProblem(data.bounds.size, b) || "Fits the bed";
     if (data.kind === "stl") {
       const closed = !data.edges.checked ? "Not checked for holes (very big model)" : data.edges.openEdges ? `${data.edges.openEdges.toLocaleString("en-US")} open edges (holes: the slicer may print it wrong)` : "Closed model (no holes)";
-      readout.textContent = [size, `Triangles: ${data.count.toLocaleString("en-US")}`, fits, closed].join("  |  ");
+      readout.textContent = [size, vol, `Triangles: ${data.count.toLocaleString("en-US")}`, fits, closed].join("  |  ");
     } else {
       const est = data.estimates;
-      const parts = [size, `Layers: ${data.layers.length}`, fits];
+      const parts = [size, vol, `Layers: ${data.layers.length}`, fits];
       if (est.seconds != null) parts.push(`Est. time: ${formatDuration(est.seconds)}`);
       if (est.grams != null) parts.push(`${est.grams.toFixed(1)} g filament`);
       else if (est.metres != null) parts.push(`${est.metres.toFixed(2)} m filament`);
@@ -286,30 +381,119 @@ function paint(canvas, data, view, quick, opts = {}) {
   }
   const teal = themeRgb("--dendrite", "#5fd4d0");
   const amber = themeRgb("--spark", "#f2b45a");
+  const danger = themeRgb("--danger", "#e56b6f");
   const grid = themeRgb("--muted", "#8a8f98");
 
-  const { min, max, size } = data.bounds;
-  const cx = (min[0] + max[0]) / 2;
-  const cy = (min[1] + max[1]) / 2;
-  const cz = (min[2] + max[2]) / 2;
-  const radius = Math.max(1, Math.hypot(size[0], size[1], size[2]) / 2);
-  const scale = (Math.min(cssW, cssH) * 0.45 * view.zoom) / radius;
+  const { min, size } = data.bounds;
+  const b = activeBed(view);
+  const frame = cameraFrame(data.bounds, b, { popout: Boolean(opts.popout), fitToBed: Boolean(opts.fitToBed), isGcode: data.kind === "gcode" });
+  const scale = (Math.min(cssW, cssH) * 0.43 * view.zoom) / frame.radius;
   const at = (x, y, z) => {
-    const [vx, vy, depth] = toView(x - cx, y - cy, z - cz, view.yaw, view.pitch);
+    const [vx, vy, depth] = toView(x - frame.cx, y - frame.cy, z - frame.cz, view.yaw, view.pitch);
     return [cssW / 2 + vx * scale, cssH / 2 - vy * scale, depth];
   };
 
-  // The print bed: a 20 mm grid at the bottom of the model. G-code uses the printer's own
-  // positions (0 to the bed size); a model is shown in the middle of the bed.
-  const b = BEDS.find((x) => x.id === view.bed) ?? BEDS[0];
-  const x0 = data.kind === "gcode" ? 0 : cx - b.w / 2;
-  const y0 = data.kind === "gcode" ? 0 : cy - b.d / 2;
-  ctx.strokeStyle = rgba(grid, 0.25);
+  // The print bed: exact outer perimeter + 20 mm internal grid + 5 mm margin guide + blocked zones + build-volume cage.
+  const { x0, y0 } = frame;
+  const z0 = min[2];
+  const overVolume = size[0] > b.w + 0.01 || size[1] > b.d + 0.01 || size[2] > b.h + 0.01;
+  const borderRgb = overVolume ? danger : teal;
+
+  // Internal 20 mm grid strictly inside the exact build table dimensions.
+  ctx.strokeStyle = rgba(grid, 0.22);
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let gx = 0; gx <= b.w; gx += 20) line(ctx, at(x0 + gx, y0, min[2]), at(x0 + gx, y0 + b.d, min[2]));
-  for (let gy = 0; gy <= b.d; gy += 20) line(ctx, at(x0, y0 + gy, min[2]), at(x0 + b.w, y0 + gy, min[2]));
+  for (let gx = 20; gx < b.w; gx += 20) line(ctx, at(x0 + gx, y0, z0), at(x0 + gx, y0 + b.d, z0));
+  for (let gy = 20; gy < b.d; gy += 20) line(ctx, at(x0, y0 + gy, z0), at(x0 + b.w, y0 + gy, z0));
   ctx.stroke();
+
+  // 5 mm safety-margin inner guide (dashed).
+  if (b.w > FIT_MARGIN * 2 && b.d > FIT_MARGIN * 2) {
+    const m = FIT_MARGIN;
+    const p00 = at(x0 + m, y0 + m, z0);
+    const p10 = at(x0 + b.w - m, y0 + m, z0);
+    const p11 = at(x0 + b.w - m, y0 + b.d - m, z0);
+    const p01 = at(x0 + m, y0 + b.d - m, z0);
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = rgba(grid, 0.35);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(p00[0], p00[1]);
+    ctx.lineTo(p10[0], p10[1]);
+    ctx.lineTo(p11[0], p11[1]);
+    ctx.lineTo(p01[0], p01[1]);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Blocked keep-out zones on the plate (for example Bambu P1S front-left 18 x 28 mm).
+  for (const r of b.blocked ?? []) {
+    const c0 = at(x0 + r.x0, y0 + r.y0, z0);
+    const c1 = at(x0 + r.x1, y0 + r.y0, z0);
+    const c2 = at(x0 + r.x1, y0 + r.y1, z0);
+    const c3 = at(x0 + r.x0, y0 + r.y1, z0);
+    ctx.fillStyle = rgba(danger, 0.24);
+    ctx.strokeStyle = rgba(danger, 0.78);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(c0[0], c0[1]);
+    ctx.lineTo(c1[0], c1[1]);
+    ctx.lineTo(c2[0], c2[1]);
+    ctx.lineTo(c3[0], c3[1]);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Exact build table perimeter (always matches the full W x D mm plate, even when not a multiple of 20 mm).
+  const b00 = at(x0, y0, z0);
+  const b10 = at(x0 + b.w, y0, z0);
+  const b11 = at(x0 + b.w, y0 + b.d, z0);
+  const b01 = at(x0, y0 + b.d, z0);
+  ctx.strokeStyle = rgba(borderRgb, 0.72);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(b00[0], b00[1]);
+  ctx.lineTo(b10[0], b10[1]);
+  ctx.lineTo(b11[0], b11[1]);
+  ctx.lineTo(b01[0], b01[1]);
+  ctx.closePath();
+  ctx.stroke();
+
+  // Build-volume vertical envelope when framed to the bed (pop-out / Fit bed) or if the part exceeds height.
+  if (frame.framedToBed || size[2] > b.h + 0.01) {
+    const zTop = z0 + b.h;
+    const t00 = at(x0, y0, zTop);
+    const t10 = at(x0 + b.w, y0, zTop);
+    const t11 = at(x0 + b.w, y0 + b.d, zTop);
+    const t01 = at(x0, y0 + b.d, zTop);
+    ctx.save();
+    ctx.setLineDash([3, 5]);
+    ctx.strokeStyle = rgba(borderRgb, overVolume ? 0.55 : 0.26);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    line(ctx, b00, t00);
+    line(ctx, b10, t10);
+    line(ctx, b11, t11);
+    line(ctx, b01, t01);
+    ctx.moveTo(t00[0], t00[1]);
+    ctx.lineTo(t10[0], t10[1]);
+    ctx.lineTo(t11[0], t11[1]);
+    ctx.lineTo(t01[0], t01[1]);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Front-edge cue so blocked corners (front-left) and slicer orientation are unambiguous.
+  const frontMid = at(x0 + b.w / 2, y0 - 8, z0);
+  ctx.fillStyle = rgba(grid, 0.75);
+  ctx.font = "600 10px ui-monospace, SFMono-Regular, Consolas, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("FRONT", frontMid[0], frontMid[1]);
 
   if (data.kind === "stl") {
     const mat = MATERIALS.find((m) => m.id === view.material) ?? MATERIALS[0];
@@ -317,6 +501,16 @@ function paint(canvas, data, view, quick, opts = {}) {
   } else {
     paintGcode(ctx, data, view, at, quick ? DRAG_CAP : DRAW_CAP, teal, amber);
   }
+
+  // Corner badge with the exact verified build volume.
+  ctx.save();
+  ctx.font = "500 11px ui-monospace, SFMono-Regular, Consolas, monospace";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  const tag = `${b.name ?? b.label}  |  ${b.w} x ${b.d} x ${b.h} mm${opts.boundaryActive ? "  |  Boundary active" : ""}`;
+  ctx.fillStyle = rgba(overVolume ? danger : grid, 0.85);
+  ctx.fillText(tag, 10, 8);
+  ctx.restore();
 }
 
 function line(ctx, a, b) {

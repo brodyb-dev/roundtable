@@ -10,8 +10,8 @@ import { projectIO } from "./fs.js";
 import { newProject } from "./loop.js";
 import { saveProject } from "./projects.js";
 
-/** The project switches a branch keeps (spending limits, Autopilot and the other Plan-tab switches). */
-export const KEPT_SWITCHES = ["limit", "cap", "autopilot", "runToEnd", "coach", "noYouTasks", "allowAsk", "askWrites"];
+/** The project switches a branch keeps (spending limits, Autopilot, printer build volume, and the other Plan-tab switches). */
+export const KEPT_SWITCHES = ["limit", "cap", "autopilot", "runToEnd", "coach", "noYouTasks", "allowAsk", "askWrites", "printBed"];
 
 /**
  * Pure: the record for a branch. Same goal, done checks, seats and switches; an empty
@@ -29,7 +29,7 @@ export function branchRecord(from, folder, checkpoint) {
     checks: [...(from.checks ?? [])],
     seats: structuredClone(from.seats ?? []), // deep copy: changing a seat here leaves the original alone
   });
-  for (const key of KEPT_SWITCHES) if (from[key] !== undefined) record[key] = from[key];
+  for (const key of KEPT_SWITCHES) if (from[key] !== undefined) record[key] = structuredClone(from[key]);
   record.branchOf = { folder: from.folder, name: from.name, checkpoint: checkpoint.label };
   record.messages.push({
     id: `b${Date.now()}`,

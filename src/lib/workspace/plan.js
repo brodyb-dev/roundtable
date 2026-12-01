@@ -44,7 +44,7 @@ export function today(now = new Date()) {
  * `coach`: the person wants to do more themselves. `links`: "Builder <-> Researcher" lines the
  * person drew on the board (who should work with whom).
  */
-export function intakePrompt({ goal, projectName, kind, checks = [], files = [], seats = [], answers = "", coach = false, noYou = false, links = [], wantChecks = false, now = new Date() }) {
+export function intakePrompt({ goal, projectName, kind, checks = [], files = [], seats = [], answers = "", coach = false, noYou = false, links = [], wantChecks = false, buildBoundary = "", now = new Date() }) {
   const all = [...seats.filter((s) => s.role !== "you"), ...(noYou ? [] : [{ role: "you", name: "You" }])];
   const seatList = all.map((s) => `- ${s.key ?? s.role}: ${s.title ?? s.name} (${SEAT_HOW[s.role] ?? "a custom role"})`).join("\n");
   return `You lead a small AI team helping the person finish a project. The person is the boss, like a company's CEO: your team does the work (aim for the AI seats to do 98% or more of it), and the person only approves the result.
@@ -59,7 +59,7 @@ ${seatList}
 Read the goal for what the person actually wants, and do exactly that; don't turn it into a bigger or different project (a home budget is a budget with typical costs, not a house hunt).
 Nobody at the table can browse the web, see live prices or book anything: use typical figures and labeled estimates instead of live lookups, and write checks the AI seats can meet from what they know. A seat that can't change files still has its result saved as a note, so a Researcher's task can be checked.
 You decide who works with whom: for each task pick who does it ("seat"), who checks it ("checker", a different seat; "none" only for the person's own tasks), and which earlier tasks it builds on ("uses", task numbers). Seats that build on each other's work pass notes along, so plan real teamwork: a Researcher's findings feed the Builder, the Reviewer checks, and so on.
-${isPrintProject(kind, goal) ? `${PRINT_FIT_RULE}\n` : ""}${noYou ? "The person asked for no tasks of their own: give every task to an AI seat." : `Give the person ("you") a task ONLY when the work truly can't be done without them (paying, signing, a decision only they can make, facts only they know), with a due date when timing matters (today is ${today(now)}). Zero tasks for the person is normal and best; never ask them to look things up, check, or confirm what an AI seat can estimate.`}${coach && !noYou ? " The person wants to build their own skills: give them the parts worth learning (a first draft, a decision, a first attempt) and let the AI seats coach and check rather than do it all." : ""}${links.length ? `\nThe person wants these seats to work together: ${links.join("; ")}. Plan tasks so these pairs build on or check each other's work.` : ""}
+${isPrintProject(kind, goal) ? `${PRINT_FIT_RULE}\n${buildBoundary ? `${buildBoundary}\n` : ""}` : ""}${noYou ? "The person asked for no tasks of their own: give every task to an AI seat." : `Give the person ("you") a task ONLY when the work truly can't be done without them (paying, signing, a decision only they can make, facts only they know), with a due date when timing matters (today is ${today(now)}). Zero tasks for the person is normal and best; never ask them to look things up, check, or confirm what an AI seat can estimate.`}${coach && !noYou ? " The person wants to build their own skills: give them the parts worth learning (a first draft, a decision, a first attempt) and let the AI seats coach and check rather than do it all." : ""}${links.length ? `\nThe person wants these seats to work together: ${links.join("; ")}. Plan tasks so these pairs build on or check each other's work.` : ""}
 
 If something essential is missing that you can't reasonably assume, ask at most ${MAX_QUESTIONS} short questions. Otherwise plan.
 Answer with JSON only, in one of these two shapes:
@@ -86,8 +86,20 @@ export function parseIntake(text, roles, sentNotes = [], { noYou = false } = {})
   const checkers = [...new Set([...roles, "reviewer"])].filter((r) => r !== "you");
   // Tasks without a title are dropped BEFORE numbering, so the numbers have no gaps; "uses" written
   // with the Lead's own numbers are moved to the new ones (a task it used that was dropped is left out).
+  // Duplicate review-only tasks assigned to a Reviewer (when real work tasks already exist) are also
+  // dropped so we don't reassign them to the Builder and pay twice for checking work the checker already reviews.
   const titleOf = (t) => shorten(t?.title ?? t?.task ?? "", 140);
-  const kept = raw.map((t, at) => ({ t, at })).filter(({ t }) => titleOf(t)).slice(0, MAX_TASKS);
+  const rawKept = raw.map((t, at) => ({ t, at })).filter(({ t }) => titleOf(t)).slice(0, MAX_TASKS);
+  const isReviewOnlyTask = (t) => {
+    const rawSeat = String(t?.seat ?? "").toLowerCase();
+    if (!/^reviewer/.test(rawSeat)) return false;
+    const title = titleOf(t);
+    const reviewVerb = /^\s*(?:final\s+)?(?:review|verify|check|inspect|audit|validate|qa)\b/i.test(title);
+    const buildVerb = /\b(create|write|build|design|implement|fix|add|update|edit|export|generate|make|draft)\b/i.test(title);
+    return reviewVerb && !buildVerb;
+  };
+  const hasRealTask = rawKept.some(({ t }) => !isReviewOnlyTask(t));
+  const kept = hasRealTask ? rawKept.filter(({ t }) => !isReviewOnlyTask(t)) : rawKept;
   const newNumber = new Map(kept.map(({ at }, i) => [at + 1, i + 1])); // the Lead's number -> ours
   const tasks = kept
     .map(({ t }, i) => {
