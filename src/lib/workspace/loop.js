@@ -91,6 +91,26 @@ export function resumeState(project) {
   return project;
 }
 
+/** The texts the printer is looked for in, besides the goal: { printing, readme } (empty when missing). */
+async function printerDocs(files, paths = null) {
+  const list = paths ?? (await files.list()).map(([p]) => p);
+  const readText = async (re) => {
+    const p = list.find((x) => re.test(x));
+    return p ? await files.read(p).catch(() => "") : "";
+  };
+  return { printing: await readText(/^printing\.md$/i), readme: await readText(/^readme(\.md|\.txt)?$/i) };
+}
+
+/**
+ * The printer the project's files name when a run starts (a bed id, or ""). Before the run, only the person has
+ * written them; later the team may have guessed a printer there. A run planned again keeps the first run's answer.
+ */
+export async function personPrinterAtStart(project, deps) {
+  if (!isPrintProject(project.kind, project.goal)) return "";
+  const found = findPrinter(await printerDocs(deps.files).catch(() => ({})));
+  return found.named ? found.bed.id : "";
+}
+
 /** "path:bytes:modified" for every model file (.stl/.obj), to tell which ones a round wrote or changed. */
 export async function modelStamps(files) {
   return new Set((await files.list()).filter(([p]) => FIT_FILES.test(p)).map(([p, bytes, modified]) => `${p}:${bytes}:${modified ?? ""}`));
@@ -108,11 +128,9 @@ export async function measuredFit(project, deps, { before = null, written = [] }
   if (!isPrintProject(project.kind, project.goal)) return null;
   const rows = await deps.files.list();
   const paths = rows.map(([p]) => p);
-  const readText = async (re) => {
-    const p = paths.find((x) => re.test(x));
-    return p ? await deps.files.read(p).catch(() => "") : "";
-  };
-  const printer = findPrinter({ goal: project.goal ?? "", printing: await readText(/^printing\.md$/i), readme: await readText(/^readme(\.md|\.txt)?$/i) });
+  const docs = await printerDocs(deps.files, paths);
+  // Only the goal, or the printer the files named before the run (the person's), can send a task back.
+  const printer = findPrinter({ goal: project.goal ?? "", ...docs, personPrinter: project.run?.personPrinter ?? "" });
   const fresh = new Set((written ?? []).filter((p) => FIT_FILES.test(p)));
   if (before) for (const [p, bytes, modified] of rows) if (FIT_FILES.test(p) && !before.has(`${p}:${bytes}:${modified ?? ""}`)) fresh.add(p);
   // Raw bytes when the file system can give them (binary STL); else the text reader, which is fine for text STL and OBJ.
@@ -409,6 +427,8 @@ export async function intake(project, deps, { answers = "" } = {}) {
     results: [],
     ...(okModels.length ? { unknownOkModels: [...new Set(okModels)] } : {}),
     ...(okAll ? { unknownOk: true } : {}),
+    // The printer the person named in printing.md or the readme before the team touched them (fitGate.js findPrinter).
+    personPrinter: typeof prev?.personPrinter === "string" ? prev.personPrinter : await personPrinterAtStart(project, deps).catch(() => ""),
   };
   const cap = project.run.cap;
   await saveNow(project, deps);
@@ -581,11 +601,26 @@ async function doTask(project, deps, task) {
       } catch (err) {
         fit = { error: String(err?.message ?? err) }; // the Reviewer is told there's no measured result, so it can't pass from the docs
       }
-      const failing = Boolean(fit?.printer?.named) && (fit.models ?? []).some((m) => !m.fit.fits);
+      const failing = Boolean(fit?.printer?.trusted) && (fit.models ?? []).some((m) => !m.fit.fits);
       // The Builder changed nothing and only asked for something: the person is needed, not another paid round on an old model.
       if (failing && seat.role === "builder" && !work.changed && (!work.answer?.trim() || asksForSomething(work.answer))) {
         task.reviewPending = false;
         return needsPerson(project, deps, task, seat, work.answer);
+      }
+      // The Builder changed the .scad model but no STL changed: the file the check measures is out of date. Sent back
+      // once per task for free ("export it again"); a Builder that can't export isn't sent round and round.
+      const scadChanged = (work.written ?? []).some((p) => /\.scad$/i.test(p));
+      const modelChanged = (fit?.models ?? []).some((m) => !m.older);
+      if (fit && !fit.error && seat.role === "builder" && scadChanged && !modelChanged && !task.exportNudged) {
+        task.exportNudged = true;
+        task.round++;
+        task.gateFailed = "export";
+        task.reviewPending = false;
+        const stl = (fit.models ?? []).find((m) => /\.stl$/i.test(m.path))?.path ?? "model.stl";
+        task.feedback = `You changed the .scad model, but the STL wasn't exported again, so the free fit check would measure an old file. Export the STL again (openscad -o ${stl} ${(work.written ?? []).find((p) => /\.scad$/i.test(p))}).`;
+        say(project, deps, { from: "app", kind: "note", task: task.n, text: `Free fit check before review (no AI, $0): the .scad model changed but the STL didn't, so task ${task.n} went back to the ${seat.name} once to export it again (round ${task.round} of ${run.cap}).` });
+        await saveNow(project, deps);
+        continue;
       }
       if (fit?.sendBack && seat.role === "builder") {
         task.round++;
@@ -698,7 +733,7 @@ ${task.feedback}` });
   task.state = "failed";
   run.status = "stuck";
   // The last round's failures; when only the free syntax check failed (no Reviewer verdict), say that instead.
-  const failing = task.gateFailed === "fit" ? ["the model doesn't fit the printer (see the free fit check above): change the model and export the STL again after the change, or, if the printer is wrong, name your printer in the goal or on the \"Printer\" line of printing.md"] : task.gateFailed ? ["the code has syntax errors (see the free check above)"] : (task.lastReview ?? []).filter((c) => !c.pass).map((c) => c.check);
+  const failing = task.gateFailed === "export" ? ["the STL wasn't exported again after the .scad model changed (openscad -o model.stl model.scad)"] : task.gateFailed === "fit" ? ["the model doesn't fit the printer (see the free fit check above): change the model and export the STL again after the change, or, if the printer is wrong, name your printer in the goal or on the \"Printer\" line of printing.md"] : task.gateFailed ? ["the code has syntax errors (see the free check above)"] : (task.lastReview ?? []).filter((c) => !c.pass).map((c) => c.check);
   offerLesson(project, deps, task, "stuck"); // before the stuck message, so "what's failing" stays the last word
   say(project, deps, { from: "app", kind: "stuck", text: stuckMessage(task, failing, run.cap) });
   await saveNow(project, deps);

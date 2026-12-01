@@ -9,12 +9,14 @@
 //   - which printer: the goal first, then the "Printer:" line of printing.md, then the readme last (so a
 //     Builder can't change the printer by writing another name early in its own readme)
 //   - every .stl and .obj in the project is measured (.3mf is a zip file and isn't read here)
-//   - FAIL (printer named, and a model written or changed this round doesn't fit): straight back to the
-//     Builder with the measured numbers ($0, like syntaxGate.js)
+//   - FAIL (printer named by the person, and a model written or changed this round doesn't fit): straight back
+//     to the Builder with the measured numbers ($0, like syntaxGate.js). A printer only the team wrote down (an AI
+//     may guess one) is shown to the Reviewer as "please confirm" and never sends a task back.
 //   - printer not named: never sent back; the Reviewer gets the measured size and "ask the person which printer"
 //   - otherwise the Reviewer gets the measured facts, and what to do in the slicer when it only fits turned or moved
 
 import { parseStl, fitOnBed, blockedText, BEDS, FIT_MARGIN } from "../print3d.js";
+import { PROJECT_KINDS } from "../brain/projects.js";
 
 /** Model files the check measures. */
 export const FIT_FILES = /\.(stl|obj)$/i;
@@ -44,33 +46,50 @@ export function detectPrinter(text, fallbackId = UNKNOWN_PRINTER_BED) {
   return { bed: BEDS.find((b) => b.id === fallbackId) ?? BEDS.find((b) => b.id === UNKNOWN_PRINTER_BED), named: false, said: "" };
 }
 
-/** The "Printer ...: value" lines of printing.md that have something filled in after the colon (an empty template line doesn't count). */
+/**
+ * The printer lines of printing.md that have something filled in: "- Printer (exact model): Bambu Lab P1S", or a
+ * "## Printer" heading with the model on the next line. An empty template line doesn't count.
+ */
 export function printerLines(text) {
   const s = String(text ?? "");
   const out = [];
-  const re = /^[ \t]*(?:[-*][ \t]*)?\**[ \t]*printer\b[^:\n]*:[ \t]*\**[ \t]*(\S[^\n]*)$/gim;
-  for (let m = re.exec(s); m; m = re.exec(s)) out.push(m[0].trim());
+  const line = /^[ \t]*(?:[-*][ \t]*)?\**[ \t]*printer\b[^:\n]*:[ \t]*\**[ \t]*(\S[^\n]*)$/gim;
+  for (let m = line.exec(s); m; m = line.exec(s)) out.push(m[0].trim());
+  const heading = /^[ \t]*#{1,6}[ \t]*printer\b[^\n]*\n(?:[ \t]*\r?\n)*[ \t]*(?:[-*][ \t]+)?([^\s#][^\n]*)$/gim;
+  for (let m = heading.exec(s); m; m = heading.exec(s)) out.push(`Printer: ${m[1].trim()}`);
   return out;
 }
 
 /**
  * Which printer does the project name? The goal first; then only the filled-in "Printer...:" line of printing.md
  * (the rest of that file is checklist text); the readme last.
- * @param {{ goal?: string, printing?: string, readme?: string }} texts
- * @returns {{ bed, named, said, from: "goal"|"printing.md"|"readme"|"" }}
+ * The team writes printing.md and the readme too, and an AI may guess a printer there. So a printer counts as the
+ * person's own (`trusted`, the only kind that can send a task back) when it's in the goal, or when it's the same
+ * printer the files named before the run started (`personPrinter`, see loop.js intake).
+ * @param {{ goal?: string, printing?: string, readme?: string, personPrinter?: string }} texts
+ *   personPrinter: the bed id the project's files named when the run started ("" or left out: none)
+ * @returns {{ bed, named, said, from: "goal"|"printing.md"|"readme"|"", trusted: boolean }}
  */
-export function findPrinter({ goal = "", printing = "", readme = "" } = {}, fallbackId) {
+export function findPrinter({ goal = "", printing = "", readme = "", personPrinter = "" } = {}, fallbackId) {
   const tries = [["goal", goal], ["printing.md", printerLines(printing).join("\n")], ["readme", readme]];
   for (const [from, text] of tries) {
     const found = detectPrinter(text, fallbackId);
-    if (found.named) return { ...found, from };
+    if (found.named) return { ...found, from, trusted: from === "goal" || (Boolean(personPrinter) && found.bed.id === personPrinter) };
   }
-  return { ...detectPrinter("", fallbackId), from: "" };
+  return { ...detectPrinter("", fallbackId), from: "", trusted: false };
 }
 
-/** Is this a 3D-print project? Its kind, or a goal about printing a model (3D print, STL, OpenSCAD, a slicer, a known printer). */
+// The project kinds a person can pick (website, sheet...). Only a project without one of them (blank or custom)
+// falls back to its goal's words.
+const KNOWN_KINDS = new Set(PROJECT_KINDS.map((k) => k.id).filter((id) => id !== "blank"));
+
+/**
+ * Is this a 3D-print project? A known kind decides (only "print3d" is); a blank or custom project counts when its goal
+ * is about printing a model (3D print, STL, OpenSCAD, a slicer, a known printer).
+ */
 export function isPrintProject(kind, goal = "") {
   if (kind === "print3d") return true;
+  if (KNOWN_KINDS.has(kind)) return false;
   const g = String(goal ?? "");
   return /\b(3d[\s-]*print\w*|stl|openscad|slicer|bambu(\s*studio)?|orca\s*slicer|prusa\s*slicer|cura)\b/i.test(g) || detectPrinter(g).named;
 }
@@ -117,7 +136,8 @@ export function modelNumbers(path, data) {
  *   "older files"); sizes: file sizes in bytes (to skip ones too big to read)
  * @returns {Promise<{ printer, margin, models: object[], skipped: string[], pass: boolean|null, sendBack: boolean }>}
  *   models: { path, size, fit, problems, older }; pass: null when there was nothing to measure;
- *   sendBack: the printer is named and a model from this round doesn't fit (send the task back to its Builder)
+ *   sendBack: the person named the printer (printer.trusted) and a model from this round doesn't fit (send the
+ *   task back to its Builder). pass is false too for a model that only might fit (fit.unsure).
  */
 export async function fitCheck(paths, readBytes, { printer = findPrinter(), fresh = new Set(), sizes = new Map(), margin = FIT_MARGIN } = {}) {
   const models = [];
@@ -139,22 +159,24 @@ export async function fitCheck(paths, readBytes, { printer = findPrinter(), fres
     if (fit.sampled) problems.push("It has so many corners that its outline was worked out from a sample, so the fit is close but not exact.");
     models.push({ path, size: fit.size, fit, problems, older: !fresh.has(path) });
   }
-  const pass = models.length ? models.every((m) => m.fit.fits) : null;
-  const sendBack = Boolean(printer.named) && models.some((m) => !m.older && !m.fit.fits);
+  const pass = models.length ? models.every((m) => m.fit.fits && !m.fit.unsure) : null;
+  const sendBack = Boolean(printer.named && printer.trusted) && models.some((m) => !m.older && !m.fit.fits);
   return { printer, margin, models, skipped, pass, sendBack };
 }
 
-/** "Bambu Lab P1S (named in the goal: "P1S")" or the unknown-printer sentence. */
+/** "Bambu Lab P1S (named in the goal: "P1S")", the team-named sentence, or the unknown-printer sentence. */
 export function printerText(result) {
-  const { bed, named, said, from } = result.printer;
-  if (named) return `${bed.name} (named in the ${from || "project"}: "${said}")`;
+  const { bed, named, said, from, trusted } = result.printer;
+  if (named && trusted) return `${bed.name} (named in the ${from || "project"}: "${said}")`;
+  if (named) return `${bed.name} (printer named by the team in ${from}, not by the person: "${said}"; please confirm it with the person)`;
   return `not named in the goal or printing.md, so ask the person which printer. The sizes below are measured; the comparison with ${bed.name} is only for reference`;
 }
 
 /** "printable area 256 x 256 mm (with the 5 mm margin: 246 x 246 mm usable), at most 250 mm high, and the front-left 18 x 28 mm area is blocked" */
 export function areaText(bed, margin) {
   const blocked = blockedText(bed);
-  return `printable area ${bed.w} x ${bed.d} mm (with the ${margin} mm safety margin on every side: ${bed.w - 2 * margin} x ${bed.d - 2 * margin} mm usable), at most ${bed.h} mm high${blocked ? `, and ${blocked} is blocked` : ""}`;
+  const reach = bed.reach ? `; one nozzle reaches only part of the width (${bed.reach.map((r) => `${r.nozzle} ${r.x0} to ${r.x1} mm`).join(", ")})` : "";
+  return `printable area ${bed.w} x ${bed.d} mm (with the ${margin} mm safety margin on every side: ${bed.w - 2 * margin} x ${bed.d - 2 * margin} mm usable)${reach}, at most ${bed.h} mm high${blocked ? `, and ${blocked} is blocked` : ""}`;
 }
 
 /** One line per model, with what was measured, what it means, and any problem reading it. */
@@ -164,11 +186,12 @@ function modelLines(result) {
     const name = `${path}${older ? " (older file, not changed this round)" : ""}`;
     const issues = problems?.length ? ` Problems reading it: ${problems.join(" ")}` : "";
     if (!fit.fits) {
-      const verdict = result.printer.named ? "DOES NOT FIT" : `would not fit ${bed.name}`;
+      const verdict = result.printer.named && result.printer.trusted ? "DOES NOT FIT" : `would not fit ${bed.name}`;
       return `- ${name} measures ${sizeText(size)}: ${verdict}. ${bed.name}: ${areaText(bed, result.margin)}. ${fit.problem}${issues}`;
     }
     const where = fit.note ? `${fit.note}${fit.alternative ? ` ${fit.alternative}` : ""}` : "It fits where the slicer puts it (centred).";
-    return `- ${name} measures ${sizeText(size)}: fits ${bed.name}. ${where} Margin left: ${mm(fit.spare)} mm to the nearest plate edge.${issues}`;
+    const verdict = fit.unsure ? `MIGHT fit ${bed.name} (tight, and its outline is a sample: check it in the slicer)` : `fits ${bed.name}`;
+    return `- ${name} measures ${sizeText(size)}: ${verdict}. ${where} Margin left: ${mm(fit.spare)} mm to the nearest plate edge.${issues}`;
   });
 }
 
@@ -177,7 +200,7 @@ export function fitFeedback(result) {
   return `The free fit check measured the model files themselves (not the notes) and a part doesn't fit the printer (fix it first):
 Printer: ${printerText(result)}.
 ${modelLines(result).join("\n")}
-Make the part fit (smaller, or shaped to clear any blocked area), export the STL again after the change, and put the measured size in printing.md.`;
+Make the part fit (smaller, or shaped to clear any blocked area), export the STL again after the change, and put the measured size in printing.md. Don't invent or change the printer: only the person names it (in the goal or on the "Printer" line of printing.md).`;
 }
 
 /**
@@ -208,10 +231,12 @@ export function fitRunNote(result) {
     const parts = [];
     if (m.fit.fits && m.fit.note) parts.push(`${m.fit.note}${m.fit.alternative ? ` ${m.fit.alternative}` : ""}`);
     if (!m.fit.fits && result.printer.named) parts.push(`doesn't fit: ${m.fit.problem}`);
+    if (m.fit.unsure) parts.push("Check it in the slicer: it's tight, and its outline is a sample.");
     if (m.problems?.length) parts.push(`problems reading it: ${m.problems.join(" ")}`);
     if (parts.length) lines.push(`${m.path} (${sizeText(m.size)}${m.older ? ", older file" : ""}): ${parts.join(" ")}`);
   }
   for (const s of result.skipped ?? []) lines.push(`Not measured: ${s}.`);
+  if (result.printer.named && !result.printer.trusted && result.models?.length) lines.unshift(`The printer (${result.printer.bed.name}) was written down by the team, not by you, so nothing is sent back for it. If it's right, put it in the goal or on the "Printer" line of printing.md yourself.`);
   if (!result.printer.named && result.models?.length) lines.unshift("No printer is named in the goal or printing.md, so the fit wasn't checked for a real printer. Name it there (for example on the \"Printer\" line of printing.md).");
   if (!lines.length) return "";
   const who = result.printer.named ? result.printer.bed.name : "no named printer";

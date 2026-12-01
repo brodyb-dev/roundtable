@@ -6,7 +6,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BEDS, FIT_MARGIN, parseStl, fitOnBed, fitSummary, footprint, footprintOf, convexHull, bedProblem, FOOTPRINT_POINT_LIMIT } from "../src/lib/print3d.js";
+import { BEDS, FIT_MARGIN, parseStl, fitOnBed, fitSummary, footprint, footprintOf, convexHull, bedProblem, FOOTPRINT_POINT_LIMIT, FOOTPRINT_BINS } from "../src/lib/print3d.js";
 import { detectPrinter, findPrinter, printerLines, isPrintProject, objVertices, modelNumbers, fitCheck, fitFacts, fitFeedback, fitRunNote, areaText, UNKNOWN_PRINTER_BED, FIT_MAX_BYTES } from "../src/lib/workspace/fitGate.js";
 import { reviewPrompt, intakePrompt, REVIEW_FIT_RULE, PRINT_FIT_RULE } from "../src/lib/workspace/plan.js";
 import { memoryIO, setProjectIO } from "../src/lib/workspace/fs.js";
@@ -76,10 +76,13 @@ test("fit: the printer list keeps the old bed ids and has the real Bambu numbers
   assert.deepEqual([bed("bambu-a1").w, bed("bambu-a1").h, bed("bambu-a1").blocked.length], [256, 256, 0]);
   assert.deepEqual([bed("bambu-a1-mini").w, bed("bambu-a1-mini").d, bed("bambu-a1-mini").h], [180, 180, 180]);
   assert.deepEqual([bed("prusa-mk4").w, bed("prusa-mk4").d, bed("prusa-mk4").h], [250, 210, 220]);
-  // From the Bambu Studio profiles: P2S 256x256x256, H2S 340x320x340, A2L 330x320x325, H2D one nozzle 325x320x320.
-  for (const [id, w, d, h] of [["bambu-p2s", 256, 256, 256], ["bambu-h2s", 340, 320, 340], ["bambu-a2l", 330, 320, 325], ["bambu-h2d", 325, 320, 320]]) {
+  // From the Bambu Studio profiles: P2S 256x256x256, H2S 340x320x340, A2L 330x320x325, H2D 350x320 (320 high).
+  for (const [id, w, d, h] of [["bambu-p2s", 256, 256, 256], ["bambu-h2s", 340, 320, 340], ["bambu-a2l", 330, 320, 325], ["bambu-h2d", 350, 320, 320]]) {
     assert.deepEqual([bed(id).w, bed(id).d, bed(id).h, bed(id).blocked.length], [w, d, h, 0], id);
   }
+  assert.deepEqual(bed("bambu-h2d").reach.map((r) => [r.nozzle, r.x0, r.x1]), [["left", 0, 325], ["right", 25, 350]], "extruder_printable_area");
+  assert.deepEqual(bed("bambu-h2d").place, [0.3, 0.5], "best_object_pos 0.3x0.5");
+  assert.deepEqual(bed("bambu-a1-mini").place, [0.7, 0.5], "best_object_pos 0.7x0.5");
   assert.equal(FIT_MARGIN, 5);
   assert.equal(bedProblem([200, 100, 50], bed("220")), "", "the old size-only check still works for G-code");
 });
@@ -213,6 +216,8 @@ test("fit: the printer comes from the goal, then the filled-in Printer line of p
   assert.deepEqual([p.bed.id, p.from], ["bambu-a1-mini", "printing.md"]);
   assert.equal(findPrinter({ printing: "- **Printer and bed size:** Bambu Lab P1S, build volume 256 x 256 x 256 mm." }).bed.id, "bambu-p1s", "the real laptop-stand printing.md");
   assert.equal(findPrinter({ printing: "Works great; nothing like a P1S.\n- Printer:" }).named, false, "only the Printer line of printing.md counts");
+  assert.equal(findPrinter({ printing: "# Printing\n\n## Printer\n\nBambu Lab A1 mini\n\n## Material\nPLA\n" }).bed.id, "bambu-a1-mini", "a \"## Printer\" heading with the model below");
+  assert.deepEqual(printerLines("## Printer\n\n## Material\nPLA"), [], "an empty heading doesn't take the next heading's text");
   const goalWins = findPrinter({ goal: "A stand for my P1S", readme: "Printer: Bambu A1 (also fine)" });
   assert.deepEqual([goalWins.bed.id, goalWins.from], ["bambu-p1s", "goal"], "the goal beats a readme the Builder wrote");
   assert.equal(findPrinter({ goal: "A stand", readme: "Made for the Bambu Lab A1." }).from, "readme", "the readme still counts last");
@@ -220,8 +225,11 @@ test("fit: the printer comes from the goal, then the filled-in Printer line of p
 
 test("fit: only 3D print projects are checked", () => {
   assert.equal(isPrintProject("print3d", ""), true);
-  assert.equal(isPrintProject("website", "A page that shows a 3D printed part"), true);
-  assert.equal(isPrintProject("code", "Slice it in Bambu Studio"), true);
+  assert.equal(isPrintProject("website", "A page that shows a 3D printed part"), false, "a known kind decides");
+  assert.equal(isPrintProject("sheet", "Filament costs for my P1S"), false);
+  assert.equal(isPrintProject("blank", "A bracket to 3D print"), true, "a blank project falls back to its goal");
+  assert.equal(isPrintProject(undefined, "Slice it in Bambu Studio"), true);
+  assert.equal(isPrintProject("custom-kind", "An OpenSCAD hook"), true);
   assert.equal(isPrintProject("website", "A three.js scene with a spinning model"), false);
   assert.equal(isPrintProject("website", "Bed & breakfast page"), false);
 });
@@ -327,7 +335,8 @@ test("fit: the Reviewer gets the rule and the measured facts; the Lead gets the 
   assert.ok(lead.includes(PRINT_FIT_RULE));
   assert.match(PRINT_FIT_RULE, /printable area as its slicer profile gives it \(not the brochure size\).*18 x 28 mm at the front-left.*5 mm safety margin/);
   assert.equal(detectPrinter(PRINT_FIT_RULE).named, false, "the Lead's rule names no printer it could copy into the project");
-  assert.ok(intakePrompt({ goal: "Write a 3D print guide as an STL viewer page", projectName: "x", kind: "website" }).includes(PRINT_FIT_RULE), "a goal about STL files counts");
+  assert.ok(intakePrompt({ goal: "A hook to 3D print", projectName: "x", kind: "blank" }).includes(PRINT_FIT_RULE), "a blank project whose goal is a 3D print counts");
+  assert.ok(!intakePrompt({ goal: "Write a 3D print guide as an STL viewer page", projectName: "x", kind: "website" }).includes(PRINT_FIT_RULE), "a website is a website");
   assert.ok(!intakePrompt({ goal: "A bakery site", projectName: "x", kind: "website" }).includes(PRINT_FIT_RULE));
 });
 
@@ -483,4 +492,128 @@ test("fit gate: modelStamps sees only model files", async () => {
   const project = await createProject({ name: "Stand", kind: "print3d", goal: "x", seats: structuredClone(SEATS) });
   await filesFor(project.folder).write("model.stl", asciiStl(box(1, 1, 1)));
   assert.deepEqual([...(await modelStamps(filesFor(project.folder)))].map((s) => s.split(":")[0]), ["model.stl"]);
+});
+
+// ---------- Second review: H2D nozzles, sampling, team-named printers, export nudge ----------
+
+test("fit: H2D: a 310 x 100 part must sit inside one nozzle's reach, and the note says which and where", () => {
+  const h2d = bed("bambu-h2d");
+  const fit = fitOnBed(xyzOf(box(310, 100, 20)), h2d);
+  assert.equal(fit.fits, true);
+  assert.equal(fit.nozzle, "left");
+  assert.match(fit.note, /place it so its left edge is 5\.0 mm from the left side of the plate and its front edge 110\.0 mm from the front, and print it with the left nozzle \(it reaches 0 to 325 mm across\)/);
+  assert.ok(!/where the slicer puts it|centred/.test(fit.note), "never 'centred' on a printer that doesn't centre parts");
+  const tooWide = fitOnBed(xyzOf(box(330, 100, 20)), h2d);
+  assert.deepEqual([tooWide.fits, tooWide.reason], [false, "big"]);
+  assert.match(tooWide.problem, /bigger than the area one nozzle can reach \(325 x 320 mm\)/);
+  const small = fitOnBed(xyzOf(box(40, 40, 10)), h2d);
+  assert.match(small.note, /left edge is 85\.0 mm from the left side/, "best_object_pos 0.3: its centre at 105 mm");
+  const mini = fitOnBed(xyzOf(box(40, 40, 10)), bed("bambu-a1-mini"));
+  assert.match(mini.note, /left edge is 106\.0 mm from the left side/, "A1 mini: best_object_pos 0.7, its centre at 126 mm");
+  assert.ok(!/where the slicer puts it|centred/.test(fitSummary(mini)));
+});
+
+test("fit: sampling keeps the corner that sticks out (a 110 mm disc with 300k edge points and one 8.9 mm spike)", () => {
+  for (let k = 0; k < 6; k++) {
+    const n = 300000;
+    const xyz = new Float32Array((n + 1) * 3);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + k * 0.001;
+      xyz.set([110 * Math.cos(a), 110 * Math.sin(a), 3], i * 3);
+    }
+    const spike = (202.5 * Math.PI) / 180;
+    xyz.set([118.9 * Math.cos(spike), 118.9 * Math.sin(spike), 3], n * 3);
+    const fp = footprint(xyz);
+    assert.equal(fp.sampled, true);
+    const far = Math.max(...fp.hull.map(([x, y]) => Math.hypot(x, y)));
+    assert.ok(Math.abs(far - 118.9) < 0.01, `case ${k}: the spike is kept (furthest ${far.toFixed(2)} mm)`);
+    assert.ok(fp.hull.length <= FOOTPRINT_BINS + 8);
+  }
+});
+
+test("fit: a sampled outline that only just fits is never a pass: 'check it in the slicer'", async () => {
+  const n = FOOTPRINT_POINT_LIMIT + 1000;
+  const xyz = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    xyz.set([126 * Math.cos(a), 126 * Math.sin(a), 3], i * 3); // a 252 mm disc: under the 5 mm margin on an A1
+  }
+  const a1 = bed("bambu-a1");
+  const fit = fitOnBed(xyz, a1);
+  assert.deepEqual([fit.fits, fit.tight, fit.sampled, fit.unsure], [true, true, true, true]);
+  assert.match(fitSummary(fit), /^Might fit Bambu Lab A1 \(check in the slicer\)/);
+  // Measured through the real path, with the disc written as a binary STL.
+  const tris = [];
+  for (let i = 0; i < n; i += 1) tris.push([0, 0, 0], [xyz[i * 3], xyz[i * 3 + 1], 3], [xyz[((i + 1) % n) * 3], xyz[((i + 1) % n) * 3 + 1], 3]);
+  const res = await fitCheck(["disc.stl"], async () => binaryStl(tris), { printer: findPrinter({ goal: "Bambu A1" }), fresh: new Set(["disc.stl"]) });
+  assert.equal(res.pass, false, "not a pass");
+  assert.equal(res.sendBack, false, "and not sent back: the Reviewer decides");
+  assert.match(fitFacts(res), /MIGHT fit Bambu Lab A1 \(tight, and its outline is a sample: check it in the slicer\)/);
+});
+
+test("fit: a printer only the team wrote down is 'please confirm' and never sends a task back", async () => {
+  const team = findPrinter({ goal: "A shelf", printing: "- Printer: Bambu Lab P1S" });
+  assert.deepEqual([team.named, team.trusted], [true, false]);
+  const person = findPrinter({ goal: "A shelf", printing: "- Printer: Bambu Lab P1S", personPrinter: "bambu-p1s" });
+  assert.equal(person.trusted, true, "the same printer the files named before the run");
+  assert.equal(findPrinter({ goal: "A shelf for my P1S" }).trusted, true, "the goal is the person's");
+  const r = await fitCheck(["model.stl"], async () => asciiStl(box(250, 250, 20)), { printer: team, fresh: new Set(["model.stl"]) });
+  assert.equal(r.sendBack, false);
+  assert.match(fitFacts(r), /Printer: Bambu Lab P1S \(printer named by the team in printing\.md, not by the person: "P1S"; please confirm it with the person\)/);
+  assert.match(fitFacts(r), /would not fit Bambu Lab P1S/);
+  assert.match(fitRunNote(r), /was written down by the team, not by you/);
+  assert.match(fitFeedback(r), /Don't invent or change the printer/);
+});
+
+test("fit gate in the loop: a printer the Builder wrote into printing.md doesn't send the task back; one the person wrote does", async () => {
+  // The team's guess: the goal names no printer and printing.md's Printer line is empty when the run starts.
+  const project = await createProject({ name: "Shelf", kind: "print3d", goal: "A wall shelf", seats: structuredClone(SEATS) });
+  const calls = [];
+  const prompts = [];
+  const ask = async ({ seat, kind, prompt }) => {
+    calls.push(seat.role);
+    if (kind === "plan") return { text: PLAN, costUsd: 0 };
+    if (kind === "summary") return { text: "Done.", costUsd: 0 };
+    if (seat.role === "builder") {
+      await filesFor(project.folder).write("model.stl", asciiStl(box(250, 250, 20)));
+      return { text: 'Here.\n<rt-file path="printing.md">\n- Printer: Bambu Lab P1S\n</rt-file>', costUsd: 0 };
+    }
+    prompts.push(prompt);
+    return { text: PASS, costUsd: 0 };
+  };
+  const deps = { ask, canEdit: () => true, files: filesFor(project.folder), approve: async () => true, notes: async () => ({ notes: [] }), save: (p) => saveProject(p) };
+  await intake(project, deps);
+  assert.equal(project.run.personPrinter, "");
+  await runPlan(project, deps);
+  assert.deepEqual(calls, ["lead", "builder", "reviewer", "lead"], "not sent back on the team's guess");
+  assert.match(prompts[0], /printer named by the team in printing\.md, not by the person/);
+
+  // The person's own: printing.md names the printer before the run starts.
+  const mine = await createProject({ name: "Shelf 2", kind: "print3d", goal: "A wall shelf", seats: structuredClone(SEATS) });
+  await filesFor(mine.folder).write("printing.md", "# Printing checklist\n\n- Printer (exact maker and model): Bambu Lab P1S\n");
+  const { calls: calls2, deps: deps2 } = fakeDeps(mine, [asciiStl(box(250, 250, 20)), asciiStl(stand())]);
+  await intake(mine, deps2);
+  assert.equal(mine.run.personPrinter, "bambu-p1s");
+  await runPlan(mine, deps2);
+  assert.deepEqual(calls2, ["lead", "builder", "builder", "reviewer", "lead"], "the person's printer sends the unprintable model back");
+});
+
+test("fit gate in the loop: a changed .scad with an unchanged STL goes back once to be exported again", async () => {
+  const project = await createProject({ name: "Stand", kind: "print3d", goal: "A stand for my P1S", seats: structuredClone(SEATS) });
+  await filesFor(project.folder).write("model.stl", asciiStl(stand()));
+  const calls = [];
+  const ask = async ({ seat, kind }) => {
+    calls.push(seat.role);
+    if (kind === "plan") return { text: PLAN, costUsd: 0 };
+    if (kind === "summary") return { text: "Done.", costUsd: 0 };
+    if (seat.role === "builder") return { text: `Changed it.\n<rt-file path="model.scad">\ncube([${calls.length}, 1, 1]);\n</rt-file>`, costUsd: 0 };
+    return { text: PASS, costUsd: 0 };
+  };
+  const deps = { ask, canEdit: () => true, files: filesFor(project.folder), approve: async () => true, notes: async () => ({ notes: [] }), save: (p) => saveProject(p) };
+  await intake(project, deps);
+  await runPlan(project, deps);
+  assert.deepEqual(calls, ["lead", "builder", "builder", "reviewer", "lead"], "sent back once to export, then reviewed (no loop)");
+  const note = project.messages.find((m) => /the \.scad model changed but the STL didn't/.test(m.text ?? ""));
+  assert.ok(note);
+  assert.equal(project.run.plan.tasks[0].exportNudged, true);
 });
