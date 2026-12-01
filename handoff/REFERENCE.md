@@ -1,7 +1,7 @@
 # Roundtable reference (stable; read only the section you need)
 
 Moved word for word from the old docs/CLAUDE-HANDOFF.md on 2026-12-01. Current status lives in `handoff/CURRENT.md`.
-Note: in section 3, the newest installer is also copied to `handoff/installer/` (not in git), and section 8's "this file" now means `handoff/CURRENT.md`.
+Note: in section 3, the newest installer is also copied to `handoff/installer/` (not in git), app-data backups before an install go to `Documents\roundtable-backup-<date>` (not the scratchpad, which gets cleared), and section 8's "this file" now means `handoff/CURRENT.md`.
 
 ## 2. Stack and languages
 
