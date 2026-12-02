@@ -6,12 +6,17 @@ Read this file, then `CLAUDE.md` (project rules). Open `handoff/REFERENCE.md` on
 A Windows desktop app (Tauri v2 + Rust + vanilla JS) where several AIs (Ollama local, Claude, DeepSeek, Gemini and more) chat, compare answers and work as a project team (Lead plans, Builder makes files, Reviewer checks), with a Markdown "Brain" of notes. The owner's plain-English guide is `READ.md`; the public pitch is `README.md`; the plan is `ROADMAP.md`.
 
 ## Status right now
-- Version **1.0.3**, branch `master`. Code at `170584a`; HEAD is the docs-only handoff commit after it. **Not pushed**: `origin/master` is still `c96cc04`. Ask the owner before pushing (GitHub is the backup).
-- **Windows installer updated** from the `170584a` build (2026-12-01): `src-tauri/target/release/bundle/nsis/Roundtable_1.0.3_x64-setup.exe` (4.91 MiB), copied to `handoff/installer/Roundtable_1.0.3_x64-setup.exe` (not in git).
+- Version **1.0.3**, branch `master`. Code at `e10d41c`; HEAD is the docs-only handoff commit after it. **Not pushed**: `origin/master` is still `c96cc04`. Ask the owner before pushing (GitHub is the backup).
+- **Windows installer updated** from the `e10d41c` build (2026-12-01): `src-tauri/target/release/bundle/nsis/Roundtable_1.0.3_x64-setup.exe` (4.91 MiB), copied to `handoff/installer/Roundtable_1.0.3_x64-setup.exe` (not in git).
 - App data backup before install: `C:\Users\brody\Documents\roundtable-backup-2026-12-01-cadtable` (169 files).
-- Tests at `170584a`: `npm test` 849/849, `cargo test` 62 + 1 ignored (no Rust change since), `npm run test:ui` 133/133.
+- Tests at `e10d41c`: `npm test` 854/854, `cargo test` 62 + 1 ignored (no Rust change since), `npm run test:ui` 133/133.
 
 ## Newest work (2026-12-01)
+- **Streamlined Projects (Option 2: 2 tabs + Guardrails Ribbon + locked files + inline Failure Coach)** (commit `e10d41c`):
+  - Removed the `Simple | Team` switcher from Projects (only `Team | Output` remains; Office view and AI agent model untouched) and replaced the 3-tab right panel (`Plan | Files | Preview`) with a single collapsible **Files & Preview** pane.
+  - Added the **Guardrails Ribbon** (`Volume`, `Rules`, `Lock files`, `Limit`, `Run controls`) backed by `src/lib/workspace/restrictions.js` (syncs `RULES.md`, injects Do-Not-Cross rules into Lead/Builder/Reviewer/`leadRescue`/`@seat`, and hard-blocks edits/deletes on locked files inside `applyActions`).
+  - Moved **Explain this failure** (`src/ui/failureCoachUi.js`) inline into the project's **Output** thread (no jump to Chats), with `To: Failure Coach` follow-ups, cost counted on the project, and one-click **Apply suggested fix & plan again**.
+  - Verified with 3 end-to-end example project runs (`tests/workspace-guardrails-and-flows.test.js`).
 - **Unified project composer, inline Lead questions in Office/Team view & UI de-duplication** (commit `170584a`):
   - Combined the separate office note bar (`.ws-office-mail`) and bottom project composer (`.ws-composer`) into **one unified composer** (`workspaceView.js`, `officeView.js`, `workspace.css`) with recipient pills (`Team | Lead | Builder | Reviewer | Researcher`), the draggable envelope icon when the office is visible, mid-run desk-note delivery (`Drop note` while running), `@mention` support, and failed-checks `"Send the Lead a note"` focus wiring.
   - Stopped forcing a tab jump to `Output` when the Lead asks questions (`currentView`); added an inline **THE LEAD HAS QUESTIONS** card (`leadQuestionsCard`) right above the Office/Team view plus a clickable `"Lead has questions · Reply"` office bubble so you can read and answer directly from Office view.
