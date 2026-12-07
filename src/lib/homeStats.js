@@ -32,7 +32,7 @@ export function boxState(task) {
  *   boxes: { n: number, title: string, state: string }[], done: boolean, notes: number, status: string }[]}
  *   status: the project list's word ("Needs you", "Your turn", "Done"...), from statusOf.
  *   kind "tasks": a box per task in the plan; done = every task passed and the run is done.
- *   kind "notes": no plan yet (Simple mode); notes = how many answers were saved to the project.
+ *   kind "notes": no plan yet (or an older Simple mode project); notes = how many answers were saved to the project.
  */
 export function projectProgress(projects) {
   return (projects ?? []).map((p) => {
@@ -60,7 +60,8 @@ export function projectProgress(projects) {
  */
 export function progressWord(row) {
   if (row.kind === "notes") {
-    if (row.mode === "simple") return { word: "Simple mode", detail: `${row.notes} saved ${row.notes === 1 ? "note" : "notes"}` };
+    // Older projects (from the Simple mode that's gone now) have saved answers but no plan.
+    if (row.mode === "simple" && row.notes) return { word: "Older project", detail: `${row.notes} saved ${row.notes === 1 ? "note" : "notes"}` };
     return { word: "Not started", detail: row.notes ? `${row.notes} saved ${row.notes === 1 ? "note" : "notes"}` : "no plan yet" };
   }
   const passed = row.boxes.filter((b) => b.state === "passed").length;

@@ -89,7 +89,7 @@
   --topbar-h: 52px;
   --reading-max: 720px;
   --content-w: calc(var(--reading-max) - 2 * var(--s5)); /* 672px: the narrowest chat text column (see --chat-w) */
-  --chat-w: max(var(--content-w), calc(100vw - 480px)); /* the chat text column: 672px, or wider on big or full screens (the window minus the left menus and a margin). Messages and the box share it. .main narrows it again when a side panel is open (app.css). */
+  --chat-w: max(var(--content-w), calc((100vw - 336px) * 2 / 3)); /* the chat text column: two-thirds of the chat area (336px = rail + chat list), never under 672px. Messages and the box share it. .main-col works it out from the real menu widths and narrows it when a side panel is open (app.css). */
 
   /* Glow: ONLY on what's active (the message box while typing, ...). A box-shadow, so it
      always follows the element's rounded corners. Wide and soft, so there's no hard edge. */

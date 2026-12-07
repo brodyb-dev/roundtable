@@ -106,11 +106,11 @@ export function parseFrontmatter(text) {
 
 /**
  * Pure: true when a note marks itself private via `private: true` / `private: yes`,
- * anywhere inside its YAML frontmatter (even past line 5) or in its first 5 lines when plain Markdown.
+ * anywhere inside its YAML frontmatter (even past line 5) or in its first 5 lines (the older rule,
+ * which still counts when the note also has frontmatter, so no note that was private stops being private).
  */
 export function hasPrivateFrontmatter(text) {
-  const fm = parseFrontmatter(text);
-  if (fm.hasFrontmatter) return fm.isPrivate;
+  if (parseFrontmatter(text).isPrivate) return true;
   return /^\s*private\s*:\s*(true|yes)\s*$/im.test(String(text ?? "").split(/\r?\n/).slice(0, 5).join("\n"));
 }
 

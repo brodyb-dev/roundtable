@@ -191,7 +191,7 @@ Owner asked to build phases 3 and 4 of `docs/archive/REWORK_PLAN.md` together, p
 ## Owner ideas after v0.99.10 (built in v0.99.11 on 2026-11-26)
 These, plus the second-brain features (You seat, life templates, Break it down, Next step, Today page, Focus session, Weekly review, Quick capture, nudges, search by meaning, templates from projects), are now one combined list in `docs/archive/REWORK_PLAN.md` Phase 7 ("The final release (combined)"), built before the docs.
 - [ ] **Spending limit default about $1** (now $0.50). `DEFAULT_LIMIT` in `src/lib/workspace/costGuard.js`; existing projects keep their own value.
-- [ ] **Explain the round table on the Plan view:** say plainly who does what and in what order (Lead plans, seats work, Reviewer checks, back to the Lead). Files: the Files & Preview pane and `runMapTab` in `src/ui/workspaceView.js`.
+- [ ] **Explain the round table on the Plan view:** say plainly who does what and in what order (Lead plans, seats work, Reviewer checks, back to the Lead). Files: the Team tab (`viewSwitch` and the Team board) in `src/ui/workspaceView.js`; the old `runMapTab` no longer exists.
 - [ ] **The Lead decides who talks to whom and when:** instead of the fixed Builder then Reviewer pairing, the plan says for each task which seat works, who checks it, and who hands off to whom (the Run map draws that). The person can change it before Run. Files: `src/lib/workspace/plan.js` (plan shape), `loop.js` (`doTask`).
 - [ ] **Drop the fixed "round table" order in the Workspace:** the Lead (or the person) chooses the handoffs per task, as above.
 - [ ] **"Run to the end" mode:** the table keeps going task after task until the project's done checks pass, without stopping between tasks. It still stops for approvals (delete, run, install, network) and at the spending limit, so the owner's "never spend without showing the cost" rule holds. Off by default; turn on per run.
@@ -320,4 +320,4 @@ Merged from the owner's outside suggestion files (docs/archive/handoff-2026-11-3
 - [x] Tables, quotes and --- lines in answers
 - [x] Train as its own rail place, with what agents may record and seven sourced principles
 - [ ] Owner hand checks: TESTING-CHECKLIST 4p
-- [ ] Repo tidy-up (OWNER-GUIDE.md, renamed from READ.md, the patch file, the old zip): waiting for the owner's OK
+- [x] Repo tidy-up: READ.md renamed to OWNER-GUIDE.md; patch file and old zip removed

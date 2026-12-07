@@ -1,7 +1,7 @@
 /* The Today page (src/ui/todayView.js): calm, large type, one column on small windows. */
 .td {
-  max-width: none;
-  margin: 0;
+  max-width: 1500px; /* the same limit as .page-wide */
+  margin: 0 auto;
   padding: var(--s5, 24px) 16px 48px;
   display: grid;
   gap: var(--s4, 16px);

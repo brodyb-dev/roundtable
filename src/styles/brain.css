@@ -1083,7 +1083,7 @@
 @media (max-width: 760px) { .train-modes { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---------- The Train page (its own place on the rail since 2026-11-30, trainView.js) ---------- */
-.trp { display: grid; gap: var(--s4); padding: var(--s5) 16px 48px; max-width: 1200px; }
+.trp { display: grid; gap: var(--s4); padding: var(--s5) 16px 48px; max-width: 1200px; width: 100%; margin: 0 auto; box-sizing: border-box; }
 .trp-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s3); }
 .trp-head h1 { margin: 0; font-size: 28px; font-weight: 500; }
 .trp-head p { margin: 4px 0 0; }
