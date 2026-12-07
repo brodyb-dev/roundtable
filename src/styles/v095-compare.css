@@ -70,7 +70,7 @@
   gap: var(--s2);
 }
 .combine-body {
-  max-width: var(--reading-max);
+  max-width: 100%;
   margin: var(--s3) 0;
   padding: var(--s3) var(--s4);
   background: var(--raised);

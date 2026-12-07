@@ -611,7 +611,7 @@ textarea.input {
 }
 /* In Chat the banner matches the messages' column. :has() asks "does it contain...?" */
 .main-col:has(#view-chat:not([hidden])) > .banner {
-  max-width: var(--content-w);
+  max-width: var(--chat-w);
 }
 .banner-text {
   flex: 1;
@@ -634,7 +634,7 @@ textarea.input {
   overflow-y: auto;
 }
 .reading {
-  max-width: var(--reading-max);
+  max-width: calc(var(--chat-w) + 2 * var(--s5)); /* its text column is --chat-w */
   margin: 0 auto;
   padding: var(--s5) var(--s5) var(--s4);
 }
@@ -871,11 +871,26 @@ textarea.input {
 .composer-wrap {
   padding: var(--s2) var(--s5) var(--s3);
 }
+/* A side panel beside the messages (the Team panel, or the canvas) takes room from the chat
+   column, and the message box shifts left by the same amount, so it stays under the messages. */
+.main {
+  --side-w: 0px; /* the Team panel's width, when it's open */
+  --canvas-w: 0px;
+  --chat-w: max(var(--content-w), calc(100vw - 480px - var(--side-w) - var(--canvas-w)));
+}
+body.canvas-open .main { --canvas-w: min(48vw, 820px); }
+.main:has(#view-chat:not([hidden]) .chat-layout:not(.dock-gone)) { --side-w: 40px; } /* folded: the slim handle */
+@media not (max-width: 1099px) { /* the exact opposite of team.css's narrow rule, so they never disagree */
+  .main:has(#view-chat:not([hidden]) .chat-layout:not(.dock-gone):not(.dock-closed)) { --side-w: 300px; }
+}
+.main > .composer-wrap {
+  padding-right: calc(var(--s5) + var(--side-w));
+}
 .composer-to,
 .composer,
 .composer-hint-line,
 .composer-hint {
-  max-width: var(--content-w); /* the same edge as the messages above */
+  max-width: var(--chat-w); /* the same edge as the messages above */
   margin-left: auto;
   margin-right: auto;
 }
@@ -960,7 +975,7 @@ textarea.input {
 }
 .composer.wide-box,
 .composer.wide {
-  max-width: 820px;
+  max-width: max(820px, var(--chat-w));
 }
 /* While typing: an accent ring and a soft glow (static when "reduce motion" is on). */
 .composer:focus-within {
@@ -2191,7 +2206,7 @@ body.is-resizing {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
-  max-width: 820px;
+  max-width: var(--chat-w); /* the same edge as the message box */
   margin: 0 auto var(--s2);
   padding: var(--s2) 0 0;
   list-style: none;
@@ -2505,6 +2520,7 @@ body.canvas-open .main-col { margin-right: min(48vw, 820px); }
   body.canvas-open .sb-panel { display: none; }
   body.canvas-open .chat-layout { grid-template-columns: minmax(0, 1fr) !important; }
   body.canvas-open .team-dock { display: none; }
+  body.canvas-open .main { --side-w: 0px !important; } /* the Team panel is hidden here, so the message box needs no room for it */
 }
 
 /* Before sending: the Brain notes going with this message (composer.js) */
