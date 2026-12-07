@@ -241,7 +241,7 @@ function appearance() {
     ),
     row(
       "Break-room weather",
-      "Type your city (e.g. Austin, TX) and the office people chat about the real weather there. It comes from Open-Meteo (free, no account): the city name is sent once to find it, then only its map position, every 30 minutes. Leave empty to turn off. Never in Private mode.",
+      "Type your city (e.g. Austin, TX) and the office people chat about the real weather there. It comes from Open-Meteo (free, no account): the city name is sent when you press Save, to find it, then only its map position, every 30 minutes. Leave empty to turn off. Never in Private mode.",
       weatherBox(),
     ),
     row(
@@ -769,6 +769,7 @@ function weatherBox() {
   const save = async () => {
     const text = input.value.trim();
     if (!text) { await saveSettings({ weatherPlace: null }); note.textContent = "Off."; return; }
+    if (state.settings.privateMode) { note.textContent = "Private mode is on, so the weather service isn't contacted."; return; }
     note.textContent = "Looking it up...";
     try {
       const place = await findCity(text);

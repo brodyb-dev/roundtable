@@ -662,6 +662,23 @@ textarea.input {
   text-align: center;
   padding: 0 var(--s5);
 }
+/* In Chat, the empty state sits at the bottom, right above the message box, and shares its edges. */
+.reading:has(> .empty) {
+  min-height: 100%;
+  display: grid;
+  align-content: end;
+  padding-bottom: clamp(24px, 8vh, 96px);
+}
+.reading > .empty {
+  max-width: var(--chat-w);
+  width: 100%;
+  margin: 0 auto;
+  padding-inline: 0; /* the starter cards line up with the message box edges */
+  container-type: inline-size; /* so the starters can count the room they have */
+}
+@container (min-width: 880px) {
+  .reading > .empty .starters { grid-template-columns: repeat(4, 1fr); }
+}
 .empty .icon {
   width: 32px;
   height: 32px;
@@ -676,7 +693,7 @@ textarea.input {
 }
 .starters {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr; /* the 4 starters: 2 by 2, or one row of 4 when there's room (below) */
   gap: var(--s3);
   width: 100%;
   margin-top: var(--s3);
@@ -685,7 +702,7 @@ textarea.input {
   height: 48px;
   border-radius: var(--r-md);
   justify-content: flex-start;
-  border-color: var(--divider);
+  border-color: var(--field); /* 3:1, so the card edge is visible (WCAG 1.4.11) */
   white-space: normal;
   text-align: left;
 }
@@ -871,17 +888,21 @@ textarea.input {
 .composer-wrap {
   padding: var(--s2) var(--s5) var(--s3);
 }
+/* The rail (72px) plus the chat list (264px); the list can be hidden or float over the page. */
+.app { --nav-w: 336px; }
+.app.sb-no-panel,
+.app.sb-overlay { --nav-w: 72px; }
 /* A side panel beside the messages (the Team panel, or the canvas) takes room from the chat
    column, and the message box shifts left by the same amount, so it stays under the messages. */
-.main {
+.main-col {
   --side-w: 0px; /* the Team panel's width, when it's open */
   --canvas-w: 0px;
-  --chat-w: max(var(--content-w), calc(100vw - 480px - var(--side-w) - var(--canvas-w)));
+  --chat-w: max(var(--content-w), calc((100vw - var(--nav-w) - var(--side-w) - var(--canvas-w)) * 2 / 3)); /* two-thirds of the chat area */
 }
-body.canvas-open .main { --canvas-w: min(48vw, 820px); }
-.main:has(#view-chat:not([hidden]) .chat-layout:not(.dock-gone)) { --side-w: 40px; } /* folded: the slim handle */
+body.canvas-open .main-col { --canvas-w: min(48vw, 820px); }
+.main-col:has(#view-chat:not([hidden]) .chat-layout:not(.dock-gone)) { --side-w: 40px; } /* folded: the slim handle */
 @media not (max-width: 1099px) { /* the exact opposite of team.css's narrow rule, so they never disagree */
-  .main:has(#view-chat:not([hidden]) .chat-layout:not(.dock-gone):not(.dock-closed)) { --side-w: 300px; }
+  .main-col:has(#view-chat:not([hidden]) .chat-layout:not(.dock-gone):not(.dock-closed)) { --side-w: 300px; }
 }
 .main > .composer-wrap {
   padding-right: calc(var(--s5) + var(--side-w));
@@ -1612,9 +1633,10 @@ body.is-resizing {
   text-align: center;
 }
 .settings {
-  max-width: 900px;
-  margin: 0 auto;
   width: 100%;
+}
+.settings-body > div {
+  margin-inline: auto; /* the form stays 720px and centred; the scrollbar sits at the window edge */
 }
 .settings-body h1 {
   text-align: center;
@@ -2520,7 +2542,7 @@ body.canvas-open .main-col { margin-right: min(48vw, 820px); }
   body.canvas-open .sb-panel { display: none; }
   body.canvas-open .chat-layout { grid-template-columns: minmax(0, 1fr) !important; }
   body.canvas-open .team-dock { display: none; }
-  body.canvas-open .main { --side-w: 0px !important; } /* the Team panel is hidden here, so the message box needs no room for it */
+  body.canvas-open .main-col { --side-w: 0px !important; } /* the Team panel is hidden here, so the message box needs no room for it */
 }
 
 /* Before sending: the Brain notes going with this message (composer.js) */

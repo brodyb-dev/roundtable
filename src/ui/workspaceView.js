@@ -514,7 +514,7 @@ function welcome() {
       "div",
       { class: "ws-welcome-hero" },
       h("h2", {}, "Build something with your AI team"),
-      h("p", { class: "muted" }, "Pick a project on the left or start a new one. Your Lead plans the work, your Builder creates the files, and your Reviewer checks every step. You always approve deletes, commands, and anything leaving your PC."),
+      h("p", { class: "muted" }, "Pick a project on the left or start a new one. Your Lead plans the work, your Builder creates the files, and your Reviewer checks every step. You approve every delete, command, install, push and download. Cloud AIs see the project files they work on."),
       oneGoal(),
       h("button", { type: "button", class: "btn", onclick: newProjectDialog }, icon("plus"), "New project from a template"),
       noAiNote(),

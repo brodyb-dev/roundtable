@@ -7,9 +7,19 @@ import { infoDialog } from "./focus.js";
 
 /** What changed, newest version first. Keep each line short and plain. */
 export const CHANGES = {
+  "1.0.3": [
+    "Projects have two tabs, Team and Output, and a Files & Preview pane you can fold away.",
+    "The Guardrails bar holds a project's rules, spending limit and locked files. The team can't change a locked file.",
+    "When a task gets stuck, \"Explain this failure\" tells you why, right in Output.",
+    "Brain notes can start with frontmatter (tags, status) and show which notes link to them. The map can show just one note and its neighbours.",
+    "A context gauge shows how full a chat is. \"Summarize & shrink context\" makes it smaller for free.",
+    "Break-room weather: type your city in Settings and the office people chat about the real weather. Off until you turn it on.",
+    "3D prints: Dims, Cutaway, slicer presets and a free Prep for Bambu Studio check.",
+    "Each task can run only a few commands before the run pauses for you, so it can't loop forever.",
+  ],
   "1.0.0": [
     "Roundtable 1.0.",
-    "Projects have a streamlined Team and Output layout, a collapsible Files and Preview panel, and a Guardrails bar for rules, locked files, and spending limits.",
+    "Projects have a Simple mode: for a trip, a move or a job search, one AI answers in the project and remembers the conversation. The full team is one click away.",
     "Home is a dashboard: drag a card's corner or edges to resize it, and use its ... menu to move it. Your layout is saved.",
     "Fewer tokens: long chats send only the recent part, and Brain notes are matched more carefully.",
     "Costs show before they happen: Retry, the Team Manager, the disagreement check and tools all say what they cost.",

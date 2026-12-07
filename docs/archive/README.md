@@ -1,7 +1,7 @@
 # Archive (history only)
 
 Old plans, specs and handoffs, kept for reference. Nothing here is current.
-The current handoff is `docs/CLAUDE-HANDOFF.md`; the owner's guide is `OWNER-GUIDE.md`.
+The current handoff is `handoff/CURRENT.md`; the owner's guide is `OWNER-GUIDE.md`.
 
 | File | What it was |
 |---|---|

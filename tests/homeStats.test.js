@@ -134,7 +134,8 @@ test("progressWord: a word and a count on every row (never color alone)", () => 
   assert.deepEqual(word({ ...teamProject(["passed", "needs-you"]), run: { status: "paused", pausedFor: "needs-you", plan: { tasks: [{ n: 1, state: "passed" }, { n: 2, state: "needs-you" }] } } }), { word: "Needs you", detail: "1 of 2 passed" });
   assert.equal(word(teamProject(["working"])).word, "Working");
   assert.deepEqual(word(teamProject(["passed", "passed", "failed"], "done")), { word: "Finished", detail: "2 of 3 passed" }, "a finished run with a failed task isn't Done");
-  assert.deepEqual(word({ name: "Recipes", kind: "trip", messages: [{ savedAs: "notes/1.md" }] }), { word: "Simple mode", detail: "1 saved note" });
+  assert.deepEqual(word({ name: "Recipes", kind: "trip", messages: [{ savedAs: "notes/1.md" }] }), { word: "Older project", detail: "1 saved note" });
+  assert.deepEqual(word({ name: "Trip", kind: "trip", messages: [] }), { word: "Not started", detail: "no plan yet" }, "a new life project isn't called an older project");
   assert.deepEqual(word({ name: "Site", kind: "website", messages: [] }), { word: "Not started", detail: "no plan yet" });
 });
 

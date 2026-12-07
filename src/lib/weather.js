@@ -44,7 +44,7 @@ export async function findCity(text) {
   const res = await httpFetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=en&format=json`);
   if (!res.ok) throw new Error(`The weather service answered ${res.status}.`);
   const list = (await res.json()).results ?? [];
-  // "Edwardsville, IL": prefer the match whose state/country fits the part after the comma.
+  // "Springfield, IL": prefer the match whose state/country fits the part after the comma.
   const hint = String(text).split(",")[1]?.trim().toLowerCase();
   const pick = (hint && list.find((r) => [r.admin1, r.country, r.country_code].some((v) => v && (v.toLowerCase() === hint || v.toLowerCase().startsWith(hint))))) || list[0];
   return pick ? { name: [pick.name, pick.admin1].filter(Boolean).join(", "), lat: pick.latitude, lon: pick.longitude } : null;

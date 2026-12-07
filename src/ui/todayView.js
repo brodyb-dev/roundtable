@@ -617,7 +617,7 @@ function progressBlock() {
   const legend = h(
     "p",
     { class: "td-sq-legend" },
-    [["sq-empty", "Not started"], ["sq-active", "In progress"], ["sq-passed", "Passed"], ["sq-failed", "Failed"], ["sq-done", "Project done"], ["sq-note", "Saved note"]].map(([cls, label]) => h("span", {}, h("span", { class: `td-sq ${cls}`, "aria-hidden": "true" }), label)),
+    [["sq-empty", "Not started"], ["sq-active", "In progress"], ["sq-passed", "Passed"], ["sq-failed", "Failed"], ["sq-done", "Project done"], ["sq-note", "Saved note (older projects)"]].map(([cls, label]) => h("span", {}, h("span", { class: `td-sq ${cls}`, "aria-hidden": "true" }), label)),
   );
   const list = h(
     "ul",

@@ -72,9 +72,12 @@
   gap: var(--s2);
 }
 .team-hint {
-  margin: 0;
+  max-width: 60ch;
+  margin: 0 auto;
   text-align: center;
-  font: var(--t-sm) var(--font);
+  font: var(--t-base) var(--font);
+  color: var(--muted);
+  text-wrap: balance;
 }
 .team-list-view {
   display: grid;

@@ -121,7 +121,7 @@ function lifelines() {
     "section",
     { class: "trp-box" },
     h("h2", { class: "trp-h" }, "Lifelines"),
-    h("p", { class: "faint" }, `Paid AIs can ask a teammate ${PAID_LIFELINES} question per task. Local AIs can ask up to ${LOCAL_LIFELINE_GUARD}. Turn this on inside a project.`),
+    h("p", { class: "faint" }, `Paid AIs can ask a teammate ${PAID_LIFELINES} question per task. Local AIs can ask up to ${LOCAL_LIFELINE_GUARD}. Turn on "Let teammates ask each other" in a project's Guardrails > Run controls.`),
   );
 }
 

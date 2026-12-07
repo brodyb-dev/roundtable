@@ -33,13 +33,19 @@ A single AI model can give an answer that is incomplete or wrong, with no indica
 - **Team mode** lets a Manager agent plan a task, assign steps to agents and models, and combine the results into a final answer. The plan and its estimated cost are shown for approval before anything runs. By default the Manager chooses the team; users can choose it themselves instead. An optional Reviewer agent checks the work and may send one step back for revision.
 
 ### Projects and Brain
-- **Projects:** Build real files in `Documents\Round Table Projects` with a small AI team. A Lead plans the steps with pass/fail checks, a Builder writes the files, and a Reviewer checks each task before moving on. You see the estimated cost up front, every run stops at your spending limit, and you approve any delete, command, install, or network action.
-- **Pixel office:** Above the Team board, a small pixel-art office shows each seat working at a desk or waiting in the break room, carrying tasks between desks, and moving approvals to the door tray. You can drop a note onto any seat mid-run, switch between Both / Office / Boxes views, or enable Calm office on slower PCs.
-- **Project templates:** Start websites, scripts, spreadsheets, documents, 3D prints (OpenSCAD with printer build-volume checks), or everyday life plans like trips, job searches, moves, habits, and paperwork.
-- **Safety and checkpoints:** Every file edit saves a checkpoint first so you can undo with one click. Projects can be previewed locally, exported as a zip file, or pushed to GitHub after your approval.
-- **Home:** A customizable dashboard showing today's spend, connected services (including live Ollama status), quick project starters, quick capture into your inbox, due dates on a calendar, and your own action items with a 25-minute focus timer.
-- **Brain:** Plain Markdown notes that your AIs read when relevant, viewable as a folder list, a 2D Constellation map, or a 3D map. Notes in `private/` or marked `private: true` are never sent to any AI. You can search, tidy up, check note health, or let AIs suggest updates that wait for your approval.
-- **Train:** Set standing rules for all agents or specific Project seats, pick a Growth Mode (Manual by default, plus Guided and Auto-grow), and test your rules for free on a local model before spending money on a cloud run.
+- **Projects:** a small AI team builds real files in `Documents\Round Table Projects`. A Lead plans the steps with pass/fail checks, a Builder writes the files, and a Reviewer checks each task, sending it back for a set number of fix rounds at most. The estimated cost is shown up front, and a run pauses and asks before a step could go past its spending limit. Deleting a file, running a command, installing software and pushing or downloading files wait for the user's approval.
+- **Team | Output and Files & Preview:** each project has two tabs: Team (the agents and how work moves between them) and Output (the result, every answer and the files made). A Files & Preview pane beside them lists the files, previews them, and can be folded away.
+- **Guardrails:** a bar above each project holds its rules, spending limit, run controls and locked files. Locked files can't be changed or deleted by the team. The run pauses if a task tries to run more than 4 commands or the same command fails twice in a row. A short report goes to `notes/run-audit.md` when a run finishes, gets stuck or hits that limit.
+- **Autopilot:** one switch for a hands-off run: the Lead writes the project's done checks, nobody gives the user tasks, and the team keeps going until the checks pass, within the spending limit.
+- **When a task gets stuck:** "Explain this failure" has a free local AI (or low-cost DeepSeek) explain why, right in Output. "Try another way" starts a new project from an earlier checkpoint, leaving the original as it is.
+- **Pixel office:** above the Team board, a small pixel-art office shows each seat working at a desk or waiting in the break room, carrying tasks between desks, and moving approvals to the door tray. Users can drop a note onto any seat mid-run, switch between Both / Office / Boxes views, or turn on Calm office for slower PCs.
+- **Project templates:** websites, scripts, spreadsheets, documents, 3D prints (OpenSCAD), or everyday life plans like trips, job searches, moves, habits, and paperwork.
+- **3D prints:** pick one of 20 common printers (Bambu Lab, Prusa, Creality, Elegoo, Voron) or enter a custom build volume. The team must stay inside it, and before any paid review a free check ($0, no AI) measures the exported model against the plate, its height, blocked corners and a 5 mm safety margin. The 3D preview has Dims (X, Y, Z sizes), Cutaway (slice by height), slicer presets, and Prep for Bambu Studio (a free check of size, bed fit, edges, overhangs and walls). Settings > Tools has ready-made tool servers for OpenSCAD, FreeCAD, Excel and Word files.
+- **Safety and checkpoints:** every file edit saves a checkpoint first, so it can be undone with one click. Projects can be previewed locally, exported as a zip file, or pushed to GitHub after approval. A push is blocked if a project file looks like it holds an API key or private key.
+- **Home:** a customizable dashboard showing today's spend, connected services (including live Ollama status), quick project starters, quick capture into an inbox, due dates on a calendar, and the user's own tasks with a 25-minute focus timer.
+- **Brain:** plain Markdown notes that the AI models read when relevant, viewable as a folder list, a 2D Constellation map, or a 3D map. Notes can start with frontmatter (tags, status, summary), each note shows which notes link to it, and the map can show just one note and its neighbours (local graph). Notes in `private/` or marked `private: true` are never sent to any AI. The Brain can be searched, tidied up and checked for note health; deleted notes go to the Windows Recycle Bin. AI suggestions for new notes follow the Growth Mode: in Manual (the default) every suggestion waits for the user's OK; Guided saves new sources and assets by itself, and Auto-grow saves every brand-new note by itself (each save can be undone).
+- **Context gauge:** the message box shows how full the conversation is for the chosen model. "Summarize & shrink context" turns older turns into a short pinned summary for free, keeping the last few messages.
+- **Train:** standing rules for all agents or for specific Project seats, a Growth Mode (Manual, Guided or Auto-grow), and a free rule test on a local model before any paid cloud run.
 
 ### Tools, pictures and the canvas
 - **Tools (MCP):** tool servers that follow the Model Context Protocol (2026-07-28, with older servers supported) can be connected in Settings, either remote (an https address) or local (a program on the computer). Any model can request a tool; each use is shown to the user and runs only after approval. Servers can be limited to specific projects.
@@ -71,6 +77,9 @@ A single AI model can give an answer that is incomplete or wrong, with no indica
 - Chat history and attached pictures are stored locally. There is no Roundtable server and no telemetry.
 - Private mode restricts the application to local models, so no data leaves the computer.
 - Displaying pictures from web links loads them from the linking site, which can see the user's IP address. This can be turned off in Settings.
+- Brain notes that match a question are sent with it to the chosen AI, which may be a cloud service. Archived notes and private notes (in `private/` or marked `private: true`) are never sent. In Projects, cloud AIs see the project files they work on.
+- Break-room weather is off by default. When a city is entered in Settings > Appearance, the city name is sent to geocoding-api.open-meteo.com once, when Save is pressed, and then only its latitude and longitude go to api.open-meteo.com, at most every 30 minutes. It never runs in Private mode.
+- With Claude, repeated parts of a prompt are marked for Anthropic's prompt caching, which lowers the cost of follow-up calls. Anthropic keeps the cached part only for a few minutes.
 
 ---
 
@@ -93,6 +102,15 @@ A downloadable installer will be published with version 1.0. Until then, build t
 Ollama is optional and only needed for local models.
 
 **Minimum requirements:** 8 GB of RAM for small local models; any computer for cloud-only use.
+
+**Backing up:** Roundtable keeps its data in three places. Copy these folders to back it up:
+- `Documents\Round Table Brain` (Brain notes)
+- `Documents\Round Table Projects` (project files)
+- `%APPDATA%\com.brucietheg.roundtable\` (chats, settings, usage, checkpoints, pictures)
+
+`api-keys.json` in the last folder is protected by Windows (DPAPI) and only opens for the same Windows account on the same PC. On another account or PC, enter the API keys again in Settings.
+
+**Uninstalling:** remove Roundtable in Windows Settings > Apps. The Brain and Projects folders in Documents are kept. To remove all data, also delete the three folders above.
 
 ---
 

@@ -625,15 +625,17 @@
   align-content: start;
   justify-items: center;
   gap: var(--s4);
+  --scene-w: min(95%, calc(min(68vh, 830px) * 16 / 9)); /* the office picture's width */
 }
 .ws-welcome-hero {
-  width: min(max(580px, 60%), 100%); /* grows with the window, centred */
+  width: max(580px, var(--scene-w)); /* the same width (and left edge) as the office picture below */
+  max-width: 100%;
   display: grid;
   gap: var(--s3);
   justify-items: start;
 }
 .ws-welcome-office {
-  width: min(1480px, 95%);
+  width: var(--scene-w);
 }
 .ws-welcome-office .ws-office-scene:not(.is-expanded) {
   max-height: min(68vh, 830px);
