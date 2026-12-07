@@ -360,7 +360,7 @@ test("a part-of-file edit works in a two-Builder comparison (the attempt starts 
     if (seat.role === "builder") return r(`<rt-edit path="index.html"><find>Old title</find><replace>New by ${seat.name}</replace></rt-edit>Done.`);
     return r("All done.");
   };
-  const deps = { ask, canEdit: () => true, files, approve: async () => true, notes: async () => ({ notes: [] }), queueSuggestions: async () => [], save: (p) => saveProject(p) };
+  const deps = { ask, canEdit: () => true, files, approve: async () => true, notes: async () => ({ notes: [] }), queueSuggestions: async () => [], save: (p) => saveProject(p), random: () => 0 }; // Builder is shown as A
   await intake(project, deps);
   project.run.plan.tasks[0].compareWith = "builder-2";
   await runPlan(project, deps);
@@ -519,7 +519,7 @@ test("P0-1: the winner of a two-Builder comparison keeps its hand-off note", asy
     if (seat.role === "builder") return r(`<rt-file path="index.html">\n<h1>${seat.name}</h1>\n</rt-file>Done.\n<handoff>HANDOFF-${seat.name}</handoff>`);
     return r("All done.");
   };
-  const deps = { ask, canEdit: () => true, files, approve: async () => true, notes: async () => ({ notes: [] }), queueSuggestions: async () => [], save: (p) => saveProject(p) };
+  const deps = { ask, canEdit: () => true, files, approve: async () => true, notes: async () => ({ notes: [] }), queueSuggestions: async () => [], save: (p) => saveProject(p), random: () => 0 }; // Builder is shown as A
   await intake(project, deps);
   project.run.plan.tasks[0].compareWith = "builder-2";
   await runPlan(project, deps);

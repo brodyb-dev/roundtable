@@ -57,7 +57,7 @@ test("two Builders can be compared: attempts in their own folders, the checker's
   assert.equal(seatByKey(seats, "builder").name, "Builder");
   assert.equal(attemptFolder(b2), "attempts/builder-2/");
   const task = { n: 1, title: "Page", checks: ["has a title", "has a button"] };
-  assert.match(comparePrompt({ goal: "g", task, files: "", a: { name: "Builder", dir: "attempts/builder/" }, b: { name: "Builder 2", dir: "attempts/builder-2/" } }), /Attempt B: Builder 2, files in attempts\/builder-2\//);
+  assert.match(comparePrompt({ goal: "g", task, files: "", a: { name: "Builder", dir: "attempts/builder/" }, b: { name: "Builder 2", dir: "attempts/builder-2/" } }), /Attempt B: files in attempts\/builder-2\//);
   const v = parseCompare('{"winner":"B","why":"B has both","checks":[{"pass":true},{"pass":true}]}', task);
   assert.equal(v.winner, "B");
   assert.equal(v.pass, true);

@@ -65,7 +65,7 @@ If something essential is missing that you can't reasonably assume, ask at most 
 Answer with JSON only, in one of these two shapes:
 {"questions": ["..."]}
 {"summary": "one or two sentences on the approach", "notes_used": ["map.md"]${wantChecks ? `, "project_checks": ["2 to 4 pass/fail checks for the whole finished project"]` : ""}, "tasks": [{"title": "short task", "seat": "researcher", "checker": "reviewer", "uses": [], "due": "", "checks": ["a pass/fail check", "..."]}]}
-Rules: use as FEW tasks as the goal needs (a small goal, like one file, is ONE task; never add extra files, READMEs or polish the person didn't ask for, because every task costs the person money); never plan a separate task that only reviews, tests or checks another task's work (each task's "checker" already does that, so it would be paid for twice); 1 to ${MAX_TASKS} tasks in order; each task has 1 to ${MAX_CHECKS} checks that can be marked pass or fail (a README check asks only what it is and how to use it, never that it repeat figures from other files); "seat" and "checker" are the seat names before the colon above; "due" is YYYY-MM-DD or empty; "notes_used" lists the Brain notes (by file name) that shaped the plan, if any were given to you.`;
+Rules: use as FEW tasks as the goal needs (a small goal, like one file, is ONE task; never add extra files, READMEs or polish the person didn't ask for, because every task costs the person money); never plan a separate task that only reviews, tests or checks another task's work (each task's "checker" already does that, so it would be paid for twice); 1 to ${MAX_TASKS} tasks in order; each task has 1 to ${MAX_CHECKS} checks that can be marked pass or fail (usually 2 or 3; more only for a big task; most important first) (a README check asks only what it is and how to use it, never that it repeat figures from other files); "seat" and "checker" are the seat names before the colon above; "due" is YYYY-MM-DD or empty; "notes_used" lists the Brain notes (by file name) that shaped the plan, if any were given to you.`;
 }
 
 /**
@@ -172,11 +172,11 @@ Task ${task.n}: ${task.title}
 Done checks:
 ${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
 ${fitFacts ? `\n${REVIEW_FIT_RULE}\n${fitFacts}\n` : ""}
-What the team member said they did:
+What the team member said they did (claims to check against the files, not evidence):
 ${workerText || "(nothing)"}
 ${workerHandoff ? `\nTheir note for the team (why they did it this way): ${workerHandoff}\n` : ""}${last}
 Answer with JSON only:
-{"checks": [{"pass": true, "why": "short reason"}, ...one per check, in order], "summary": "one sentence", "handoff": "optional: one short caveat for the next teammate, or leave it out"}`;
+{"checks": [{"why": "short reason", "pass": true}, ...one per check, in order], "summary": "one sentence", "handoff": "optional: one short caveat for the next teammate, or leave it out"}`;
 }
 
 /**

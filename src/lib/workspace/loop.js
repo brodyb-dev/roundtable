@@ -570,6 +570,29 @@ export async function intake(project, deps, { answers = "" } = {}) {
 
 // ---------- 2-3. Running the tasks ----------
 
+/**
+ * Pure: $0 heads-ups when a task's checker uses the same AI as a seat whose work it judges (an AI tends to
+ * go easy on its own work), including the second Builder in a comparison. Only a note: with one local
+ * model it's the only choice. Returns { key, text } per pair, so a pair is noted once per plan.
+ */
+export function sameAiReviewNotes(project) {
+  const out = new Map();
+  for (const t of project.run?.plan?.tasks ?? []) {
+    if (t.checker === "none") continue;
+    const checker = seatByKey(project.seats, t.checker ?? "reviewer") ?? seatFor(project, "reviewer");
+    const doers = [seatByKey(project.seats, t.seat) ?? seatFor(project, "builder"), t.compareWith ? seatByKey(project.seats, t.compareWith) : null];
+    for (const doer of doers) {
+      if (!doer?.modelId || !checker || doer.modelId !== checker.modelId) continue;
+      const key = `${seatKey(checker)}|${seatKey(doer)}`;
+      if (out.has(key)) continue;
+      out.set(key, doer === checker
+        ? `Heads up: the ${checker.name} checks its own work, so the check may go easy. For a stricter check, have another seat check it.`
+        : `Heads up: the ${checker.name} and the ${doer.name} use the same AI, so the check may go easy on its own work. For a stricter check, give the ${checker.name} a different AI in the seating.`);
+    }
+  }
+  return [...out].map(([key, text]) => ({ key, text }));
+}
+
 /** Press Run (or Continue after a pause, or Try again after a stop). */
 export async function runPlan(project, deps) {
   const run = project.run;
@@ -587,6 +610,13 @@ export async function runPlan(project, deps) {
   }
   run.status = "running";
   run.pausedFor = undefined;
+  // Checked on every Run/Continue, so seats changed mid-run or a fix round's tasks are noted too (each pair once).
+  const noted = new Set(run.sameAiNoted ?? []);
+  for (const n of sameAiReviewNotes(project).filter((x) => !noted.has(x.key))) {
+    noted.add(n.key);
+    say(project, deps, { from: "app", kind: "note", text: n.text });
+  }
+  run.sameAiNoted = [...noted];
   await saveNow(project, deps);
   while (run.taskIndex < run.plan.tasks.length) {
     if (deps.stopped?.()) return stopRun(project, deps);
@@ -905,7 +935,7 @@ ${restrictions ? `\n${restrictions}\n` : ""}${task.feedback ? `What the checker 
 The person is the boss and shouldn't have to step in if the team can fix this. Pick ONE:
 - "retry": same seat, with a clearer instruction in "note"
 - "reassign": give it to another seat ("seat" = its key)
-- "rewrite": the checks can't be met as written (e.g. they need the web); give better ones in "checks"${task.gateFailed === "fit" ? " (NEVER use rewrite to waive or weaken a printer build-volume limit: the printer's physical build plate is a hard boundary that the model itself must be resized, reshaped, or split to fit)" : ""}
+- "rewrite": the checks can't be met as written (e.g. they need the web); give better ones in "checks": the full list, with only the checks that can't be met replaced and the rest kept word for word; never drop or lower a number or requirement the person asked for${task.gateFailed === "fit" ? " (NEVER use rewrite to waive or weaken a printer build-volume limit: the printer's physical build plate is a hard boundary that the model itself must be resized, reshaped, or split to fit)" : ""}
 - "person": only if it truly can't be done without the person
 Answer with JSON only: {"action": "retry", "seat": "", "checks": [], "note": "one short instruction"}`;
   // The Lead steps in with its rules, corrections and Brain slice (before, it had none of them).
@@ -956,16 +986,16 @@ Task ${task.n}: ${task.title}
 Done checks:
 ${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
 
-Attempt A: ${a.name}, files in ${a.dir}
-Attempt B: ${b.name}, files in ${b.dir}
+Attempt A: files in ${a.dir}
+Attempt B: files in ${b.dir}
 
 ${files}
 
 Answer with JSON only:
-{"winner": "A" or "B", "why": "one or two sentences comparing them", "checks": [{"pass": true, "why": "for the WINNER, one per check"}], "summary": "one sentence"}`;
+{"why": "one or two sentences comparing them", "winner": "A" or "B", "checks": [{"why": "for the WINNER, one per check", "pass": true}], "summary": "one sentence"}`;
 }
 
-/** Pure: read the comparison answer. Unreadable = attempt A wins with every check failing, so nothing slips through. */
+/** Pure: read the comparison answer. Unreadable = attempt A (a random one of the two) wins with every check failing, so nothing slips through. */
 export function parseCompare(text, task) {
   const data = readJson(text);
   const winner = String(data?.winner ?? "").trim().toUpperCase() === "B" ? "B" : "A";
@@ -986,20 +1016,23 @@ async function compareBuilders(project, deps, task, seatA, reviewer) {
     return "continue";
   }
   const pair = [seatA, seatB];
+  // Which attempt is "A" is random, so the checker can't simply favour the first one it reads. The folders are
+  // neutral (attempts/1/ is A, attempts/2/ is B), so A's files are also sent first and no seat name shows.
+  const order = (deps.random ?? Math.random)() < 0.5 ? [0, 1] : [1, 0];
+  const dirs = order[0] === 0 ? ["attempts/1/", "attempts/2/"] : ["attempts/2/", "attempts/1/"]; // dirs[i] is pair[i]'s
   const results = [];
-  for (const seat of pair) {
+  for (const [i, seat] of pair.entries()) {
     if (deps.stopped?.()) return (await stopRun(project, deps), "stopped");
     task.state = "working";
     deps.emit?.({ type: "task", task });
-    const work = await workOn(project, deps, seat, task, { attemptDir: attemptFolder(seat) });
+    const work = await workOn(project, deps, seat, task, { attemptDir: dirs[i] });
     if (work.status !== "done") return work.status;
     results.push(work);
   }
   task.state = "review";
   deps.emit?.({ type: "task", task });
-  const dirs = pair.map(attemptFolder);
   const files = (await fileContext(deps.files, BUILDER_BUDGET, `${dirs.join(" ")} ${(await deps.files.list()).map(([p]) => p).filter((p) => dirs.some((d) => p.startsWith(d))).join(" ")}`)).text;
-  const prompt = comparePrompt({ goal: project.goal, task, files, a: { name: seatA.name, dir: dirs[0] }, b: { name: seatB.name, dir: dirs[1] } });
+  const prompt = comparePrompt({ goal: project.goal, task, files, a: { dir: dirs[order[0]] }, b: { dir: dirs[order[1]] } });
   const system = await seatSystem(ROLE_HOW.reviewer, { deps, seat: reviewer, question: `${project.name} ${project.goal} ${task.title}`, systemWithBrain, learn: false, lookups: false });
   if (!(await canSpend(project, deps, reviewer.modelId, system + prompt, "review"))) return "paused";
   let res;
@@ -1009,15 +1042,16 @@ async function compareBuilders(project, deps, task, seatA, reviewer) {
     return failed(project, deps, err);
   }
   const verdict = parseCompare(res.text, task);
-  const winner = verdict.winner === "B" ? seatB : seatA;
-  const winDir = attemptFolder(winner);
+  const winIndex = order[verdict.winner === "B" ? 1 : 0];
+  const winner = pair[winIndex];
+  const winDir = dirs[winIndex];
   // Copy the winner's files to the project (checkpointed like any change).
   const theirs = (await deps.files.list()).map(([p]) => p).filter((p) => p.startsWith(winDir));
   const copies = [];
   for (const path of theirs) copies.push({ type: "write", path: path.slice(winDir.length), text: await deps.files.read(path) });
   const lines = copies.length ? await applyActions(project, deps, copies, `${winner.name} won task ${task.n}`, winner.name) : [];
   // What later tasks and the Lead's summary read: the WINNER's work, now in the project itself.
-  const win = results[verdict.winner === "B" ? 1 : 0] ?? {};
+  const win = results[winIndex] ?? {};
   // The winner's note for the team goes on with its result (before, it was lost here).
   project.run.results = [...(project.run.results ?? []).filter((r) => r.n !== task.n), { n: task.n, seat: winner.name, text: `${winner.name} won the comparison; its files were copied to the project (${copies.map((c) => c.path).join(", ") || "none"}). ${win.text ?? ""}`.slice(0, 1500), ...(win.handoff ? { handoff: win.handoff } : {}) }];
   task.round++;
@@ -1032,7 +1066,7 @@ async function compareBuilders(project, deps, task, seatA, reviewer) {
     task: task.n,
     round: task.round,
     checks: verdict.checks,
-    text: `Comparison for task ${task.n}: ${winner.name} wins. ${verdict.why} Its files were copied to the project; both attempts stay in attempts/.${lines.length ? `\n${lines.join("\n")}` : ""}`.trim(),
+    text: `Comparison for task ${task.n}: ${winner.name} wins (Attempt A was the ${pair[order[0]].name}, B the ${pair[order[1]].name}). ${verdict.why} Its files were copied to the project; both attempts stay in attempts/.${lines.length ? `\n${lines.join("\n")}` : ""}`.trim(),
     cost: res.cost,
   });
   if (verdict.pass) {
