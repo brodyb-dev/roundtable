@@ -269,7 +269,7 @@
   gap: var(--s3);
 }
 .ws-msg {
-  max-width: 820px;
+  max-width: none;
   border-left: 3px solid var(--seat);
   padding: 2px 0 2px var(--s3);
 }
@@ -349,7 +349,7 @@
   cursor: pointer;
 }
 .ws-approval {
-  max-width: 820px;
+  max-width: none;
   border: 1px solid var(--warn);
   border-radius: var(--r-md);
   background: var(--surface);
@@ -386,7 +386,7 @@
   font-size: 12px;
 }
 .ws-plan-card {
-  max-width: 820px;
+  max-width: none;
   border: 1px solid var(--accent);
   border-radius: var(--r-md);
   padding: var(--s3);
@@ -468,7 +468,7 @@
   margin-left: auto;
 }
 .ws-questions-card {
-  max-width: 820px;
+  max-width: none;
   border: 1px solid var(--spark);
   border-radius: var(--r-md);
   background: var(--surface);
@@ -607,7 +607,7 @@
   max-height: 30vh;
 }
 .ws-goalbox {
-  max-width: 820px;
+  max-width: none;
   padding: var(--s2) var(--s3);
   border: 1px dashed var(--control-border);
   border-radius: var(--r-md);
@@ -627,7 +627,7 @@
   gap: var(--s4);
 }
 .ws-welcome-hero {
-  width: min(580px, 100%);
+  width: min(max(580px, 60%), 100%); /* grows with the window, centred */
   display: grid;
   gap: var(--s3);
   justify-items: start;
@@ -1005,7 +1005,7 @@
   margin: 0;
   font-size: 13px;
   color: var(--muted);
-  max-width: 760px;
+  max-width: none;
 }
 .ws-task-who {
   display: flex;
@@ -1050,7 +1050,7 @@
   font-size: 12px;
 }
 .ws-yours-card {
-  max-width: 820px;
+  max-width: none;
   border: 1px solid var(--accent);
   background: var(--accent-tint);
   border-radius: var(--r-md);
