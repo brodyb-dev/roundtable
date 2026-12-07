@@ -38,8 +38,8 @@ export function loadWorkspace() {
 
 export const showInBrain = async (opts) => (await loadBrain()).showInBrain(opts);
 export const openWorkspaceProject = async (...args) => (await loadWorkspace()).openWorkspaceProject(...args);
-/** Open Projects with the New project form, that kind of project already picked (Home's starters). */
-export const startNewProject = async (kindId) => (await loadWorkspace()).startNewProject(kindId);
+/** Open Projects with the New project form, optionally pre-filled with a template or goal text. */
+export const startNewProject = async (...args) => (await loadWorkspace()).startNewProject(...args);
 /** The project open in the Workspace, or null (also null while the Workspace hasn't been opened). */
 export const workspaceFolder = () => wsMod?.workspaceFolder() ?? null;
 

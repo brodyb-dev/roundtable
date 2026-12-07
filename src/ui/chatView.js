@@ -58,10 +58,11 @@ import { IMAGE_URL } from "./markdown.js";
 import { openPopover, closePopover } from "./focus.js";
 import { pictureRow, enablePictureViewer, linkedPictureButton } from "./pictures.js";
 import { fileCardRow } from "./fileCards.js";
-import { notesFor, appendToNote, proposeChange, brainOn, queueSuggestions } from "../lib/brain/store.js";
+import { notesFor, appendToNote, proposeChange, brainOn, queueSuggestions, openNote, writeNote } from "../lib/brain/store.js";
 import { takeSuggestions, withoutSuggestions } from "../lib/brain/suggest.js";
-import { systemWithBrain, promptPicture } from "../lib/brain/context.js";
+import { systemWithBrain, promptPicture, RULES_NOTE, RULE_WHO, parseRules, rulesNoteFrom } from "../lib/brain/context.js";
 import { sawLine, saveToBrainDialog } from "./brainSaw.js";
+import { startNewProject } from "./lazyViews.js";
 import { hooks } from "../actions.js";
 import { storePictures } from "../lib/pictureStore.js";
 import { initChatTeam, isTeamChat, renderTeamChat, leaveTeamLayout } from "./chatTeam.js";
@@ -422,6 +423,76 @@ function saveAnswerToBrain(chat, msg) {
   });
 }
 
+/** U2: draft a 1-line Brain rule from a correction or strong answer and save to me/agent-rules.md on confirm. */
+function draftRuleLine(msg) {
+  const comment = String(msg?.reviewComment ?? "").trim();
+  if (comment) return comment.replace(/\s+/g, " ").slice(0, 160);
+  const first = String(msg?.content ?? "")
+    .replace(/```[\s\S]*?```/g, "")
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^#+\s*|^\s*[-*>\d.]+\s*/g, "").trim())
+    .find((l) => l.length >= 12) ?? "";
+  return first.replace(/\s+/g, " ").slice(0, 160);
+}
+
+function saveAsBrainRuleDialog(chat, msg) {
+  const input = h("input", { class: "input", type: "text", value: draftRuleLine(msg), placeholder: "e.g. Keep answers short and lead with the recommendation", "aria-label": "Rule text" });
+  const whoSel = h(
+    "select",
+    { class: "input", "aria-label": "Who follows this rule" },
+    RULE_WHO.map((w) => h("option", { value: w, selected: w === "Every agent" ? true : null }, w)),
+  );
+  const errEl = h("p", { class: "saw-save-error", role: "alert", hidden: true });
+  const saveBtn = h("button", { type: "button", class: "btn btn-primary" }, "Save rule");
+  const cancelBtn = h("button", { type: "button", class: "btn" }, "Cancel");
+  const close = infoDialog({
+    title: "Save this as a Brain rule",
+    content: h(
+      "div",
+      { class: "saw-save" },
+      h("p", { class: "muted" }, `Saves one active rule to ${RULES_NOTE} (shown on the Train page). Nothing is saved until you press Save rule.`),
+      h("label", { class: "field-label" }, "Rule", input),
+      h("label", { class: "field-label" }, "Applies to", whoSel),
+      errEl,
+    ),
+    actions: [saveBtn, cancelBtn],
+  });
+  cancelBtn.addEventListener("click", () => close());
+  input.addEventListener("keydown", (e) => e.key === "Enter" && saveBtn.click());
+  saveBtn.addEventListener("click", async () => {
+    const text = input.value.trim();
+    if (!text) return input.focus();
+    const got = await openNote(RULES_NOTE);
+    if (!got.ok) {
+      errEl.hidden = false;
+      errEl.textContent = got.error || `Couldn't read ${RULES_NOTE}.`;
+      return;
+    }
+    const existing = parseRules(got.text ?? "");
+    const who = whoSel.value || "Every agent";
+    if (existing.some((r) => r.text.toLowerCase() === text.toLowerCase() && r.who === who)) {
+      close();
+      return showMessage("That rule is already in your Brain rules.");
+    }
+    const next = [...existing, { on: true, who, text, known: true }];
+    const saved = await writeNote(RULES_NOTE, rulesNoteFrom(got.text ?? "", next), {
+      seat: "You",
+      approver: "you",
+      action: "edit",
+      ...(got.exists ? { expect: got.text } : {}),
+    });
+    if (!saved.ok) {
+      errEl.hidden = false;
+      errEl.textContent = saved.error || "Couldn't save the rule.";
+      return;
+    }
+    close();
+    announce(`Saved rule for ${who}`);
+    showMessage(`Saved to ${RULES_NOTE} (${who}). Manage it anytime on the Train page.`);
+  });
+  setTimeout(() => input.focus(), 0);
+}
+
 /**
  * The line under an answer: time, tokens and cost, then Copy / Retry / Review / ⋯.
  * Also used under the Manager's final answer on the board in Chat (Copy and Review only).
@@ -466,6 +537,8 @@ export function answerFoot(chat, msg) {
     { label: "Get second opinions", run: () => compareThis(promptBefore(chat, msg), msg.modelId, questionFor(chat, msg)?.images ?? [], questionFor(chat, msg)?.files ?? []) },
     msg.stats?.cached ? { label: "Ask again (fresh answer)", run: () => regenerate(chat, msg, "refresh") } : null,
     msg.content ? { label: "Save to Brain", run: () => saveAnswerToBrain(chat, msg) } : null,
+    msg.content ? { label: "Save this as a Brain rule", run: () => saveAsBrainRuleDialog(chat, msg) } : null,
+    msg.content ? { label: "Start a project from this", run: () => startNewProject(null, { name: String(chat.title ?? "").slice(0, 60), goal: msg.content.slice(0, 2000) }) } : null,
   ].filter(Boolean);
   const moreBtn = h("button", { type: "button", class: "btn more-btn", "aria-haspopup": "menu", "aria-label": "More actions" }, icon("more"));
   moreBtn.addEventListener("click", () => openMenu(moreBtn, "More actions", more.map((item) => ({ ...item, checked: null }))));
@@ -476,6 +549,7 @@ export function answerFoot(chat, msg) {
     msg.content ? h("button", { type: "button", class: "btn", onclick: () => copyText(msg.content) }, "Copy") : null,
     team ? null : h("button", { type: "button", class: "btn", title: retryCostTitle(msg), onclick: () => regenerate(chat, msg, "off") }, "Retry"),
     review.button,
+    msg.content && msg.review ? h("button", { type: "button", class: "btn", title: "Draft a 1-line rule from this answer or review and save it to me/agent-rules.md", onclick: () => saveAsBrainRuleDialog(chat, msg) }, "Save as rule") : null,
     team && msg.content ? h("button", { type: "button", class: "btn", onclick: () => saveAnswerToBrain(chat, msg) }, "Save to Brain") : null,
     ...(chat.coach && msg.content ? coachButtons(chat, msg) : []), // a failure review (Explain this failure)
     team ? null : moreBtn,
@@ -1151,12 +1225,16 @@ async function answer(chat, { modelId, upToIndex, replace, cacheMode, agentId, p
     const toolMod = !messagesOverride && (state.settings.mcpServers ?? []).some((s) => s.on) ? await import("./chatTools.js") : null;
     // role: servers kept to other seats (Settings > Tools) aren't offered to this agent.
     const tooling = toolMod ? await toolMod.chatTools(chat, { role: persona ? roleOf(persona) : null }) : { tools: [], servers: [] };
-    const system = [systemWithBrain(instructions, steady, { suggest }), tooling.prompt].filter(Boolean).join("\n\n");
+    const staticSys = systemWithBrain(instructions, steady, { suggest }) ?? "";
+    const dynamicSys = tooling.prompt ?? "";
+    const system = [staticSys, dynamicSys].filter(Boolean).join("\n\n");
+    const systemBlocks = staticSys ? { staticPart: staticSys, dynamicPart: dynamicSys } : null;
     const sendOnce = (msgs) =>
       send({
         modelId,
         messages: msgs,
         system,
+        systemBlocks,
         onToken: (t) => stream.push(t),
         onThinking,
         signal: controller.signal,

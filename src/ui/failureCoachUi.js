@@ -64,7 +64,7 @@ async function runCoachCall(p, makeDeps, { modelId, prompt, userText, task, save
   openOutputCb?.(p);
   await save(p);
   try {
-    const res = await send({ modelId, messages: [{ role: "user", content: prompt }], kind: "chat" });
+    const res = await send({ modelId, messages: [{ role: "user", content: prompt }], kind: "chat", projectId: p.folder, seat: "coach", round: 1 });
     const cost = countCall(p, modelId, { costUsd: res.costUsd, inTok: res.inputTokens, outTok: res.outputTokens });
     if (p.run) p.run.spent = (p.run.spent ?? 0) + cost;
     const answer = String(res.text ?? "").trim() || "(No explanation returned.)";

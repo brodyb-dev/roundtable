@@ -22,7 +22,7 @@ import { isProtectedPath } from "../lib/brain/paths.js";
 import { pickedTargets, notesCovered } from "../lib/brain/select.js";
 import { applyProposal, diffLines } from "../lib/brain/queue.js";
 import { recentChanges } from "../lib/brain/changelog.js";
-import { layoutConstellation, findLinks, groupOf, GROUPS } from "../lib/brain/mapLayout.js";
+import { layoutConstellation, findLinks, backlinksIndex, localGraph, groupOf, GROUPS } from "../lib/brain/mapLayout.js";
 import { layoutMap3d } from "../lib/brain/mapLayout3d.js";
 import { map3d, stopMap3d } from "./brainMap3d.js";
 import { brainHelper } from "./brainHelper.js";
@@ -33,6 +33,8 @@ import { friendlyError } from "../lib/errors.js";
 import { brainLinks } from "./brainSaw.js";
 import { confirmDialog, infoDialog, openPopover } from "./focus.js";
 import { PROJECT_KINDS, projectFolder, projectFiles } from "../lib/brain/projects.js";
+import { parseFrontmatter } from "../lib/brain/frontmatter.js";
+import { renderMarkdown } from "./markdown.js";
 import { isTauri } from "../lib/http.js";
 
 let viewEl;
@@ -45,6 +47,8 @@ const ui = {
   selected: "map.md",
   view: "map", // "map" | "note" | "helper" (Ask an AI); Train agents is its own page (trainView.js)
   mapStyle: "3d", // "3d" | "flat" (the Constellation) – which map "map" shows
+  localGraph: false, // 1-hop local graph filter on Constellation map (around ui.selected)
+  noteMode: "edit", // "edit" | "read" – plain toggle between raw text and rendered Markdown
   queueTab: "waiting", // Suggestions: "waiting" | "recent"
   recent: [], // Recently approved: [{ id, file, seat, why, at, created }]
   query: "",
@@ -676,7 +680,7 @@ function mainColumn() {
   // The three view buttons: 3D map, flat map, or the note's text.
   const current = ["note", "helper"].includes(ui.view) ? ui.view : ui.mapStyle;
   const pickView = (id) => {
-    if (id === "train") return setMode("train"); // Train has its own place on the rail since 2026-11-30
+    if (id === "train") return setMode("train");
     if (id === "note" || id === "helper") ui.view = id;
     else (ui.view = "map"), (ui.mapStyle = id);
     renderBrain({ reload: false });
@@ -685,7 +689,7 @@ function mainColumn() {
   return h(
     "section",
     { class: "brain-col brain-main", "aria-label": ui.view === "map" ? "Map of the notes" : ui.view === "helper" ? "Ask an AI about your notes" : `Note ${ui.selected}` },
-    strip("02", ui.view === "map" ? "Map" : ui.view === "helper" ? "Brain helper" : ui.selected, h("span", { class: "brain-segs", role: "group", "aria-label": "View" }, seg("3d", "3D"), seg("flat", "Constellation"), seg("note", "Note"), seg("helper", "Ask an AI")), h("button", { type: "button", class: "brain-seg", onclick: () => pickView("train") }, "Train agents")),
+    strip("02", ui.view === "map" ? "Map" : ui.view === "helper" ? "Brain helper" : ui.selected, h("span", { class: "brain-segs", role: "group", "aria-label": "View" }, seg("3d", "3D"), seg("flat", "Constellation"), seg("note", "Note"), seg("helper", "Ask an AI"))),
     ui.view === "helper" ? brainHelper({ selected: ui.selected, onChanged: () => renderBrain({ reload: true }) }) : ui.view === "map" ? (ui.mapStyle === "3d" ? map3dView() : mapView()) : noteView(),
   );
 }
@@ -732,12 +736,14 @@ function litNote() {
 }
 
 function mapView() {
-  const links = findLinks([...ui.texts].map(([path, text]) => ({ path, text })));
+  const allLinks = findLinks([...ui.texts].map(([path, text]) => ({ path, text })));
+  const allPaths = liveFiles().map((f) => f.path);
+  const filtered = ui.localGraph ? localGraph(allPaths, allLinks, ui.selected) : { paths: allPaths, links: allLinks };
   // Notes the person dragged keep their place (saved in Settings, in map units).
   const pins = new Map(Object.entries(state.settings.brainPins ?? {}));
   const { nodes, edges, hidden } = layoutConstellation(
-    liveFiles().map((f) => f.path),
-    { links, pinned: pins },
+    filtered.paths,
+    { links: filtered.links, pinned: pins },
   );
   const at = new Map(nodes.map((n) => [n.path, n]));
   const lit = new Set(ui.lit?.paths ?? []);
@@ -842,12 +848,58 @@ function mapView() {
   const reset = moved
     ? h("button", { type: "button", class: "btn-text", "data-focus": "pins-reset", onclick: async () => (await saveSettings({ brainPins: {} }), announce("Every note is back in its place."), redrawKeepingFocus("map-help")) }, `Put ${moved === 1 ? "the moved note" : `all ${moved} moved notes`} back`)
     : null;
-  return h("div", { class: "brain-map" }, svg, mapLegend(), litNote(), h("p", { class: "faint brain-map-help", tabindex: "-1", "data-focus": "map-help" }, "Drag a note to move it (or Shift + arrow keys); it stays there. Lines show what a project's agents read (amber), save (green) or suggest (violet). ", reset), hidden ? h("p", { class: "faint" }, `${hidden} more notes aren't drawn, to keep the map quick.`) : null);
+  const localBtn = h(
+    "button",
+    {
+      type: "button",
+      class: `btn${ui.localGraph ? " btn-primary" : ""}`,
+      "aria-pressed": String(ui.localGraph),
+      "data-focus": "map-local-graph",
+      title: `Show only ${ui.selected} and notes 1 link away`,
+      onclick: () => ((ui.localGraph = !ui.localGraph), announce(ui.localGraph ? `Local graph around ${ui.selected}` : "Showing all Brain notes"), redrawKeepingFocus("map-local-graph")),
+    },
+    ui.localGraph ? `Local graph: ${ui.selected} (${nodes.length})` : "Local graph (1-hop)",
+  );
+  return h("div", { class: "brain-map" }, h("div", { class: "brain-map-bar" }, localBtn, reset), svg, mapLegend(), litNote(), h("p", { class: "faint brain-map-help", tabindex: "-1", "data-focus": "map-help" }, "Drag a note to move it (or Shift + arrow keys); it stays there. Lines show what a project's agents read (amber), save (green) or suggest (violet)."), hidden ? h("p", { class: "faint" }, `${hidden} more notes aren't drawn, to keep the map quick.`) : null);
+}
+
+/** Quiet collapsible 1-hop links & backlinks bar in Note view for instant Obsidian-style navigation. */
+function noteBacklinksBar(path) {
+  const files = [...ui.texts].map(([p, text]) => ({ path: p, text }));
+  const { outgoing, incoming } = backlinksIndex(files);
+  const out = outgoing.get(path) ?? [];
+  const inc = incoming.get(path) ?? [];
+  const chip = (target) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: "brain-link-chip",
+        title: `Open ${target}`,
+        onclick: () => selectNote(target, "note"),
+      },
+      h("span", { class: `brain-dot g-${groupOf(target)}`, "aria-hidden": "true" }),
+      target,
+    );
+  return h(
+    "details",
+    { class: "brain-backlinks", open: out.length || inc.length ? true : null },
+    h("summary", {}, `Links to (${out.length}) · Linked from (${inc.length})`),
+    out.length || inc.length
+      ? h(
+          "div",
+          { class: "brain-backlinks-body" },
+          out.length ? h("div", { class: "brain-backlinks-group" }, h("span", { class: "faint" }, "Links to:"), ...out.map(chip)) : null,
+          inc.length ? h("div", { class: "brain-backlinks-group" }, h("span", { class: "faint" }, "Linked from:"), ...inc.map(chip)) : null,
+        )
+      : h("p", { class: "faint" }, "No links yet. Add [[note-name]] to connect notes on the map and in AI prompts."),
+  );
 }
 
 function noteView() {
+  const reading = ui.noteMode === "read";
   // Off until the note has loaded, so nothing typed early can be saved over it.
-  const box = h("textarea", { class: "input brain-editor", spellcheck: "true", disabled: true, placeholder: "Loading...", "aria-label": `Text of ${ui.selected}` });
+  const box = h("textarea", { class: "input brain-editor", spellcheck: "true", disabled: true, hidden: reading, placeholder: "Loading...", "aria-label": `Text of ${ui.selected}` });
   box.addEventListener("input", () => (ui.draft = box.value));
   box.addEventListener("keydown", (e) => {
     if (e.key === "s" && e.ctrlKey) {
@@ -855,6 +907,20 @@ function noteView() {
       saveNote();
     }
   });
+  const reader = h("div", { class: "brain-reader md", hidden: !reading, "aria-label": `Rendered view of ${ui.selected}` });
+  const modeBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "btn",
+      "aria-pressed": String(reading),
+      onclick: () => {
+        ui.noteMode = ui.noteMode === "read" ? "edit" : "read";
+        draw();
+      },
+    },
+    reading ? "Edit" : "Read",
+  );
   const used = ui.lit?.paths.includes(ui.selected) ? h("span", { class: "brain-chip-static" }, `Read for: ${ui.lit.label}`) : null;
   return h(
     "div",
@@ -864,11 +930,14 @@ function noteView() {
       { class: "brain-note-bar" },
       used,
       h("span", { class: "grow" }),
+      modeBtn,
       isTauri() ? h("button", { type: "button", class: "btn", onclick: () => openInNotepad(ui.selected) }, "Open in Notepad") : null,
       isProtectedPath(ui.selected) ? null : h("button", { type: "button", class: "btn", onclick: () => confirmDelete(ui.selected, false) }, "Delete"),
       h("button", { type: "button", class: "btn btn-primary brain-save", disabled: true, onclick: saveNote, "aria-keyshortcuts": "Control+S" }, "Save"),
     ),
     box,
+    reader,
+    noteBacklinksBar(ui.selected),
     h("p", { class: "faint brain-note-hint" }, "Your own edits save right away and are logged in changelog.md. Changes the AIs suggest wait in the queue for your OK."),
     h("section", { class: "brain-versions", "aria-label": "Earlier versions" }, h("h3", {}, "Earlier versions"), h("p", { class: "faint" }, "Loading...")),
   );
@@ -900,9 +969,15 @@ async function drawNoteText() {
     }
     return;
   }
-  box.value = ui.draft ?? ui.loaded.text;
+  const text = ui.draft ?? ui.loaded.text;
+  box.value = text;
   box.disabled = false;
   box.placeholder = "";
+  const reader = viewEl.querySelector(".brain-reader");
+  if (reader && ui.noteMode === "read") {
+    const body = parseFrontmatter(text).body || text;
+    reader.innerHTML = renderMarkdown(body);
+  }
   if (save) save.disabled = false;
   drawVersions(path);
 }

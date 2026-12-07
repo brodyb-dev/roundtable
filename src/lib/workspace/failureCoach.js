@@ -96,11 +96,6 @@ ${convo ? `\nFailure discussion so far:\n${convo}\n` : ""}
 The person asks: ${String(question ?? "").trim()}`;
 }
 
-/** Pure: the chat's title ("Failure review: Stock dashboard (task 1)"). */
-export function coachTitle(project, task) {
-  return shorten(`Failure review: ${project?.name ?? "project"}${task ? ` (task ${task.n})` : ""}`, 60);
-}
-
 /**
  * Pure: which AI explains it. The person's choice if it's ready; else the first free model on this PC
  * (Ollama); else DeepSeek (cheap; it still goes through the spending check); else null.

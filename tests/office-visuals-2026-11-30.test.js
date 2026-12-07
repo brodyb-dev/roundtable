@@ -129,9 +129,10 @@ test("short labels for the Core and the key notes; others stay unlabeled", () =>
   assert.equal(annexLabel("assets/blues.md"), null);
 });
 
-test("notes with no links get a spoke to the Core; linked notes and a map without the Core get none", () => {
+test("every note or cluster with no path to the Core gets one spoke; a map without the Core gets none", () => {
   const paths = ["map.md", "a.md", "b.md", "c.md"];
-  assert.deepEqual(hubSpokes(paths, [{ from: "a.md", to: "b.md" }]), ["c.md"]);
+  assert.deepEqual(hubSpokes(paths, [{ from: "a.md", to: "b.md" }]), ["a.md", "c.md"]); // the a-b cluster (the brief and its notes) is tied to the Core
+  assert.deepEqual(hubSpokes(paths, [{ from: "a.md", to: "b.md" }, { from: "b.md", to: "map.md" }]), ["c.md"]);
   assert.deepEqual(hubSpokes(["a.md", "b.md"], []), []);
 });
 

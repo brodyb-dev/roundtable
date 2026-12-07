@@ -8,6 +8,7 @@
 //   3. Broken [[links]]: a [[name]] that points to no note (renamed, deleted, or a typo).
 
 import { noteDate } from "./context.js";
+import { extractWikiTargets } from "./frontmatter.js";
 
 /** Notes bigger than this are left out of every AI's prompt (store.js readAll). */
 export const MAX_NOTE_BYTES = 20_000;
@@ -31,13 +32,7 @@ export function brokenLinks(files, paths) {
   const out = [];
   for (const f of files) {
     const folder = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/") + 1).toLowerCase() : "";
-    const seen = new Set();
-    // Not inside code: `[[x]]` in a code span or block is an example, not a link.
-    const text = String(f.text ?? "").replace(/```[\s\S]*?```/g, "").replace(/`[^`\n]*`/g, "");
-    for (const m of text.matchAll(/\[\[([^\]|#\n]{1,120})(?:[#|][^\]]*)?\]\]/g)) {
-      const raw = m[1].trim().replace(/\\/g, "/");
-      if (!raw || seen.has(raw.toLowerCase())) continue;
-      seen.add(raw.toLowerCase());
+    for (const raw of extractWikiTargets(f.text)) {
       const withMd = (/\.md$/i.test(raw) ? raw : `${raw}.md`).toLowerCase();
       const found = all.has(withMd) || all.has(folder + withMd) || byBase.has(withMd.split("/").pop());
       if (!found) out.push({ from: f.path, link: raw });

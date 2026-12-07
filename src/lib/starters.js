@@ -40,9 +40,9 @@ export const STARTERS = [
   { label: "Write a small script", text: "Write a short, well-commented Python script that " },
   { label: "Tech help", text: "My computer is doing this and I don't know why: " },
   { label: "Excel formula help", text: "Write an Excel formula that " },
-  // Maps and places
-  { label: "Explain a map idea", text: "Explain this map or GIS idea simply, with an example: " },
-  { label: "Pick a map projection", text: "Which map projection should I use for this, and why? " },
+  // Places and travel
+  { label: "Compare two cities", text: "Compare these two cities for a long weekend (food, cost, and things to do): " },
+  { label: "Plan a road trip", text: "Suggest a fun weekend road trip route and stops starting from " },
   { label: "Learn about a place", text: "Tell me 5 surprising facts about " },
   // Creative and fun
   { label: "Write a short story", text: "Write a very short story (under 200 words) about " },

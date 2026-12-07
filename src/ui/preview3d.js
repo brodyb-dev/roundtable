@@ -10,7 +10,7 @@
 // Drag (or the arrow keys) to turn it; the wheel (or + and -) zooms.
 
 import { h, icon, downloadBlob } from "./dom.js";
-import { parseStl, parseGcode, edgeCheck, bedProblem, fitOnBed, fitSummary, footprint, formatDuration, toView, rasterizeModel, cameraFrame, resolveBed, customBed, bedVolumeLabel, BEDS, MATERIALS, FIT_MARGIN, CUSTOM_BED_ID, CUSTOM_BED_LIMITS } from "../lib/print3d.js";
+import { parseStl, parseGcode, edgeCheck, bedProblem, fitOnBed, fitSummary, footprint, formatDuration, toView, rasterizeModel, cameraFrame, resolveBed, customBed, bedVolumeLabel, BEDS, MATERIALS, FIT_MARGIN, CUSTOM_BED_ID, CUSTOM_BED_LIMITS, SLICER_PRESETS, sliceCutaway, checkPrintability } from "../lib/print3d.js";
 import "../styles/preview3d.css";
 
 /** Most triangles or line pieces drawn per picture (fewer while dragging), so small laptops keep up. */
@@ -26,7 +26,7 @@ const rasterScratch = { canvas: null, rgba: null, zbuf: null };
 // Unique id counter so two simultaneous previews of the same G-code never share a DOM id.
 let nextSliderId = 1;
 
-const defaultView = () => ({ yaw: -0.7, pitch: 0.55, zoom: 1, wire: false, bed: BEDS[0].id, custom: { w: 220, d: 220, h: 250 }, material: MATERIALS[0].id, layer: null, fitToBed: null });
+const defaultView = () => ({ yaw: -0.7, pitch: 0.55, zoom: 1, wire: false, dims: true, cutaway: false, cutPct: 100, preset: SLICER_PRESETS[0].id, bed: BEDS[0].id, custom: { w: 220, d: 220, h: 250 }, material: MATERIALS[0].id, layer: null, fitToBed: null });
 
 /** Active bed object for a view state (either a preset from BEDS or the user's custom dimensions). */
 function activeBed(view) {
@@ -112,6 +112,7 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
   const problems = h("ul", { class: "p3d-problems", hidden: true });
   const layerBox = h("div", { class: "p3d-layers", hidden: true });
   const wire = h("button", { type: "button", class: "btn", "aria-pressed": String(view.wire) }, "Wireframe");
+  const dimsBtn = h("button", { type: "button", class: "btn", "aria-pressed": String(view.dims !== false), title: "Show X, Y, Z bounding-box dimensions on the 3D preview" }, "Dims");
   const fitBtn = h("button", { type: "button", class: "btn", "aria-pressed": String(fitToBed), title: "Frame the whole printer build table at its measured size" }, "Fit bed");
   const reset = h("button", { type: "button", class: "btn" }, "Reset view");
   const bed = h(
@@ -144,6 +145,17 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
     h("label", { class: "p3d-dim" }, "Z", chIn),
   );
   const isStl = /\.stl$/i.test(path);
+  const cutBtn = isStl ? h("button", { type: "button", class: "btn", "aria-pressed": String(Boolean(view.cutaway)), title: "Slice horizontally across Z to inspect walls and internal cavities" }, "Cutaway") : null;
+  const presetSel = isStl
+    ? h(
+        "select",
+        { class: "input p3d-preset", "aria-label": "Slicer preset" },
+        SLICER_PRESETS.map((pr) => h("option", { value: pr.id, selected: pr.id === (view.preset ?? SLICER_PRESETS[0].id) ? true : null }, pr.label)),
+      )
+    : null;
+  const prepBtn = isStl ? h("button", { type: "button", class: "btn", disabled: true, title: "Instant $0 check of dimensions, bed fit, watertight edges, overhangs, wall thickness, and Bambu Studio settings" }, "Prep for Bambu Studio") : null;
+  const cutBox = h("div", { class: "p3d-layers p3d-cut", hidden: true });
+  const prepPanel = h("div", { class: "p3d-prep", role: "region", "aria-label": "Printability and Bambu Studio prep", hidden: true });
   const material = isStl
     ? h(
         "select",
@@ -162,7 +174,7 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
       ? `${onBedChange ? "Selected build table is saved as the hard boundary for the Builder and Reviewer. " : ""}To make G-code, ask @Builder to slice it (PrusaSlicer or OrcaSlicer; it asks you before it runs), download the STL, or open it in Bambu Studio.`
       : "To print, open it in Bambu Studio or your slicer/printer app. A printer connected under Settings > Tools always asks you before it heats or starts.",
   );
-  const box = h("div", { class: `p3d${compact ? " is-compact" : ""}${popout ? " is-popout" : ""}` }, h("div", { class: "p3d-tools" }, wire, fitBtn, reset, bed, material, savePng, downloadFile, openBambu, open), customBox, canvas, layerBox, readout, problems, hint);
+  const box = h("div", { class: `p3d${compact ? " is-compact" : ""}${popout ? " is-popout" : ""}` }, h("div", { class: "p3d-tools" }, wire, dimsBtn, cutBtn, fitBtn, reset, bed, presetSel, material, prepBtn, savePng, downloadFile, openBambu, open), customBox, canvas, cutBox, layerBox, prepPanel, readout, problems, hint);
 
   let data = null;
   let dragging = null; // { x, y } while the mouse button is down
@@ -181,6 +193,32 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
     wire.setAttribute("aria-pressed", String(view.wire));
     redraw();
   });
+  dimsBtn.addEventListener("click", () => {
+    view.dims = view.dims === false;
+    dimsBtn.setAttribute("aria-pressed", String(view.dims));
+    redraw();
+  });
+  cutBtn?.addEventListener("click", () => {
+    view.cutaway = !view.cutaway;
+    cutBtn.setAttribute("aria-pressed", String(view.cutaway));
+    cutBox.hidden = !view.cutaway || !data || data.kind !== "stl";
+    redraw();
+  });
+  presetSel?.addEventListener("change", () => {
+    view.preset = presetSel.value;
+    if (!prepPanel.hidden && data) renderPrepPanel();
+  });
+  prepBtn?.addEventListener("click", () => {
+    if (!data || data.kind !== "stl") return;
+    if (!prepPanel.hidden) {
+      prepPanel.hidden = true;
+      prepBtn.setAttribute("aria-pressed", "false");
+      return;
+    }
+    renderPrepPanel();
+    prepPanel.hidden = false;
+    prepBtn.setAttribute("aria-pressed", "true");
+  });
   fitBtn.addEventListener("click", () => {
     fitToBed = !fitToBed;
     if (!popout) view.fitToBed = fitToBed;
@@ -197,6 +235,7 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
   });
   const notifyBed = () => {
     if (data) showReadout();
+    if (!prepPanel.hidden && data?.kind === "stl") renderPrepPanel();
     redraw();
     onBedChange?.(specOf(view));
   };
@@ -343,15 +382,60 @@ export function preview3dPanel({ io, folder, path, stamp = "", canOpen = false, 
     layerBox.hidden = false;
   }
 
+  function renderPrepPanel() {
+    if (!data || data.kind !== "stl") return;
+    const b = activeBed(view);
+    const report = checkPrintability(data, b, { edges: data.edges, outline: data.footprint.hull, sampled: data.footprint.sampled, presetId: view.preset });
+    const badgeCls = report.verdict === "Ready to slice" ? "is-ok" : report.verdict === "Slice with care" ? "is-warn" : "is-fail";
+    prepPanel.replaceChildren(
+      h(
+        "div",
+        { class: "p3d-prep-head" },
+        h("b", {}, "Printability & Bambu Studio prep"),
+        h("span", { class: `p3d-prep-badge ${badgeCls}` }, report.verdict),
+        h("button", { type: "button", class: "btn-text", onclick: () => { prepPanel.hidden = true; prepBtn?.setAttribute("aria-pressed", "false"); } }, "Close"),
+      ),
+      h(
+        "ul",
+        { class: "p3d-prep-checks" },
+        report.checks.map((c) => h("li", {}, h("span", { class: `p3d-chk is-${c.status}` }, c.status.toUpperCase()), " ", h("b", {}, `${c.label}: `), c.detail)),
+      ),
+      h("div", { class: "p3d-prep-sub" }, h("b", {}, "Bambu Studio checklist"), h("ul", {}, report.bambuChecklist.map((line2) => h("li", {}, line2)))),
+    );
+  }
+
+  function setupCutawaySlider() {
+    if (!data || data.kind !== "stl") return;
+    const minZ = data.bounds.min[2];
+    const maxZ = data.bounds.max[2];
+    const sliderId = `p3d-cut-${nextSliderId++}`;
+    const label = h("label", { for: sliderId }, "");
+    const slider = h("input", { type: "range", id: sliderId, class: "p3d-slider", min: "5", max: "100", step: "1", value: String(view.cutPct ?? 100) });
+    const say = () => {
+      const z = minZ + ((maxZ - minZ) * (view.cutPct ?? 100)) / 100;
+      label.textContent = `Cutaway height: ${z.toFixed(1)} / ${maxZ.toFixed(1)} mm (${view.cutPct ?? 100}%)`;
+    };
+    slider.addEventListener("input", () => {
+      view.cutPct = Number(slider.value);
+      say();
+      redraw();
+    });
+    say();
+    cutBox.replaceChildren(label, slider);
+    cutBox.hidden = !view.cutaway;
+  }
+
   load(io, folder, path, stamp)
     .then((d) => {
       data = d;
       savePng.disabled = false;
+      if (prepBtn) prepBtn.disabled = false;
       showReadout();
       if (d.problems.length) {
         problems.append(...d.problems.map((t) => h("li", {}, t)));
         problems.hidden = false;
       }
+      if (d.kind === "stl") setupCutawaySlider();
       if (d.kind === "gcode") layerSlider();
       redraw();
     })
@@ -381,8 +465,10 @@ function paint(canvas, data, view, quick, opts = {}) {
   }
   const teal = themeRgb("--dendrite", "#5fd4d0");
   const amber = themeRgb("--spark", "#f2b45a");
+  const synapse = themeRgb("--synapse", "#b48cff");
   const danger = themeRgb("--danger", "#e56b6f");
   const grid = themeRgb("--muted", "#8a8f98");
+  const surface = themeRgb("--surface", "#161617");
 
   const { min, size } = data.bounds;
   const b = activeBed(view);
@@ -397,7 +483,7 @@ function paint(canvas, data, view, quick, opts = {}) {
   const { x0, y0 } = frame;
   const z0 = min[2];
   const overVolume = size[0] > b.w + 0.01 || size[1] > b.d + 0.01 || size[2] > b.h + 0.01;
-  const borderRgb = overVolume ? danger : teal;
+  const borderRgb = overVolume ? danger : grid; // neutral gray, so the colored X / Y / Z dimension callouts stand out
 
   // Internal 20 mm grid strictly inside the exact build table dimensions.
   ctx.strokeStyle = rgba(grid, 0.22);
@@ -498,8 +584,10 @@ function paint(canvas, data, view, quick, opts = {}) {
   if (data.kind === "stl") {
     const mat = MATERIALS.find((m) => m.id === view.material) ?? MATERIALS[0];
     paintModel(ctx, data, view, at, quick ? DRAG_CAP : DRAW_CAP, mat.rgb, { cssW, cssH, dpr, scale, quick, exact: Boolean(opts.background) });
+    if (view.dims !== false) paintDimensions(ctx, data.bounds, at, amber, surface);
   } else {
     paintGcode(ctx, data, view, at, quick ? DRAG_CAP : DRAW_CAP, teal, amber);
+    if (view.dims !== false) paintDimensions(ctx, data.bounds, at, synapse, surface);
   }
 
   // Corner badge with the exact verified build volume.
@@ -518,10 +606,64 @@ function line(ctx, a, b) {
   ctx.lineTo(b[0], b[1]);
 }
 
+/** F6: crisp X / Y / Z bounding-box dimension callout lines and mm badges on the 3D preview. */
+function paintDimensions(ctx, bounds, at, rgb, surfaceRgb = [18, 22, 30]) {
+  const [x0, y0, z0] = bounds.min;
+  const [x1, y1, z1] = bounds.max;
+  const [sx, sy, sz] = bounds.size;
+  if (sx <= 0 && sy <= 0 && sz <= 0) return;
+  const off = Math.max(4, Math.min(14, Math.max(sx, sy) * 0.06));
+  const drawSpan = (a, b, label) => {
+    ctx.save();
+    ctx.strokeStyle = rgba(rgb, 0.85);
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    line(ctx, a, b);
+    // Crisp perpendicular end-ticks so dimension spans stay visually distinct from the bed outline.
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy);
+    if (len > 2) {
+      const px = (-dy / len) * 3.5;
+      const py = (dx / len) * 3.5;
+      ctx.moveTo(a[0] - px, a[1] - py);
+      ctx.lineTo(a[0] + px, a[1] + py);
+      ctx.moveTo(b[0] - px, b[1] - py);
+      ctx.lineTo(b[0] + px, b[1] + py);
+    }
+    ctx.stroke();
+    const mx = (a[0] + b[0]) / 2;
+    const my = (a[1] + b[1]) / 2;
+    ctx.font = "600 10px ui-monospace, SFMono-Regular, Consolas, monospace";
+    const tw = ctx.measureText(label).width + 8;
+    ctx.fillStyle = rgba(surfaceRgb, 0.9);
+    ctx.fillRect(mx - tw / 2, my - 7, tw, 14);
+    ctx.strokeStyle = rgba(rgb, 0.55);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(mx - tw / 2, my - 7, tw, 14);
+    ctx.fillStyle = rgba(rgb, 0.98);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, mx, my);
+    ctx.restore();
+  };
+  drawSpan(at(x0, y0 - off, z0), at(x1, y0 - off, z0), `X ${sx.toFixed(1)} mm`);
+  drawSpan(at(x1 + off, y0, z0), at(x1 + off, y1, z0), `Y ${sy.toFixed(1)} mm`);
+  drawSpan(at(x1 + off, y1, z0), at(x1 + off, y1, z1), `Z ${sz.toFixed(1)} mm`);
+}
+
 /** The model's triangles: wireframe or per-pixel Z-buffered solid shading (so inner cutouts never bleed through outer walls). */
 function paintModel(ctx, data, view, at, cap, color, { cssW, cssH, dpr, scale, quick, exact }) {
-  const t = data.triangles;
-  const count = data.count;
+  let t = data.triangles;
+  let count = data.count;
+  if (view.cutaway && (view.cutPct ?? 100) < 100) {
+    const minZ = data.bounds.min[2];
+    const maxZ = data.bounds.max[2];
+    const cutZ = minZ + ((maxZ - minZ) * (view.cutPct ?? 100)) / 100;
+    const sliced = sliceCutaway(t, cutZ);
+    t = sliced.triangles;
+    count = sliced.count;
+  }
   if (view.wire) {
     const every = Math.max(1, Math.ceil(count / cap));
     const bright = color.map((v) => Math.min(255, Math.round(v * 1.15 + 32)));

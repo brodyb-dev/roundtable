@@ -9,7 +9,7 @@ import { infoDialog } from "./focus.js";
 export const CHANGES = {
   "1.0.0": [
     "Roundtable 1.0.",
-    "Projects have a Simple mode: for a trip, a move or a job search, one AI answers in the project and remembers the conversation. The full team is one click away.",
+    "Projects have a streamlined Team and Output layout, a collapsible Files and Preview panel, and a Guardrails bar for rules, locked files, and spending limits.",
     "Home is a dashboard: drag a card's corner or edges to resize it, and use its ... menu to move it. Your layout is saved.",
     "Fewer tokens: long chats send only the recent part, and Brain notes are matched more carefully.",
     "Costs show before they happen: Retry, the Team Manager, the disagreement check and tools all say what they cost.",

@@ -14,7 +14,7 @@
 // map ("Builder is reading 3 notes: ...") keeps the last thing an agent did with a note.
 
 import { h, render } from "./dom.js";
-import { state, on, saveSettings } from "../state.js";
+import { state, on } from "../state.js";
 import { readAllNotes } from "../lib/brain/store.js";
 import { layoutConstellation, findLinks } from "../lib/brain/mapLayout.js";
 import { projectFolder } from "../lib/brain/projects.js";
@@ -77,8 +77,14 @@ export function annexLabel(path, folder = null) {
 
 /** Pure: the notes with no line to any other note: each gets a faint spoke to the Core, so nothing floats loose. */
 export function hubSpokes(paths, edges) {
-  const linked = new Set(edges.flatMap((e) => [e.from, e.to]));
-  return paths.includes(CORE) ? paths.filter((p) => p !== CORE && !linked.has(p)) : [];
+  if (!paths.includes(CORE)) return [];
+  // Linked notes form clusters (e.g. the brief and its notes). Every cluster with no path to the Core gets one spoke,
+  // to its first note (the brief comes first), so no part of the map floats free.
+  const up = new Map(paths.map((p) => [p, p]));
+  const root = (p) => (up.get(p) === p ? p : root(up.get(p)));
+  for (const e of edges) if (up.has(e.from) && up.has(e.to)) up.set(root(e.from), root(e.to));
+  const core = root(CORE), done = new Set();
+  return paths.filter((p) => { const g = root(p); if (g === core || done.has(g)) return false; done.add(g); return true; });
 }
 
 /**
@@ -211,9 +217,9 @@ function drawCards(a, project, labelOf) {
 /**
  * The annex for a project (kept while the project is open).
  * @param {object} project
- * @param {{ labelOf?: (modelId) => string, redraw?: () => void }} ctx
+ * @param {{ labelOf?: (modelId) => string }} ctx
  */
-export function brainAnnex(project, { labelOf, redraw } = {}) {
+export function brainAnnex(project, { labelOf } = {}) {
   const open = state.settings.brainAnnex !== false;
   if (!current || current.folder !== project.folder) {
     const root = h("section", { class: "annex", "aria-label": "Brain annex" });
@@ -223,9 +229,10 @@ export function brainAnnex(project, { labelOf, redraw } = {}) {
   a.project = project;
   // One line that keeps what an agent last did with a note (the lines on the map fade after a few seconds).
   a.liveEl = h("p", { class: "annex-live", title: "The last note an agent read, saved or suggested" }, a.liveText ?? "No notes used yet. When an agent reads, saves or suggests a note, it shows here.");
-  const toggleBtn = h("button", { type: "button", class: "btn-text", "aria-label": open ? "Hide the Brain annex" : "Show the Brain annex", "aria-expanded": String(open), onclick: () => saveSettings({ brainAnnex: !open }).then(() => redraw?.()) }, open ? "Hide" : "Show");
+  // Shown or hidden from the "Brain annex" button in the project's top bar (annexToggle in workspaceView.js).
+  a.root.hidden = !open;
   a.root.replaceChildren(
-    h("div", { class: "annex-head" }, h("b", {}, "Brain annex"), h("span", { class: "faint" }, open ? " what the agents read and add" : ""), h("span", { class: "grow" }), toggleBtn),
+    h("div", { class: "annex-head" }, h("b", {}, "Brain annex"), h("span", { class: "faint" }, " what the agents read and add")),
     ...(open ? [a.cardsEl, a.liveEl, a.mapEl, h("p", { class: "faint annex-key" }, "Amber: reading a note. Green: saved one. Violet: suggests one for your OK. Faint lines: every seat's link to the Core. Select a dot to open its note.")] : []),
   );
   if (open) {

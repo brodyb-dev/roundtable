@@ -11,7 +11,7 @@ import { h, icon, renderKeepingFocus, announce, toggle } from "./dom.js";
 import { state, saveSettings, emit, usableModels } from "../state.js";
 import { openNote, writeNote } from "../lib/brain/store.js";
 import { RULES_NOTE, RULE_WHO, parseRules, rulesNoteFrom, rulesText, systemWithBrain } from "../lib/brain/context.js";
-import { TRAINING_INSIGHTS, rulesTestPrompt } from "../lib/brain/trainingGuide.js";
+import { TRAINING_INSIGHTS, STARTER_RULES, suggestRulesFromRun, rulesTestPrompt } from "../lib/brain/trainingGuide.js";
 import { send } from "../lib/providers/index.js";
 import { renderMarkdown } from "./markdown.js";
 import { friendlyError } from "../lib/errors.js";
@@ -29,11 +29,12 @@ const tr = { who: "Every agent", text: null, loaded: false, readError: null, rul
 const test = { who: null, model: null, text: "", error: "", stop: null };
 
 const GROWTH_TEXT = {
-  manual: ["Manual", "Every find waits in Brain suggestions for your OK."],
-  guided: ["Guided", "New assets and sources save themselves; lessons wait for your OK."],
-  auto: ["Auto-grow", "Every new note saves itself. Undo is in Brain suggestions > Recently approved."],
+  manual: ["Manual", "You approve every note before it's saved."],
+  guided: ["Guided", "New assets and sources save automatically. Lessons wait for your OK."],
+  auto: ["Auto-grow", "New notes save automatically. You can undo any save in Brain suggestions."],
 };
-const JOB_NOTE = { "Every agent": "Rules every agent follows, in chats and projects", ...Object.fromEntries(SEAT_ROLES.map((r) => [r.name, r.job])) };
+const JOB_NOTE = { "Every agent": "Applies to Chats and Projects", ...Object.fromEntries(SEAT_ROLES.map((r) => [r.name, r.job])) };
+const displayWho = (who) => (who === "Every agent" ? "All agents" : who);
 
 export function initTrain(container) {
   viewEl = container;
@@ -73,8 +74,8 @@ function draw() {
     h(
       "div",
       { class: "trp" },
-      h("header", { class: "trp-head" }, h("div", {}, h("p", { class: "td-kick" }, "TRAIN"), h("h1", {}, "Train your agents"), h("p", { class: "muted" }, "What your agents follow, and what they may keep for later projects.")), h("span", { class: "chip trp-pill" }, `Growth: ${GROWTH_TEXT[mode][0]}`)),
-      h("div", { class: "trp-grid" }, h("aside", { class: "trp-side", "aria-label": "Agents and what they may record" }, roster(), lifelines(), capture()), h("div", { class: "trp-main" }, growth(mode), rulesBlock(), rulesTest(), insights(), h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: () => showInBrain({ path: RULES_NOTE, view: "note" }) }, `Open ${RULES_NOTE} in the Brain`)))),
+      h("header", { class: "trp-head" }, h("div", {}, h("p", { class: "td-kick" }, "TRAIN"), h("h1", {}, "Train your agents"), h("p", { class: "muted" }, "Standing rules your agents follow, and what Project seats may save to your Brain.")), h("span", { class: "chip trp-pill" }, `Growth: ${GROWTH_TEXT[mode][0]}`)),
+      h("div", { class: "trp-grid" }, h("aside", { class: "trp-side", "aria-label": "Agents and what they may record" }, roster(), lifelines(), capture()), h("div", { class: "trp-main" }, growth(mode), rulesBlock(), suggestedRulesBlock(), quickAddRules(), rulesTest(), insights(), h("div", { class: "row-actions" }, h("button", { type: "button", class: "btn", onclick: () => showInBrain({ path: RULES_NOTE, view: "note" }) }, `Open ${RULES_NOTE} in the Brain`)))),
     ),
   );
 }
@@ -92,7 +93,7 @@ function roster() {
   return h(
     "section",
     { class: "trp-roster" },
-    h("h2", { class: "trp-h" }, "Agents"),
+    h("h2", { class: "trp-h" }, "Project roles"),
     h(
       "ul",
       { class: "trp-jobs" },
@@ -120,7 +121,7 @@ function lifelines() {
     "section",
     { class: "trp-box" },
     h("h2", { class: "trp-h" }, "Lifelines"),
-    h("p", { class: "faint" }, `In a project, an agent may ask a teammate ${PAID_LIFELINES} question per task when it's a paid AI, or up to ${LOCAL_LIFELINE_GUARD} when it's a free AI on this PC. Turn this on per project ("Let teammates ask each other").`),
+    h("p", { class: "faint" }, `Paid AIs can ask a teammate ${PAID_LIFELINES} question per task. Local AIs can ask up to ${LOCAL_LIFELINE_GUARD}. Turn this on inside a project.`),
   );
 }
 
@@ -164,7 +165,7 @@ function growth(mode) {
         h("span", {}, GROWTH_TEXT[m][1]),
       ),
     ),
-    h("p", { class: "faint" }, "Nothing is saved before the task passes review. In Guided and Auto-grow only brand-new notes save themselves; an addition to a note you already have always waits for your OK."),
+    h("p", { class: "faint" }, "Notes only save after a task passes review. Changes to existing notes always wait for your OK."),
   );
 }
 
@@ -204,14 +205,14 @@ function rulesBlock() {
       "li",
       { class: `train-rule${r.on ? "" : " is-off"}` },
       sw,
-      h("span", { class: "grow" }, r.text, " ", h("span", { class: "chip train-chip" }, r.who), r.known ? null : h("span", { class: "train-warn" }, ` "${r.who}" isn't one of the agents, so this rule is off. Edit it to pick who follows it.`)),
+      h("span", { class: "grow" }, r.text, " ", h("span", { class: "chip train-chip" }, displayWho(r.who)), r.known ? null : h("span", { class: "train-warn" }, ` "${r.who}" isn't one of the agents, so this rule is off. Edit it to pick who follows it.`)),
       h("button", { type: "button", class: "btn-text", "data-focus": `rule-edit-${i}`, "aria-label": `Edit rule: ${r.text}`, onclick: () => ((tr.ruleEdit = i), redraw(`rule-text-${i}`)) }, "Edit"),
       h("button", { type: "button", class: "btn-text", "aria-label": `Delete rule: ${r.text}`, onclick: () => saveRules(rules.filter((_, j) => j !== i), "Rule deleted. Its old text is in the note's Earlier versions.", "rule-new") }, "Delete"),
     );
   });
   const who = tr.who;
   const label = who === "Every agent" ? "all agents" : `the ${who}`;
-  const newText = h("input", { class: "input grow", placeholder: "e.g. Use metric units; give imperial in brackets", "aria-label": `New rule for ${label}`, "data-focus": "rule-new" });
+  const newText = h("input", { class: "input grow", placeholder: "e.g. Keep answers short and use plain English", "aria-label": `New rule for ${label}`, "data-focus": "rule-new" });
   const add = () => newText.value.trim() && saveRules([...rules, { on: true, who, text: newText.value.trim(), known: true }], "Rule added.", "rule-new");
   newText.addEventListener("keydown", (e) => e.key === "Enter" && add());
   const others = who === "Every agent" ? 0 : rules.filter((r) => r.on && r.who === "Every agent").length;
@@ -220,10 +221,82 @@ function rulesBlock() {
     { class: "train-rules", "aria-label": `Rules for ${label}` },
     h("h3", {}, who === "Every agent" ? "Rules all agents follow" : `Rules for the ${who}`),
     tr.readError ? h("p", { class: "train-warn", role: "alert" }, `${RULES_NOTE} couldn't be read (${tr.readError}). Rules can't be changed until it can.`) : null,
-    rows.length ? h("ul", {}, rows) : h("p", { class: "faint" }, "No rules here yet. Add one below, or pick one from the principles."),
+    rows.length ? h("ul", {}, rows) : h("p", { class: "faint" }, "No rules yet. Type one below, or add a starter rule."),
     others ? h("p", { class: "faint" }, `The ${who} also follows the ${others} ${others === 1 ? "rule" : "rules"} for all agents.`) : null,
     h("div", { class: "train-add" }, newText, h("button", { type: "button", class: "btn btn-primary", onclick: add }, `Teach ${who === "Every agent" ? "all agents" : `the ${who}`}`)),
-    h("p", { class: "faint" }, "Rules for all agents go to chats and project seats; rules for one job go to that seat in projects."),
+    h("p", { class: "faint" }, "All-agent rules apply to Chats and Projects. Role rules apply to that seat in Projects."),
+  );
+}
+
+/** F4: post-run AI rule suggestions from the currently open project (tasks that took 2+ rounds or failed checks). */
+function suggestedRulesBlock() {
+  if (!tr.project) return null;
+  const rules = parseRules(tr.text);
+  const recs = suggestRulesFromRun(tr.project, rules);
+  if (!recs.length) return null;
+  return h(
+    "section",
+    { class: "trp-box", "aria-label": "Suggested rules from your last run" },
+    h("h3", {}, `Suggested rules from ${tr.project.name}`),
+    h("p", { class: "faint" }, "Picked from tasks that needed extra review rounds. One click adds the rule to me/agent-rules.md."),
+    h(
+      "div",
+      { class: "train-quick-grid" },
+      recs.map((rec) =>
+        h(
+          "div",
+          { class: "train-quick-card" },
+          h("div", { class: "train-quick-head" }, h("b", {}, rec.who), h("span", { class: "chip train-chip" }, "Suggested")),
+          h("p", {}, rec.text),
+          h("p", { class: "faint" }, rec.reason),
+          h(
+            "button",
+            {
+              type: "button",
+              class: "btn btn-primary",
+              "data-focus": `rec-${rec.id}`,
+              onclick: () => saveRules([...rules, { on: true, who: rec.who, text: rec.text, known: true }], `Rule added for ${rec.who}.`, `rec-${rec.id}`),
+            },
+            `Add for ${rec.who}`,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/** Starter rule cards (plain human labels in the UI). */
+function quickAddRules() {
+  const rules = parseRules(tr.text);
+  const has = (text) => rules.some((r) => r.text.trim().toLowerCase() === text.trim().toLowerCase());
+  return h(
+    "details",
+    { class: "train-insights", open: rules.length === 0 ? true : null },
+    h("summary", {}, h("b", {}, "Starter rules"), h("span", { class: "faint" }, " Useful defaults you can add in one click")),
+    h(
+      "div",
+      { class: "train-quick-grid", style: "padding: var(--s3)" },
+      STARTER_RULES.map((sr) => {
+        const added = has(sr.text);
+        return h(
+          "div",
+          { class: "train-quick-card" },
+          h("div", { class: "train-quick-head" }, h("b", {}, sr.title), h("span", { class: "chip train-chip" }, displayWho(sr.who))),
+          h("p", {}, sr.summary),
+          h(
+            "button",
+            {
+              type: "button",
+              class: "btn",
+              disabled: added ? true : null,
+              "data-focus": `starter-${sr.id}`,
+              onclick: () => saveRules([...rules, { on: true, who: sr.who, text: sr.text, known: true }], `Rule added for ${displayWho(sr.who)}.`, `starter-${sr.id}`),
+            },
+            added ? "Added" : "Add rule",
+          ),
+        );
+      }),
+    ),
   );
 }
 
@@ -250,7 +323,7 @@ function rulesTest() {
     "section",
     { class: "trp-box train-test", "aria-label": "Test my rules" },
     h("h3", {}, "Test my rules"),
-    h("p", { class: "faint" }, `A free AI on this PC does a small sample task as ${label} would, then says which rules it followed and which were unclear. Nothing is paid and nothing is saved.`),
+    h("p", { class: "faint" }, `Try your rules on a quick sample task using a free local AI. Nothing is charged or saved.`),
     h(
       "div",
       { class: "row-actions" },
@@ -295,15 +368,15 @@ function insights() {
   const has = (text) => rules.some((r) => r.text === text);
   return h(
     "details",
-    { class: "train-insights", open: rules.length ? null : true },
-    h("summary", {}, h("b", {}, "How to train your agents well"), h("span", { class: "faint" }, ` ${TRAINING_INSIGHTS.length} principles, each with a rule you can add`)),
+    { class: "train-insights" },
+    h("summary", {}, h("b", {}, `Why good rules work (${TRAINING_INSIGHTS.length} guides)`), h("span", { class: "faint" }, " Sourced tips you can add as rules")),
     TRAINING_INSIGHTS.map((t) =>
       h(
         "div",
         { class: "train-insight" },
         h("b", {}, t.title),
         h("p", { class: "muted" }, t.summary),
-        h("p", { class: "train-rule-preview" }, t.rule, h("span", { class: "faint" }, ` (${t.who})`)),
+        h("p", { class: "train-rule-preview" }, t.rule, h("span", { class: "faint" }, ` (${displayWho(t.who)})`)),
         h(
           "div",
           { class: "row-actions" },

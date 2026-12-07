@@ -3,15 +3,22 @@
 Read this file, then `CLAUDE.md` (project rules). Open `handoff/REFERENCE.md` only for the section you need (stack, commands, code map, patterns, safety, pitfalls, workflow). Older handoffs are in `handoff/history/`, newest first.
 
 ## What this is
-A Windows desktop app (Tauri v2 + Rust + vanilla JS) where several AIs (Ollama local, Claude, DeepSeek, Gemini and more) chat, compare answers and work as a project team (Lead plans, Builder makes files, Reviewer checks), with a Markdown "Brain" of notes. The owner's plain-English guide is `READ.md`; the public pitch is `README.md`; the plan is `ROADMAP.md`.
+A Windows desktop app (Tauri v2 + Rust + vanilla JS) where several AIs (Ollama local, Claude, DeepSeek, Gemini and more) chat, compare answers and work as a project team (Lead plans, Builder makes files, Reviewer checks), with a Markdown "Brain" of notes. The owner's plain-English guide is `OWNER-GUIDE.md`; the public pitch is `README.md`; the plan is `ROADMAP.md`.
 
 ## Status right now
-- Version **1.0.3**, branch `master`. Code at `e10d41c`; HEAD is the docs-only handoff commit after it. **Not pushed**: `origin/master` is still `c96cc04`. Ask the owner before pushing (GitHub is the backup).
-- **Windows installer updated** from the `e10d41c` build (2026-12-01): `src-tauri/target/release/bundle/nsis/Roundtable_1.0.3_x64-setup.exe` (4.91 MiB), copied to `handoff/installer/Roundtable_1.0.3_x64-setup.exe` (not in git).
+- Version **1.0.3**, branch `master`. Latest commit is `e10d41c` (+ docs commit), with a large **uncommitted local batch** from the 2026-12-01 Antigravity session ready for review/commit (details in `handoff/history/2026-12-01-antigravity-handoff.md`). **Not pushed**: `origin/master` is still `c96cc04`. Ask the owner before pushing (GitHub is the backup).
+- **Windows installer** (`Roundtable_1.0.3_x64-setup.exe`) is still from `e10d41c` — rebuild (`npx tauri build --bundles nsis`) once the uncommitted batch is approved/committed.
 - App data backup before install: `C:\Users\brody\Documents\roundtable-backup-2026-12-01-cadtable` (169 files).
-- Tests at `e10d41c`: `npm test` 854/854, `cargo test` 62 + 1 ignored (no Rust change since), `npm run test:ui` 133/133.
+- **Latest verified tests (2026-12-01, post-Tier 1/2 hardening):** `npm test` **876/876**, `cargo test` **62 passed** (+ 1 ignored), `npm run build` **0 errors**, `npm run test:ui` **133/133**, `gatecheck.mjs` **237 checked / 0 flagged**, `npm audit` **0 vulnerabilities**.
 
-## Newest work (2026-12-01)
+## Newest work (2026-12-01 — uncommitted, see `handoff/history/2026-12-01-antigravity-handoff.md`)
+- **All owner-approved features completed (`R1-R7`, `F1-F6`, `U1-U5`):** Brain YAML frontmatter + 1-hop backlinks/local graph (`frontmatter.js`, `brainView.js`), Context Budget Gauge + `$0` observation masking + compaction (`contextBudget.js`, `composer.js`), multi-block Claude prompt caching (`claude.js`, `providers/index.js`), Train quick-add starter rules & post-run recommender (`trainingGuide.js`, `trainView.js`), per-task command circuit breakers & `$0` `notes/run-audit.md` (`safetyLoop.js`, `loop.js`), 3D Preview `Dims` (amber/violet callouts distinct from build outline), `Cutaway` Z-slice, slicer presets & `Prep for Bambu Studio` (`print3d.js`, `preview3d.js`).
+- **Office pixel-art fixes:** Fixed Lead's bookshelf exterior silhouette border (`officeView.js` `bookshelf(c)` cached sprite) and replaced flat "fish" desk keyboards with crisp snapped 10x4 keyboards + mice/pads on every team desk (`officeView.js` `keyboard()`).
+- **Tier 1 bug & safety hardening (zero new UI):** Fixed Builder Claude prompt-cache regex (`Your task (1 of 3):`), clamped local Ollama file budgets (`fileBudgetFor`), added `$0` failed-patch gate before Reviewer, fixed `workspaceView.js` stage `kind` & greenfield `estimateRun()` growth, enforced locked files across Claude Code agent mode & `<rt-run>`, added targeted `findKeySecrets` before GitHub Push & saved-key redaction in `fileContext()`, stripped sensitive OS env vars in `project_fs.rs`, upgraded `fileSnapshot()` with content hashes for equal-length edits, and marked sync `project_*` Tauri commands `async`. Also fixed small-model plan JSON recovery (`plan.js`/`orchestrator.js`) and OpenSCAD error feedback (`loop.js`).
+- **Tier 2 tiny quality-of-life touches:** Brain note `Read | Edit` toggle (`brainView.js`), text-only `"Start a project from this"` from Chat `⋯` menu & Compare Combined card (`chatView.js`, `combineCard.js`, `workspaceView.js`), and persisted `project.burnHistory` (last 20 calls) for the Office wall-board sparkline (`usage.js`, `officeView.js`).
+- **Feature freeze consensus:** Owner & 4-agent review agreed Roundtable is done with key features — future work should focus on bug fixes, polish, and owner hand checks only.
+
+## Earlier work (2026-12-01, committed)
 - **Streamlined Projects (Option 2: 2 tabs + Guardrails Ribbon + locked files + inline Failure Coach)** (commit `e10d41c`):
   - Removed the `Simple | Team` switcher from Projects (only `Team | Output` remains; Office view and AI agent model untouched) and replaced the 3-tab right panel (`Plan | Files | Preview`) with a single collapsible **Files & Preview** pane.
   - Added the **Guardrails Ribbon** (`Volume`, `Rules`, `Lock files`, `Limit`, `Run controls`) backed by `src/lib/workspace/restrictions.js` (syncs `RULES.md`, injects Do-Not-Cross rules into Lead/Builder/Reviewer/`leadRescue`/`@seat`, and hard-blocks edits/deletes on locked files inside `applyActions`).

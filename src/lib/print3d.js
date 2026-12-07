@@ -871,3 +871,141 @@ export function rasterizeModel(triangles, count, width, height, at, baseRgb = MA
   }
   return { rgba, zbuf, drawn };
 }
+
+/** Curated FDM / Bambu Studio slicer presets (F6 & U5). */
+export const SLICER_PRESETS = [
+  { id: "standard-020", label: "0.20 mm Standard (PLA)", layerMm: 0.2, walls: 2, infill: "15% Gyroid", nozzleC: 220, bedC: 55, note: "Balanced speed and strength for everyday PLA parts." },
+  { id: "optimal-016", label: "0.16 mm Optimal (PLA)", layerMm: 0.16, walls: 3, infill: "15% Gyroid", nozzleC: 220, bedC: 55, note: "Cleaner curves and overhangs; slightly longer print." },
+  { id: "fine-012", label: "0.12 mm Fine Detail", layerMm: 0.12, walls: 3, infill: "15% Gyroid", nozzleC: 215, bedC: 55, note: "Best for small lettering, threads, or thin details." },
+  { id: "draft-024", label: "0.24 mm Draft Fast", layerMm: 0.24, walls: 2, infill: "10% Grid", nozzleC: 220, bedC: 55, note: "Quick fit-check prototypes." },
+  { id: "strength-petg", label: "0.20 mm Strength (PETG)", layerMm: 0.2, walls: 4, infill: "25% Gyroid", nozzleC: 255, bedC: 70, note: "Load-bearing brackets, stands, and heat-resistant parts." },
+];
+
+/**
+ * Pure (F6): filter STL triangles to those whose centroid Z <= zMax for cutaway slice inspection.
+ * Returns `{ triangles, count }`.
+ */
+export function sliceCutaway(triangles, zMax) {
+  const count = Math.floor((triangles?.length ?? 0) / 9);
+  if (!count || !Number.isFinite(zMax)) return { triangles: triangles ?? new Float32Array(0), count };
+  const out = new Float32Array(count * 9);
+  let kept = 0;
+  for (let i = 0; i < count; i++) {
+    const o = i * 9;
+    const cz = (triangles[o + 2] + triangles[o + 5] + triangles[o + 8]) / 3;
+    if (cz <= zMax + 1e-4) {
+      out.set(triangles.subarray(o, o + 9), kept * 9);
+      kept++;
+    }
+  }
+  return { triangles: out.subarray(0, kept * 9), count: kept };
+}
+
+/**
+ * Pure (F6 & U5): instant $0 printability & Bambu Studio pre-flight check on a parsed STL model.
+ * Evaluates build-table fit, watertight edges, steep overhangs (>45 deg above plate), thin features,
+ * and first-layer bed contact area.
+ */
+export function checkPrintability(model, bed, { edges = null, outline = null, sampled = false, presetId = SLICER_PRESETS[0].id } = {}) {
+  const b = resolveBed(bed, BEDS[0]);
+  const preset = SLICER_PRESETS.find((p) => p.id === presetId) ?? SLICER_PRESETS[0];
+  const tris = model?.triangles ?? new Float32Array(0);
+  const count = Math.floor(tris.length / 9);
+  const bounds = model?.bounds ?? boundsOf(tris);
+  const [sx, sy, sz] = bounds.size;
+  const minZ = bounds.min[2];
+
+  const checks = [];
+  const fit = fitOnBed(tris, b, { outline: outline ?? undefined, sampled });
+  checks.push({
+    label: "Build table fit",
+    status: !fit.fits ? "fail" : fit.tight ? "warn" : "ok",
+    detail: `${sx.toFixed(1)} x ${sy.toFixed(1)} x ${sz.toFixed(1)} mm on ${b.name} (${b.w} x ${b.d} x ${b.h} mm) — ${fitSummary(fit)}.`,
+  });
+
+  const ec = edges ?? edgeCheck(tris);
+  checks.push({
+    label: "Watertight mesh",
+    status: !ec.checked ? "warn" : ec.openEdges > 0 ? "fail" : "ok",
+    detail: !ec.checked
+      ? "Skipped hole scan (very large mesh). Check Repair in Bambu Studio if needed."
+      : ec.openEdges > 0
+        ? `${ec.openEdges.toLocaleString("en-US")} open edges found (non-manifold holes). Fix in OpenSCAD or run Fix Model in Bambu Studio.`
+        : "Closed manifold mesh (0 open edges).",
+  });
+
+  // Scan overhangs (downward-facing triangles above first layer steeper than 45 deg) and base contact area.
+  const step = Math.max(1, Math.ceil(count / 40000));
+  let totalArea = 0;
+  let overhangArea = 0;
+  let baseArea = 0;
+  for (let i = 0; i < count; i += step) {
+    const o = i * 9;
+    const x0 = tris[o], y0 = tris[o + 1], z0 = tris[o + 2];
+    const x1 = tris[o + 3], y1 = tris[o + 4], z1 = tris[o + 5];
+    const x2 = tris[o + 6], y2 = tris[o + 7], z2 = tris[o + 8];
+    const ax = x1 - x0, ay = y1 - y0, az = z1 - z0;
+    const bx = x2 - x0, by = y2 - y0, bz = z2 - z0;
+    const nx = ay * bz - az * by;
+    const ny = az * bx - ax * bz;
+    const nz = ax * by - ay * bx;
+    const len = Math.hypot(nx, ny, nz);
+    if (len < 1e-6) continue;
+    const area = 0.5 * len;
+    totalArea += area;
+    const zNorm = nz / len;
+    const avgZ = (z0 + z1 + z2) / 3;
+    const maxTriZ = Math.max(z0, z1, z2);
+    if (maxTriZ <= minZ + 0.35 && Math.abs(zNorm) > 0.85) {
+      baseArea += area;
+    } else if (avgZ > minZ + 0.6 && zNorm < -0.707) {
+      // Normal points downward steeper than 45 deg from vertical.
+      overhangArea += area;
+    }
+  }
+  const overhangPct = totalArea > 0 ? Math.round((overhangArea / totalArea) * 100) : 0;
+  const baseRatio = sx * sy > 0 ? baseArea / (sx * sy) : 0;
+
+  checks.push({
+    label: "Overhangs (>45 deg)",
+    status: overhangPct >= 8 ? "warn" : "ok",
+    detail: overhangPct >= 8
+      ? `About ${overhangPct}% of surface area has steep overhangs above the plate. Enable Tree (auto) supports or re-orient flattest face down in Bambu Studio.`
+      : overhangPct > 0
+        ? `Minor overhangs (~${overhangPct}%). Usually prints cleanly without supports.`
+        : "No steep overhangs detected.",
+  });
+
+  const minDim = Math.min(sx, sy, sz);
+  checks.push({
+    label: "Wall / feature thickness",
+    status: minDim < 0.8 ? "fail" : minDim < 1.6 ? "warn" : "ok",
+    detail: minDim < 0.8
+      ? `Smallest dimension is ${minDim.toFixed(2)} mm (under 2 nozzle widths for a 0.4 mm nozzle) — likely fragile or skipped when slicing.`
+      : minDim < 1.6
+        ? `Thin feature (${minDim.toFixed(2)} mm). Use ${preset.walls >= 3 ? preset.label : "3+ walls or 0.16 mm layer height"} for strength.`
+        : `Overall dimensions (${minDim.toFixed(1)} mm minimum span) are well above 0.4 mm nozzle limits.`,
+  });
+
+  checks.push({
+    label: "Bed adhesion / first layer",
+    status: baseRatio < 0.08 ? "warn" : "ok",
+    detail: baseRatio < 0.08
+      ? "Small bottom contact area on the build plate. Add an Outer Brim (5 mm) in Bambu Studio or lay the widest flat face down."
+      : "Good flat base contact with the build plate.",
+  });
+
+  const hasFail = checks.some((c) => c.status === "fail");
+  const hasWarn = checks.some((c) => c.status === "warn");
+  const verdict = hasFail ? "Fix before printing" : hasWarn ? "Slice with care" : "Ready to slice";
+
+  const bambuChecklist = [
+    `Printer profile: ${b.name} (${b.w} x ${b.d} x ${b.h} mm)`,
+    `Recommended preset: ${preset.label} — ${preset.walls} wall loops, ${preset.infill}, nozzle ${preset.nozzleC} C / bed ${preset.bedC} C`,
+    fit.fits && fit.turn ? `Placement: rotate ${fit.turn} deg${fit.shift ? ` and shift ${fit.shift}` : ""}${fit.tight ? " (tight fit: disable skirt/brim)" : ""}` : fit.fits ? "Placement: centered on plate" : "Placement: resize or split model to fit plate",
+    overhangPct >= 8 ? "Supports: turn on Support -> Tree (auto), threshold 30 deg" : "Supports: not needed (verify preview in Bambu Studio)",
+    baseRatio < 0.08 && !fit.tight ? "Adhesion: enable Outer Brim (5 mm)" : "Adhesion: standard clean plate (no brim needed unless warping)",
+  ];
+
+  return { verdict, preset, fit, overhangPct, baseRatio, checks, bambuChecklist };
+}
