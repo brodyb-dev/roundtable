@@ -236,9 +236,9 @@ export function resolveServedBy(requestedId, reported) {
  * @param {AbortSignal} [p.signal]
  * @param {"off"|"on"|"refresh"} [p.cacheMode="off"]  answer-cache experiment:
  *        "on" = reuse a saved answer if there is one; "refresh" = always ask again (Re-ask), then save.
- * @param {"chat"|"compare"|"blind"|"judge"|"manager"|"reviewer"|"agent"} [p.kind="chat"]  for the Usage page
+ * @param {"chat"|"compare"|"blind"|"judge"|"manager"|"reviewer"|"agent"|"schedule"} [p.kind="chat"]  for the Usage page
  *        ("manager" = the Agent desk's Manager planning or combining; "reviewer" = the plan check;
- *        "agent" = one agent's step)
+ *        "agent" = one agent's step; "schedule" = an AI task from Home > Schedules)
  * @param {string} [p.qid]  question id: answers to the same question share it
  * @param {string} [p.agentFolder]  Workspace project folder: a subscription app runs there in agent mode (edits files only)
  * @returns {Promise<{text, inputTokens, outputTokens, ms, costUsd, cached, refused, servedBy, reportedModel, estimated, imagesDropped}>}

@@ -146,6 +146,13 @@ export async function runAction(action, info = {}) {
     case "openBrain":
       setMode("brain");
       break;
+    case "openNote": // a schedule's saved answer (Home > Schedules)
+      if (info.path) await hooks.openNote?.(info.path);
+      else setMode("brain");
+      break;
+    case "openSchedules": // the Schedules card lives on Home
+      setMode("today");
+      break;
     case "retry":
       if (state.lastRetry) state.lastRetry();
       else await refreshModels();

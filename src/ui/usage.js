@@ -627,7 +627,7 @@ function modelTable(rows) {
 }
 
 /** Plain names for where a call came from. */
-const KIND_NAMES = { chat: "Chat", compare: "Second opinions (compare)", blind: "Blind test (old)", judge: "Combine / judge", manager: "Team: manager", reviewer: "Team: plan check", agent: "Projects and Team", discussion: "Discussion" };
+const KIND_NAMES = { chat: "Chat", compare: "Second opinions (compare)", blind: "Blind test (old)", judge: "Combine / judge", manager: "Team: manager", reviewer: "Team: plan check", agent: "Projects and Team", discussion: "Discussion", schedule: "Schedules" };
 
 /** Calls, tokens and cost per kind of use (chat, Workspace, compare...). */
 function kindTable(events) {

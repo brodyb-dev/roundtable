@@ -557,3 +557,9 @@
 .td-start:hover { background: var(--hover); }
 .td-start svg { width: 28px; height: 28px; color: var(--dendrite); }
 @media (max-width: 760px) { .td-starters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Schedules card and its editor (src/ui/schedules.js) */
+.sched-days { border: 0; margin: 0; padding: 0; min-width: 0; }
+.sched-days legend { padding: 0; margin-bottom: var(--s1); font-weight: 500; }
+.sched-error { margin: 0; color: var(--danger); }
+.sched-error:empty { display: none; }

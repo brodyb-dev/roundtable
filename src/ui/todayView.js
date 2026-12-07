@@ -38,6 +38,7 @@ import { loadUsage, formatUsd } from "../lib/costs.js";
 import { noAiNote } from "./noAiNote.js";
 import { isRunning as ollamaRunning } from "../lib/providers/ollama.js";
 import { PROVIDERS } from "../lib/providers/catalog.js";
+import { schedulesCard } from "./schedules.js";
 
 let viewEl;
 const tv = { projects: [], rows: [], tasks: [], notes: [], waitingOk: 0, inbox: 0, pick: null, review: null, busy: false, month: null, day: null };
@@ -71,6 +72,10 @@ export function initToday(container) {
   viewEl = container;
   // The AI list for the weekly review fills in once the models are known (after start-up).
   on("models", () => {
+    if (state.mode === "today") draw();
+  });
+  // A schedule was added, edited, or just ran (Home > Schedules).
+  on("schedules", () => {
     if (state.mode === "today") draw();
   });
 }
@@ -158,7 +163,7 @@ function draw() {
 function cards() {
   const hidden = hiddenCards();
   // Hidden cards aren't built at all, so they cost nothing (the token chart's data isn't even read).
-  const makers = { Calendar: calendar, "Your tasks": tasksBlock, "What should I do now?": whatNow, "Morning note": morning, "Next step per project": projectsBlock, "Gentle reminders": reminders, "Weekly review": weekly, "Projects progress": progressBlock, "Tokens per day": tokensBlock, Connections: connections };
+  const makers = { Calendar: calendar, "Your tasks": tasksBlock, "What should I do now?": whatNow, "Morning note": morning, "Next step per project": projectsBlock, "Gentle reminders": reminders, "Weekly review": weekly, "Projects progress": progressBlock, "Tokens per day": tokensBlock, Connections: connections, Schedules: () => schedulesCard(block) };
   const built = Object.entries(makers).filter(([title]) => !hidden.includes(title)).map(([, make]) => make()).filter(Boolean);
   if (!built.length) return h("p", { class: "muted td-none" }, 'Every card is hidden. Press "Customize" at the top to show some.');
   const byTitle = new Map(built.map((el) => [el.dataset.widget, el]));
@@ -242,8 +247,8 @@ function calendar() {
 const COLS = 12;
 const MIN_SPAN = 3;
 const MIN_HEIGHT = 110;
-const DEFAULT_SPAN = { "Your tasks": 8, Calendar: 4, "Next step per project": 8, "What should I do now?": 4, "Gentle reminders": 8, "Morning note": 4, "Weekly review": 12, "Projects progress": 6, "Tokens per day": 6 };
-const DEFAULT_ORDER = ["Connections", "Your tasks", "Calendar", "Next step per project", "What should I do now?", "Gentle reminders", "Morning note", "Weekly review", "Projects progress", "Tokens per day"];
+const DEFAULT_SPAN = { "Your tasks": 8, Calendar: 4, "Next step per project": 8, "What should I do now?": 4, "Gentle reminders": 8, "Morning note": 4, "Weekly review": 12, "Projects progress": 6, "Tokens per day": 6, Schedules: 8 };
+const DEFAULT_ORDER = ["Connections", "Your tasks", "Calendar", "Schedules", "Next step per project", "What should I do now?", "Gentle reminders", "Morning note", "Weekly review", "Projects progress", "Tokens per day"];
 const CAPTURE = "Quick capture box";
 // A calmer first look (owner, 2026-11-28: "seems cluttered, let the user select"). Everything can be ticked back on.
 const DEFAULT_HIDDEN = ["What should I do now?", "Gentle reminders", "Morning note", "Weekly review", "Projects progress"];

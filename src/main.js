@@ -10,7 +10,8 @@ import { initComposer, openComposerModelPicker, addComposerFiles, pickTeamMode }
 import { initChatView, sendChat, openDiscussionsFolder, discussFromCompare, addPictureToChat } from "./ui/chatView.js";
 import { initCompareView, renderCompare, runCompare, compareFromChat } from "./ui/compareView.js";
 import { initHistory, renderHistory } from "./ui/historyView.js";
-import { loadBrain, loadWorkspace, workspaceFolder } from "./ui/lazyViews.js";
+import { loadBrain, loadWorkspace, workspaceFolder, showInBrain } from "./ui/lazyViews.js";
+import { startSchedules } from "./ui/schedules.js";
 import { initToday, renderToday } from "./ui/todayView.js";
 import { migrateOldData } from "./lib/brain/store.js";
 import { applyAppearance } from "./lib/theme.js";
@@ -168,6 +169,7 @@ async function start() {
   hooks.saveSettingsQuiet = (patch) => saveSettings(patch);
   hooks.openSettings = (section) => setMode("settings", { settingsSection: section });
   hooks.newChat = newChat; // the "Start a new chat" button on "too much to send" errors
+  hooks.openNote = (path) => showInBrain({ path, view: "note" }); // "Open note" on a schedule's notice
   hooks.previewPlan = previewPlan; // Settings > Agents: "Preview plan" (one Manager call)
   hooks.runWorkflow = runWorkflow; // Settings > Agents: "Run Workflow" runs the checked plan as a board in Chat
   onStorageFull((message) => showMessage(message)); // browser preview only
@@ -207,6 +209,9 @@ async function start() {
   showView();
   await refreshModels();
   maybeShowWhatsNew(pkg.version); // also remembers the version on a first run, so new installs never see it
+  // Home > Schedules: one timer for the whole app, started after the models are known, so a
+  // run missed while Roundtable was closed can find its AI. Reminders work even before setup is done.
+  startSchedules();
   if (!state.settings.wizardDone) openWizard();
   else {
     checkOllamaAtStartup();
