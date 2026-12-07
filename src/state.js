@@ -24,6 +24,7 @@ export const DEFAULT_SETTINGS = {
   captureFolders: { sources: true, assets: true, learnings: true }, // Train: which kinds of finds seats may record at all
   growthMode: "manual", // what seats learn for later projects: "manual" (all wait for your OK), "guided", "auto"
   calmOffice: false, // Settings > Appearance: fewer office frames, no surprise visits (slower PCs)
+  weatherPlace: null, // Settings > Appearance: { name, lat, lon } for the break room's weather talk (weather.js); null = off
   defaultModelId: null,
   hiddenModels: [], // ids hidden from the picker (Settings > Models)
   thinkModels: {}, // { "ollama:qwen3:8b": true } = let it think first

@@ -15,6 +15,7 @@ import { createStream } from "./streamView.js";
 import { statsText } from "./columns.js";
 import { showMessage } from "./banner.js";
 import { runAction } from "../actions.js";
+import { startNewProject } from "./lazyViews.js";
 
 /**
  * Build the card. It starts on the "choose a model, see the cost" step.
@@ -110,7 +111,8 @@ export function createCombineCard({ question, answers, getHints, onClose }) {
       const stats = { ms: result.ms, inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: result.costUsd, estimated: result.estimated, subscription: result.subscription };
       foot.textContent = `${statsText(stats, usedId, result.servedBy)} · Note: this answer is also written by an AI.`;
       const copyBtn = h("button", { type: "button", class: "btn btn-primary", onclick: () => copy(result.text, copyBtn) }, "Copy");
-      render(buttons, copyBtn, againBtn());
+      const projBtn = h("button", { type: "button", class: "btn", onclick: () => startNewProject(null, { name: String(question ?? "").slice(0, 60), goal: result.text.slice(0, 2000) }) }, "Start project");
+      render(buttons, copyBtn, projBtn, againBtn());
       copyBtn.focus();
       announce("Combined answer finished");
     } catch (err) {

@@ -17,6 +17,7 @@
 
 import { shorten } from "../orchestrator.js";
 import { newestFirst } from "../brain/context.js";
+import { parseFrontmatter } from "../brain/frontmatter.js";
 
 /** About 1,000 tokens of Brain notes per seat call (a chat gets 6,000 characters; a seat needs less). */
 export const SEAT_BRAIN_BUDGET = 4000;
@@ -36,7 +37,7 @@ export const BRAIN_TOOLS_HOW = `If you need more from the person's Brain (their 
 <rt-brain-read path="folder/note.md"/>`;
 
 export const BRAIN_LEARN_HOW = `If you found something reusable that will help in FUTURE projects (a data source, a color ramp, a formula, a measurement, a verified lesson), you may record up to ${MAX_LEARNINGS} short entries at the end of your answer:
-<rt-brain-learn folder="assets" name="short-name.md" tags="gis,color">
+<rt-brain-learn folder="assets" name="short-name.md" tags="colors,template">
 # Short title
 - Source or values: ...
 - When to reuse it: ...
@@ -116,7 +117,7 @@ export function learningMarkdown(item, { seat, project, date }) {
 export const CAPTURE_KINDS = [
   { folder: "sources", label: "Data sources and links", note: "Where data came from: sites, APIs, files" },
   { folder: "assets", label: "Palettes, templates and formulas", note: "Color ramps, measurements, starter files" },
-  { folder: "learnings", label: "Lessons and patterns", note: "Code, GIS and CAD ways of working that worked" },
+  { folder: "learnings", label: "Lessons and patterns", note: "Reusable patterns, tips and checklists that worked" },
 ];
 
 /** Pure: may seats record finds of this folder? (Train > What agents may record; all on unless turned off.) */
@@ -180,10 +181,16 @@ export function findReusableAssets(goalText, brainFiles = [], { max = 3 } = {}) 
     // learnings/ too: a lesson a seat recorded (or one you kept from a hard task) comes back by itself.
     .filter((f) => /^(assets|sources|learnings)\//i.test(f.path) && f.text?.trim())
     .map((f) => {
+      const fm = parseFrontmatter(f.text);
       const name = f.path.toLowerCase();
-      const hay = `${name} ${f.text.slice(0, 600).toLowerCase()}`;
+      const meta = `${fm.tags.join(" ")} ${fm.aliases.join(" ")}`.toLowerCase();
+      const hay = `${name} ${meta} ${fm.body.slice(0, 600).toLowerCase()}`;
       let score = 0;
-      for (const w of words) if (hay.includes(w)) score += name.includes(w) ? 3 : 1;
+      for (const w of words) {
+        if (name.includes(w)) score += 3;
+        else if (meta.includes(w)) score += 2;
+        else if (hay.includes(w)) score += 1;
+      }
       return { f, score };
     })
     .filter((x) => x.score >= 2)
@@ -193,23 +200,31 @@ export function findReusableAssets(goalText, brainFiles = [], { max = 3 } = {}) 
 }
 
 /**
- * Pure: Brain notes that match a search, best first (name words count more), for <rt-brain-search>.
- * @returns {{path, line}[]}  line = the note's first heading or line
+ * Pure: Brain notes that match a search, best first (name and frontmatter tags count more), for <rt-brain-search>.
+ * Preview uses frontmatter summary / first heading / body line (never raw "---").
+ * @returns {{path, line}[]}  line = the note's summary, first heading or line
  */
 export function searchNotes(query, files = [], { max = 5 } = {}) {
   const words = String(query ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
   if (!words.length) return [];
   return files
     .map((f) => {
+      const fm = parseFrontmatter(f.text);
       const name = f.path.toLowerCase();
-      const body = String(f.text ?? "").toLowerCase();
-      const score = words.reduce((s, w) => s + (name.includes(w) ? 3 : 0) + (body.includes(w) ? 1 : 0), 0);
-      return { f, score };
+      const meta = `${fm.tags.join(" ")} ${fm.aliases.join(" ")}`.toLowerCase();
+      const body = fm.body.toLowerCase();
+      const score = words.reduce((s, w) => s + (name.includes(w) ? 3 : 0) + (meta.includes(w) ? 2 : 0) + (body.includes(w) ? 1 : 0), 0);
+      return { f, fm, score };
     })
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score || a.f.path.localeCompare(b.f.path))
     .slice(0, max)
-    .map(({ f }) => ({ path: f.path, line: shorten(String(f.text ?? "").split("\n").find((l) => l.trim()) ?? "", 120) }));
+    .map(({ f, fm }) => {
+      const firstBodyLine = fm.body.split(/\r?\n/).find((l) => l.trim()) ?? "";
+      const baseLine = fm.summary || firstBodyLine || f.path;
+      const tagHint = fm.tags.length ? ` [${fm.tags.slice(0, 3).join(", ")}]` : "";
+      return { path: f.path, line: shorten(`${baseLine}${tagHint}`, 120) };
+    });
 }
 
 /**

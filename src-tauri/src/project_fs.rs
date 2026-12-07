@@ -292,12 +292,12 @@ pub fn remove_project(root: &Path, folder: &str, stamp: u128) -> Result<PathBuf,
 
 // ---------- Commands the JavaScript side calls ----------
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn project_list(app: tauri::AppHandle) -> Result<Vec<ProjectRow>, String> {
     Ok(list_projects(&projects_root(&app)?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn project_create(app: tauri::AppHandle, folder: String) -> Result<String, String> {
     create_project(&projects_root(&app)?, &folder)
 }
@@ -307,12 +307,12 @@ pub fn project_files(app: tauri::AppHandle, folder: String) -> Result<Vec<FileRo
     Ok(list_files(&project_dir(&projects_root(&app)?, &folder)?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn project_read(app: tauri::AppHandle, folder: String, path: String) -> Result<String, String> {
     read_file(&project_dir(&projects_root(&app)?, &folder)?, &path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn project_write(app: tauri::AppHandle, folder: String, path: String, text: String) -> Result<(), String> {
     write_file(&project_dir(&projects_root(&app)?, &folder)?, &path, &text)
 }
@@ -328,7 +328,7 @@ pub fn project_write_bytes(app: tauri::AppHandle, folder: String, path: String, 
     write_bytes(&project_dir(&projects_root(&app)?, &folder)?, &path, &bytes)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn project_delete(app: tauri::AppHandle, folder: String, path: String) -> Result<(), String> {
     delete_file(&project_dir(&projects_root(&app)?, &folder)?, &path)
 }
@@ -336,7 +336,7 @@ pub fn project_delete(app: tauri::AppHandle, folder: String, path: String) -> Re
 /// Delete a whole project: its folder moves to Round Table Projects\.deleted
 /// (kept, not erased) and its Undo checkpoints are removed, so a new project
 /// with the same name starts clean. Returns where the files went.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn project_remove(app: tauri::AppHandle, folder: String) -> Result<String, String> {
     let moved = remove_project(&projects_root(&app)?, &folder, now_ms())?;
     // The checkpoints were only for Undo inside this project; a failure here doesn't matter.
@@ -347,7 +347,7 @@ pub fn project_remove(app: tauri::AppHandle, folder: String) -> Result<String, S
 }
 
 /// Roundtable's own data for a project (plan, seats, conversation) as JSON text, or "" if none yet.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn project_meta_read(app: tauri::AppHandle, folder: String) -> Result<String, String> {
     let file = project_dir(&projects_root(&app)?, &folder)?.join(META_DIR).join("project.json");
     match std::fs::read_to_string(&file) {
@@ -357,7 +357,7 @@ pub fn project_meta_read(app: tauri::AppHandle, folder: String) -> Result<String
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn project_meta_write(app: tauri::AppHandle, folder: String, text: String) -> Result<(), String> {
     if text.len() as u64 > 20 * MAX_BYTES {
         return Err("The project's data got too big to save.".to_string());
@@ -1780,6 +1780,15 @@ pub fn project_run(app: tauri::AppHandle, folder: String, program: String, args:
         cmd.args(git_safety_args(&hooks));
     }
     // The longer PATH (as for the subscription apps), so npm can find node and so on.
+    // Defense-in-depth: strip host API key/token env vars from AI-run scripts (git keeps its normal environment).
+    if program != "git" {
+        for (k, _) in std::env::vars_os() {
+            let up = k.to_string_lossy().to_ascii_uppercase();
+            if up.ends_with("_API_KEY") || up.ends_with("_SECRET") || up.ends_with("_SECRET_KEY") || up.ends_with("_ACCESS_KEY") || up.ends_with("_AUTH_TOKEN") || matches!(up.as_str(), "HF_TOKEN" | "GITHUB_TOKEN" | "GH_TOKEN" | "AWS_SESSION_TOKEN") {
+                cmd.env_remove(&k);
+            }
+        }
+    }
     cmd.args(&args).current_dir(&project).env("PATH", crate::cli::full_path_var()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {

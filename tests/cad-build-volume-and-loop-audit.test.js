@@ -452,3 +452,94 @@ test("UI wiring: single unified talk-to-team composer, inline Lead questions in 
   assert.doesNotMatch(leadPlanFn, /"Plan again"/, "no duplicate Run/Plan again inside leadPlanNode");
   assert.match(ws, /onTeamDone = run\?\.status === "done" && currentView\(p\) === "team" && \(state\.settings\.officeShow \?\? "both"\) === "office"/);
 });
+
+// ---------- 5. Run audit of real projects (2026-12-01): stale notes, empty Builder answers, team-log retries ----------
+
+test("audit fix 7 (fileContext): an earlier plan's task-1 note isn't sent to the new plan's worker or Reviewer", async () => {
+  const project = await createProject({ name: "StaleNotes", kind: "research", goal: "A home budget", seats: structuredClone(SEATS) });
+  // Left by an earlier plan whose task 1 had another title (home-budget had five of these).
+  await filesFor(project.folder).write("notes/task-1-old-plan-draft.md", "# Task 1\n\nSTALE-OLD-PLAN-NOTE");
+  const workPrompts = [];
+  const reviewPrompts = [];
+  const ask = async ({ seat, kind, prompt }) => {
+    if (kind === "plan") return { text: JSON.stringify({ summary: "s", tasks: [{ title: "Draft the budget", seat: "researcher", checker: "reviewer", checks: ["Has totals"] }] }), costUsd: 0 };
+    if (seat.role === "researcher") return (workPrompts.push(prompt), { text: "CURRENT-PLAN-NOTE with totals.", costUsd: 0 });
+    if (kind === "review") return (reviewPrompts.push(prompt), { text: JSON.stringify({ checks: [{ pass: true, why: "ok" }], summary: "ok" }), costUsd: 0 });
+    return { text: "Done.", costUsd: 0 };
+  };
+  const deps = { ask, canEdit: () => true, files: filesFor(project.folder), approve: async () => true, notes: async () => ({ notes: [] }), save: (p) => saveProject(p) };
+  await intake(project, deps);
+  await runPlan(project, deps);
+  assert.equal(project.run.status, "done");
+  assert.ok(!workPrompts[0].includes("STALE-OLD-PLAN-NOTE"), "the worker doesn't pay for an old plan's note");
+  assert.ok(!reviewPrompts[0].includes("STALE-OLD-PLAN-NOTE"), "the Reviewer doesn't pay for an old plan's note");
+  assert.ok(reviewPrompts[0].includes("CURRENT-PLAN-NOTE"), "the Reviewer still sees this plan's note");
+  assert.ok(reviewPrompts[0].includes("notes/task-1-old-plan-draft.md"), "the old note is still listed by name");
+});
+
+test("audit fix 8 (empty Builder answer): no paid review; the Lead retries it once, then the person is asked", async () => {
+  const project = await createProject({ name: "EmptyBuilder", kind: "website", goal: "Build a page", seats: structuredClone(SEATS) });
+  const calls = [];
+  const ask = async ({ seat, kind, prompt }) => {
+    calls.push(`${seat.role}:${kind}`);
+    if (kind === "plan" && prompt.includes("is stuck:")) return { text: JSON.stringify({ action: "retry", note: "Write index.html now." }), costUsd: 0 };
+    if (kind === "plan") return { text: JSON.stringify({ summary: "s", tasks: [{ title: "Build index.html", seat: "builder", checker: "reviewer", checks: ["Has a title"] }] }), costUsd: 0 };
+    if (seat.role === "builder") return { text: "", costUsd: 0 };
+    return { text: JSON.stringify({ checks: [{ pass: true, why: "ok" }], summary: "ok" }), costUsd: 0 };
+  };
+  const deps = { ask, canEdit: () => true, files: filesFor(project.folder), approve: async () => true, notes: async () => ({ notes: [] }), save: (p) => saveProject(p) };
+  await intake(project, deps);
+  await runPlan(project, deps);
+  assert.equal(calls.filter((c) => c === "builder:build").length, 2, "the first try, then one Lead retry; no more paid rounds");
+  assert.equal(calls.filter((c) => c.startsWith("reviewer:")).length, 0, "nothing to review, so the Reviewer is never paid");
+  assert.equal(calls.filter((c) => c === "lead:plan").length, 2, "the plan, then one rescue (a task is rescued once)");
+  assert.equal(project.run.status, "paused");
+  assert.equal(project.run.pausedFor, "needs-you");
+  assert.equal(project.run.plan.tasks[0].state, "needs-you");
+  assert.match(project.messages.at(-1).text, /no usable answer/);
+});
+
+test("audit fix 9 (team log): a retry's note replaces that seat's older note for the same task", async () => {
+  const project = await createProject({ name: "LogRetry", kind: "website", goal: "Build a page", seats: structuredClone(SEATS) });
+  let builds = 0;
+  let reviews = 0;
+  const ask = async ({ seat, kind }) => {
+    if (kind === "plan") return { text: JSON.stringify({ summary: "s", tasks: [{ title: "Build index.html", seat: "builder", checker: "reviewer", checks: ["Has a title"] }] }), costUsd: 0 };
+    if (seat.role === "builder") return { text: `<rt-file path="index.html">\n<h1>Hi ${++builds}</h1>\n</rt-file>\nSaved.\n<handoff>ROUND-${builds}-NOTE</handoff>`, costUsd: 0 };
+    if (kind === "review") return { text: JSON.stringify({ checks: [{ pass: reviews++ > 0, why: "x" }], summary: "s" }), costUsd: 0 };
+    return { text: "Done.", costUsd: 0 };
+  };
+  const deps = { ask, canEdit: () => true, files: filesFor(project.folder), approve: async () => true, notes: async () => ({ notes: [] }), save: (p) => saveProject(p) };
+  await intake(project, deps);
+  await runPlan(project, deps);
+  assert.equal(builds, 2);
+  const log = await filesFor(project.folder).read(TEAM_LOG);
+  assert.equal(log.split("\n").filter((l) => l.startsWith("- Task 1, Builder:")).length, 1, "one line per seat and task");
+  assert.match(log, /ROUND-2-NOTE/);
+  assert.doesNotMatch(log, /ROUND-1-NOTE/);
+});
+
+test("hands-off (Don't give me tasks): a failed task makes the Lead re-read the request and revise the plan, at most twice", async () => {
+  const project = await createProject({ name: "HandsOffReplan", kind: "website", goal: "Build a dog-walking page", seats: structuredClone(SEATS) });
+  project.noYouTasks = true;
+  const replanPrompts = [];
+  const ask = async ({ seat, kind, prompt }) => {
+    if (kind === "plan" && prompt.includes("is stuck:")) return { text: JSON.stringify({ action: "person" }), costUsd: 0 };
+    if (kind === "plan" && prompt.includes("Revise the plan.")) {
+      replanPrompts.push(prompt);
+      return { text: JSON.stringify({ summary: "s", tasks: [{ title: `Try another way ${replanPrompts.length}`, seat: "builder", checker: "reviewer", checks: ["Has a title"] }] }), costUsd: 0 };
+    }
+    if (kind === "plan") return { text: JSON.stringify({ summary: "s", tasks: [{ title: "Build index.html", seat: "builder", checker: "reviewer", checks: ["Has a title"] }] }), costUsd: 0 };
+    if (seat.role === "builder") return { text: "", costUsd: 0 };
+    return { text: JSON.stringify({ checks: [{ pass: true, why: "ok" }], summary: "ok" }), costUsd: 0 };
+  };
+  const deps = { ask, canEdit: () => true, files: filesFor(project.folder), approve: async () => true, notes: async () => ({ notes: [] }), save: (p) => saveProject(p) };
+  await intake(project, deps);
+  await runPlan(project, deps);
+  assert.equal(replanPrompts.length, 2, "revised twice, then it stops instead of going round forever");
+  assert.match(replanPrompts[0], /Build a dog-walking page/, "the Lead re-reads the person's request");
+  assert.match(replanPrompts[0], /Why it failed:/);
+  assert.equal(project.run.plan.tasks[0].title, "Try another way 2");
+  assert.ok(project.messages.some((m) => /revised the plan/.test(m.text ?? "")));
+  assert.equal(project.run.pausedFor, "needs-you", "after the limit, the person is asked as before");
+});

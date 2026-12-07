@@ -471,7 +471,7 @@ function capture() {
 
 function tasksBlock() {
   if (!tv.tasks.length) {
-    return block("Your tasks", h("p", { class: "muted" }, tv.projects.length ? "Nothing waiting on you right now. When the Lead gives you a step (a call, a booking, a decision), it shows up here." : "No projects yet. Start one in the Workspace with one goal."), tv.projects.length ? null : h("button", { type: "button", class: "btn btn-primary", onclick: () => setMode("workspace") }, "Go to the Workspace"));
+    return block("Your tasks", h("p", { class: "muted" }, tv.projects.length ? "Nothing waiting on you right now. When the Lead gives you a step (a call, a booking, a decision), it shows up here." : "No projects yet. Start one in Projects with one goal."), tv.projects.length ? null : h("button", { type: "button", class: "btn btn-primary", onclick: () => setMode("workspace") }, "Go to Projects"));
   }
   return block(
     "Your tasks",
@@ -549,7 +549,7 @@ function whatNow() {
       : s?.kind === "project"
         ? [h("button", { type: "button", class: "btn btn-primary", onclick: () => openWorkspaceProject(s.folder) }, "Open the project")]
         : s
-          ? [h("button", { type: "button", class: "btn btn-primary", onclick: () => (s.title.startsWith("Write down") ? viewEl.querySelector(".td-capture")?.focus() : setMode("workspace")) }, s.title.startsWith("Write down") ? "Go to the capture box" : "Go to the Workspace")]
+          ? [h("button", { type: "button", class: "btn btn-primary", onclick: () => (s.title.startsWith("Write down") ? viewEl.querySelector(".td-capture")?.focus() : setMode("workspace")) }, s.title.startsWith("Write down") ? "Go to the capture box" : "Go to Projects")]
           : [];
   const result = s ? h("div", { class: "td-pick", tabindex: "-1" }, h("p", {}, "Try this: ", h("b", {}, s.title)), h("p", { class: "faint" }, s.detail), h("div", { class: "td-task-btns" }, buttons)) : null;
   return block("What should I do now?", h("p", { class: "muted" }, "Say how much time and energy you have, and get one thing to do."), h("div", { class: "td-row" }, minutes, energy, h("button", { type: "button", class: "btn", onclick: pick }, "Pick one for me")), result);
@@ -617,7 +617,7 @@ function progressBlock() {
   const legend = h(
     "p",
     { class: "td-sq-legend" },
-    [["sq-empty", "Not started"], ["sq-active", "In progress"], ["sq-passed", "Passed"], ["sq-failed", "Failed"], ["sq-done", "Project done"], ["sq-note", "Saved note (Simple mode)"]].map(([cls, label]) => h("span", {}, h("span", { class: `td-sq ${cls}`, "aria-hidden": "true" }), label)),
+    [["sq-empty", "Not started"], ["sq-active", "In progress"], ["sq-passed", "Passed"], ["sq-failed", "Failed"], ["sq-done", "Project done"], ["sq-note", "Saved note"]].map(([cls, label]) => h("span", {}, h("span", { class: `td-sq ${cls}`, "aria-hidden": "true" }), label)),
   );
   const list = h(
     "ul",

@@ -38,7 +38,7 @@ To change PART of an existing file (best for small fixes: much cheaper than rewr
 (Several find/replace pairs can go in one rt-edit. Each "find" must appear exactly once in the file.)
 To delete a file: <rt-delete path="name.ext"/>
 To run a command in the project folder (python, py, node, npm, git, openscad or a slicer only): <rt-run>python main.py</rt-run> (export a 3D model: <rt-run>openscad -o model.stl model.scad</rt-run>; a picture of it: <rt-run>openscad -o model.png --imgsize 800,600 --autocenter --viewall model.scad</rt-run>; G-code: <rt-run>prusa-slicer-console --export-gcode --load printer.ini -o model.gcode model.stl</rt-run>)
-Rules: paths are relative to the project folder; never write outside it; no secrets or keys in files; the person approves deletes and commands before they happen. Outside the blocks, say briefly what you changed and why.`;
+Rules: paths are relative to the project folder; never write outside it; no secrets or keys in files; the person approves deletes and commands before they happen; Brain note paths (projects/..., me/...) aren't project files, so never create them; run only commands the task needs (an export, a test), never to look around (the files are shown above). Keep a README under about 150 words: what it is, how to open or use it, what to check; link to other files instead of copying their tables or figures. Outside the blocks, say briefly what you changed and why.`;
 
 /**
  * Added to a Builder's prompt on a fix round (after the Reviewer sent the work back). It's in the

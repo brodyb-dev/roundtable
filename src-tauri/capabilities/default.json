@@ -18,6 +18,8 @@
         { "url": "https://api.x.ai/*" },
         { "url": "https://api.perplexity.ai/*" },
         { "url": "https://api.groq.com/*" },
+        { "url": "https://api.open-meteo.com/*" },
+        { "url": "https://geocoding-api.open-meteo.com/*" },
         { "url": "https://openrouter.ai/*" },
         { "url": "https://api.mistral.ai/*" },
         { "url": "https://api.together.xyz/*" },

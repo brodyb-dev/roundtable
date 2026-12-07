@@ -221,7 +221,7 @@ test("the whiteboard fits a normal goal, drops small words for a longer one, and
   assert.deepEqual(whiteboardLines(""), { lines: [], fits: true });
 });
 
-import { officePhrase, OFFICE_PHRASES } from "../src/lib/workspace/office.js";
+import { officePhrase, guestPhrase, OFFICE_PHRASES } from "../src/lib/workspace/office.js";
 
 test("small talk: a phrase that fits what the seat is doing, from the built-in list", () => {
   assert.ok(OFFICE_PHRASES.run.includes(officePhrase("run", () => 0)));
@@ -318,4 +318,11 @@ test("existing seats keep their office look (the longer color lists don't reshuf
     assert.ok(HAIR_COLORS.slice(0, 7).includes(l.hair), `${role} hair from the first 7`);
     assert.ok(SKIN_TONES.slice(0, 7).includes(l.skin), `${role} skin from the first 7`);
   }
+});
+
+test("visitors say their own lines; one without lines uses the shared visitor lines", () => {
+  const eng = GUESTS.findIndex((g) => g.look.look === "visor"), sheriff = GUESTS.findIndex((g) => g.look.look === "sheriff");
+  assert.ok(GUESTS[eng].lines.includes(guestPhrase(eng, () => 0)));
+  assert.ok(GUESTS[sheriff].lines.includes(guestPhrase(sheriff, () => 0.99)));
+  assert.ok(OFFICE_PHRASES.guest.includes(guestPhrase(GUESTS.findIndex((g) => !g.lines), () => 0)));
 });

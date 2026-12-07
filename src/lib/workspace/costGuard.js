@@ -40,34 +40,39 @@ function costForTokens(modelId, inTok, kind, overrides) {
  * @param {{tasks, seats, promptChars: number, cap: number, overrides?}} p
  * @returns {{ low: number, high: number, unknown: boolean }}  unknown = some model has no known price
  */
-export function estimateRun({ tasks, seats, promptChars = 4000, cap = 3, overrides = {}, asks = false, fixRound = false }) {
+export function estimateRun({ tasks, seats, promptChars = 4000, growthChars = 0, cap = 3, overrides = {}, asks = false, fixRound = false }) {
   let low = 0;
   let high = 0;
   let unknown = false;
-  const add = (modelId, kind, times) => {
-    const c = callCostChars(modelId, promptChars, kind, overrides);
+  const add = (modelId, kind, times, chars = promptChars) => {
+    const c = callCostChars(modelId, chars, kind, overrides);
     if (c === null) unknown = true;
     return (c ?? 0) * times;
   };
   const seatOf = (key) => (seats.find((s) => (s.key ?? s.role) === key) ?? seats.find((s) => s.role === key))?.modelId;
+  let builtSoFar = 0;
   for (const t of tasks) {
     const worker = seatOf(t.seat);
     const role = (seats.find((s) => (s.key ?? s.role) === t.seat) ?? {}).role ?? t.seat;
     const kind = role === "builder" ? "build" : "research";
     const checker = t.checker && t.checker !== "none" ? seatOf(t.checker) : null;
     const rival = t.compareWith ? seatOf(t.compareWith) : null; // a comparison: the second Builder works once too
-    low += add(worker, kind, 1) + add(rival, "build", 1) + add(checker, "review", 1);
-    high += add(worker, kind, cap) + add(rival, "build", 1) + add(checker, "review", cap);
-    if (asks) high += add(worker, "research", 1) + add(worker, kind, 1); // a possible question to a teammate: their answer, then the task again
+    const workChars = growthChars > 0 ? Math.min(role === "builder" ? 60000 : 24000, promptChars + builtSoFar * growthChars) : promptChars;
+    const revChars = growthChars > 0 ? Math.min(24000, promptChars + (builtSoFar + (role === "builder" ? 1 : 0)) * growthChars) : promptChars;
+    low += add(worker, kind, 1, workChars) + add(rival, "build", 1, workChars) + add(checker, "review", 1, revChars);
+    high += add(worker, kind, cap, workChars) + add(rival, "build", 1, workChars) + add(checker, "review", cap, revChars);
+    if (asks) high += add(worker, "research", 1, revChars) + add(worker, kind, 1, workChars); // a possible question to a teammate: their answer, then the task again
+    if (role === "builder") builtSoFar += 1;
   }
-  const summary = add(seatOf("lead"), "summary", 1);
+  const finalChars = growthChars > 0 ? Math.min(24000, promptChars + builtSoFar * growthChars) : promptChars;
+  const summary = add(seatOf("lead"), "summary", 1, finalChars);
   // One task's worth (at most rounds), worked out BEFORE the fix rounds are added: before, it was
   // worked out after, so the fix rounds were counted twice in the high end.
   const perTask = high / Math.max(1, tasks.length);
   // "Run to the end" may add a fix round: a whole-project check, a plan, and about two tasks' work and review.
   // Up to 3 fix rounds (MAX_FIX_ROUNDS in loop.js).
-  if (fixRound && tasks.length) high += 3 * (add(seatOf("lead"), "review", 1) + add(seatOf("lead"), "plan", 1) + 2 * perTask);
-  high += tasks.length * add(seatOf("lead"), "plan", 1) + perTask; // a possible Lead step-in per task, and the extra rounds it can start (about one more task's worth)
+  if (fixRound && tasks.length) high += 3 * (add(seatOf("lead"), "review", 1, finalChars) + add(seatOf("lead"), "plan", 1, finalChars) + 2 * perTask);
+  high += tasks.length * add(seatOf("lead"), "plan", 1, finalChars) + perTask; // a possible Lead step-in per task, and the extra rounds it can start (about one more task's worth)
   return { low: low + summary, high: high + summary, unknown };
 }
 

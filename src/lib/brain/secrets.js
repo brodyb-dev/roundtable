@@ -32,6 +32,31 @@ export function findSecrets(text, knownKeys = []) {
   return [...new Set(found)];
 }
 
+/**
+ * Targeted key/token scanner for Project files (skips generic "password =" demo strings so normal
+ * tutorial code isn't false-flagged, while still catching every real API key, private key, and saved key).
+ */
+export function findKeySecrets(text, knownKeys = []) {
+  const s = String(text ?? "");
+  const found = PATTERNS.filter((p) => p.name !== "a password" && p.re.test(s)).map((p) => p.name);
+  if (knownKeys.some((k) => typeof k === "string" && k.trim().length >= 8 && s.includes(k.trim()))) found.push("one of your saved API keys");
+  return [...new Set(found)];
+}
+
+/** Replace any of the person's saved API keys in `text` before sending project files to a cloud AI. */
+export function redactKnownKeys(text, knownKeys = []) {
+  let out = String(text ?? "");
+  let redacted = false;
+  for (const raw of knownKeys) {
+    const k = typeof raw === "string" ? raw.trim() : "";
+    if (k.length >= 8 && out.includes(k)) {
+      out = out.split(k).join("[REDACTED API KEY]");
+      redacted = true;
+    }
+  }
+  return { text: out, redacted };
+}
+
 /** The plain message shown when a save or proposal is blocked. */
 export function secretMessage(names) {
   return `Not saved: this looks like it contains ${names.join(" and ")}. Keys and passwords never go in the Brain, because its notes are sent to AIs. Remove it and try again.`;

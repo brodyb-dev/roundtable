@@ -129,15 +129,15 @@ function welcome() {
   render(
     card,
     wordmark({ className: "rt-wordmark-lg" }),
-    heading("Your AI team and second brain."),
-    h("p", {}, "Roundtable helps you finish things: a small team of AIs plans and does the work with you, your notes (the Brain) remember what matters, and Home shows the next step. You can still chat with and compare AIs any time."),
-    h("p", {}, h("strong", {}, "How would you like to use AI?"), " Pick any that fit you. You can add more later with + Add an AI."),
+    heading("Your AI team on your own PC."),
+    h("p", {}, "Chat with your favorite AIs side by side, or let a small AI team plan and build projects with you. Your Brain notes remember what matters across runs."),
+    h("p", {}, h("strong", {}, "How would you like to connect?"), " Pick any that fit. You can always add more later."),
     h(
       "div",
       { class: "path-options" },
-      option("local", "Free on this PC", "Ollama runs AI models on your own computer. Private, no account, no cost. Works best with 8 GB of memory or more."),
-      option("subs", "A subscription I already pay for", "Claude Pro/Max, ChatGPT Plus/Pro, a Google account or an Ollama account, through each company's official app."),
-      option("services", "A service with an API key", "ChatGPT, Gemini, Grok, Perplexity, DeepSeek, Groq, OpenRouter, Mistral and more. Some have free tiers; others cost a little per question."),
+      option("local", "Free on this PC", "Run local models through Ollama. Private, free, and no account needed (8 GB RAM or more works best)."),
+      option("subs", "A subscription I already pay for", "Use Claude Pro/Max, ChatGPT Plus/Pro, or an Ollama account through each official app."),
+      option("services", "A service with an API key", "Connect ChatGPT, Gemini, Grok, Perplexity, DeepSeek, Groq, OpenRouter, Mistral, and more. Some have free tiers. Others charge a few cents per question."),
     ),
     note,
     actions({
@@ -179,6 +179,7 @@ async function ollama() {
           onclick: async (e) => {
             e.currentTarget.disabled = true;
             e.currentTarget.textContent = "Starting...";
+            if (state.settings.cloudOnly) await saveSettings({ cloudOnly: false });
             await startOllamaAndWait();
             show("ollama");
           },
@@ -284,7 +285,7 @@ async function model() {
 async function downloadThen(name, installed, status) {
   if (!name) return;
   if (installed.includes(name)) {
-    await saveSettings({ defaultModelId: `ollama:${name}` });
+    await saveSettings({ defaultModelId: `ollama:${name}`, cloudOnly: false });
     return next("model");
   }
   card.querySelectorAll(".wizard-actions button, input").forEach((el) => (el.disabled = true));
@@ -309,7 +310,7 @@ async function downloadThen(name, installed, status) {
       },
       pullController.signal,
     );
-    await saveSettings({ defaultModelId: `ollama:${name}` });
+    await saveSettings({ defaultModelId: `ollama:${name}`, cloudOnly: false });
     await refreshModels();
     announce(`${name} is ready`);
     next("model");

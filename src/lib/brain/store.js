@@ -21,6 +21,7 @@ import { pickNotes } from "./context.js";
 import { meaningMatchesQuick, MAX_MEANING } from "./meaning.js";
 import { planMigration } from "./migrate.js";
 import { MAX_NOTE_BYTES } from "./health.js";
+import { hasPrivateFrontmatter } from "./frontmatter.js";
 
 // ---------- Where the files are ----------
 
@@ -506,7 +507,7 @@ export function editChange(id, patch) {
  */
 export function isPrivateNote(path, text = "") {
   if (/^private\//i.test(path) || /\/private\//i.test(path)) return true;
-  return /^\s*private\s*:\s*(true|yes)\s*$/im.test(String(text).split(/\r?\n/).slice(0, 5).join("\n"));
+  return hasPrivateFrontmatter(text);
 }
 
 function readOrder(path) {

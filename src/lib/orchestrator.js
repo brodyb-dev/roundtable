@@ -107,10 +107,22 @@ export function readJson(text) {
     const start = c.search(/[[{]/); // the first { or [
     const end = Math.max(c.lastIndexOf("}"), c.lastIndexOf("]"));
     if (start === -1 || end <= start) continue;
+    const slice = c.slice(start, end + 1);
     try {
-      return JSON.parse(c.slice(start, end + 1));
+      return JSON.parse(slice);
     } catch {
-      // not valid JSON: try the next candidate
+      // Safe fallback for two common small-model JSON typos: trailing commas and putting a trailing
+      // top-level key like "notes_used" inside the tasks array right before "}]}" instead of after "}]".
+      const repaired = slice
+        .replace(/,\s*([}\]])/g, "$1")
+        .replace(/\}\s*,\s*("(?:notes_used|project_checks)"\s*:\s*\[[^\]]*\])\s*\}\s*\]\s*\}$/, "}], $1}");
+      if (repaired !== slice) {
+        try {
+          return JSON.parse(repaired);
+        } catch {
+          // still invalid: try the next candidate
+        }
+      }
     }
   }
   return null;

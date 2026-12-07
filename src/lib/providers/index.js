@@ -33,6 +33,7 @@ import { cacheKey, getCached, putCached } from "../cache.js";
 import { hasImages, latestHasImages, imageSupport, stripImages, toOllamaMessages, ollamaCanSee } from "./vision.js";
 import { expandFiles } from "../files.js";
 import { withPictureData } from "../pictureStore.js";
+import { measureContext, maskOldObservations } from "../contextBudget.js";
 export { imageSupport } from "./vision.js";
 
 // Which downloaded Ollama models can see pictures, as Ollama last told us
@@ -138,14 +139,17 @@ export async function getAvailableModels(settings, apiKeys) {
   settings ??= await get("settings", {}); // ??= means "only if it's null/undefined"
   apiKeys ??= await getApiKeys();
   let ollamaModels = [];
-  let ollamaRunning = true;
+  let ollamaRunning = false;
   let ollamaError = null;
-  try {
-    ollamaModels = await ollama.listModels();
-    for (const m of ollamaModels) localVision.set(m.name, Boolean(m.canSee));
-  } catch (err) {
-    ollamaRunning = false;
-    ollamaError = err; // e.g. OLLAMA_NOT_RUNNING or OLLAMA_FORBIDDEN
+  if (!settings.cloudOnly || settings.privateMode) {
+    try {
+      ollamaModels = await ollama.listModels();
+      ollamaRunning = true;
+      for (const m of ollamaModels) localVision.set(m.name, Boolean(m.canSee));
+    } catch (err) {
+      ollamaRunning = false;
+      ollamaError = err; // e.g. OLLAMA_NOT_RUNNING or OLLAMA_FORBIDDEN
+    }
   }
   const cliFound = await cli.detectApps(); // which subscription apps are installed
   return {
@@ -244,9 +248,14 @@ export function resolveServedBy(requestedId, reported) {
  *          true = it can't see pictures; "too-large" = they were too big for the service.
  * On Stop, throws AppError ABORTED with `estimatedCostUsd` set (paid models only).
  */
-export async function send({ modelId, messages, system, onToken, onThinking, signal, cacheMode = "off", kind = "chat", qid, category, agentFolder = null }) {
+export async function send({ modelId, messages, system, systemBlocks = null, onToken, onThinking, signal, cacheMode = "off", kind = "chat", qid, category, agentFolder = null, projectId, seat, round }) {
   const model = findModel(modelId);
   if (!model) throw new AppError("UNKNOWN", `Roundtable doesn't know the model "${modelId}".`);
+  const runMeta = {
+    ...(projectId ? { projectId } : {}),
+    ...(seat ? { seat } : {}),
+    ...(Number.isFinite(round) && round > 0 ? { round } : {}),
+  };
 
   const settings = await get("settings", {});
   const overrides = settings.priceOverrides ?? {};
@@ -272,7 +281,7 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
       const imagesDropped = Boolean(saved.imagesDropped);
       const servedBy = saved.servedBy ?? modelId;
       const savedUsd = costFor(servedBy, saved.inputTokens, saved.outputTokens, overrides) ?? 0;
-      await recordUsage({ modelId, servedBy, inTok: 0, outTok: 0, costUsd: 0, cached: true, savedUsd, kind, qid, category });
+      await recordUsage({ modelId, servedBy, inTok: 0, outTok: 0, costUsd: 0, cached: true, savedUsd, kind, qid, category, ...runMeta });
       return { ...saved, servedBy, ms: 0, costUsd: 0, cached: true, refused: false, estimated: false, imagesDropped };
     }
   }
@@ -285,6 +294,13 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
   if (hasImages(messages) && imageSupport(model) === "no") {
     toSend = stripImages(messages);
     imagesDropped = latestHasImages(messages);
+  }
+  // F2: deterministic $0 observation masking when a multi-turn conversation reaches >= 55% of the model's context window.
+  if (toSend.length > 4) {
+    const localCtx = model.provider === "ollama" ? await localContextSize() : 16384;
+    if (measureContext({ system, messages: toSend, modelId, localCtx }).shouldMask) {
+      toSend = maskOldObservations(toSend, { keepRecent: 4 });
+    }
   }
 
   // Keep the text written so far, so Stop can estimate what it cost.
@@ -320,7 +336,7 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
       const apiKeys = await getApiKeys();
       const apiKey = apiKeys[model.provider]?.trim();
       const provider = model.provider === "claude" ? claude : deepseek;
-      result = await provider.chatStream({ apiKey, model: modelId, messages: toSend, system, onToken: collect, onThinking: collectThinking, signal });
+      result = await provider.chatStream({ apiKey, model: modelId, messages: toSend, system, ...(model.provider === "claude" && systemBlocks ? { systemBlocks } : {}), onToken: collect, onThinking: collectThinking, signal });
     }
   } catch (err) {
     if (err?.code !== "ABORTED") logEvent("error", `ai:${modelId}`, `${err?.code ?? ""} ${err?.message ?? err}${err?.cause?.message ? ` (cause: ${err.cause.message})` : ""}`);
@@ -330,7 +346,7 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
       // Paid APIs charge for the question they read and the words written before Stop, a dropped
       // connection or a server error part-way through. Record an estimate so Usage stays honest.
       const est = estimateStoppedCost(modelId, messages, system, partial + partialThinking, overrides);
-      await recordUsage({ modelId, servedBy: modelId, inTok: est.inTok, outTok: est.outTok, costUsd: est.costUsd, estimated: true, kind, qid, category });
+      await recordUsage({ modelId, servedBy: modelId, inTok: est.inTok, outTok: est.outTok, costUsd: est.costUsd, estimated: true, kind, qid, category, ...runMeta });
       err.estimatedCostUsd = est.costUsd;
     }
     throw err;
@@ -352,7 +368,7 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
   const priceUnknown = costUsd == null && model.kind !== "local" && !model.subscription;
   const estimated = Boolean(priceFor(priceId, overrides)?.estimate || result.tokensEstimated || priceUnknown);
   // ms: how long the answer took (v1.0.3, for "Answers by AI" on the Usage page).
-  await recordUsage({ modelId, servedBy: usageId, inTok: result.inputTokens, outTok: result.outputTokens, costUsd: costUsd ?? 0, estimated, priceUnknown: priceUnknown || undefined, kind, qid, category, ms: Number.isFinite(result.ms) ? Math.round(result.ms) : undefined, ...(cache.cacheReadTokens ? { cacheReadTok: cache.cacheReadTokens, promptCacheSavedUsd } : {}) });
+  await recordUsage({ modelId, servedBy: usageId, inTok: result.inputTokens, outTok: result.outputTokens, costUsd: costUsd ?? 0, estimated, priceUnknown: priceUnknown || undefined, kind, qid, category, ...runMeta, ms: Number.isFinite(result.ms) ? Math.round(result.ms) : undefined, ...(cache.cacheReadTokens ? { cacheReadTok: cache.cacheReadTokens, promptCacheSavedUsd } : {}) });
 
   const answer = {
     text: result.text,
@@ -368,6 +384,9 @@ export async function send({ modelId, messages, system, onToken, onThinking, sig
     subscription: Boolean(model.subscription), // shown as "Your plan" instead of a price
     thinking: result.thinking || "", // the AI's reasoning, when it shares it ("Show thinking")
     imagesDropped,
+    cacheReadTokens: cache.cacheReadTokens,
+    cacheWriteTokens: cache.cacheWriteTokens,
+    promptCacheSavedUsd,
   };
   if (key && !answer.refused) {
     await putCached(key, { text: answer.text, thinking: answer.thinking || undefined, inputTokens: answer.inputTokens, outputTokens: answer.outputTokens, servedBy, reportedModel, imagesDropped: imagesDropped || undefined });

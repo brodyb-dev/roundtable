@@ -9,7 +9,7 @@
 // In the board in Chat every message is a Team task: the Manager plans first.
 
 import { h, icon, render, announce } from "./dom.js";
-import { state, on, activeChat, currentChatModelId, saveChats, usableModels, saveSettings } from "../state.js";
+import { state, on, activeChat, currentChatModelId, saveChats, usableModels, saveSettings, setMode } from "../state.js";
 import { mentionTargets, mentionAtCursor, mentionMenu, parseMentions } from "../lib/mentions.js";
 import { sortFiles, pictureSrc, filesBlock, looksBinary, fileKind, documentTextCheck, MAX_IMAGES, ACCEPT_ATTRIBUTE } from "../lib/files.js";
 import { extractDocumentText } from "../lib/documents.js";
@@ -35,6 +35,7 @@ import { projectFolder } from "../lib/brain/projects.js";
 import { toApiMessages } from "../lib/chats.js";
 import { expandSkill, matchSkills, skillFileText } from "../lib/brain/skills.js";
 import { slug } from "../lib/brain/paths.js";
+import { measureContext, compactChatMessages } from "../lib/contextBudget.js";
 
 const SYMBOL_HELP = [
   { symbol: "*", text: "Repeat last question" },
@@ -45,7 +46,7 @@ const SYMBOL_HELP = [
 
 let hintLine; // the "Press Enter to send" line
 let textarea, sendBtn, modelBtn, personaSelect, helpBtn, promptsBtn, attachBtn, fileInput, toRow, toLabel, routeEl, hint, form, wrap;
-let snapBtn, picBtn, sendCostEl, brainLine;
+let snapBtn, picBtn, sendCostEl, brainLine, contextBadge, compactBtn, compareChip;
 let brainTimer = null;
 let brainTokens = 0; // about how many tokens the previewed Brain notes add (counted in the "about $" estimate)
 let brainAsked = ""; // chat id + text the shown notes were picked for (a newer answer for older text is dropped)
@@ -63,7 +64,7 @@ let teamCheck = () => false; // is the open chat a Team chat? (set by chatTeam.j
 let teamEnter = () => {}; // turns the open chat into a Team chat (set by chatTeam.js)
 let teamLeave = () => {}; // back to a normal chat (set by chatTeam.js)
 let teamSendCost = () => null; // what Send costs in an idle Team chat, e.g. "~$0.001" (set by chatTeam.js)
-let soloBtn, teamBtn, modeSwitch; // the Solo | Team switch (Chat only)
+let soloBtn, compareBtn, teamBtn, modeSwitch; // the Solo | Compare | Team switch (Chat & Compare)
 
 /**
  * chatTeam.js tells the message box how to know, start and leave team mode (no import loop),
@@ -78,6 +79,22 @@ export function setTeamCheck(isTeam, enter, leave, sendCost) {
   if (enter) teamEnter = enter;
   if (leave) teamLeave = leave;
   if (sendCost) teamSendCost = sendCost;
+}
+
+/** Switch between Solo chat, side-by-side Compare, and Team chat, keeping any draft text and attachments. */
+async function pickAnswerMode(mode) {
+  if (state.streaming) return tell("Wait for the answer to finish, or press Stop, before switching modes.");
+  if (mode === "compare") {
+    if (state.mode === "compare") return;
+    setMode("compare");
+    tell("Compare mode: ask 2 or more AIs side by side. Your text is still in the message box.", false);
+    refresh();
+    textarea.focus();
+    return;
+  }
+  if (state.mode !== "chat") setMode("chat");
+  await pickTeamMode(mode === "team");
+  textarea.focus();
 }
 
 /** The Solo | Team switch: Solo = one AI answers; Team = the Manager plans and hands work to agents. */
@@ -179,15 +196,19 @@ export function initComposer(container, onSend) {
 
   toLabel = h("span", { class: "to-label" }, "Sending to");
   routeEl = h("span", { class: "route-note", hidden: true });
+  contextBadge = h("span", { class: "ctx-gauge", hidden: true });
+  compactBtn = h("button", { type: "button", class: "btn-text ctx-compact-btn", hidden: true, title: "Condense older turns into a short pinned summary ($0, keeps your last 4 messages and file paths)", onclick: () => shrinkChatContext() }, "Summarize & shrink context");
+  compareChip = h("button", { type: "button", class: "btn-text ctx-compare-chip", hidden: true, title: "Ask for a short trade-off table of 2 approaches before changing anything", onclick: () => insertCompareStarter() }, "Weigh 2 approaches");
   // Made once (not on every redraw), so keyboard focus stays on it after a click.
   planCheck = h("input", { type: "checkbox" });
   planCheck.addEventListener("change", () => saveSettings({ showTeamPlan: planCheck.checked }));
   planCheckLabel = h("label", { class: "model-check plan-check", hidden: true, title: "Same as Settings > Agents > Show the Manager's plan before running" }, planCheck, h("span", {}, "Show the plan first"));
-  // Solo | Team: made once too, for the same reason. aria-pressed tells screen readers which is on.
-  soloBtn = h("button", { type: "button", title: "One AI answers", onclick: () => pickTeamMode(false) }, "Solo");
-  teamBtn = h("button", { type: "button", title: "The Manager plans the task and hands it to agents", onclick: () => pickTeamMode(true) }, "Team");
-  modeSwitch = h("div", { class: "segmented team-switch", role: "group", "aria-label": "Solo or Team" }, soloBtn, teamBtn);
-  toRow = h("div", { class: "composer-to" }, modeSwitch, toLabel, modelBtn, personaSelect, routeEl, planCheckLabel);
+  // Solo | Compare | Team: made once too, for the same reason. aria-pressed tells screen readers which is on.
+  soloBtn = h("button", { type: "button", title: "One AI answers", onclick: () => pickAnswerMode("solo") }, "Solo");
+  compareBtn = h("button", { type: "button", title: "Ask 2 or more AIs side by side", onclick: () => pickAnswerMode("compare") }, "Compare");
+  teamBtn = h("button", { type: "button", title: "The Manager plans the task and hands it to agents", onclick: () => pickAnswerMode("team") }, "Team");
+  modeSwitch = h("div", { class: "segmented team-switch", role: "group", "aria-label": "Answer mode" }, soloBtn, compareBtn, teamBtn);
+  toRow = h("div", { class: "composer-to" }, modeSwitch, toLabel, modelBtn, personaSelect, routeEl, planCheckLabel, contextBadge, compactBtn, compareChip);
   attachRow = h("ul", { class: "attach-row", "aria-label": "Files and pictures to send", hidden: true });
   // The text box first, so Tab reaches it before the tools (CSS puts the tools on its left).
   form = h("form", { class: "composer", "aria-label": "Message box" }, textarea, attachBtn, snapBtn, picBtn, promptsBtn, helpBtn, sendCostEl, sendBtn, fileInput);
@@ -520,10 +541,11 @@ function refresh() {
   // Model button: chat only (Compare/Blind choose models per column; Team shows the Manager's model in its card).
   modelBtn.hidden = !isChat || team;
   personaSelect.hidden = team;
-  // Solo | Team: Chat only (Compare and Blind test have no team mode).
-  modeSwitch.hidden = !isChat;
-  soloBtn.setAttribute("aria-pressed", String(!team));
-  teamBtn.setAttribute("aria-pressed", String(team));
+  // Solo | Compare | Team: shown in both Chat and Compare so you can switch freely and keep your draft.
+  modeSwitch.hidden = !["chat", "compare"].includes(state.mode);
+  soloBtn.setAttribute("aria-pressed", String(isChat && !team));
+  compareBtn.setAttribute("aria-pressed", String(state.mode === "compare"));
+  teamBtn.setAttribute("aria-pressed", String(isChat && team));
   toLabel.hidden = team; // in Team mode the switch already says where the message goes
   // The keyboard hint is only needed before the first message.
   hintLine.hidden = Boolean((isChat && activeChat()?.messages?.length) || team);
@@ -594,6 +616,25 @@ function refresh() {
     sendCostEl.title = sendCostEl.textContent ? "Estimate for this message: your text plus a typical answer" : "";
   }
 
+  // F2 + U1 + U3: live context budget gauge, "Summarize & shrink context" chip, and "Compare 2 approaches first" starter.
+  const chat = isChat ? activeChat() : null;
+  const msgs = chat?.messages ?? [];
+  if (contextBadge) {
+    const showGauge = isChat && !team && (msgs.length > 0 || pendingFiles.length > 0);
+    if (showGauge) {
+      const m = measureContext({ messages: msgs, draft: textarea.value, files: pendingFiles, modelId: model?.id, extraTokens: brainTokens });
+      contextBadge.hidden = false;
+      contextBadge.className = `ctx-gauge is-${m.level}`;
+      contextBadge.textContent = `Context ${m.label}`;
+      contextBadge.title = `About ${formatCount(m.tokens)} of ${formatCount(m.window)} tokens (${m.pct}%)${m.shouldMask ? ". Older bulky outputs are masked automatically ($0)." : ""}`;
+      if (compactBtn) compactBtn.hidden = state.streaming || (msgs.length < 6 && !m.shouldCompact);
+    } else {
+      contextBadge.hidden = true;
+      if (compactBtn) compactBtn.hidden = true;
+    }
+  }
+  if (compareChip) compareChip.hidden = !isChat || team || state.streaming || msgs.length === 0 || msgs.length > 2 || Boolean(textarea.value.trim());
+
   scheduleBrainPreview(empty);
 
   // Token meter: warn about long messages (rough estimate: 4 characters per token).
@@ -607,6 +648,28 @@ function refresh() {
   } else {
     hint.hidden = true;
   }
+}
+
+/** U1: condense older turns in the open chat into a pinned summary card ($0, keeps last 4 turns & file paths). */
+async function shrinkChatContext() {
+  const chat = activeChat();
+  if (!chat || state.streaming) return;
+  const res = compactChatMessages(chat.messages, { keepRecent: 4 });
+  if (!res) return tell("This chat is short enough already (nothing to compact yet).");
+  chat.compactedHistory = [...(chat.compactedHistory ?? []), { at: new Date().toISOString(), count: res.olderCount }];
+  chat.messages = res.messages;
+  chat.updatedAt = new Date().toISOString();
+  await saveChats();
+  emit("activeChat");
+  tell(`Compacted ${res.olderCount} earlier messages into a pinned summary (saved about ${formatCount(res.savedTokens)} tokens, $0).`);
+}
+
+/** U3: insert a crisp two-approach trade-off starter into the message box. */
+function insertCompareStarter() {
+  textarea.value = "Compare 2 practical approaches for this goal in a short trade-off table (Pros, Cons, Risk, Effort) before making any changes:\n";
+  autoGrow();
+  refresh();
+  textarea.focus();
 }
 
 /** Open the model picker from the composer (also Ctrl+M). */

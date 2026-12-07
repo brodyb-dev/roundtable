@@ -43,6 +43,8 @@
           "https://api.x.ai",
           "https://api.perplexity.ai",
           "https://api.groq.com",
+          "https://api.open-meteo.com",
+          "https://geocoding-api.open-meteo.com",
           "https://openrouter.ai",
           "https://api.mistral.ai",
           "https://api.together.xyz",

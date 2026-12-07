@@ -19,10 +19,11 @@
 
 import {
   A, B, WALL, DESKS, LEAD, DOOR, TRAY, TRAY_STAND, BREAK_SPOTS, WALLS, route, along, pathLength, walkable, roomOf,
-  seatPlaces, seatOfDesk, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary, hiddenBehind, whiteboardLines, officePhrase, projectTalk, GUESTS, tokenBoard, failedChecks, BRAIN_SHELF, nodAt, shouldDrawOfficeFrame, lifelineMarks, COUCH_BACK, COUCH_FRONT,
+  seatPlaces, seatOfDesk, lookFor, seatActivity, runSnapshot, handoffs, deskNotes, awaySummary, hiddenBehind, whiteboardLines, officePhrase, guestPhrase, projectTalk, GUESTS, tokenBoard, failedChecks, BRAIN_SHELF, nodAt, shouldDrawOfficeFrame, lifelineMarks, COUCH_BACK, COUCH_FRONT,
   advanceAlong, facesAway, tokenSparkline, planBoard, TASK_STATE_WORDS, BURN_POINTS, AI_COLORS, aiFamily, createGuestState, stepGuest, doorFadeAlpha } from "../lib/workspace/office.js";
 import { seatKey } from "../lib/workspace/seats.js";
 import { state, on } from "../state.js";
+import { weatherNow, weatherLine } from "../lib/weather.js";
 
 const W = 432, H = 243;
 const OX = 11 + B, OY = 36;
@@ -70,15 +71,19 @@ function line(c, a, b, col) {
   for (let n = 0; n < 1500; n++) { c.fillRect(x0, y0, 1, 1); if (x0 === x1 && y0 === y1) break; const e2 = 2 * err; if (e2 >= dy) { err += dy; x0 += sx; } if (e2 <= dx) { err += dx; y0 += sy; } }
 }
 const OUTL = "rgba(24,28,40,0.78)"; // dark outlines give the furniture its 3D, drawn look
-function isoBox(c, x, y, z, w, d, h, top, left, right, out = OUTL) {
-  const t = [P(x, y, z + h), P(x + w, y, z + h), P(x + w, y + d, z + h), P(x, y + d, z + h)];
-  fillPoly(c, [P(x, y + d, z), P(x + w, y + d, z), t[2], t[3]], left);
-  fillPoly(c, [P(x + w, y, z), P(x + w, y + d, z), t[2], t[1]], right);
+// A corner whose x + y is odd sits on a half pixel: the outline rounds it, the fill doesn't, so the fill pokes
+// a pixel past the dark border (and leaves gaps under it). snap rounds the fill's corners the same way.
+const snapY = (pts) => pts.map((p) => ({ x: p.x, y: Math.round(p.y) }));
+function isoBox(c, x, y, z, w, d, h, top, left, right, out = OUTL, snap = false) {
+  const Q = snap ? (...a) => snapY([P(...a)])[0] : P;
+  const t = [Q(x, y, z + h), Q(x + w, y, z + h), Q(x + w, y + d, z + h), Q(x, y + d, z + h)];
+  fillPoly(c, [Q(x, y + d, z), Q(x + w, y + d, z), t[2], t[3]], left);
+  fillPoly(c, [Q(x + w, y, z), Q(x + w, y + d, z), t[2], t[1]], right);
   fillPoly(c, t, top);
   if (!out) return;
   line(c, t[0], t[1], out); line(c, t[1], t[2], out); line(c, t[2], t[3], out); line(c, t[3], t[0], out);
-  line(c, P(x, y + d, z), P(x + w, y + d, z), out); line(c, P(x + w, y + d, z), P(x + w, y, z), out);
-  line(c, P(x, y + d, z), t[3], out); line(c, P(x + w, y + d, z), t[2], out); line(c, P(x + w, y, z), t[1], out);
+  line(c, Q(x, y + d, z), Q(x + w, y + d, z), out); line(c, Q(x + w, y + d, z), Q(x + w, y, z), out);
+  line(c, Q(x, y + d, z), t[3], out); line(c, Q(x + w, y + d, z), t[2], out); line(c, Q(x + w, y, z), t[1], out);
 }
 const onBackWall = (x1, x2, z1, z2) => [P(x1, 0, z1), P(x2, 0, z1), P(x2, 0, z2), P(x1, 0, z2)];
 const onLeftWall = (y1, y2, z1, z2) => [P(0, y1, z1), P(0, y2, z1), P(0, y2, z2), P(0, y1, z2)];
@@ -1035,7 +1040,9 @@ class Office {
       if (this.guest.state === "visiting" && !this.guest.pts) here.push("guest");
       const k = here[Math.floor(Math.random() * here.length)];
       // Half the time they talk about the project itself (from its plan; no AI call), otherwise small talk.
-      const talk = k === "guest" ? officePhrase("guest", Math.random) : (Math.random() < 0.5 && projectTalk(this.project, k, Math.random)) || officePhrase(this.activity[k]?.tone, Math.random);
+      const wx = weatherNow(state.settings); // real outside weather (Settings > Appearance), else null
+      const idle = (this.activity[k]?.tone ?? "wait") === "wait";
+      const talk = k === "guest" ? guestPhrase(this.guest.index, Math.random) : (wx && idle && Math.random() < 0.3 && weatherLine(wx)) || (Math.random() < 0.5 && projectTalk(this.project, k, Math.random)) || officePhrase(this.activity[k]?.tone, Math.random);
       if (k) this.chatSay = { key: k, text: talk, until: this.clock + 3.5 };
       this.chatNext = this.clock + 10 + Math.random() * 10;
     }
@@ -1261,9 +1268,9 @@ class Office {
     add(248, 6, 2, () => { const [ft, fl, fr] = this.day ? ["#e2e7ee", "#c9d1dc", "#aab4c3"] : ["#b8c1cf", "#9aa4b4", "#7e8899"]; isoBox(c, 240, 0, 0, 16, 12, 32, ft, fl, fr); /* theme-aware solid steel faces */ line(c, P(240, 12, 20), P(256, 12, 20), "#8d94a3"); line(c, P(243, 12, 24), P(243, 12, 30), "#6f7685"); line(c, P(243, 12, 8), P(243, 12, 17), "#6f7685"); const mg = P(250, 12, 26); px(c, "#ffd23f", mg.x, mg.y, 2, 2); px(c, "#ff5fa2", mg.x + 3, mg.y + 4, 2, 2); });
     // the couch: back, seat cushions and the far arm first; the near arm is its own item, drawn after
     // anyone sitting on the couch (one item for the whole couch put it all behind or all in front of them)
-    add(198, 55, 2, () => { isoBox(c, 193, 40, 0, 3, 30, 13, "#7fd0cd", "#62b4b1", "#4a9490"); isoBox(c, 196, 43, 0, 7, 24, 5, "#6cc0bd", "#57a8a5", "#4a9490"); line(c, P(196, 55, 5), P(203, 55, 5), "#3f8784"); isoBox(c, 193, 40, 0, 10, 3, 9, "#7fd0cd", "#62b4b1", "#4a9490"); }, COUCH_BACK);
-    add(198, 68, 2, () => isoBox(c, 193, 67, 0, 10, 3, 9, "#7fd0cd", "#62b4b1", "#4a9490"), COUCH_FRONT);
-    add(218, 56, 2, () => { isoBox(c, 212, 49, 0, 12, 14, 5, "#f2cf8f", "#e0b974", "#c9a05c"); const m = P(217, 55, 5); px(c, "#e9e9ee", m.x, m.y - 2, 2, 2); });
+    add(198, 55, 2, () => { isoBox(c, 193, 40, 0, 3, 30, 13, "#7fd0cd", "#62b4b1", "#4a9490", OUTL, true); isoBox(c, 196, 43, 0, 7, 24, 5, "#6cc0bd", "#57a8a5", "#4a9490", OUTL, true); line(c, P(196, 55, 5), P(203, 55, 5), "#3f8784"); isoBox(c, 193, 40, 0, 10, 3, 9, "#7fd0cd", "#62b4b1", "#4a9490", OUTL, true); }, COUCH_BACK);
+    add(198, 68, 2, () => isoBox(c, 193, 67, 0, 10, 3, 9, "#7fd0cd", "#62b4b1", "#4a9490", OUTL, true), COUCH_FRONT);
+    add(218, 56, 2, () => { isoBox(c, 212, 49, 0, 12, 14, 5, "#f2cf8f", "#e0b974", "#c9a05c", OUTL, true); const m = P(217, 55, 5); px(c, "#e9e9ee", m.x, m.y - 2, 2, 2); });
     // the dining table, and its chairs while nobody sits on them
     add(239, 104, 2, () => { for (const [x, y] of [[229, 99], [248, 99], [229, 108], [248, 108]]) isoBox(c, x, y, 0, 1.5, 1.5, 7, "#8d94a3", "#6f7685", "#6f7685", null); isoBox(c, 228, 98, 7, 22, 12, 2, "#f2cf8f", "#e0b974", "#c9a05c"); const b2 = P(239, 104, 9); px(c, "#e9e9ee", b2.x - 3, b2.y - 1, 6, 2); px(c, "#e2574c", b2.x - 2, b2.y - 2, 2, 1); px(c, "#f2c94c", b2.x, b2.y - 2, 2, 1); });
     for (const spot of BREAK_SPOTS.filter((x) => x.face === "b")) if (!this.taken.has(spot)) add(spot.x, spot.y, 2, () => { chairSeat(c, spot); chairBack(c, spot); });
@@ -1333,24 +1340,49 @@ class Office {
     { const b1 = P(204, 86, 11.4), b2 = P(204, 89, 11.4); px(c, "#ff4a4a", b1.x, b1.y, 2, 1); px(c, "#ffd23f", b2.x, b2.y, 2, 1); }
   }
 
+  /** Crisp isometric keyboard (snapped 2:1 edges, two keycap rows) + mouse on a desk pad. */
+  keyboard(c, x, y, z = 10, { rgb = false, pad = true } = {}) {
+    const Q = (...a) => snapY([P(...a)])[0];
+    // 10 x 4 chassis with even parity so all four corners land on exact pixels (never pinched or fish-shaped).
+    isoBox(c, x, y, z, 10, 4, 0.9, "#464e60", "#272c38", "#1c202a", null, true);
+    line(c, Q(x, y + 4, z), Q(x + 10, y + 4, z), "#151822");
+    line(c, Q(x + 10, y, z), Q(x + 10, y + 4, z), "#151822");
+    // Two tidy keycap rows across the top face (rainbow glow for the Builder).
+    const glow = ["#ff5f5f", "#ffb84d", "#ffe066", "#5fe08a", "#5fb4ff", "#b58cff"];
+    for (let i = 0; i < 8; i += 2) {
+      const k1 = P(x + 1.4 + i, y + 1.1, z + 1);
+      px(c, rgb ? glow[((i >> 1) + (this.frame >> 2)) % glow.length] : "#8d96ab", k1.x, k1.y);
+      const k2 = P(x + 1.4 + i, y + 2.6, z + 1);
+      px(c, rgb ? glow[((i >> 1) + 2 + (this.frame >> 2)) % glow.length] : (i === 2 || i === 4 ? "#9ea7bc" : "#7b8499"), k2.x, k2.y);
+    }
+    // Mouse pad + mouse beside the keyboard, with a clean wood gap between them.
+    const mx = x + 11, my = y;
+    if (pad) fillPoly(c, snapY([P(mx, my, z), P(mx + 4, my, z), P(mx + 4, my + 4, z), P(mx, my + 4, z)]), "#242934");
+    isoBox(c, mx + 1, my + 0.5, z, 2, 3, 0.9, "#697387", "#3f4657", "#2b303e", null, true);
+    const wheel = P(mx + 2, my + 1.3, z + 1);
+    px(c, "#d2d9e6", wheel.x, wheel.y);
+  }
+
   /** A desk whose person faces the back wall (the row under the windows, and the pod's back row). */
   desk(c, d, k) {
+    const role = k ? this.seats.find((s) => seatKey(s) === k)?.role : null;
     isoBox(c, d.x, d.y, 0, 2, 12, 8, C.leg, C.legS, C.legS); isoBox(c, d.x + 22, d.y, 0, 2, 12, 8, C.leg, C.legS, C.legS);
     isoBox(c, d.x, d.y, 8, 24, 12, 2, C.deskTop, C.deskTopR, "#c9a05c");
     isoBox(c, d.x + 11, d.y + 2, 10, 2, 1, 1, "#3a3f4c", "#2b2f3a", "#2b2f3a", null);
     isoBox(c, d.x + 5, d.y + 1.5, 11, 14, 1.5, 9, "#3a4052", "#2b3040", "#232838");
-    fillPoly(c, [P(d.x + 7, d.y + 6.5, 10), P(d.x + 17, d.y + 6.5, 10), P(d.x + 17, d.y + 8.5, 10), P(d.x + 7, d.y + 8.5, 10)], "#4a5060");
+    this.keyboard(c, d.x + 4, d.y + 6, 10, { rgb: role === "builder" });
     this.screen(c, d, k);
     if (!k) return;
     this.noteOnDesk(c, d.x + 20, d.y + 7, 10, k);
-    this.ornaments(c, d, k, { right: P(d.x + 21, d.y + 5, 10), left: P(d.x + 3, d.y + 6, 10), keysY: d.y + 7.5 });
+    this.ornaments(c, d, k, { right: P(d.x + 21, d.y + 4, 10), glass: P(d.x + 22, d.y + 9, 10), left: P(d.x + 3, d.y + 6, 10), keysY: d.y + 6.5 });
   }
 
   /** A pod desk whose person faces the room: the monitor's back is to you, a divider behind it. */
   deskF(c, d, k) {
+    const role = k ? this.seats.find((s) => seatKey(s) === k)?.role : null;
     isoBox(c, d.x, d.y, 0, 2, 12, 8, C.leg, C.legS, C.legS); isoBox(c, d.x + 22, d.y, 0, 2, 12, 8, C.leg, C.legS, C.legS);
     isoBox(c, d.x, d.y, 8, 24, 12, 2, C.deskTop, C.deskTopR, "#c9a05c");
-    fillPoly(c, [P(d.x + 7, d.y + 2, 10), P(d.x + 17, d.y + 2, 10), P(d.x + 17, d.y + 4, 10), P(d.x + 7, d.y + 4, 10)], "#4a5060");
+    this.keyboard(c, d.x + 4, d.y + 2, 10, { rgb: role === "builder" });
     isoBox(c, d.x + 11, d.y + 8, 10, 2, 1, 1, "#3a3f4c", "#2b2f3a", "#2b2f3a", null);
     isoBox(c, d.x + 5, d.y + 8.5, 11, 14, 1.5, 9, "#3a4052", "#2b3040", "#232838");
     const a = k ? this.activity[k] : null, led = P(d.x + 12, d.y + 10, 13);
@@ -1358,7 +1390,7 @@ class Office {
     isoBox(c, d.x, d.y + 11.5, 10, 24, 1, 7, "#8a93a6", "#6f788b", "#636b7d"); // the pod's divider
     if (!k) return;
     this.noteOnDesk(c, d.x + 20, d.y + 3, 10, k);
-    this.ornaments(c, d, k, { right: P(d.x + 21, d.y + 3, 10), left: P(d.x + 3, d.y + 3, 10), keysY: d.y + 3 });
+    this.ornaments(c, d, k, { right: P(d.x + 21, d.y + 3, 10), glass: P(d.x + 22, d.y + 8, 10), left: P(d.x + 3, d.y + 3, 10), keysY: d.y + 2.5 });
   }
 
   /**
@@ -1373,13 +1405,11 @@ class Office {
     if (role === "builder") {
       px(c, "#2b2f3a", l.x - 2, l.y - 5, 5, 1); px(c, "#2b2f3a", l.x - 3, l.y - 4, 1, 3); px(c, "#2b2f3a", l.x + 3, l.y - 4, 1, 3);
       px(c, "#3b404c", l.x - 4, l.y - 2, 2, 3); px(c, "#3b404c", l.x + 3, l.y - 2, 2, 3); px(c, "#38bdf8", l.x - 4, l.y - 1); px(c, "#38bdf8", l.x + 4, l.y - 1);
-      const glow = ["#ff5f5f", "#ffb84d", "#ffe066", "#5fe08a", "#5fb4ff", "#b58cff"];
-      for (let i = 0; i < 9; i++) { const q = P(d.x + 8 + i, o.keysY + 0.5, 10.2); px(c, glow[(i + (this.frame >> 2)) % glow.length], q.x, q.y); }
       px(c, "#5fbf4a", r.x - 2, r.y - 2, 3, 2); px(c, "#5fbf4a", r.x, r.y - 4, 1, 2); px(c, "#5fbf4a", r.x, r.y - 4, 2, 1); px(c, "#d9a05b", r.x + 2, r.y - 1, 2, 2); px(c, "#d9a05b", r.x + 3, r.y - 2);
     } else if (role === "reviewer") {
       px(c, "#b45a3c", l.x - 3, l.y - 2, 6, 2); px(c, "#3c6db4", l.x - 3, l.y - 4, 5, 2); px(c, "#3c9a5f", l.x - 2, l.y - 6, 5, 2); px(c, "#e9e3d6", l.x - 3, l.y - 2, 1, 2);
       px(c, "#6b4a2e", r.x - 1, r.y - 7, 5, 6); px(c, "#9fd3ff", r.x, r.y - 6, 3, 2); px(c, "#5fbf4a", r.x, r.y - 4, 3, 2); px(c, "#f4d35e", r.x + 2, r.y - 6);
-      const th = this.events.thump.t, wob = th >= 0 ? (Math.floor(th * 14) % 2 ? -1 : 1) : 0, g = { x: r.x - 5, y: r.y + 1 }; // the glass of water that ripples now and then
+      const th = this.events.thump.t, wob = th >= 0 ? (Math.floor(th * 14) % 2 ? -1 : 1) : 0, g = o.glass ?? { x: r.x - 5, y: r.y + 1 }; // the glass of water that ripples now and then
       px(c, "#cfe3f0", g.x - 2, g.y - 6, 1, 6); px(c, "#cfe3f0", g.x + 2, g.y - 6, 1, 6); px(c, "#cfe3f0", g.x - 2, g.y - 1, 5, 1);
       px(c, "#5d93c2", g.x - 1, g.y - 4, 3, 3); px(c, "#a9d2ee", g.x - 1 + (wob > 0 ? 1 : 0), g.y - 4 + (wob < 0 ? 1 : 0), wob ? 2 : 3, 1);
     } else {
@@ -1437,22 +1467,54 @@ class Office {
     if (this.leadKey) this.noteOnDesk(c, d.x + 16, d.y + 7, 10, this.leadKey);
   }
 
-  /** The Lead's bookshelf against the side wall: a frame, three shelves of books, outlined last. */
+  /** The Lead's bookshelf against the side wall: snapped pixel-art frame, three shelves of books, crisp outer border. */
   bookshelf(c) {
-    const [x0, y0, w, d, h] = [1, 4, 6, 24, 28];
-    isoBox(c, x0, y0, 0, w, d, h, "#efe9dc", "#d9cfbb", "#e5dccb", null);
-    fillPoly(c, faceX(x0 + w, y0 + 1, y0 + d - 1, 1, h - 1), "#6b5a45"); // the dark inside, seen between the books
-    const books = [["#4a6fa5", 3], ["#b5523b", 2], ["#5a8f6a", 3], [null, 2], ["#c9a24a", 2], ["#4a6fa5", 3], [null, 1.5], ["#b5523b", 2]]; // muted, with gaps (null)
-    for (const z of [2, 10, 18]) {
-      fillPoly(c, faceX(x0 + w, y0 + 1, y0 + d - 1, z - 1, z), "#e5dccb"); // the shelf board
-      let y = y0 + 2;
-      for (const [col, bw] of books) { if (y + bw > y0 + d - 1) break; if (col) fillPoly(c, faceX(x0 + w, y, y + bw, z, z + 6 - (bw === 2 ? 1 : 0)), col); y += bw + 0.5; }
+    if (!this.bookshelfSprite) {
+      const [x0, y0, w, d, h] = [1, 4, 6, 24, 28];
+      const pad = 2;
+      const ox = Math.floor(P(x0, y0 + d, h).x) - pad;
+      const oy = Math.floor(P(x0, y0, h).y) - pad;
+      const sw = Math.ceil(P(x0 + w, y0, 0).x) - ox + pad + 2;
+      const sh = Math.ceil(P(x0 + w, y0 + d, 0).y) - oy + pad + 2;
+      const sp = document.createElement("canvas");
+      sp.width = sw;
+      sp.height = sh;
+      const g = sp.getContext("2d");
+      g.translate(-ox, -oy);
+      const Q = (...a) => snapY([P(...a)])[0];
+      const fX = (...a) => snapY(faceX(...a));
+      // Outer cabinet frame snapped to integer pixels so faces never drift half a pixel past borders.
+      isoBox(g, x0, y0, 0, w, d, h, "#efe9dc", "#d9cfbb", "#e5dccb", null, true);
+      // Recessed brown interior kept strictly inside the cream frame (no brown pixels touching outer edges).
+      fillPoly(g, fX(x0 + w, y0 + 1.5, y0 + d - 1.5, 1.5, h - 1.5), "#6b5a45");
+      const books = [["#4a6fa5", 3], ["#b5523b", 2], ["#5a8f6a", 3], [null, 2], ["#c9a24a", 2], ["#4a6fa5", 3], [null, 1.5], ["#b5523b", 2]];
+      for (const z of [3, 11, 19]) {
+        fillPoly(g, fX(x0 + w, y0 + 1.5, y0 + d - 1.5, z - 1, z), "#e5dccb"); // shelf plank
+        let y = y0 + 2;
+        for (const [col, bw] of books) { if (y + bw > y0 + d - 1.5) break; if (col) fillPoly(g, fX(x0 + w, y, y + bw, z, z + 6 - (bw === 2 ? 1 : 0)), col); y += bw + 0.5; }
+      }
+      // Interior crease lines between top, side, and front faces (strictly inside the silhouette).
+      const o = OUTL;
+      line(g, Q(x0 + w, y0, h), Q(x0 + w, y0 + d, h), o);
+      line(g, Q(x0, y0 + d, h), Q(x0 + w, y0 + d, h), o);
+      line(g, Q(x0 + w, y0 + d, 0), Q(x0 + w, y0 + d, h), o);
+      // 1-pixel exterior silhouette outline so zero brown or cream pixels ever stick out past the dark border.
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      const img = g.getImageData(0, 0, sw, sh);
+      const data = img.data;
+      const solid = (px2, py2) => px2 >= 0 && py2 >= 0 && px2 < sw && py2 < sh && data[(py2 * sw + px2) * 4 + 3] > 0;
+      const border = [];
+      for (let py2 = 0; py2 < sh; py2++) {
+        for (let px2 = 0; px2 < sw; px2++) {
+          if (solid(px2, py2)) continue;
+          if (solid(px2 - 1, py2) || solid(px2 + 1, py2) || solid(px2, py2 - 1) || solid(px2, py2 + 1)) border.push([px2, py2]);
+        }
+      }
+      g.fillStyle = "#181c28";
+      for (const [bx, by] of border) g.fillRect(bx, by, 1, 1);
+      this.bookshelfSprite = { sp, ox, oy };
     }
-    fillPoly(c, faceX(x0 + w, y0 + 1, y0 + d - 1, h - 2, h - 1), "#e5dccb");
-    const o = OUTL, t = (yy, zz) => P(x0 + w, yy, zz);
-    line(c, t(y0, 0), t(y0, h), o); line(c, t(y0 + d, 0), t(y0 + d, h), o); line(c, t(y0, h), t(y0 + d, h), o); line(c, t(y0, 0), t(y0 + d, 0), o);
-    line(c, P(x0, y0 + d, h), t(y0 + d, h), o); line(c, P(x0, y0 + d, 0), P(x0, y0 + d, h), o); line(c, P(x0, y0 + d, 0), t(y0 + d, 0), o);
-    line(c, P(x0, y0, h), t(y0, h), o); line(c, P(x0, y0, h), P(x0, y0 + d, h), o);
+    c.drawImage(this.bookshelfSprite.sp, this.bookshelfSprite.ox, this.bookshelfSprite.oy);
   }
 
   /**
@@ -1462,18 +1524,19 @@ class Office {
   brainShelf(c, t) {
     const { x: x0, y: y0, w, d, h } = BRAIN_SHELF;
     const fy = y0 + d; // the front, facing the room
-    isoBox(c, x0, y0, 0, w, d, h, "#3a3150", "#2e2742", "#262036", null);
-    fillPoly(c, faceY(x0 + 1, x0 + w - 1, fy, 1, h - 1), "#1b1626"); // the dark inside, seen between the books
+    isoBox(c, x0, y0, 0, w, d, h, "#3a3150", "#2e2742", "#262036", null, true);
+    const fY = (...a) => snapY(faceY(...a)); // half-pixel corners, rounded like the outline
+    fillPoly(c, fY(x0 + 1, x0 + w - 1, fy, 1, h - 1), "#1b1626"); // the dark inside, seen between the books
     const glow = this.shelfGlow && performance.now() < this.shelfGlow.until ? this.shelfGlow : null;
     const pulse = glow ? 0.55 + 0.45 * Math.sin(t * 6) : 0;
     const books = [["#b48cff", 2], ["#9a72e6", 3], [null, 1], ["#c7a8ff", 2], ["#8a62d6", 2], ["#b48cff", 3], [null, 1.5], ["#9a72e6", 2], ["#c7a8ff", 2], ["#8a62d6", 3]]; // Brain violet shades only
     for (const z of [2, 11]) {
-      fillPoly(c, faceY(x0 + 1, x0 + w - 1, fy, z - 1, z), "#4a4066"); // the shelf board
+      fillPoly(c, fY(x0 + 1, x0 + w - 1, fy, z - 1, z), "#4a4066"); // the shelf board
       let x = x0 + 2;
-      for (const [col, bw] of books) { if (x + bw > x0 + w - 1) break; if (col) fillPoly(c, faceY(x, x + bw, fy, z, z + 7 - (bw === 2 ? 1 : 0)), col); x += bw + 0.5; }
+      for (const [col, bw] of books) { if (x + bw > x0 + w - 1) break; if (col) fillPoly(c, fY(x, x + bw, fy, z, z + 7 - (bw === 2 ? 1 : 0)), col); x += bw + 0.5; }
     }
     // In use: the books glow, and a soft pool of the same light spreads on the floor in front.
-    if (glow) { c.globalAlpha = 0.45 * pulse; fillPoly(c, faceY(x0 + 1, x0 + w - 1, fy, 1, h - 1), glow.color); c.globalAlpha = 1; }
+    if (glow) { c.globalAlpha = 0.45 * pulse; fillPoly(c, fY(x0 + 1, x0 + w - 1, fy, 1, h - 1), glow.color); c.globalAlpha = 1; }
     const o = OUTL;
     line(c, P(x0, fy, 0), P(x0 + w, fy, 0), o); line(c, P(x0, fy, h), P(x0 + w, fy, h), o);
     line(c, P(x0, fy, 0), P(x0, fy, h), o); line(c, P(x0 + w, fy, 0), P(x0 + w, fy, h), o);
@@ -1613,6 +1676,9 @@ class Office {
       const up = this.lastTotal !== undefined && tb.total > this.lastTotal ? tb.total - this.lastTotal : 0;
       this.lastTotal = tb.total;
       this.boardKey = boardKey;
+      if (!BURN.has(this.folder) && Array.isArray(this.project?.burnHistory) && this.project.burnHistory.length) {
+        BURN.set(this.folder, this.project.burnHistory.slice(-BURN_POINTS));
+      }
       if (up) BURN.set(this.folder, [...(BURN.get(this.folder) ?? []), up].slice(-BURN_POINTS));
       const span = (cls, text) => Object.assign(document.createElement("span"), { className: cls, textContent: text });
       const track = span("ws-board-track", "");

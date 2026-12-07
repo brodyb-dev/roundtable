@@ -114,22 +114,66 @@ export function maxTokensLimitFrom(message) {
 /** Prompts shorter than this (letters) aren't worth caching: Claude needs about 1,024+ tokens before it caches. */
 export const CACHE_MIN_CHARS = 2000;
 
+/** Minimum static prefix length (chars) before splitting a single-turn Workspace user prompt for caching. */
+export const WORKSPACE_CACHE_MIN_CHARS = 4096;
+
+const DYNAMIC_SPLIT_RE = /\n\n(?=(?:Task \d+:|Your task(?:\s*\(\d+\s+of\s+\d+\))?:|Now do:|Done checks:|Check whether|Reviewer feedback|Previous verdict|The person asks:|Follow-up:|Changes since last review))/;
+
 /**
- * Pure: the system prompt and messages with prompt-cache marks ("cache_control") added.
- * NEW CONCEPT – prompt caching: Claude can keep the start of a prompt for about 5 minutes.
- * The next call that starts with exactly the same text reads it from the cache at
- * a tenth of the price. A mark says "cache everything up to here".
- * - The system prompt (persona, Brain notes, tools) gets a mark when it's long enough.
- * - In a conversation (3+ messages), the newest message gets a mark, so the next
- *   question reuses everything before it.
- * Short one-off prompts get no mark (writing a cache costs a little more than a normal read).
- * @param {string|undefined} system
+ * Pure (F3): split a single long Workspace prompt into a cache-stable static prefix (project files,
+ * outline, boundaries) and a dynamic task/feedback suffix so Claude reuses the cached prefix across
+ * fix rounds, Brain lookups, and teammate questions. Returns null when not worth splitting.
+ */
+export function splitCacheableUserText(text) {
+  const s = String(text ?? "");
+  if (s.length < WORKSPACE_CACHE_MIN_CHARS) return null;
+  const m = DYNAMIC_SPLIT_RE.exec(s);
+  if (!m || m.index < CACHE_MIN_CHARS) return null;
+  const prefix = s.slice(0, m.index).trimEnd();
+  const suffix = s.slice(m.index).trimStart();
+  if (prefix.length < CACHE_MIN_CHARS || !suffix) return null;
+  return { prefix, suffix };
+}
+
+/**
+ * Pure: the system prompt and messages with multi-block prompt-cache marks ("cache_control") added (F3).
+ * - System prompt: accepts either a string or `{ staticPart, dynamicPart }`; caches the static block
+ *   when long enough so dynamic turn notes never bust the cache.
+ * - Single/two-turn Workspace prompts: when a long user prompt has a static files prefix + dynamic task
+ *   suffix, splits it into `[cachedStaticPrefix, dynamicTask]` so follow-ups and fix rounds get ~90% cache hits.
+ * - Multi-turn chats (3+ messages): marks the newest message so the next turn reuses the conversation prefix.
+ * @param {string|{staticPart?: string, dynamicPart?: string}|undefined} system
  * @param {{role: string, content: string|object[]}[]} messages  already in Claude's shape (toClaudeMessages)
  */
 export function withCacheMarks(system, messages) {
   const mark = { type: "ephemeral" };
-  const sys = system && system.length >= CACHE_MIN_CHARS ? [{ type: "text", text: system, cache_control: mark }] : system;
-  if (messages.length < 3) return { system: sys, messages };
+  let sys;
+  if (system && typeof system === "object" && !Array.isArray(system)) {
+    const stat = String(system.staticPart ?? "").trim();
+    const dyn = String(system.dynamicPart ?? "").trim();
+    const blocks = [];
+    if (stat) blocks.push(stat.length >= CACHE_MIN_CHARS ? { type: "text", text: stat, cache_control: mark } : { type: "text", text: stat });
+    if (dyn) blocks.push({ type: "text", text: dyn });
+    sys = blocks.length ? blocks : undefined;
+  } else {
+    sys = system && system.length >= CACHE_MIN_CHARS ? [{ type: "text", text: system, cache_control: mark }] : system;
+  }
+  if (!messages.length) return { system: sys, messages };
+  // Workspace single-turn / 2-turn calls: cache the large static project-files prefix inside the user message.
+  if (messages.length < 3) {
+    const last = messages.at(-1);
+    if (last?.role === "user" && typeof last.content === "string") {
+      const split = splitCacheableUserText(last.content);
+      if (split) {
+        const blocks = [
+          { type: "text", text: split.prefix, cache_control: mark },
+          { type: "text", text: split.suffix },
+        ];
+        return { system: sys, messages: [...messages.slice(0, -1), { ...last, content: blocks }] };
+      }
+    }
+    return { system: sys, messages };
+  }
   const last = messages.at(-1);
   const blocks = typeof last.content === "string" ? [{ type: "text", text: last.content }] : [...last.content];
   if (!blocks.length || (blocks.at(-1).type === "text" && !blocks.at(-1).text)) return { system: sys, messages }; // nothing to mark (an empty text block can't be cached)
@@ -150,14 +194,14 @@ export function withCacheMarks(system, messages) {
  * @returns {Promise<{text: string, inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, ms: number, refused: boolean, servedBy: string}>}
  *   inputTokens counts every input token; cacheReadTokens / cacheWriteTokens say how many of them were read from / written to the prompt cache.
  */
-export async function chatStream({ apiKey, model, messages, system, onToken, onThinking, signal }) {
+export async function chatStream({ apiKey, model, messages, system, systemBlocks, onToken, onThinking, signal }) {
   if (!apiKey) throw new AppError("NO_KEY", "", { provider: "claude" });
   const started = performance.now();
   await loadSdk();
   // maxRetries 0: the SDK would otherwise quietly re-send a paid request that timed out
   // part-way through, and both tries would be billed.
   const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, fetch: httpFetch, maxRetries: 0 });
-  const marked = withCacheMarks(system, toClaudeMessages(messages));
+  const marked = withCacheMarks(systemBlocks ?? system, toClaudeMessages(messages));
   /** Start one streamed request and wait for the whole answer. */
   const ask = () => {
     const stream = client.beta.messages.stream(

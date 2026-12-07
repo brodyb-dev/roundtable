@@ -71,9 +71,11 @@ export function recordUsage(event) {
 
 async function recordNow(event) {
   const events = await loadUsage();
+  // Strip undefined properties so callers passing `{ qid: undefined }` never wipe defaults.
+  const clean = Object.fromEntries(Object.entries(event ?? {}).filter(([, v]) => v !== undefined));
   events.push({
     at: new Date().toISOString(),
-    servedBy: event.modelId,
+    servedBy: clean.modelId,
     inTok: 0,
     outTok: 0,
     costUsd: 0,
@@ -81,8 +83,8 @@ async function recordNow(event) {
     cached: false,
     savedUsd: 0,
     kind: "chat",
-    qid: event.qid ?? `${Date.now()}-${Math.random()}`,
-    ...event,
+    ...clean,
+    qid: clean.qid ?? `${Date.now()}-${Math.random()}`,
   });
   await set("costs", { version: 2, events: events.slice(-MAX_EVENTS) });
 }
@@ -116,10 +118,12 @@ export function filterPeriod(events, period, now = new Date()) {
 /** Totals for the summary tiles. */
 export function summarize(events) {
   const answers = events.filter((e) => e.kind !== "judge");
+  // Legacy project events recorded before the qid fix have no qid: fall back to a per-event key so they don't collapse into 1 question.
+  const qKeys = new Set(answers.map((e, i) => e.qid || `legacy-${e.at ?? i}-${i}`));
   return {
     totalUsd: sum(events, "costUsd"),
     estimatedUsd: sum(events.filter((e) => e.estimated), "costUsd"),
-    questions: new Set(answers.map((e) => e.qid)).size,
+    questions: qKeys.size,
     inTok: sum(events, "inTok"),
     outTok: sum(events, "outTok"),
     cacheCount: events.filter((e) => e.cached).length,

@@ -636,8 +636,10 @@ export const OFFICE_PHRASES = {
  * an engineer with a gold visor, a small-town sheriff, a flight-suited pilot.
  */
 export const GUESTS = [
-  { name: "Visiting engineer", look: { color: "#b03a2e", skin: SKIN_TONES[5], hair: "#141414", look: "visor", jacket: null } },
-  { name: "Town sheriff", look: { color: "#c8a165", skin: SKIN_TONES[1], hair: "#5a3a28", look: "sheriff", jacket: null } },
+  { name: "Visiting engineer", look: { color: "#b03a2e", skin: SKIN_TONES[5], hair: "#141414", look: "visor", jacket: null },
+    lines: ["This visor picks up every heat leak in here.", "I can reroute power from the coffee maker. Give me five minutes.", "Said two hours. I'll have it done in one.", "Run a level-three diagnostic before you ship that.", "Core's humming nicely today. Oh, you mean the server.", "Let me recalibrate the sensors on that build."] },
+  { name: "Town sheriff", look: { color: "#c8a165", skin: SKIN_TONES[1], hair: "#5a3a28", look: "sheriff", jacket: null },
+    lines: ["Let me guess. Somebody's experiment got loose again.", "Every time something glows, I end up chasing it.", "Just a regular guy in a town full of geniuses.", "Before anything explodes: who touched it last?", "I don't need to understand it. I need it to stop.", "My kid's smarter than me. So's my house."] },
   { name: "Visiting pilot", look: { color: "#d9822b", skin: SKIN_TONES[3], hair: "#2b1d14", look: "pilot", jacket: null } },
 ];
 OFFICE_PHRASES.guest = ["This visor sees a lot.", "Quiet town. Too quiet.", "Just landed. Coffee?", "Nice office. Very calm.", "Weather's turning, I feel it.", "Just visiting, don't mind me."];
@@ -788,6 +790,12 @@ export function projectTalk(project, key, rand = Math.random) {
 }
 
 /** Pure: one short phrase for a seat doing `tone` ("run", "ok", "warn", "back", or "wait"). `rand` gives 0 to 1. */
+/** Pure: what a visitor says: their own lines if they have them, else the shared visitor lines. */
+export function guestPhrase(index, rand = Math.random) {
+  const list = GUESTS[index]?.lines ?? OFFICE_PHRASES.guest;
+  return list[Math.min(list.length - 1, Math.floor(rand() * list.length))];
+}
+
 export function officePhrase(tone, rand = Math.random) {
   const list = OFFICE_PHRASES[tone] ?? OFFICE_PHRASES.wait;
   return list[Math.min(list.length - 1, Math.floor(rand() * list.length))];

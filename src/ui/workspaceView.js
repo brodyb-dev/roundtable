@@ -17,20 +17,21 @@ import { state, usableModels, setMode, saveSettings, emit as tell, on } from "..
 import { officeFor, stopOffice } from "./officeView.js";
 import { brainAnnex, stopAnnex } from "./brainAnnex.js";
 import { send, findModel, modelLabel } from "../lib/providers/index.js";
+import { contextSizeFor } from "../lib/providers/ollama.js";
+import { findKeySecrets } from "../lib/brain/secrets.js";
 import { renderMarkdown } from "./markdown.js";
 import { infoDialog, confirmDialog } from "./focus.js";
 import { showMessage } from "./banner.js";
 import { projectIO } from "../lib/workspace/fs.js";
 import { listProjects, createProject, loadProject, saveProject, filesFor, stopCommands, deleteProject } from "../lib/workspace/projects.js";
-import { intake, runPlan, messageSeat, markYoursDone, simpleAnswer, modeOf, answerFileName } from "../lib/workspace/loop.js";
-import { howItWorks, taskFlow, teamLinks } from "../lib/workspace/plan.js";
+import { intake, runPlan, messageSeat, markYoursDone, answerFileName } from "../lib/workspace/loop.js";
+import { howItWorks, teamLinks } from "../lib/workspace/plan.js";
 import { teamRoutes } from "../lib/workspace/teamRoutes.js";
 import { estimateRun } from "../lib/workspace/costGuard.js";
 import { breakdownPrompt, parseSteps, dueText, progressLine } from "../lib/today.js";
 import { proposeChange } from "../lib/brain/store.js";
 import { openFocus } from "./focusSession.js";
 import { columnDivider, applyWidths } from "./splitter.js";
-import { progressText } from "../lib/workspace/plan.js";
 import { readAllNotes } from "../lib/brain/store.js";
 import { suggestSeating, seatBadge, canEditFiles, mentionedSeat, AGENT_TOOLS, SEAT_ROLES, seatKey, seatByKey, newSeat } from "../lib/workspace/seats.js";
 import { rangeText, callCost, dollars, limitFrom, DEFAULT_LIMIT } from "../lib/workspace/costGuard.js";
@@ -41,6 +42,11 @@ import { TEMPLATES } from "../lib/workspace/templates.js";
 import { is3dFile, BEDS, CUSTOM_BED_ID, CUSTOM_BED_LIMITS, bedVolumeLabel, customBed, resolveBed } from "../lib/print3d.js";
 import { isPrintProject, detectPrinter } from "../lib/workspace/fitGate.js";
 import { RULES_FILE, normalizeRestrictions, isLockedFile, restrictionCounts, rulesMarkdown } from "../lib/workspace/restrictions.js";
+import { buildChangeSummary } from "../lib/workspace/safetyLoop.js";
+import { measureContext, buildCompactSummary } from "../lib/contextBudget.js";
+import { suggestRulesFromRun } from "../lib/brain/trainingGuide.js";
+import { openNote } from "../lib/brain/store.js";
+import { rulesNoteFrom } from "../lib/brain/context.js";
 import { branchFromCheckpoint } from "../lib/workspace/branch.js";
 import { pushGate } from "../lib/workspace/gates.js";
 import { notesFor, queueSuggestions, writeNote, notesForSeats, saveLearning } from "../lib/brain/store.js";
@@ -155,7 +161,7 @@ function draw() {
   c.root.classList.add("no-left");
   c.left.hidden = true;
   renderKeepingFocus(c.left, null);
-  c.center.setAttribute("aria-label", p ? `Project: ${p.name}` : "Workspace");
+  c.center.setAttribute("aria-label", p ? `Project: ${p.name}` : "Projects");
   renderKeepingFocus(c.center, p ? conversation(p) : welcome());
   c.right.hidden = !p || ws.rightCollapsed;
   const key = p && !ws.rightCollapsed ? panelKey(p) : null;
@@ -308,16 +314,17 @@ async function refreshFiles() {
   }
 }
 
-/** Home's starters: open Projects with the New project form, that kind already picked. */
-export function startNewProject(kindId) {
+/** Home's starters (or Chat/Compare "Start project"): open Projects with the New project form pre-filled. */
+export function startNewProject(kindId, prefill = null) {
   setMode("workspace");
-  newProjectDialog(kindId);
+  newProjectDialog(kindId, prefill);
 }
 
 /** The New project form. `kind` (a template id) is picked first; a click handler passes an event, which is ignored. */
-function newProjectDialog(kind = null) {
+function newProjectDialog(kind = null, prefill = null) {
   const picked = typeof kind === "string" && TEMPLATES.some((t) => t.id === kind) ? kind : TEMPLATES[0].id;
   const name = h("input", { class: "input", type: "text", placeholder: "e.g. Bakery website", "aria-label": "Project name" });
+  if (prefill?.name) name.value = String(prefill.name).trim().slice(0, 80);
   const kinds = h(
     "div",
     { class: "ws-kinds", role: "radiogroup", "aria-label": "Start from a template" },
@@ -331,6 +338,7 @@ function newProjectDialog(kind = null) {
     ),
   );
   const goal = h("textarea", { class: "input ws-goal", rows: 5, placeholder: "What should the table make? The more you say, the fewer questions the Lead asks.", "aria-label": "Goal" });
+  if (prefill?.goal) goal.value = String(prefill.goal).trim();
   // "From your templates": finished projects saved as templates in the Brain (templates/*.md).
   const mine = h("div", { class: "ws-mine" });
   readAllNotes().then(({ files }) => {
@@ -383,51 +391,6 @@ function newProjectDialog(kind = null) {
 }
 
 // ---------- 02 Your table ----------
-
-/** Simple mode's left column: pick which Agent answers (its instructions) and on which AI. */
-function whoAnswers(p) {
-  const models = usableModels();
-  const agents = state.personas.filter((a) => !a.manager);
-  const agent = agents.find((a) => a.id === p.simpleAgentId) ?? null;
-  const lead = p.seats.find((s) => s.role === "lead");
-  const modelId = p.simpleModelId ?? agentModelId(agent, models) ?? lead?.modelId ?? null;
-  const agentSel = h(
-    "select",
-    { class: "input", id: "ws-simple-agent", disabled: ws.busy ? true : null },
-    h("option", { value: "" }, "No agent (a general helper)"),
-    agents.map((a) => h("option", { value: a.id, selected: a.id === p.simpleAgentId ? true : null }, a.name)),
-  );
-  agentSel.addEventListener("change", async () => {
-    p.simpleAgentId = agentSel.value || null;
-    const picked = agents.find((a) => a.id === p.simpleAgentId);
-    if (picked && !p.simpleModelId) p.simpleModelId = agentModelId(picked, models) ?? null; // the agent's usual AI, if it has one
-    await saveProject(p);
-    draw();
-  });
-  const modelSel = h(
-    "select",
-    { class: "input", id: "ws-simple-model", disabled: ws.busy ? true : null },
-    h("option", { value: "" }, "Choose an AI"),
-    models.map((m) => h("option", { value: m.id, selected: m.id === modelId ? true : null }, m.label)),
-  );
-  modelSel.addEventListener("change", async () => {
-    p.simpleModelId = modelSel.value || null;
-    await saveProject(p);
-    draw();
-  });
-  const price = modelId ? callCost(modelId, "x".repeat(18000), "chat", state.settings.priceOverrides ?? {}) : null;
-  return h(
-    "div",
-    { class: "ws-block ws-who" },
-    strip("02", "Who answers"),
-    h("div", { class: "ws-pad" },
-      h("label", { class: "field" }, h("span", {}, "Agent"), agentSel),
-      h("p", { class: "faint" }, agent ? (agent.description || "Its instructions are used for every answer.") : "Make one in Agents (for example a travel planner) and pick it here."),
-      h("label", { class: "field" }, h("span", {}, "AI"), modelSel),
-      h("p", { class: "faint" }, price === null ? "" : price === 0 ? "Free (on this PC or your plan)." : `About ${price < 0.01 ? "under 1¢" : `${Math.round(price * 100)}¢`} per answer.`),
-    ),
-  );
-}
 
 function seatCard(p, seat) {
   const models = usableModels();
@@ -551,7 +514,7 @@ function welcome() {
       "div",
       { class: "ws-welcome-hero" },
       h("h2", {}, "Build something with your AI team"),
-      h("p", { class: "muted" }, "Pick a project on the left, or start a new one. A Lead plans the work, a Builder makes the files, a Reviewer checks each task against its done checks, and you approve anything that deletes, installs or leaves this PC."),
+      h("p", { class: "muted" }, "Pick a project on the left or start a new one. Your Lead plans the work, your Builder creates the files, and your Reviewer checks every step. You always approve deletes, commands, and anything leaving your PC."),
       oneGoal(),
       h("button", { type: "button", class: "btn", onclick: newProjectDialog }, icon("plus"), "New project from a template"),
       noAiNote(),
@@ -562,7 +525,7 @@ function welcome() {
 
 /** First run: one thing you want to get done, and the table starts there. */
 function oneGoal() {
-  const box = h("input", { class: "input", type: "text", placeholder: "One thing you want to get done (e.g. plan our anniversary trip)", "aria-label": "One thing you want to get done" });
+  const box = h("input", { class: "input", type: "text", placeholder: "e.g. build a family meal planner", "aria-label": "One thing you want to get done" });
   const go = h("button", { type: "button", class: "btn btn-primary" }, "Start");
   const start = async () => {
     const goal = box.value.trim();
@@ -608,7 +571,13 @@ function conversation(p) {
     },
     ws.rightCollapsed ? `Files (${ws.files.length})` : "Hide files",
   );
-  const head = strip("03", p.name, h("span", { class: "ws-head-end" }, undoBtn, viewSwitch(view, p), filesToggle, h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run))));
+  const annexOpen = state.settings.brainAnnex !== false;
+  const annexToggle = h(
+    "button",
+    { type: "button", class: "btn btn-ghost ws-head-files", "aria-pressed": String(annexOpen), "aria-label": annexOpen ? "Hide the Brain annex" : "Show the Brain annex", onclick: () => saveSettings({ brainAnnex: !annexOpen }).then(draw) },
+    annexOpen ? "Hide Brain annex" : "Brain annex",
+  );
+  const head = strip("03", p.name, h("span", { class: "ws-head-end" }, undoBtn, viewSwitch(view, p), annexToggle, filesToggle, h("span", { class: `ws-state st-${run?.status ?? "idle"}` }, statusText(run))));
   let body;
   if (view === "team") {
     // Approvals and Lead questions sit right at the top of Team / Office view, so you can read and reply without jumping tabs.
@@ -777,7 +746,7 @@ ${p.goal}`;
   const ok = await confirmDialog({ title: "Shorten the goal for the whiteboard?", message: `${modelLabel(modelId)} writes a short version of the goal for the office whiteboard. Your real goal doesn't change. ${price}`, confirmLabel: "Shorten it" });
   if (!ok) return;
   try {
-    const res = await send({ modelId, messages: [{ role: "user", content: prompt }], kind: "agent" });
+    const res = await send({ modelId, messages: [{ role: "user", content: prompt }], kind: "agent", projectId: p.folder, seat: "lead", round: 1 });
     countCall(p, modelId, { costUsd: res.costUsd, inTok: res.inputTokens, outTok: res.outputTokens });
     const short = String(res.text ?? "").replace(/<think>[\s\S]*?<\/think>/g, "").replace(/^["'\s]+|["'\s]+$/g, "").slice(0, 160);
     if (!short) return showMessage("The AI didn't send a short goal back. Try again, or pick another AI for the Lead.");
@@ -1394,6 +1363,56 @@ function resultCard(p) {
     if (!navigator.clipboard) return showMessage("Copying isn't available here. Select the text and press Ctrl+C.");
     navigator.clipboard.writeText(text).then(() => announce("Result copied"), () => showMessage("Couldn't copy. Select the text and press Ctrl+C."));
   });
+  const explainBtn = h("button", { type: "button", class: "btn", title: "Generate an instant $0 5-bullet summary of what changed and a hand-check list" }, "Explain what changed & what to test");
+  const explainBox = h("div", { class: "ws-explain-box", hidden: true });
+  explainBtn.addEventListener("click", () => {
+    if (!explainBox.hidden) {
+      explainBox.hidden = true;
+      return;
+    }
+    const { bullets, checks } = buildChangeSummary(p, ws.files);
+    explainBox.replaceChildren(
+      h("b", {}, "What changed ($0 summary)"),
+      h("ul", {}, bullets.map((b) => h("li", {}, b))),
+      h("b", {}, "What to test"),
+      h("ul", {}, checks.map((c) => h("li", {}, c))),
+    );
+    explainBox.hidden = false;
+  });
+  // F4: post-run suggested Brain rules when any task took 2+ fix rounds or failed review checks.
+  const ruleRecs = suggestRulesFromRun(p);
+  const recRow = ruleRecs.length
+    ? h(
+        "div",
+        { class: "ws-rule-recs", role: "region", "aria-label": "Suggested Brain rules from this run" },
+        h("span", { class: "ws-mono faint" }, "SUGGESTED BRAIN RULES"),
+        ruleRecs.map((rec) => {
+          const btn = h("button", { type: "button", class: "btn", title: `${rec.reason} — saves to ${RULES_NOTE}` }, `+ ${rec.who}: ${rec.text.slice(0, 72)}${rec.text.length > 72 ? "..." : ""}`);
+          btn.addEventListener("click", async () => {
+            btn.disabled = true;
+            const got = await openNote(RULES_NOTE);
+            if (!got.ok) {
+              btn.disabled = false;
+              return showMessage(got.error || `Couldn't read ${RULES_NOTE}.`);
+            }
+            const existing = parseRules(got.text ?? "");
+            if (existing.some((r) => r.text.trim().toLowerCase() === rec.text.trim().toLowerCase() && r.who === rec.who)) {
+              btn.textContent = "Already in Brain rules";
+              return;
+            }
+            const next = [...existing, { on: true, who: rec.who, text: rec.text, known: true }];
+            const res = await writeNote(RULES_NOTE, rulesNoteFrom(got.text ?? "", next), { seat: "You", approver: "you", action: "edit", ...(got.exists ? { expect: got.text } : {}) });
+            if (!res.ok) {
+              btn.disabled = false;
+              return showMessage(res.error || "Couldn't save the rule.");
+            }
+            btn.textContent = `Saved for ${rec.who}`;
+            announce(`Saved rule for ${rec.who}`);
+          });
+          return btn;
+        }),
+      )
+    : null;
   return h(
     "section",
     { class: "ws-result", "aria-label": "Result" },
@@ -1428,7 +1447,9 @@ function resultCard(p) {
         ? null
         : h("p", { class: "faint" }, "This run is from before version 1.0.3, so its files aren't listed here. They're on the Files tab."),
     other.length ? h("p", { class: "faint" }, other.map(([path, what]) => ({ deleted: `Deleted ${path}`, kept: `Kept ${path} (you said no to deleting it)`, ran: `Ran ${path} (it may have changed other files)` })[what] ?? `${path}: ${what}`).join(" · ")) : null,
-    h("div", { class: "ws-result-btns" }, copy, isTauri() ? h("button", { type: "button", class: "btn", onclick: () => projectIO().openFolder(p.folder) }, icon("folder"), "Show folder") : null),
+    explainBox,
+    recRow,
+    h("div", { class: "ws-result-btns" }, copy, explainBtn, isTauri() ? h("button", { type: "button", class: "btn", onclick: () => projectIO().openFolder(p.folder) }, icon("folder"), "Show folder") : null),
   );
 }
 
@@ -1455,24 +1476,6 @@ function usageStrip(p) {
     ),
     h("b", { class: "ws-usage-total" }, `${shortCount(total)} tokens · ${money(p.spentTotal ?? 0)}`),
     h("div", { class: "ws-usage-bar", "aria-hidden": "true" }, rows.map((r, i) => h("span", { style: `flex:${Math.max(r.share, 0.01)};background:${color(i)}` }))),
-  );
-}
-
-/** Simple | Team: one AI answering in one conversation, or the whole table with a plan. */
-function modeSwitch(p) {
-  const mode = modeOf(p);
-  const set = async (m) => {
-    if (m === mode) return;
-    p.mode = m;
-    await saveProject(p);
-    draw();
-    setTimeout(() => viewEl.querySelector(`.ws-mode button[data-mode="${m}"]`)?.focus(), 0);
-  };
-  return h(
-    "div",
-    { class: "segmented ws-mode", role: "group", "aria-label": "How this project works" },
-    h("button", { type: "button", "data-mode": "simple", "aria-pressed": String(mode === "simple"), title: "One AI answers in one conversation (cheapest)", onclick: () => set("simple") }, "Simple"),
-    h("button", { type: "button", "data-mode": "team", "aria-pressed": String(mode === "team"), title: "The Lead plans, the team works and checks (costs more)", onclick: () => set("team") }, "Team"),
   );
 }
 
@@ -1838,6 +1841,9 @@ function composer(p) {
     draw();
     setTimeout(() => viewEl?.querySelector(`.ws-compose-to button[data-target="${CSS.escape(ws.target)}"]`)?.focus(), 0);
   });
+  const compareBtn = !ws.busy && ws.target === "team" && !ws.draft.trim()
+    ? h("button", { type: "button", class: "btn-text ws-compare-chip", title: "Ask the team for a short trade-off table of 2 approaches before changing files", onclick: () => focusComposer("team", "Compare 2 practical approaches for this goal in a short trade-off table (Pros, Cons, Risk, Effort) before editing files: ") }, "Compare 2 approaches first")
+    : null;
   const targetBar = h(
     "div",
     { class: "ws-compose-to" },
@@ -1845,6 +1851,7 @@ function composer(p) {
     h("span", { class: "faint ws-compose-label" }, "To:"),
     group,
     officeVisible && pickedSeat && running ? h("span", { class: "faint ws-compose-hint" }, "Droid delivers to their desk") : null,
+    compareBtn,
   );
 
   return h(
@@ -2032,7 +2039,7 @@ function breakDown(p, t) {
   go.addEventListener("click", () => {
     close();
     step(async () => {
-      const res = await send({ modelId: lead.modelId, messages: [{ role: "user", content: breakdownPrompt(t, size.value, p.name) }], kind: "agent", signal: ws.controller?.signal });
+      const res = await send({ modelId: lead.modelId, messages: [{ role: "user", content: breakdownPrompt(t, size.value, p.name) }], kind: "agent", projectId: p.folder, seat: "lead", round: 1, signal: ws.controller?.signal });
       countCall(p, lead.modelId, { costUsd: res.costUsd, inTok: res.inputTokens, outTok: res.outputTokens });
       const steps = parseSteps(res.text);
       if (!steps.length) return showMessage("The AI didn't give any steps. Try again or pick another AI for the Lead.");
@@ -2107,6 +2114,20 @@ function drawSoon() {
   drawTimer = setTimeout(() => ((drawTimer = 0), draw()), 120);
 }
 
+/** The person's saved API keys (in memory), for redacting accidental leaks in cloud prompts and GitHub pushes. */
+function savedApiKeys() {
+  return Object.entries(state.apiKeys ?? {})
+    .filter(([, k]) => typeof k === "string")
+    .flatMap(([name, k]) => (name.startsWith("mcpenv:") ? [k, k.slice(k.indexOf("=") + 1)] : [k]));
+}
+
+/** Map a Workspace step kind to the Usage page's category buckets. */
+function usageKindOf(kind) {
+  if (kind === "plan" || kind === "summary") return "manager";
+  if (kind === "review") return "reviewer";
+  return "agent";
+}
+
 /** What the run loop needs from the outside world, for this project. */
 function deps(p) {
   return {
@@ -2115,27 +2136,29 @@ function deps(p) {
       const a = id ? state.personas.find((x) => x.id === id) : null;
       return a ? { name: a.name, instructions: a.instructions ?? "", modelId: agentModelId(a, usableModels()) } : null;
     },
-    ask: async ({ seat, modelId, system, prompt, kind }) => {
+    ask: async ({ seat, modelId, system, prompt, kind, qid, round }) => {
       ws.live = { seat: seat.name, role: seat.role, modelId, text: "" };
       drawSoon();
       try {
-        const res = await send({ modelId, system, messages: [{ role: "user", content: prompt }], kind: "agent", signal: ws.controller?.signal, onToken: (t) => ((ws.live.text += t), updateLive()) });
-        return { text: res.text, costUsd: res.costUsd ?? 0, inTok: res.inputTokens, outTok: res.outputTokens };
+        const res = await send({ modelId, system, messages: [{ role: "user", content: prompt }], kind: usageKindOf(kind), qid, projectId: p.folder, seat: seat?.role, round, signal: ws.controller?.signal, onToken: (t) => ((ws.live.text += t), updateLive()) });
+        return { text: res.text, costUsd: res.costUsd ?? 0, inTok: res.inputTokens, outTok: res.outputTokens, cacheReadTokens: res.cacheReadTokens ?? 0, cacheWriteTokens: res.cacheWriteTokens ?? 0, promptCacheSavedUsd: res.promptCacheSavedUsd ?? 0 };
       } finally {
         ws.live = null;
       }
     },
     // system: the seat's job, rules, Brain notes and Agent; the app gets them at the top of its prompt.
-    runAgent: async ({ seat, modelId, prompt, system }) => {
+    runAgent: async ({ seat, modelId, prompt, system, qid, round }) => {
       ws.live = { seat: seat.name, role: seat.role, modelId, text: "" };
       drawSoon();
       try {
-        const res = await send({ modelId, system, messages: [{ role: "user", content: prompt }], kind: "agent", agentFolder: p.folder, signal: ws.controller?.signal, onToken: (t) => ((ws.live.text += t), updateLive()) });
-        return { text: res.text, costUsd: res.costUsd ?? 0, inTok: res.inputTokens, outTok: res.outputTokens };
+        const res = await send({ modelId, system, messages: [{ role: "user", content: prompt }], kind: "agent", agentFolder: p.folder, qid, projectId: p.folder, seat: seat?.role, round, signal: ws.controller?.signal, onToken: (t) => ((ws.live.text += t), updateLive()) });
+        return { text: res.text, costUsd: res.costUsd ?? 0, inTok: res.inputTokens, outTok: res.outputTokens, cacheReadTokens: res.cacheReadTokens ?? 0, cacheWriteTokens: res.cacheWriteTokens ?? 0, promptCacheSavedUsd: res.promptCacheSavedUsd ?? 0 };
       } finally {
         ws.live = null;
       }
     },
+    localCtx: () => contextSizeFor(state.hardware?.ramGb ?? null),
+    knownKeys: () => savedApiKeys(),
     isAgent: (id) => {
       const m = findModel(id);
       return m?.provider === "cli" && AGENT_TOOLS.includes(m.tool);
@@ -2206,6 +2229,10 @@ function guardrailsRibbon(p) {
   const chip = (label, active, title, onclick) =>
     h("button", { type: "button", class: `ws-guard-chip${active ? " is-set" : ""}`, title, onclick }, label);
 
+  const leadModel = p.seats.find((s) => s.role === "lead")?.modelId ?? p.seats.find((s) => s.modelId)?.modelId;
+  const ctxInfo = measureContext({ system: p.goal ?? "", messages: p.messages ?? [], modelId: leadModel });
+  const canShrink = !ws.busy && (p.messages?.length ?? 0) >= 10;
+
   return h(
     "div",
     { class: "ws-guardrails", role: "region", "aria-label": "Project guardrails and restrictions" },
@@ -2215,6 +2242,19 @@ function guardrailsRibbon(p) {
     chip(lockLabel, counts.lockedFiles > 0, "Lock files read-only so agents cannot edit or delete them", () => openLockedFilesDialog(p)),
     chip(budgetLabel, false, "Set spending limit and review rounds per task", () => openRunControlsDialog(p)),
     chip(modeLabel, Boolean(p.autopilot || p.askWrites), "Autopilot, approval gates, and team options", () => openRunControlsDialog(p)),
+    h("span", { class: `ws-guard-ctx is-${ctxInfo.level}`, title: `About ${formatCount(ctxInfo.tokens)} of ${formatCount(ctxInfo.window)} tokens in project thread (${ctxInfo.pct}%)` }, `Context ${ctxInfo.label}`),
+    canShrink
+      ? chip("Shrink context", ctxInfo.shouldCompact, "Condense older project messages into a pinned summary ($0, keeps goal, rules, locked files, and latest 6 messages)", async () => {
+          const built = buildCompactSummary(p.messages ?? [], { keepRecent: 6 });
+          if (!built) return;
+          const kept = (p.messages ?? []).slice(-6);
+          p.messages = [{ id: `cmp${Date.now().toString(36)}`, from: "app", kind: "note", text: built.summary, at: new Date().toISOString() }, ...kept];
+          await saveProject(p);
+          draw();
+          announce(`Compacted ${built.olderCount} older project messages (saved about ${formatCount(built.savedTokens)} tokens, $0).`);
+          showMessage(`Compacted ${built.olderCount} older project messages into a summary (saved ~${formatCount(built.savedTokens)} tokens, $0).`);
+        })
+      : null,
   );
 }
 
@@ -2452,42 +2492,6 @@ function runSettings(p) {
   );
 }
 
-function planTab(p) {
-  const tasks = p.run?.plan?.tasks ?? [];
-  if (!tasks.length && modeOf(p) === "simple") {
-    return [strip("04", "Plan"), h("div", { class: "ws-pad" }, h("p", { class: "faint" }, 'Simple mode: one AI answers in the conversation. For a to-do list, tasks and checked work, press "Plan and run with the team".'), p.checks?.length ? [h("p", {}, h("b", {}, "Project done checks")), h("ul", { class: "ws-plain" }, p.checks.map((c) => h("li", {}, c)))] : null)];
-  }
-  if (!tasks.length) {
-    return [strip("04", "Pipeline"), h("div", { class: "ws-pad" }, h("p", { class: "faint" }, "No plan yet. The Lead writes one when you press Plan it."), p.checks?.length ? [h("p", {}, h("b", {}, "Project done checks")), h("ul", { class: "ws-plain" }, p.checks.map((c) => h("li", {}, c)))] : null), runSettings(p)];
-  }
-  return [
-    strip("04", "Pipeline", h("span", { class: "faint" }, progressText(tasks))),
-    h("p", { class: "ws-pad ws-how" }, howItWorks(tasks)),
-    h(
-      "div",
-      { class: "ws-pad ws-pipeline" },
-      tasks.map((t) =>
-        h(
-          "details",
-          { class: `ws-task t-${t.state}`, open: t.state !== "passed" && t.state !== "todo" ? true : null },
-          h("summary", {}, h("span", { class: "ws-mono ws-task-state" }, { todo: "TO DO", working: "WORKING", review: "REVIEW", passed: "PASSED", failed: "FAILED", yours: "YOUR TURN", "needs-you": "NEEDS YOU" }[t.state] ?? t.state), ` ${t.n}. ${t.title}`),
-          h("p", { class: "faint ws-flow" }, taskFlow(t, (r) => seatName(p, r))),
-          t.seat === "you" && t.state !== "passed" ? h("div", { class: "ws-actions" }, h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: () => doneDialog(p, t) }, "Mark done"), h("button", { type: "button", class: "btn", onclick: () => focusOn(p, t) }, "Focus 25 min")) : null,
-          ["todo", "yours"].includes(t.state) && !ws.busy && p.run.status !== "running" ? h("button", { type: "button", class: "btn-text", onclick: () => breakDown(p, t) }, "Break it down") : null,
-          h("ul", { class: "ws-checks" }, t.checks.map((c, i) => {
-            const r = t.lastReview?.[i];
-            return h("li", {}, r ? h("span", { class: r.pass ? "ws-pass" : "ws-fail" }, r.pass ? "PASS" : "FAIL") : h("span", { class: "ws-mono faint" }, "----"), ` ${c}`);
-          })),
-          t.round ? h("p", { class: "faint" }, `Round ${t.round} of ${p.run.cap}`) : null,
-        ),
-      ),
-      p.run?.spent ? h("p", { class: "faint" }, `This run: $${p.run.spent.toFixed(3)} of a ${dollars(p.run.limit)} limit. All runs: $${(p.spentTotal ?? 0).toFixed(3)}.`) : null,
-      p.run?.status === "done" ? h("button", { type: "button", class: "btn", onclick: () => saveAsTemplate(p) }, "Save as a template") : null,
-    ),
-    runSettings(p),
-  ];
-}
-
 /** The checkpoints "Undo last change" can step back to (the table's changes, not earlier Undos). */
 function undoableCheckpoints(p) {
   return ws.checkpoints.filter(([id, label]) => !label.startsWith("Undo of:") && !(p.undone ?? []).includes(id));
@@ -2610,34 +2614,6 @@ function filesAndPreviewPane(p) {
     ),
     list,
     detail,
-  ];
-}
-
-function filesTab(p) {
-  const io = projectIO();
-  const list = ws.files.length
-    ? h("ul", { class: "ws-files" }, ws.files.map(([path, bytes]) => h("li", {}, h("button", { type: "button", class: `ws-file${ws.openFile?.path === path ? " is-on" : ""}`, onclick: () => openFile(p, path) }, path, h("span", { class: "faint" }, ` ${formatBytes(bytes)}`), bytes > FILE_BUDGET ? h("span", { class: "ws-file-long", title: "The Reviewer only reads the first part of a file this long. Ask the Builder to split or shorten it so its checks can be judged fully." }, " too long for the Reviewer to read in full") : null))))
-    : h("p", { class: "faint ws-pad" }, "No files yet. Drag files onto this page, or press Add files.");
-  const viewer = ws.openFile
-    ? h("div", { class: "ws-viewer" }, h("div", { class: "ws-viewer-head" }, h("b", {}, ws.openFile.path), h("span", { class: "faint" }, " · read only")), h("pre", { class: "ws-code" }, ws.openFile.text.split("\n").map((line, i) => h("span", { class: "ws-line" }, h("span", { class: "ws-ln", "aria-hidden": "true" }, String(i + 1)), line, "\n"))))
-    : null;
-  const undoable = undoableCheckpoints(p);
-  const undo = () => undoLast(p);
-  return [
-    strip("05", "Files", h("span", { class: "faint" }, `${ws.files.length}`)),
-    h(
-      "div",
-      { class: "ws-pad ws-file-tools" },
-      addFilesButton(),
-      h("button", { type: "button", class: "btn", disabled: !undoable.length || ws.busy ? true : null, onclick: undo }, "Undo last change"),
-      h("button", { type: "button", class: "btn", disabled: !ws.checkpoints.length ? true : null, onclick: () => timelineDialog(p) }, `Checkpoints (${ws.checkpoints.length})`),
-      isTauri() ? h("button", { type: "button", class: "btn", onclick: () => io.openFolder(p.folder) }, icon("folder"), "Open folder") : null,
-      h("button", { type: "button", class: "btn", onclick: () => exportZip(p) }, "Export as zip"),
-      h("button", { type: "button", class: "btn", disabled: ws.busy ? true : null, onclick: () => pushDialog(p) }, "Push to GitHub"),
-      h("button", { type: "button", class: "btn btn-danger", disabled: ws.busy ? true : null, onclick: () => removeProject(p) }, "Delete project"),
-    ),
-    list,
-    viewer,
   ];
 }
 
@@ -2783,6 +2759,22 @@ function pushDialog(p) {
     if (!ok) return announce("Not pushed");
     step(async () => {
       const files = filesFor(p.folder);
+      // Scan text files for real API keys, tokens, or private keys before anything leaves this PC for GitHub.
+      const keys = savedApiKeys();
+      const hits = [];
+      for (const [path, bytes] of await files.list()) {
+        if ((bytes ?? 0) > 200000 || /^(?:\.roundtable|node_modules|\.venv|venv|__pycache__)\//i.test(path)) continue;
+        if (!/\.(html?|css|js|mjs|cjs|ts|json|md|txt|py|env|ya?ml|toml|ini|cfg|conf|sh|ps1|bat|sql|xml|scad|csv)$/i.test(path) && !/(^|\/)\.env(\.|$)/i.test(path)) continue;
+        const text = await files.read(path).catch(() => "");
+        const found = findKeySecrets(text, keys);
+        if (found.length) hits.push(`${path} (${found.join(", ")})`);
+      }
+      if (hits.length) {
+        p.messages.push({ id: `g${Date.now()}`, from: "app", kind: "error", text: `Push blocked: found what looks like an API key or private key in:\n${hits.map((x) => `- ${x}`).join("\n")}\n\nRemove those secrets first, then push again.`, at: new Date().toISOString() });
+        await saveProject(p);
+        announce("Push blocked because a key was found in project files");
+        return;
+      }
       // Roundtable's own data (.roundtable: the conversation) and big tool folders are never sent.
       const steps = [["init"], ["add", "-A", "--", ".", ":(exclude).roundtable", ":(exclude)node_modules", ":(exclude).venv", ":(exclude)venv", ":(exclude)__pycache__"], ["commit", "-m", `Roundtable: ${p.name}`, "--allow-empty"], ["push", remote, "HEAD:main"]];
       const out = [];
@@ -2884,35 +2876,6 @@ function openPreviewPopout(p, initialPath, pages, returnFocus) {
   document.body.append(backdrop);
   renderContent();
   closeBtn.focus({ preventScroll: true });
-}
-
-function previewTab(p) {
-  // Pages (.html) and 3D-print files (.stl models, .gcode prints) can be previewed.
-  const pages = ws.files.map(([path]) => path).filter((x) => /\.html?$/i.test(x) || is3dFile(x));
-  if (!pages.length) return [strip("06", "Preview"), h("p", { class: "faint ws-pad" }, "Nothing to preview yet. Pages (.html files) and 3D-print files (.stl, .gcode) show here once the Builder makes them. For a Python script, ask @Builder to run it.")];
-  const current = ws.previewPage && pages.includes(ws.previewPage) ? ws.previewPage : pages.includes("index.html") ? "index.html" : pages[0];
-  const popBtn = h("button", { type: "button", class: "btn-text", title: "Open a larger view of this preview" }, "Pop out");
-  popBtn.addEventListener("click", () => openPreviewPopout(p, current, pages, popBtn));
-  if (is3dFile(current)) {
-    // The 3D preview (src/ui/preview3d.js) loads only when a 3D file is shown.
-    const row = ws.files.find(([path]) => path === current) ?? [];
-    const holder = h("div", { class: "ws-preview-3d" });
-    import("./preview3d.js")
-      .then(({ preview3dPanel }) => holder.append(preview3dPanel({ io: projectIO(), folder: p.folder, path: current, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), bedSpec: projectBedSpec(p), onBedChange: (spec) => setProjectBed(p, spec), onMessage: showMessage })))
-      .catch((err) => holder.append(h("p", { class: "faint ws-pad" }, `The 3D preview couldn't load (${err?.message ?? err}).`)));
-    return [strip("06", "3D preview", popBtn), h("div", { class: "ws-pad ws-preview-tools" }, previewPicker(pages, current)), holder];
-  }
-  const url = projectIO().previewUrl(p.folder, current);
-  const frame = h("iframe", { class: "ws-preview", title: `Preview of ${current}`, sandbox: "allow-scripts allow-forms", ...(url ? { src: `${url}?t=${Date.now()}` } : {}) });
-  if (!url) {
-    // Browser preview of the app: show the page's own text in a locked-down frame.
-    projectIO()
-      .readFile(p.folder, current)
-      .then((text) => (frame.srcdoc = text))
-      .catch(() => {});
-  }
-  const reloadBtn = h("button", { type: "button", class: "btn-text", onclick: () => ((ws.previewBump = (ws.previewBump ?? 0) + 1), draw()) }, "Reload");
-  return [strip("06", "Preview", h("span", { class: "ws-preview-head-actions" }, popBtn, reloadBtn)), h("div", { class: "ws-pad ws-preview-tools" }, previewPicker(pages, current)), frame];
 }
 
 function previewPicker(pages, current) {

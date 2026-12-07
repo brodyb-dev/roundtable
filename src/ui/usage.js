@@ -25,7 +25,7 @@ import { usageSummary } from "../lib/usageSummary.js";
 import { usageToCsv, usageCsvFileName } from "../lib/usageExport.js";
 import { saveTextFile } from "../actions.js";
 import { saveSettings } from "../state.js";
-import { answerRows, answersHeadline } from "../lib/answerStats.js";
+import { answerRows, answersHeadline, speedAndSavingsStats, projectUsageStats } from "../lib/answerStats.js";
 import { showMessage } from "./banner.js";
 
 const PERIODS = [
@@ -110,11 +110,6 @@ export async function renderUsage() {
   );
 }
 
-/** One big number (or name) with a muted label underneath. */
-function tile(value, label) {
-  return h("div", { class: "tile" }, h("div", { class: "tile-value" }, value), h("div", { class: "tile-label" }, label));
-}
-
 /** Every headline number in one calm strip (no big boxes). */
 function summaryStrip(s, t, events) {
   const spentLabel = { month: "Spent this month", "30d": "Spent, last 30 days", all: "Spent, all time" }[period];
@@ -128,29 +123,15 @@ function summaryStrip(s, t, events) {
     cell(formatCount(events.length), "AI calls"),
     cell(`${shortCount(t.inTok)} / ${shortCount(t.outTok)}`, "Tokens in / out", `${formatCount(t.inTok)} / ${formatCount(t.outTok)}`),
     cell(formatCount(t.freeLocal), "Free local answers"),
-    s.questions ? cell(money(s.totalUsd / s.questions, s.estimated), "Avg cost per question (all spending ÷ questions)") : null,
+    s.questions ? cell(money(s.totalUsd / s.questions, s.estimated), "Avg cost / question", "Total spending divided by questions") : null,
     cell(
       t.questions ? shortCount((t.inTok + t.outTok) / t.questions) : "0",
-      t.questions ? `Avg tokens per question (${shortCount(t.inTok / t.questions)} in · ${shortCount(t.outTok / t.questions)} out)` : "Avg tokens per question",
-      t.questions ? formatCount((t.inTok + t.outTok) / t.questions) : "0",
+      "Avg tokens / question",
+      t.questions ? `${formatCount(t.inTok / t.questions)} in · ${formatCount(t.outTok / t.questions)} out` : "0",
     ),
-    t.cacheCount ? cell(formatUsd(t.cacheSavedUsd, { precise: true }), `Saved by the answer cache (${t.cacheCount})`) : null,
-    t.promptCacheSavedUsd > 0 ? cell(formatUsd(t.promptCacheSavedUsd, { precise: true }), `Saved via prompt cache (${Math.round((100 * t.promptCacheTok) / Math.max(1, t.inTok))}% of input tokens)`) : null,
+    t.cacheCount ? cell(formatUsd(t.cacheSavedUsd, { precise: true }), `Answer cache saved (${t.cacheCount})`) : null,
+    t.promptCacheSavedUsd > 0 ? cell(formatUsd(t.promptCacheSavedUsd, { precise: true }), `Prompt cache saved (${Math.round((100 * t.promptCacheTok) / Math.max(1, t.inTok))}%)`) : null,
     s.mostUsed ? cell(modelLabel(s.mostUsed.modelId), "Used most") : null,
-  );
-}
-
-/** The short summary: spent, questions asked and the AI used most. */
-function summaryTiles(s) {
-  const spentLabel = { month: "Spent this month", "30d": "Spent in the last 30 days", all: "Spent, all time" }[period];
-  return h(
-    "div",
-    { class: "tiles usage-summary" },
-    tile(money(s.totalUsd, s.estimated), spentLabel),
-    tile(formatCount(s.questions), "Questions asked"),
-    s.mostUsed
-      ? tile(modelLabel(s.mostUsed.modelId), `Used most (${formatCount(s.mostUsed.answers)} ${s.mostUsed.answers === 1 ? "answer" : "answers"})`)
-      : tile("None yet", "Used most"),
   );
 }
 
@@ -208,10 +189,21 @@ async function moreData(events, reviews) {
   const topType = [...types].sort((a, b) => b[1] - a[1])[0];
   const busiest = [...days].sort((a, b) => b.usd - a.usd)[0];
   const pct = (part, whole) => (whole ? Math.round((part / whole) * 100) : 0);
+  const speedStats = speedAndSavingsStats(events);
+  const projStats = projectUsageStats(events);
+  const speedSum = [
+    speedStats.typicalMs != null ? `typical reply ${(speedStats.typicalMs / 1000).toFixed(1)} s` : null,
+    speedStats.answerCacheSavedUsd + speedStats.promptCacheSavedUsd > 0 ? `${formatUsd(speedStats.answerCacheSavedUsd + speedStats.promptCacheSavedUsd, { precise: true })} saved by caching` : null,
+  ].filter(Boolean).join(" · ") || "Speed and cache metrics";
+  const projSum = projStats.projects.length
+    ? `${projStats.projects.length} ${projStats.projects.length === 1 ? "project" : "projects"} · ${projStats.reworkCalls} rework · ${formatUsd(projStats.totalProjectUsd, { precise: true })}`
+    : "Starts tracking on your next project run";
   return [
     fold("answers", "Answers by AI", answersHeadline(answerRows(events, reviews), modelLabel), answersSection(answers)),
     fold("share", "Tokens by AI", topTok ? `${shortCount(tokens)} tokens · ${modelLabel(topTok.modelId)} ${pct(topTok.inTok + topTok.outTok, tokens)}%` : "", shareDonut(rows)),
     fold("models", "Cost and tokens by AI", topSpend?.costUsd ? `${formatUsd(spend, { precise: true })} · ${modelLabel(topSpend.modelId)} is ${pct(topSpend.costUsd, spend)}% of spend` : "Nothing spent", modelTable(rows)),
+    fold("projects", "Projects & rework", projSum, projectsSection(projStats)),
+    fold("speed", "Speed & savings", speedSum, speedSavingsSection(speedStats)),
     fold("questions", "Your questions", `${formatCount(questions.length)} ${questions.length === 1 ? "question" : "questions"}${topType ? ` · mostly "${topType[0]}"` : ""}`, questionsSection(events, reviews, questions)),
     fold("kinds", "Where the calls came from", topKind ? `${KIND_NAMES[topKind[0]] ?? topKind[0]} ${pct(topKind[1], events.length)}%` : "", kindTable(events)),
     fold("daily", "Spending per day", busiest?.usd ? `busiest: ${new Date(`${busiest.day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })} (${money(busiest.usd, busiest.estimated)})` : "nothing spent yet", dailyChart(days)),
@@ -278,27 +270,98 @@ function answersSection(rows) {
   );
 }
 
-/** The rest of the numbers (the summary at the top already has spend and questions). */
-function moreTiles(t, reviews) {
+/** Projects & rework: cost per project, retries (round > 1), and spend by seat. */
+function projectsSection(ps) {
+  const seatLabel = { lead: "Lead", builder: "Builder", reviewer: "Reviewer", researcher: "Researcher", coach: "Failure Coach", other: "Other" };
   return h(
-    "div",
-    { class: "tiles" },
-    tile(`${formatCount(t.inTok)} / ${formatCount(t.outTok)}`, "Tokens (in / out)"),
-    t.cacheCount ? tile(`${formatUsd(t.cacheSavedUsd, { precise: true })} · ${t.cacheCount}`, "Saved by answer cache") : null,
-    t.promptCacheSavedUsd > 0 ? tile(`${formatUsd(t.promptCacheSavedUsd, { precise: true })} · ${Math.round((100 * t.promptCacheTok) / Math.max(1, t.inTok))}%`, "Saved via prompt cache (share of input tokens)") : null,
-    tile(formatCount(t.freeLocal), "Free local answers"),
-    tile(t.questions ? formatCount(Math.round((t.inTok + t.outTok) / t.questions)) : "0", "Average tokens per question"),
+    "section",
+    { "aria-labelledby": "usage-projects" },
+    h("h2", { id: "usage-projects", class: "section-title" }, "Projects & rework"),
+    ps.projects.length
+      ? [
+          h(
+            "div",
+            { class: "us-scroll" },
+            h(
+              "table",
+              { class: "price-table usage-table" },
+              h("thead", {}, h("tr", {}, ["Project", "Calls", "Rework rounds", "Rework cost", "Total cost"].map((t) => h("th", { scope: "col" }, t)))),
+              h(
+                "tbody",
+                {},
+                ps.projects.map((p) =>
+                  h(
+                    "tr",
+                    {},
+                    h("td", {}, p.projectId),
+                    h("td", {}, formatCount(p.calls)),
+                    h("td", {}, formatCount(p.reworkCalls)),
+                    h("td", {}, p.reworkUsd ? formatUsd(p.reworkUsd, { precise: true }) : "$0.00"),
+                    h("td", {}, p.costUsd ? formatUsd(p.costUsd, { precise: true }) : "Free"),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          ps.seats.length
+            ? h(
+                "div",
+                { class: "us-scroll", style: "margin-top:12px" },
+                h(
+                  "table",
+                  { class: "price-table usage-table" },
+                  h("thead", {}, h("tr", {}, ["Seat", "Calls", "Rework rounds", "Cost"].map((t) => h("th", { scope: "col" }, t)))),
+                  h(
+                    "tbody",
+                    {},
+                    ps.seats.map((s) =>
+                      h(
+                        "tr",
+                        {},
+                        h("td", {}, seatLabel[s.seat] ?? s.seat),
+                        h("td", {}, formatCount(s.calls)),
+                        h("td", {}, formatCount(s.reworkCalls)),
+                        h("td", {}, s.costUsd ? formatUsd(s.costUsd, { precise: true }) : "Free"),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : null,
+        ]
+      : h("p", { class: "muted" }, "Per-project and per-seat tracking starts with your next project run."),
+    ps.untaggedAgentCalls ? h("p", { class: "faint" }, `${formatCount(ps.untaggedAgentCalls)} Team chat or older project calls aren't tied to a project folder.`) : null,
   );
 }
 
-/** A few plain-English takeaways, like AI Hub's Highlights list. */
-function highlights(rows, reviews, events) {
-  const lines = [];
-  const most = [...rows].sort((a, b) => b.answers - a.answers)[0];
-  if (most) lines.push(`You use ${modelLabel(most.modelId)} most (${formatCount(most.answers)} answers).`);
-  const reworks = reviews.filter((r) => r.review === "rework").length;
-  if (reworks) lines.push(`${formatCount(reworks)} ${reworks === 1 ? "answer was" : "answers were"} sent back for rework.`);
-  return h("section", { "aria-labelledby": "usage-highlights" }, h("h2", { id: "usage-highlights", class: "section-title" }, "Highlights"), h("ul", { class: "highlights" }, lines.map((l) => h("li", {}, l))));
+/** Speed & savings: plain-English Typical (median) vs Slowest 10% (90%) speed/cost, plus caching. */
+function speedSavingsSection(ss) {
+  const fmtSec = (ms) => (ms == null ? "–" : `${(ms / 1000).toFixed(1)} s`);
+  const fmtCost = (usd) => (usd == null ? "–" : formatUsd(usd, { precise: true }));
+  const rows = [
+    ["Typical reply speed", fmtSec(ss.typicalMs), "Half of replies finish faster than this (P50)"],
+    ["Slowest 10% speed", ss.p90Ms == null ? "Needs 3+ timed replies" : fmtSec(ss.p90Ms), "9 in 10 replies finish faster than this (P90)"],
+    ["Typical paid call", fmtCost(ss.typicalCostUsd), "Half of paid calls cost less than this (P50)"],
+    ["High-end paid call (90%)", ss.p90CostUsd == null ? "Needs 3+ paid calls" : fmtCost(ss.p90CostUsd), "9 in 10 paid calls cost less than this (P90)"],
+    ["Prompt cache share", `${ss.promptCachePct}% (${formatUsd(ss.promptCacheSavedUsd, { precise: true })} saved)`, "Share of input tokens reused from provider prompt caches"],
+    ["Answer cache hits", `${formatCount(ss.answerCacheHits)} (${formatUsd(ss.answerCacheSavedUsd, { precise: true })} saved)`, "Repeated questions answered locally for $0"],
+    ["Estimated cost calls", `${ss.estimatedPct}%`, "Calls priced from estimates rather than exact billed token counts"],
+  ];
+  return h(
+    "section",
+    { "aria-labelledby": "usage-speed" },
+    h("h2", { id: "usage-speed", class: "section-title" }, "Speed & savings"),
+    h(
+      "div",
+      { class: "us-scroll" },
+      h(
+        "table",
+        { class: "price-table usage-table" },
+        h("thead", {}, h("tr", {}, [h("th", { scope: "col" }, "Metric"), h("th", { scope: "col" }, "Value")])),
+        h("tbody", {}, rows.map(([label, val, tip]) => h("tr", { title: tip }, h("td", {}, label), h("td", {}, val)))),
+      ),
+    ),
+  );
 }
 
 // ---------- Pie chart: which AI used the most ----------
@@ -564,7 +627,7 @@ function modelTable(rows) {
 }
 
 /** Plain names for where a call came from. */
-const KIND_NAMES = { chat: "Chat", compare: "Second opinions (compare)", blind: "Blind test (old)", judge: "Combine / judge", manager: "Team: manager", reviewer: "Team: plan check", agent: "Workspace and Team agents", discussion: "Discussion" };
+const KIND_NAMES = { chat: "Chat", compare: "Second opinions (compare)", blind: "Blind test (old)", judge: "Combine / judge", manager: "Team: manager", reviewer: "Team: plan check", agent: "Projects and Team", discussion: "Discussion" };
 
 /** Calls, tokens and cost per kind of use (chat, Workspace, compare...). */
 function kindTable(events) {

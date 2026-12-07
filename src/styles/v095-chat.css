@@ -158,3 +158,24 @@
     display: none;
   }
 }
+
+/* ---------- Context budget gauge & quick helper chips (F2, U1, U3) ---------- */
+.ctx-gauge {
+  margin-left: auto;
+  font: 500 11px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--divider);
+  color: var(--muted);
+  background: var(--surface);
+  white-space: nowrap;
+}
+.ctx-gauge.is-green { border-color: color-mix(in srgb, var(--ok) 45%, var(--divider)); color: var(--ok); }
+.ctx-gauge.is-amber { border-color: color-mix(in srgb, var(--spark) 55%, var(--divider)); color: var(--spark); }
+.ctx-gauge.is-red { border-color: color-mix(in srgb, var(--danger) 60%, var(--divider)); color: var(--danger); }
+.ctx-compact-btn, .ctx-compare-chip {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.ctx-compare-chip { margin-left: auto; }

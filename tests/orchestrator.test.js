@@ -265,7 +265,7 @@ test("new installs get the Manager and the team presets, with one Manager", () =
   const ids = DEFAULT_PERSONAS.map((p) => p.id);
   for (const id of ["manager", "researcher", "reviewer", "career-coach"]) assert.ok(ids.includes(id), id);
   assert.equal(DEFAULT_PERSONAS.find((p) => p.id === "researcher").name, "Research Agent");
-  assert.deepEqual(teamAgents(DEFAULT_PERSONAS).map((p) => p.id), ["researcher", "reviewer", "career-coach", "code-gis-architect"]);
+  assert.deepEqual(teamAgents(DEFAULT_PERSONAS).map((p) => p.id), ["researcher", "reviewer", "career-coach"]);
   assert.equal(managerAgent(DEFAULT_PERSONAS).id, "manager");
 });
 

@@ -16,6 +16,7 @@ import { PRICES, PRICES_UPDATED, priceFor } from "../lib/pricing.js";
 import { formatUsd } from "../lib/costs.js";
 import { friendlyError } from "../lib/errors.js";
 import { confirmDialog } from "./focus.js";
+import { findCity } from "../lib/weather.js";
 import { openExternal, startOllamaAndWait, hooks } from "../actions.js";
 import { THEMES, TEXT_SIZES } from "../lib/theme.js";
 import { recentLog, openLogFolder } from "../lib/applog.js";
@@ -48,6 +49,7 @@ export function initSettings(container) {
 }
 
 let toolsModule = null;
+let ollamaOpen = null; // keeps the Local models (Ollama) fold steady across Settings redraws
 
 export function renderSettings() {
   const nav = h(
@@ -238,6 +240,11 @@ function appearance() {
       toggle({ label: "Calm office", checked: state.settings.calmOffice === true, onChange: (on) => saveSettings({ calmOffice: on }) }),
     ),
     row(
+      "Break-room weather",
+      "Type your city (e.g. Austin, TX) and the office people chat about the real weather there. It comes from Open-Meteo (free, no account): the city name is sent once to find it, then only its map position, every 30 minutes. Leave empty to turn off. Never in Private mode.",
+      weatherBox(),
+    ),
+    row(
       "Explain this failure",
       "When a project task gets stuck, a button opens a chat where a free AI on this PC (or cheap DeepSeek) explains why and suggests a better prompt. Nothing runs until you click it.",
       toggle({ label: "Show the Explain this failure button", checked: state.settings.failureCoach !== false, onChange: (on) => saveSettings({ failureCoach: on }) }),
@@ -249,13 +256,21 @@ function appearance() {
 function models() {
   const all = state.allModels;
   const hidden = new Set(state.settings.hiddenModels);
+  const hasLocal = all.some((m) => m.kind === "local");
+  const cloudFirst = Boolean(state.settings.cloudOnly && !state.ollamaRunning && !hasLocal);
   const ollamaLine = state.ollamaRunning
     ? h("p", { class: "ok-line" }, icon("check"), "Ollama is running.")
     : h(
         "div",
         { class: "row-actions" },
-        h("p", { class: "muted", style: "margin:0" }, friendlyError(state.ollamaError).message),
-        h("button", { type: "button", class: "btn", onclick: () => startOllamaAndWait() }, "Start Ollama"),
+        h(
+          "p",
+          { class: "muted", style: "margin:0" },
+          cloudFirst
+            ? "You chose cloud models only. Start Ollama anytime if you want free models on this PC."
+            : friendlyError(state.ollamaError).message,
+        ),
+        h("button", { type: "button", class: "btn", onclick: async () => { if (state.settings.cloudOnly) await saveSettings({ cloudOnly: false }); await startOllamaAndWait(); } }, "Start Ollama"),
       );
   const folderRow = row(
     "Where models are stored",
@@ -305,15 +320,46 @@ function models() {
   );
   defaultSelect.addEventListener("change", () => saveSettings({ defaultModelId: defaultSelect.value || null }));
 
+  const emptyModels = h(
+    "div",
+    { class: "row-actions" },
+    h("p", { class: "muted", style: "margin:0" }, "No models yet. Add an API key, sign in to a subscription, or add a local model."),
+    h(
+      "button",
+      {
+        type: "button",
+        class: "btn btn-primary",
+        onclick: () => {
+          state.settingsSection = "keys";
+          renderSettings();
+          emit("settingsSection");
+        },
+      },
+      "Open API keys",
+    ),
+  );
+
+  const localFold = h(
+    "details",
+    { class: "sub-card", open: (ollamaOpen ?? !cloudFirst) ? true : null },
+    h(
+      "summary",
+      { class: "setting-title", style: "display:flex;align-items:center;gap:8px;cursor:pointer" },
+      icon("chevron"),
+      "Local models (Ollama)",
+      h("span", { class: "faint", style: "margin-left:auto;font-weight:400" }, state.ollamaRunning ? "Running" : cloudFirst ? "Off (cloud-only)" : "Not running"),
+    ),
+    h("div", { style: "margin-top:12px" }, ollamaLine, folderRow, memorySettings()),
+  );
+  localFold.addEventListener("toggle", () => (ollamaOpen = localFold.open));
+
   return [
     retiringNotes(),
-    ollamaLine,
-    folderRow,
-    memorySettings(),
     h("h2", {}, "Connected models"),
-    all.length ? rows : h("p", { class: "muted" }, "No models yet. Add a local model below, or a cloud key in API keys."),
+    all.length ? rows : emptyModels,
     h("label", { class: "field" }, h("span", {}, "Default model for new chats"), defaultSelect),
     h("div", {}, h("button", { type: "button", class: "btn", onclick: () => hooks.openWizard("model") }, icon("plus"), "Add model")),
+    localFold,
   ];
 }
 
@@ -714,4 +760,26 @@ function about() {
       } }, "Copy recent errors"),
     ),
   ];
+}
+
+/** Settings > Appearance: the city for the break room's weather talk. */
+function weatherBox() {
+  const input = h("input", { class: "input", type: "text", "aria-label": "City for break-room weather", placeholder: "City, State", value: state.settings.weatherPlace?.name ?? "", style: "max-width:260px" });
+  const note = h("span", { class: "faint", role: "status" }, state.settings.weatherPlace ? `Using ${state.settings.weatherPlace.name}.` : "Off.");
+  const save = async () => {
+    const text = input.value.trim();
+    if (!text) { await saveSettings({ weatherPlace: null }); note.textContent = "Off."; return; }
+    note.textContent = "Looking it up...";
+    try {
+      const place = await findCity(text);
+      if (!place) { note.textContent = "Couldn't find that city. Try City, State."; return; }
+      await saveSettings({ weatherPlace: place });
+      input.value = place.name;
+      note.textContent = `Using ${place.name}.`;
+    } catch (e) {
+      note.textContent = `Couldn't reach the weather service: ${e.message ?? e}`;
+    }
+  };
+  input.addEventListener("keydown", (e) => e.key === "Enter" && save());
+  return h("div", { class: "row-inline", style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, input, h("button", { type: "button", class: "btn", onclick: save }, "Save"), note);
 }

@@ -3,6 +3,7 @@
 // drawn as plain SVG. Capped so a big folder can't slow a small PC down.
 
 import { topFolder, baseName } from "./paths.js";
+import { extractWikiTargets, stripCodeForLinks } from "./frontmatter.js";
 
 export const MAX_NODES = 150;
 
@@ -108,28 +109,80 @@ export function layoutConstellation(paths, { links = [], width = 700, height = 5
 const round = (n) => Math.round(n * 10) / 10;
 
 /**
- * Links between notes found in their text: [text](projects/x.md), [[x]] or a bare
- * "learnings.md". Returns [fromPath, toPath] pairs for notes that exist.
+ * Links between notes found in their text: [text](projects/x.md), [[x]], [[x|alias]],
+ * [[x#heading]] or a bare "learnings.md" (outside code blocks). Returns [fromPath, toPath] pairs for notes that exist.
  */
 export function findLinks(files) {
   const paths = new Set(files.map((f) => f.path));
+  const byLower = new Map(files.map((f) => [f.path.toLowerCase(), f.path]));
   const byBase = new Map(files.map((f) => [baseName(f.path).toLowerCase(), f.path]));
+  const resolveTarget = (raw, folder) => {
+    const clean = String(raw ?? "").trim().replace(/\\/g, "/");
+    if (!clean) return null;
+    const withMd = /\.md$/i.test(clean) ? clean : `${clean}.md`;
+    const low = withMd.toLowerCase();
+    return (
+      (paths.has(withMd) ? withMd : null) ??
+      byLower.get(low) ??
+      (paths.has(folder + withMd) ? folder + withMd : null) ??
+      byLower.get((folder + withMd).toLowerCase()) ??
+      byBase.get(baseName(withMd).toLowerCase()) ??
+      null
+    );
+  };
   const out = [];
   for (const f of files) {
     const seen = new Set();
-    const refs = [...String(f.text ?? "").matchAll(/\[\[([^\]]+)\]\]|\(([^)\s]+\.md)\)|\b([\w-]+(?:\/[\w-]+)*\.md)\b/g)];
-    for (const m of refs) {
-      const raw = (m[1] ?? m[2] ?? m[3] ?? "").trim().replace(/\\/g, "/");
-      const withMd = /\.md$/i.test(raw) ? raw : `${raw}.md`;
-      // A bare name ("decisions.md") means the note next to this one first (projects/rpg/decisions.md),
-      // and only then any note with that name. Otherwise every project's "decisions.md" pointed at one project.
-      const folder = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/") + 1) : "";
-      const target = paths.has(withMd) ? withMd : paths.has(folder + withMd) ? folder + withMd : byBase.get(baseName(withMd).toLowerCase());
+    const folder = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/") + 1) : "";
+    const addTarget = (raw) => {
+      const target = resolveTarget(raw, folder);
       if (target && target !== f.path && !seen.has(target)) {
         seen.add(target);
         out.push([f.path, target]);
       }
+    };
+    for (const target of extractWikiTargets(f.text)) addTarget(target);
+    const clean = stripCodeForLinks(f.text);
+    for (const m of clean.matchAll(/\(([^)\s]+\.md)(?:#[^)\s]*)?\)|\b([\w-]+(?:\/[\w-]+)*\.md)\b/g)) {
+      addTarget(m[1] ?? m[2]);
     }
   }
   return out;
+}
+
+/**
+ * Pure: lightweight 1-hop backlinks index from Brain files (excluding changelog.md).
+ * @returns {{ outgoing: Map<string, string[]>, incoming: Map<string, string[]> }}
+ */
+export function backlinksIndex(files) {
+  const outgoing = new Map();
+  const incoming = new Map();
+  const links = findLinks(files).filter(([a, b]) => a !== "changelog.md" && b !== "changelog.md");
+  for (const [from, to] of links) {
+    if (!outgoing.has(from)) outgoing.set(from, []);
+    if (!incoming.has(to)) incoming.set(to, []);
+    outgoing.get(from).push(to);
+    incoming.get(to).push(from);
+  }
+  for (const list of outgoing.values()) list.sort();
+  for (const list of incoming.values()) list.sort();
+  return { outgoing, incoming };
+}
+
+/**
+ * Pure: filter paths and links to `centerPath` + its 1-hop outgoing and incoming neighbors.
+ * Falls back to all paths/links when `centerPath` is missing.
+ */
+export function localGraph(paths, links, centerPath) {
+  if (!centerPath || !paths.includes(centerPath)) return { paths, links };
+  const cleanLinks = links.filter(([a, b]) => a !== "changelog.md" && b !== "changelog.md");
+  const keep = new Set([centerPath]);
+  for (const [a, b] of cleanLinks) {
+    if (a === centerPath) keep.add(b);
+    if (b === centerPath) keep.add(a);
+  }
+  return {
+    paths: paths.filter((p) => keep.has(p)),
+    links: cleanLinks.filter(([a, b]) => keep.has(a) && keep.has(b)),
+  };
 }

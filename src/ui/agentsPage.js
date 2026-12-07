@@ -14,7 +14,7 @@
 import { h, icon, toggle, announce } from "./dom.js";
 import { state, saveSettings, savePersonas, usableModels, activeChat, setMode } from "../state.js";
 import { modelLabel, findModel } from "../lib/providers/index.js";
-import { agentModelChoices, managerAgent, teamAgents } from "../lib/personas.js";
+import { agentModelChoices, managerAgent, teamAgents, DEFAULT_PERSONAS } from "../lib/personas.js";
 import { newId } from "../lib/chats.js";
 import { confirmDialog } from "./focus.js";
 import { estimateTokens, priceFor } from "../lib/pricing.js";
@@ -82,6 +82,13 @@ export function agentsPage(rerender) {
       ),
       h("span", { class: "grow" }),
       newBtn,
+    ),
+    h(
+      "p",
+      { class: "muted", style: "margin: -4px 0 12px" },
+      "Chat roles you can pick in the message box or turn on for Team chats. For Project team rules, open ",
+      h("button", { type: "button", class: "btn-text", style: "padding:0", onclick: () => setMode("train") }, "Train"),
+      ".",
     ),
     waysToWork(),
     h("div", { class: "agent-grid" }, agentCards()),
@@ -340,7 +347,7 @@ function planningHint(goal) {
 }
 
 function previewBox() {
-  const goal = h("textarea", { class: "input", rows: 3, id: "team-goal", "aria-label": "Goal for the team", placeholder: "e.g. Find three good sources on ArcGIS Pro vs QGIS for a beginner, then check them" });
+  const goal = h("textarea", { class: "input", rows: 3, id: "team-goal", "aria-label": "Goal for the team", placeholder: "e.g. Compare three budget laptops for a student, then check the pros and cons" });
   goal.value = preview.goal;
   const hintEl = h("p", { class: "faint field-help", id: "team-goal-hint" }, planningHint(preview.goal));
   goal.addEventListener("input", () => {
@@ -543,7 +550,7 @@ function agentCard(agent) {
         "div",
         {},
         h("div", { class: "setting-title" }, agentIconFor(agent, "agent-card-icon"), agent.name, isManager ? h("span", { class: "chip agent-chip" }, "Manager") : null),
-        h("p", { class: "agent-desc" }, agent.description || "No description yet."),
+        h("p", { class: "agent-desc" }, agent.description || DEFAULT_PERSONAS.find((d) => d.id === agent.id)?.description || "No description yet."),
       ),
       control,
     ),

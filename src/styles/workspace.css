@@ -1618,3 +1618,39 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .annex-seat rect { fill: var(--raised); stroke: var(--control-border); }
 .annex-seat text { fill: var(--text); font: 500 9.5px var(--font); }
 .annex-live { margin: 0; padding: 4px 8px; border-radius: var(--r-sm); background: var(--raised); border-left: 3px solid var(--spark); font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Context gauge, Compare starter, U4 summary & F4 rule recs ---------- */
+.ws-guard-ctx {
+  margin-left: auto;
+  font: 500 11px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--divider);
+  background: var(--surface);
+  color: var(--muted);
+}
+.ws-guard-ctx.is-green { border-color: color-mix(in srgb, var(--ok) 45%, var(--divider)); color: var(--ok); }
+.ws-guard-ctx.is-amber { border-color: color-mix(in srgb, var(--spark) 55%, var(--divider)); color: var(--spark); }
+.ws-guard-ctx.is-red { border-color: color-mix(in srgb, var(--danger) 55%, var(--divider)); color: var(--danger); }
+.ws-compare-chip { margin-left: auto; font-size: 12px; }
+.ws-explain-box {
+  border: 1px solid var(--divider);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  padding: var(--s3);
+  display: grid;
+  gap: var(--s2);
+  font-size: 13px;
+}
+.ws-explain-box ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; }
+.ws-rule-recs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid color-mix(in srgb, var(--synapse) 40%, var(--divider));
+  border-radius: var(--r-md);
+  background: var(--synapse-tint);
+}

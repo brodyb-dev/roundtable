@@ -9,6 +9,7 @@
 import { topFolder } from "./paths.js";
 import { findLinks } from "./mapLayout.js";
 import { SUGGEST_HOW } from "./suggest.js";
+import { parseFrontmatter } from "./frontmatter.js";
 
 export const BUDGET_CHARS = 6000; // about 1,500 tokens of notes per question
 export const PER_NOTE_CHARS = 2000;
@@ -165,14 +166,15 @@ export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [],
     const f = usable.find((x) => x.path === path);
     if (f) add(f, "Close in meaning");
   }
-  // Score the rest by words shared with the question (name counts double).
+  // Score the rest by words shared with the question (name & frontmatter tags/aliases count double).
   const scored = usable
     .filter((f) => !chosen.some((c) => c.path === f.path))
     .map((f) => {
-      const nameWords = wordsOf(f.path.replace(/\.md$/i, ""));
-      const heading = f.text.split("\n").find((l) => /^#{1,3}\s/.test(l)) ?? "";
+      const fm = parseFrontmatter(f.text);
+      const nameWords = wordsOf(`${f.path.replace(/\.md$/i, "")} ${fm.tags.join(" ")} ${fm.aliases.join(" ")}`);
+      const heading = fm.heading || (f.text.split("\n").find((l) => /^#{1,3}\s/.test(l)) ?? "");
       // A note that grows at the bottom (learnings.md...) is matched on its newest lines too.
-      const headWords = wordsOf(`${heading} ${f.text.slice(0, 600)}${isAppendOnly(f.path) ? ` ${f.text.slice(-600)}` : ""}`);
+      const headWords = wordsOf(`${heading} ${fm.summary} ${fm.body.slice(0, 600)}${isAppendOnly(f.path) ? ` ${f.text.slice(-600)}` : ""}`);
       const hits = [...q].filter((w) => nameWords.has(w) || headWords.has(w));
       const score = [...q].reduce((s, w) => s + (nameWords.has(w) ? 2 : 0) + (headWords.has(w) ? 1 : 0), 0);
       return { f, score, hits };
@@ -181,13 +183,21 @@ export function pickNotes(question, files, { budget = BUDGET_CHARS, prefer = [],
     .sort((a, b) => b.score - a.score || newestFirst(a.f, b.f)) // equal matches: the newest dated note first, then A to Z
     .slice(0, MAX_MATCHES);
   for (const { f, hits } of scored) add(f, `Matches "${hits.slice(0, 3).join('", "')}"`);
-  // Tier 2, linked notes: only one hop from what matched, never further.
-  const matched = new Set([...prefer, ...scored.map((x) => x.f.path)]);
+  // Tier 2, linked notes: one hop from what matched (both outgoing links AND incoming backlinks,
+  // so learnings/ and assets/ linking Related: [[projects/foo/README]] surface automatically).
+  const matched = new Set([...prefer, ...scored.map((x) => x.f.path), ...(project ? [`${project}/README.md`] : [])]);
   let linked = 0;
-  for (const [from, to] of findLinks(usable)) {
+  const allLinks = findLinks(usable);
+  for (const [from, to] of allLinks) {
     if (linked >= MAX_LINKED) break;
-    const f = matched.has(from) && usable.find((x) => x.path === to);
-    if (f && !chosen.some((c) => c.path === to)) (add(f, `Linked from ${from}`), linked++);
+    if (from === "map.md" || to === "map.md" || from === "changelog.md" || to === "changelog.md") continue;
+    if (matched.has(from) && !chosen.some((c) => c.path === to)) {
+      const f = usable.find((x) => x.path === to);
+      if (f) (add(f, `Linked from ${from}`), linked++);
+    } else if (matched.has(to) && !chosen.some((c) => c.path === from)) {
+      const f = usable.find((x) => x.path === from);
+      if (f) (add(f, `Links to ${to}`), linked++);
+    }
   }
   // Other notes in the linked project (decisions, progress...), after the brief.
   if (project) {
@@ -246,6 +256,26 @@ export function brainBlock(notes) {
  */
 export function systemWithBrain(instructions, notes, { suggest = false } = {}) {
   return [instructions?.trim(), brainBlock(notes), suggest ? SUGGEST_HOW : ""].filter(Boolean).join("\n\n") || undefined;
+}
+
+/**
+ * Pure (F3): split the system prompt into a cache-stable static block (instructions + mandatory rules +
+ * always-read Brain notes + pinned project brief + suggest how-to) and a dynamic turn block (per-question
+ * matched/linked notes) so Claude prompt caching hits across turns even when matched notes change.
+ * @returns {{ system: string|undefined, staticPart: string, dynamicPart: string }}
+ */
+export function splitSystemWithBrain(instructions, notes = [], { suggest = false } = {}) {
+  const isStatic = (n) =>
+    n.path === "map.md" ||
+    isMandatory(n.path) ||
+    topFolder(n.path) === "me" ||
+    /pinned/i.test(String(n.why ?? ""));
+  const staticNotes = notes.filter(isStatic);
+  const dynamicNotes = notes.filter((n) => !isStatic(n));
+  const staticPart = [instructions?.trim(), brainBlock(staticNotes), suggest ? SUGGEST_HOW : ""].filter(Boolean).join("\n\n");
+  const dynamicPart = brainBlock(dynamicNotes);
+  const system = [staticPart, dynamicPart].filter(Boolean).join("\n\n") || undefined;
+  return { system, staticPart, dynamicPart };
 }
 
 const tok = (chars) => Math.ceil(chars / 4);

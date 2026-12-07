@@ -112,7 +112,8 @@ test("the office keeps all its nods, Easter eggs, controls, banners, piles and b
 test("the Brain annex keeps its toggle, who's-who cards, Constellation, beam colors, new-note ring and legend", () => {
   const annex = read("src/ui/brainAnnex.js");
   const beams = read("src/ui/synapseBeams.js");
-  for (const s of ["Hide the Brain annex", "Show the Brain annex", "annex-cards", "Who's who at the table", "seatDoing(project, s)", "layoutConstellation(", "beamLayer(svg", "Amber: reading a note. Green: saved one. Violet: suggests one for your OK.", "annex-live", "annex-tether", "showInBrain({ path: n.path"]) assert.ok(annex.includes(s), `annex: ${s}`);
+  for (const s of ["Hide the Brain annex", "Show the Brain annex"]) assert.ok(read("src/ui/workspaceView.js").includes(s), `top-bar toggle: ${s}`); // moved to the project top bar
+  for (const s of ["annex-cards", "Who's who at the table", "seatDoing(project, s)", "layoutConstellation(", "beamLayer(svg", "Amber: reading a note. Green: saved one. Violet: suggests one for your OK.", "annex-live", "annex-tether", "showInBrain({ path: n.path"]) assert.ok(annex.includes(s), `annex: ${s}`);
   for (const s of ["beam-${ev.direction ?? \"pull\"}", "\"new note\"", "beam-card", "chipSpot(ev.role, height)"]) assert.ok(beams.includes(s), `beams: ${s}`);
   const css = read("src/styles/brain.css");
   for (const s of [".beam-pull .beam-line", ".beam-write .beam-line", ".beam-suggest .beam-line"]) assert.ok(css.includes(s), `beam colors: ${s}`); // amber, green, violet

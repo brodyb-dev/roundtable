@@ -183,10 +183,10 @@ export function spendPill(events = [], now = new Date()) {
 
 /** The four one-click starts on Home when there are no projects yet: { id (template), title, text, icon }. */
 export const HOME_STARTERS = [
-  { id: "game", title: "Build an app or game", text: "A browser game to start; Website and Desktop app are in the same list.", icon: "app" },
-  { id: "print3d", title: "Design a 3D print", text: "An OpenSCAD model you can export as STL.", icon: "box" },
-  { id: "document", title: "Make a document or sheet", text: "A report to start; Spreadsheet is in the same list.", icon: "note" },
-  { id: "blank", title: "Plan or research", text: "Say what to compare; the team plans it and writes it up.", icon: "search" },
+  { id: "game", title: "Build an app or game", text: "Start a browser game, website, or small desktop app.", icon: "app" },
+  { id: "trip", title: "Plan a trip or event", text: "Dates, budget, bookings, and a day-by-day checklist.", icon: "flag" },
+  { id: "document", title: "Make a document or sheet", text: "Write a report or build a simple spreadsheet.", icon: "note" },
+  { id: "blank", title: "Research and compare", text: "Give the team a topic to look into and write up.", icon: "search" },
 ];
 
 /**

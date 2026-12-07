@@ -1106,3 +1106,20 @@
 .trp-capture legend { float: left; width: 100%; padding: 0; }
 .trp-cap { display: flex; gap: var(--s3); align-items: flex-start; }
 .trp-cap p { font-size: 12px; }
+
+/* ---------- Backlinks bar & Local graph controls (F1) ---------- */
+.brain-map-bar { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+.brain-backlinks { border: 1px solid var(--divider); border-radius: var(--r-md); background: var(--raised); padding: var(--s2) var(--s3); }
+.brain-backlinks summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.brain-backlinks-body { display: grid; gap: var(--s2); margin-top: var(--s2); }
+.brain-backlinks-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); font-size: 12px; }
+.brain-link-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--divider); background: var(--surface); color: var(--text); font: 400 12px/1.3 var(--mono); cursor: pointer; }
+.brain-link-chip:hover { border-color: var(--synapse); background: var(--synapse-tint); }
+.brain-link-chip:focus-visible { outline: none; box-shadow: var(--focus); }
+
+/* ---------- Train Quick-Add Rules R1-R7 (F4) ---------- */
+.train-quick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--s3); margin-top: var(--s2); }
+.train-quick-card { display: grid; gap: var(--s2); padding: var(--s3); border: 1px solid var(--divider); border-radius: var(--r-md); background: var(--surface); align-content: space-between; }
+.train-quick-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s2); }
+.train-quick-card p { margin: 0; font-size: 13px; color: var(--muted); }
+.brain-reader { min-height: 280px; padding: var(--s3) var(--s4); border: 1px solid var(--divider); border-radius: var(--r-md); background: var(--surface); overflow: auto; }
