@@ -7,13 +7,19 @@ A Windows desktop app (Tauri v2 + Rust + vanilla JS) where several AIs (Ollama l
 
 ## Status right now
 - Version **1.0.3**, branch `master`, everything committed and pushed (2026-12-07). Installer rebuilt from the same commit.
-- **Latest verified tests (2026-12-07):** `npm test` **930/930**, `cargo test` **62 passed** (+ 1 ignored), `npm run build` **0 errors**, `npm run test:ui` **133/133**, `node scripts/dev/gatecheck.mjs src tests scripts` **251 / 0 flagged**, `npm audit` **0 vulnerabilities**. (The Brain "first open < 800 ms" UI check can fail if cargo is compiling at the same time; rerun alone.)
+- **Latest verified tests (2026-12-07):** `npm test` **935/935**, `cargo test` **62 passed** (+ 1 ignored), `npm run build` **0 errors**, `npm run test:ui` **133/133**, `node scripts/dev/gatecheck.mjs src tests scripts` **252 / 0 flagged**, `npm audit` **0 vulnerabilities**. (The Brain "first open < 800 ms" UI check can fail if cargo is compiling at the same time; rerun alone.)
 
 ## Newest work (2026-12-07): Home > Schedules
 - Reminders and timed AI tasks (`src/lib/schedules.js` pure logic, `src/lib/scheduleRunner.js` runner, `src/ui/schedules.js` Home card, `tests/schedules.test.js`). Usage kind `"schedule"`; saved answers go to `schedules/<name>-<id>/` in the Brain and are read last (`readOrder`). Monthly cap `scheduleCapUsd` (default $2), 15-minute guard, Private mode skip, one catch-up run for missed slots.
 - Reviewer fixes applied: free AIs are never blocked by the cap; a failed paid call with no reported cost counts the estimate; unsaved spend is per month; a 2-minute start-up wait so a missed Ollama run isn't lost; Run now on a due reminder can't show it twice; cost line warns thinking AIs can cost more.
 - Known, accepted: Perplexity's per-search fee is shown but not counted toward the cap.
 - Owner hand check: `docs/TESTING-CHECKLIST.md` section **4u**.
+
+## Bias checks (2026-12-07, after Schedules)
+- Reviewer prompt marks the worker's text as claims, not evidence; JSON asks "why" before "pass"/"winner"; the Lead is asked for usually 2-3 checks, most important first (cap stays 5); Lead rescue "rewrite" must keep meetable checks word for word and never lower the person's requirements.
+- Two-Builder comparison: random A/B order (`deps.random`), neutral folders `attempts/1/` (A) and `attempts/2/` (B), no seat names in the prompt; the result message says which seat was A and B.
+- `sameAiReviewNotes()`: $0 note once per checker/doer pair when they share an AI (includes the comparison's second Builder). Tests: `tests/bias-checks.test.js`.
+- Not done on purpose: lighter retry rounds (only failed checks + changed files). Revisit only if Usage shows retries are a big share of project spend.
 
 ## Earlier work (2026-12-01, committed in `4b91adf`, see `handoff/history/2026-12-01-antigravity-handoff.md`)
 - **All owner-approved features completed (`R1-R7`, `F1-F6`, `U1-U5`):** Brain YAML frontmatter + 1-hop backlinks/local graph (`frontmatter.js`, `brainView.js`), Context Budget Gauge + `$0` observation masking + compaction (`contextBudget.js`, `composer.js`), multi-block Claude prompt caching (`claude.js`, `providers/index.js`), Train quick-add starter rules & post-run recommender (`trainingGuide.js`, `trainView.js`), per-task command circuit breakers & `$0` `notes/run-audit.md` (`safetyLoop.js`, `loop.js`), 3D Preview `Dims` (amber/violet callouts distinct from build outline), `Cutaway` Z-slice, slicer presets & `Prep for Bambu Studio` (`print3d.js`, `preview3d.js`).
