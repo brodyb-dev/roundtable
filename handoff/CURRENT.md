@@ -1,4 +1,4 @@
-# Roundtable: start here (updated 2026-12-01)
+# Roundtable: start here (updated 2026-12-07)
 
 Read this file, then `CLAUDE.md` (project rules). Open `handoff/REFERENCE.md` only for the section you need (stack, commands, code map, patterns, safety, pitfalls, workflow). Older handoffs are in `handoff/history/`, newest first.
 
@@ -6,12 +6,16 @@ Read this file, then `CLAUDE.md` (project rules). Open `handoff/REFERENCE.md` on
 A Windows desktop app (Tauri v2 + Rust + vanilla JS) where several AIs (Ollama local, Claude, DeepSeek, Gemini and more) chat, compare answers and work as a project team (Lead plans, Builder makes files, Reviewer checks), with a Markdown "Brain" of notes. The owner's plain-English guide is `OWNER-GUIDE.md`; the public pitch is `README.md`; the plan is `ROADMAP.md`.
 
 ## Status right now
-- Version **1.0.3**, branch `master`. Latest commit is `e10d41c` (+ docs commit), with a large **uncommitted local batch** from the 2026-12-01 Antigravity session ready for review/commit (details in `handoff/history/2026-12-01-antigravity-handoff.md`). **Not pushed**: `origin/master` is still `c96cc04`. Ask the owner before pushing (GitHub is the backup).
-- **Windows installer** (`Roundtable_1.0.3_x64-setup.exe`) is still from `e10d41c` — rebuild (`npx tauri build --bundles nsis`) once the uncommitted batch is approved/committed.
-- App data backup before install: `C:\Users\brody\Documents\roundtable-backup-2026-12-01-cadtable` (169 files).
-- **Latest verified tests (2026-12-01, post-Tier 1/2 hardening):** `npm test` **876/876**, `cargo test` **62 passed** (+ 1 ignored), `npm run build` **0 errors**, `npm run test:ui` **133/133**, `gatecheck.mjs` **237 checked / 0 flagged**, `npm audit` **0 vulnerabilities**.
+- Version **1.0.3**, branch `master`, everything committed and pushed (2026-12-07). Installer rebuilt from the same commit.
+- **Latest verified tests (2026-12-07):** `npm test` **930/930**, `cargo test` **62 passed** (+ 1 ignored), `npm run build` **0 errors**, `npm run test:ui` **133/133**, `node scripts/dev/gatecheck.mjs src tests scripts` **251 / 0 flagged**, `npm audit` **0 vulnerabilities**. (The Brain "first open < 800 ms" UI check can fail if cargo is compiling at the same time; rerun alone.)
 
-## Newest work (2026-12-01 — uncommitted, see `handoff/history/2026-12-01-antigravity-handoff.md`)
+## Newest work (2026-12-07): Home > Schedules
+- Reminders and timed AI tasks (`src/lib/schedules.js` pure logic, `src/lib/scheduleRunner.js` runner, `src/ui/schedules.js` Home card, `tests/schedules.test.js`). Usage kind `"schedule"`; saved answers go to `schedules/<name>-<id>/` in the Brain and are read last (`readOrder`). Monthly cap `scheduleCapUsd` (default $2), 15-minute guard, Private mode skip, one catch-up run for missed slots.
+- Reviewer fixes applied: free AIs are never blocked by the cap; a failed paid call with no reported cost counts the estimate; unsaved spend is per month; a 2-minute start-up wait so a missed Ollama run isn't lost; Run now on a due reminder can't show it twice; cost line warns thinking AIs can cost more.
+- Known, accepted: Perplexity's per-search fee is shown but not counted toward the cap.
+- Owner hand check: `docs/TESTING-CHECKLIST.md` section **4u**.
+
+## Earlier work (2026-12-01, committed in `4b91adf`, see `handoff/history/2026-12-01-antigravity-handoff.md`)
 - **All owner-approved features completed (`R1-R7`, `F1-F6`, `U1-U5`):** Brain YAML frontmatter + 1-hop backlinks/local graph (`frontmatter.js`, `brainView.js`), Context Budget Gauge + `$0` observation masking + compaction (`contextBudget.js`, `composer.js`), multi-block Claude prompt caching (`claude.js`, `providers/index.js`), Train quick-add starter rules & post-run recommender (`trainingGuide.js`, `trainView.js`), per-task command circuit breakers & `$0` `notes/run-audit.md` (`safetyLoop.js`, `loop.js`), 3D Preview `Dims` (amber/violet callouts distinct from build outline), `Cutaway` Z-slice, slicer presets & `Prep for Bambu Studio` (`print3d.js`, `preview3d.js`).
 - **Office pixel-art fixes:** Fixed Lead's bookshelf exterior silhouette border (`officeView.js` `bookshelf(c)` cached sprite) and replaced flat "fish" desk keyboards with crisp snapped 10x4 keyboards + mice/pads on every team desk (`officeView.js` `keyboard()`).
 - **Tier 1 bug & safety hardening (zero new UI):** Fixed Builder Claude prompt-cache regex (`Your task (1 of 3):`), clamped local Ollama file budgets (`fileBudgetFor`), added `$0` failed-patch gate before Reviewer, fixed `workspaceView.js` stage `kind` & greenfield `estimateRun()` growth, enforced locked files across Claude Code agent mode & `<rt-run>`, added targeted `findKeySecrets` before GitHub Push & saved-key redaction in `fileContext()`, stripped sensitive OS env vars in `project_fs.rs`, upgraded `fileSnapshot()` with content hashes for equal-length edits, and marked sync `project_*` Tauri commands `async`. Also fixed small-model plan JSON recovery (`plan.js`/`orchestrator.js`) and OpenSCAD error feedback (`loop.js`).
@@ -39,7 +43,7 @@ A Windows desktop app (Tauri v2 + Rust + vanilla JS) where several AIs (Ollama l
 - Earlier the same night (Gemini session, `da1026d`..`5498ba7`): ambient office, smooth walking, note-card planner, results-published cue, Bambu Studio buttons, visitor door, Preview pop-out, Gemini pricing. Details: `handoff/history/2026-11-30-gemini-handoff.md`.
 
 ## Next steps (agree with the owner first)
-1. Owner hand checks: `docs/TESTING-CHECKLIST.md` **4s** (CAD pop-out, custom table, hard boundary, run-loop audit), **4r** (fit check), then **4q**, 4p, 4o and older.
+1. Owner hand checks: `docs/TESTING-CHECKLIST.md` **4u** (Schedules), **4s** (CAD pop-out, custom table, hard boundary, run-loop audit), **4r** (fit check), then **4q**, 4p, 4o and older.
 2. Pick the first batch of the owner-approved proposals: Quick-Add Rules **R1-R7**, Features **F1-F6**, UI chips **U1-U5** (full text: `handoff/history/2026-11-30-gemini-handoff.md` section 7; research in `docs/research/obsidian-and-token-savings.md`).
 3. Older open items **4, 5-7, 9-17** (estimate under-count, Autopilot budget, Claude caching, Researcher name, visitor walls/bubble clipping, Lead planning review-only tasks, missing tests, test projects, arcade nods, wall clock, token board readability, hand-off audit, token audit): `handoff/history/2026-12-01-claude-handoff.md`, section "Next session: fixes for tomorrow". Items 2, 3, 8 are done; check whether Gemini's `dbbd25c` already covers 13 and 14.
    Known leftovers (same file, "Known leftovers"): "Use as new goal" button and "Slice"/"Send to printer" buttons not built; paid failure-coach follow-ups aren't counted in project spend; burn sparkline history is memory-only; wall-board text small at 1x zoom. The same file also lists "Behavior changes the owner should know" and "Audit claims that were wrong".

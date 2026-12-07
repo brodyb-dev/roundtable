@@ -16,6 +16,7 @@ export const CHANGES = {
     "Break-room weather: type your city in Settings and the office people chat about the real weather. Off until you turn it on.",
     "3D prints: Dims, Cutaway, slicer presets and a free Prep for Bambu Studio check.",
     "Each task can run only a few commands before the run pauses for you, so it can't loop forever.",
+    "Schedules on Home: reminders, and AI tasks that run at set times while Roundtable is open (like new job listings each weekday morning). Answers are saved in your Brain, within a monthly limit you set.",
   ],
   "1.0.0": [
     "Roundtable 1.0.",

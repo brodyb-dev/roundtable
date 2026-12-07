@@ -272,6 +272,23 @@ Tick each box as you go. If something goes wrong, write down what you clicked an
 - [ ] **Delete project:** Files & Preview > More > Delete project: after the confirm, the project leaves the list and its folder is in `Documents\Round Table Projects\.deleted`.
 - [ ] **What's New:** after updating from an older version, the panel shows the 1.0.3 notes first.
 
+## 4u. Schedules: reminders and timed AI tasks (2026-12-07)
+
+- [ ] **Card on Home:** Home shows a **Schedules** card (Customize can hide it) with **New reminder**, **New AI task**, and "AI tasks this month: $0.00 of 2 dollars".
+- [ ] **Reminder:** New reminder, title "Stretch", note "Stand up", Once, today, 2 minutes from now, **Add reminder**. Within about a minute of that time a green notice says "Reminder: Stretch. Stand up"; **Open Schedules** goes to Home. The row then says "Done (ran once today at <time>)" and History lists it.
+- [ ] **Every timing type:** make one of each (Once, Every day, Weekdays, Weekly with Mon + Wed, Every 4 hours). Each row reads like "Weekdays at 8:00 · Next: tomorrow at 8:00". Weekly with no day ticked, a Once time in the past, or 0 hours shows a plain error and doesn't save.
+- [ ] **Job listings template:** New AI task > **Job listings**, type a job title and a place: the prompt fills in, the time is Weekdays 8:00, and Perplexity Sonar is picked when it's connected. With another AI picked, the hint says only web-search AIs like Perplexity Sonar see today's listings. Also try **Morning news brief** and **Weekly summary of my Brain notes** (the Brain box is ticked).
+- [ ] **Cost shown first:** each AI task shows "about $x per run" (or "free", or "price unknown"). **Run now** on a paid AI asks first with the cost. An AI with no known price (Perplexity before you set one in Settings > Pricing) records "Skipped: this AI's price isn't known" instead of running.
+- [ ] **Run now and the saved note:** Run now with a cheap or local AI: the button says "Running...", then a notice says it's done; **Open note** opens `schedules/<name>-<id>/<date time>.md` in the Brain with tags `schedule`, source, model, the prompt and the answer. Usage > "Where the calls came from" has a **Schedules** row.
+- [ ] **Note for the skip checks below:** Run now on a paid AI first asks to confirm the cost; press **Run it** to see the skip being recorded (nothing is charged when it's skipped).
+- [ ] **15-minute guard:** press Run now again right away: History says "Skipped: it already ran less than 15 minutes ago" and no second call shows in Usage.
+- [ ] **Private mode:** turn on Private mode, make a due AI task (Run now): History says "Skipped: Private mode is on." Reminders still show.
+- [ ] **Monthly limit:** set the limit to 0 and Run now a paid AI task: it's skipped with "would go past the monthly limit". A local (Ollama) task still runs. Set it back to 2.
+- [ ] **Not connected:** pick an AI, then remove its key: the row says "(not connected)" and a run records a plain error with a next step (no crash).
+- [ ] **Missed while closed:** make a daily task for a time a few minutes ahead, close Roundtable before then, reopen after: it runs ONCE about 5 seconds after start-up (one History entry, not one per missed day), and Next shows the next future time.
+- [ ] **On/off, Edit, Delete:** the switch turns a schedule off (Next: Off) and back on from now (nothing missed while off runs). Edit keeps History. Delete asks first; saved answers stay in the Brain. Edit a finished Once reminder to a later time: it turns back on.
+- [ ] **Several at once:** make two reminders for the same minute: one notice lists both ("2 schedule notices: ..."), with **Open Schedules**.
+
 ## 5. Cost tracker vs the real bill
 
 - [ ] After a few paid questions, open **Usage** in Roundtable. Note the total for each AI.

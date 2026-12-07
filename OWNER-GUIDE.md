@@ -9,6 +9,7 @@ A Windows desktop app where local (Ollama) and cloud AIs (Claude, OpenAI, DeepSe
 | Page | Purpose |
 |---|---|
 | Home | Today's spend, project starters, connections, calendar, quick capture, tasks, focus timer, cost charts. |
+| Home > Schedules | Timed reminders and AI tasks (once, daily, weekdays, chosen days, every N hours) while the app is open. Answers saved to `Brain\schedules\<name>-<id>\` (an answer that looks like it holds a key is not saved; History says why), shown in Usage as "Schedules". Monthly limit (default $2.00; Perplexity per-search fees not counted), skipped in Private mode, missed runs run once on open. Saved in `roundtable-data.json` (settings). |
 | Chats | One AI or several: compare, combine, discuss, Team mode. Files, pictures, canvas. |
 | Projects | A Lead plans, a Builder makes files, a Reviewer checks, in a real folder. Tabs **Team \| Output**, a **Files & Preview** pane, the **Guardrails Ribbon** and the office view. Free syntax and 3D fit checks run before any paid review. Cost is shown before every run. |
 | Brain | Markdown notes: list, map, 3D map, editor, health check, suggestions, Tidy up. Frontmatter (tags, status), backlinks and a local graph. |

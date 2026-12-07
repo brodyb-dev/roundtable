@@ -64,6 +64,9 @@ export const DEFAULT_SETTINGS = {
   brainInPrompts: true, // Brain page: send the picked notes with each question
   brainMigrated: false, // the old Notes, pinned insights and saved prompts were copied into the Brain, once
   brainMigrateTries: 0, // how many starts tried that copy (it stops after two)
+  schedules: [], // Home > Schedules: reminders and AI tasks with their last 20 runs (lib/schedules.js)
+  scheduleCapUsd: 2, // monthly spending limit for scheduled AI tasks, in dollars (0 = free AIs only)
+  scheduleSpend: null, // { month: "2026-12", usd } what scheduled AI tasks spent this month
 };
 
 export const state = {
