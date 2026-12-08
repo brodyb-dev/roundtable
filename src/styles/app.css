@@ -918,10 +918,10 @@ body.canvas-open .main-col { --canvas-w: min(48vw, 820px); }
 .composer-to {
   display: flex;
   align-items: center;
-  flex-wrap: nowrap; /* one row in Solo and Team, so the box doesn't jump when you switch */
+  flex-wrap: wrap; /* stays one row when there's room, wraps cleanly instead of overflowing when context chips show */
   min-width: 0;
   min-height: 32px;
-  gap: var(--s2);
+  gap: var(--s1) var(--s2);
   margin-bottom: var(--s2);
   color: var(--muted);
   font: var(--t-sm) var(--font);
@@ -932,7 +932,7 @@ body.canvas-open .main-col { --canvas-w: min(48vw, 820px); }
 /* Where a message goes (Team mode, or @mentions): one quiet line that trims with "...";
    the full sentence is in its tooltip (composer.js sets title). */
 .route-note {
-  flex: 1 1 0;
+  flex: 1 1 140px;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -1427,6 +1427,7 @@ kbd {
 .settings-body > div {
   max-width: var(--reading-max);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s4);
 }
 .settings-body h1 {
@@ -1439,12 +1440,13 @@ kbd {
 .setting-row {
   display: flex;
   align-items: center;
-  gap: var(--s4);
+  flex-wrap: wrap;
+  gap: var(--s3) var(--s4);
   padding: var(--s3) 0;
   border-bottom: 1px solid var(--divider);
 }
 .setting-row > div:first-child {
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
 }
 .setting-row p {

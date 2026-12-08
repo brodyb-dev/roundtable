@@ -1002,7 +1002,13 @@ export function checkPrintability(model, bed, { edges = null, outline = null, sa
   const bambuChecklist = [
     `Printer profile: ${b.name} (${b.w} x ${b.d} x ${b.h} mm)`,
     `Recommended preset: ${preset.label} — ${preset.walls} wall loops, ${preset.infill}, nozzle ${preset.nozzleC} C / bed ${preset.bedC} C`,
-    fit.fits && fit.turn ? `Placement: rotate ${fit.turn} deg${fit.shift ? ` and shift ${fit.shift}` : ""}${fit.tight ? " (tight fit: disable skirt/brim)" : ""}` : fit.fits ? "Placement: centered on plate" : "Placement: resize or split model to fit plate",
+    fit.fits && fit.note
+      ? `Placement: ${fit.note}`
+      : fit.fits && fit.turn
+        ? `Placement: rotate ${fit.turn} deg${fit.tight ? " (tight fit: disable skirt/brim)" : ""}`
+        : fit.fits
+          ? `Placement: centered on plate${fit.tight ? " (tight fit: disable skirt/brim)" : ""}`
+          : "Placement: resize or split model to fit plate",
     overhangPct >= 8 ? "Supports: turn on Support -> Tree (auto), threshold 30 deg" : "Supports: not needed (verify preview in Bambu Studio)",
     baseRatio < 0.08 && !fit.tight ? "Adhesion: enable Outer Brim (5 mm)" : "Adhesion: standard clean plate (no brim needed unless warping)",
   ];

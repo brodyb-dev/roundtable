@@ -1,7 +1,7 @@
 // frontmatter.js – pure YAML frontmatter and Obsidian-style [[wikilink]] helpers for the Brain.
 // Zero dependencies, safe on untrusted Markdown text, and tested directly in tests/.
 
-const FRONTMATTER_RE = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const FRONTMATTER_RE = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
 const CODE_BLOCK_RE = /```[\s\S]*?```/g;
 const INLINE_CODE_RE = /`[^`\n]*`/g;
 const WIKILINK_RE = /\[\[([^\]|#\n]{1,160})(?:[#|][^\]]*)?\]\]/g;
@@ -77,7 +77,8 @@ export function parseFrontmatter(text) {
       } else if (key === "supersedes") {
         supersedes = unquote(val);
       } else if (key === "private") {
-        if (/^(true|yes)$/i.test(unquote(val))) isPrivate = true;
+        const cleanPrivate = unquote(val.replace(/\s+#.*$/, ""));
+        if (/^(true|yes)$/i.test(cleanPrivate)) isPrivate = true;
       }
     }
   }
@@ -111,7 +112,7 @@ export function parseFrontmatter(text) {
  */
 export function hasPrivateFrontmatter(text) {
   if (parseFrontmatter(text).isPrivate) return true;
-  return /^\s*private\s*:\s*(true|yes)\s*$/im.test(String(text ?? "").split(/\r?\n/).slice(0, 5).join("\n"));
+  return /^\s*private\s*:\s*["']?(true|yes)["']?(?:\s+#.*)?\s*$/im.test(String(text ?? "").split(/\r?\n/).slice(0, 5).join("\n"));
 }
 
 /** Pure: strip fenced code blocks and inline code spans before scanning for note links. */

@@ -512,9 +512,11 @@ export function isPrivateNote(path, text = "") {
 /** Which notes to read first when there are many (only the first 200 or 300 are read): the ones every question uses, then skills. */
 export function readOrder(path) {
   if (path === "map.md" || path === "corrections.md") return 0;
+  // Archived and private folders are never sent to an AI: put them last so they never crowd live notes out of the 200-note limit.
+  if (isArchived(path) || /^private\//i.test(path) || /\/private\//i.test(path)) return 5;
   if (path.startsWith("me/")) return 1;
   if (path.startsWith("skills/")) return 2;
-  // Saved answers from Home > Schedules pile up fast: they come last, so they never push your own notes out.
+  // Saved answers from Home > Schedules pile up fast: they come after live notes, so they never push your own notes out.
   if (/^schedules\//i.test(path)) return 4;
   return 3;
 }

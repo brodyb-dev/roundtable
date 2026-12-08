@@ -234,6 +234,7 @@ async function setOn(id, on) {
 }
 
 async function runNow(s) {
+  if (runner().isRunning(s.id)) return showMessage(`"${s.name}" is already running.`);
   // Cost first: a paid run says what it costs before it starts.
   if (s.kind === "ai") {
     const est = runEstimate(s);

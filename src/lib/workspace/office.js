@@ -298,7 +298,7 @@ export const AI_COLORS = { claude: "#d97757", openai: "#10a37f", deepseek: "#4d6
 export function aiFamily(modelId = "") {
   const id = String(modelId).toLowerCase();
   if (!id) return "other";
-  if (id.startsWith("ollama:") || id.startsWith("api:lmstudio/")) return "local";
+  if (id.startsWith("ollama:") || id.startsWith("api:lmstudio/") || id.startsWith("api:jan/")) return "local";
   if (id.includes("claude") || id.startsWith("sub:claude")) return "claude";
   if (id.includes("openai") || id.includes("gpt") || id.startsWith("sub:codex") || /\bo[134]\b/.test(id)) return "openai";
   if (id.includes("deepseek")) return "deepseek";

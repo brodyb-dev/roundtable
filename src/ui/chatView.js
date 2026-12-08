@@ -303,6 +303,20 @@ function answerHead(modelId, agentId, msg = {}) {
 /** A saved answer with its footer and actions. */
 function answerBlock(chat, msg, isLast) {
   const body = h("div", { class: "md" });
+  if (msg.kind === "compacted") {
+    body.innerHTML = renderMarkdown(msg.content ?? "", { images: false });
+    return h(
+      "article",
+      { class: `answer${isLast ? " last" : ""}`, "data-msg-id": msg.id, "aria-label": "Compacted conversation summary" },
+      h(
+        "div",
+        { class: "answer-head" },
+        h("span", {}, "Earlier context summary"),
+        msg.compactedCount ? h("span", { class: "chip" }, `${msg.compactedCount} ${msg.compactedCount === 1 ? "message" : "messages"}`) : null,
+      ),
+      body,
+    );
+  }
   // renderMarkdown escapes the text first, so this is safe.
   // An answer that used tools may contain text a tool returned; its web pictures could
   // send chat text to another site, so they're shown as links instead.

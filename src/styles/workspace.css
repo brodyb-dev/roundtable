@@ -1378,7 +1378,6 @@ button.ws-node:focus-visible { outline: none; box-shadow: var(--focus); }
 .ws-head-end { display: inline-flex; align-items: center; gap: var(--s2); flex-wrap: wrap; justify-content: flex-end; }
 .ws-head-end .segmented button { padding: 2px 10px; }
 @media (max-width: 1180px) {
-  .ws-head-end { flex-wrap: nowrap; }
   .ws-head-end .ws-state { display: none; } /* the board and the Output already say what's happening */
 }
 

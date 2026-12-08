@@ -51,10 +51,10 @@ export function estimateTokens(text) {
   return Math.ceil(contentText(text ?? "").length / 4);
 }
 
-/** Models that run on this PC and are always free: Ollama ("ollama:...") and LM Studio ("api:lmstudio/..."). */
+/** Models that run on this PC and are always free: Ollama ("ollama:..."), LM Studio ("api:lmstudio/...") and Jan ("api:jan/..."). */
 export function isLocalModel(modelId) {
   const id = String(modelId ?? ""); // a missing id is simply not local (no crash)
-  return id.startsWith("ollama:") || id.startsWith("api:lmstudio/");
+  return id.startsWith("ollama:") || id.startsWith("api:lmstudio/") || id.startsWith("api:jan/");
 }
 
 /**

@@ -33,7 +33,7 @@
 import { countCall } from "./usage.js";
 import { seatByKey, seatKey } from "./seats.js";
 import { teamLinks, canTalk, takeHandoff, takeAsk, reviewerCantSee, today } from "./plan.js";
-import { intakePrompt, parseIntake, reviewPrompt, parseReview, stuckMessage } from "./plan.js";
+import { intakePrompt, parseIntake, reviewPrompt, parseReview, stuckMessage, REVIEW_FIT_RULE } from "./plan.js";
 import { readJson, shorten } from "../orchestrator.js";
 import { takeActions, applySingleEdit, ACTIONS_HOW, FIX_ROUND_HOW } from "./actions.js";
 import { gateFor } from "./gates.js";
@@ -272,7 +272,10 @@ export async function fileContext(files, budget = FILE_BUDGET, about = "", { tas
   // The outline (outline.js, about 150 tokens): for the files NOT shown in full, their size and what they
   // hold at a glance, right under the file names, so a seat knows the whole layout without their text.
   const outlineRows = rows.filter(([p]) => hidden.includes(p) || partial.has(p)).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  const outline = outlineRows.length ? await projectOutline(outlineRows, (p) => files.read(p), (p) => TEXT_FILE.test(p)) : [];
+  const outlineRead = knownKeys?.length
+    ? async (p) => redactKnownKeys(await files.read(p), knownKeys).text
+    : (p) => files.read(p);
+  const outline = outlineRows.length ? await projectOutline(outlineRows, outlineRead, (p) => TEXT_FILE.test(p)) : [];
   if (outline.length) lines.splice(1, 0, `Outline of the files not shown in full (size, and what they hold):\n${outline.join("\n")}`);
   if (hidden.length) lines.push(`\nNot shown here (no room left, or not text): ${hidden.join(", ")}. Don't replace these files: you haven't seen their text. If the task needs one, say so and the person can ask for it.`);
   return { text: lines.join("\n"), shown };
@@ -977,14 +980,14 @@ Answer with JSON only: {"action": "retry", "seat": "", "checks": [], "note": "on
 export const attemptFolder = (seat) => `attempts/${seatKey(seat)}/`;
 
 /** What the checker is asked in a comparison. */
-export function comparePrompt({ goal, task, files, a, b }) {
+export function comparePrompt({ goal, task, files, a, b, restrictions = "", fitFacts = "" }) {
   return `Two Builders did the same task, each in its own folder. Check both against the done checks and pick the better one.
 Today is ${today()}. Nobody can browse the web; judge what is in the files.
 
-Goal of the project: ${goal}
+Goal of the project: ${goal}${restrictions ? `\n\n${restrictions}` : ""}
 Task ${task.n}: ${task.title}
 Done checks:
-${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}
+${task.checks.map((c, i) => `${i + 1}. ${c}`).join("\n")}${fitFacts ? `\n\n${REVIEW_FIT_RULE}\n${fitFacts}` : ""}
 
 Attempt A: files in ${a.dir}
 Attempt B: files in ${b.dir}
@@ -1020,19 +1023,44 @@ async function compareBuilders(project, deps, task, seatA, reviewer) {
   // neutral (attempts/1/ is A, attempts/2/ is B), so A's files are also sent first and no seat name shows.
   const order = (deps.random ?? Math.random)() < 0.5 ? [0, 1] : [1, 0];
   const dirs = order[0] === 0 ? ["attempts/1/", "attempts/2/"] : ["attempts/2/", "attempts/1/"]; // dirs[i] is pair[i]'s
+  // Clear any leftover files from an earlier comparison so stale attempts never bleed into this one or overwrite root files.
+  if (deps.files.remove) {
+    for (const [p] of await deps.files.list()) {
+      if (dirs.some((d) => p.startsWith(d))) await deps.files.remove(p).catch(() => {});
+    }
+  }
   const results = [];
   for (const [i, seat] of pair.entries()) {
     if (deps.stopped?.()) return (await stopRun(project, deps), "stopped");
     task.state = "working";
     deps.emit?.({ type: "task", task });
-    const work = await workOn(project, deps, seat, task, { attemptDir: dirs[i] });
+    const breaker = createCircuitBreaker();
+    const work = await workOn(project, deps, seat, task, { attemptDir: dirs[i], breaker });
     if (work.status !== "done") return work.status;
+    if (work.breakerTripped) {
+      project.run.status = "paused";
+      project.run.pausedFor = "error";
+      say(project, deps, { from: "app", kind: "error", task: task.n, text: work.breakerTripped });
+      await writeRunAudit(project, deps);
+      await saveNow(project, deps);
+      return "paused";
+    }
     results.push(work);
   }
   task.state = "review";
   deps.emit?.({ type: "task", task });
-  const files = (await fileContext(deps.files, BUILDER_BUDGET, `${dirs.join(" ")} ${(await deps.files.list()).map(([p]) => p).filter((p) => dirs.some((d) => p.startsWith(d))).join(" ")}`)).text;
-  const prompt = comparePrompt({ goal: project.goal, task, files, a: { dir: dirs[order[0]] }, b: { dir: dirs[order[1]] } });
+  const cmpBudget = fileBudgetFor(BUILDER_BUDGET, reviewer.modelId, { localCtx: deps.localCtx?.(), isLocal: deps.isLocal?.(reviewer.modelId) });
+  const cmpKnownKeys = deps.isLocal?.(reviewer.modelId) ? [] : (deps.knownKeys?.() ?? []);
+  const files = (await fileContext(deps.files, cmpBudget, `${dirs.join(" ")} ${(await deps.files.list()).map(([p]) => p).filter((p) => dirs.some((d) => p.startsWith(d))).join(" ")}`, { knownKeys: cmpKnownKeys })).text;
+  let cmpFit = "";
+  if (isPrintProject(project.kind, project.goal)) {
+    try {
+      cmpFit = fitFacts(await measuredFit(project, deps));
+    } catch (err) {
+      cmpFit = fitFacts({ error: String(err?.message ?? err) });
+    }
+  }
+  const prompt = comparePrompt({ goal: project.goal, task, files, a: { dir: dirs[order[0]] }, b: { dir: dirs[order[1]] }, restrictions: restrictionsPrompt(project), fitFacts: cmpFit });
   const system = await seatSystem(ROLE_HOW.reviewer, { deps, seat: reviewer, question: `${project.name} ${project.goal} ${task.title}`, systemWithBrain, learn: false, lookups: false });
   if (!(await canSpend(project, deps, reviewer.modelId, system + prompt, "review"))) return "paused";
   let res;
@@ -1045,11 +1073,29 @@ async function compareBuilders(project, deps, task, seatA, reviewer) {
   const winIndex = order[verdict.winner === "B" ? 1 : 0];
   const winner = pair[winIndex];
   const winDir = dirs[winIndex];
-  // Copy the winner's files to the project (checkpointed like any change).
+  // Copy the winner's files to the project through applyActions (checkpointed, locked-file checked, askWrites gated, and tracked in run.made).
   const theirs = (await deps.files.list()).map(([p]) => p).filter((p) => p.startsWith(winDir));
   const copies = [];
-  for (const path of theirs) copies.push({ type: "write", path: path.slice(winDir.length), text: await deps.files.read(path) });
-  const lines = copies.length ? await applyActions(project, deps, copies, `${winner.name} won task ${task.n}`, winner.name) : [];
+  const copyNotes = [];
+  for (const path of theirs) {
+    const dest = path.slice(winDir.length);
+    if (!TEXT_FILE.test(path)) {
+      if (deps.files.readBytes && deps.files.writeBytes) {
+        try {
+          copies.push({ type: "writeBytes", path: dest, data: asByteArray(await deps.files.readBytes(path)) });
+        } catch {
+          copyNotes.push(`Couldn't read binary file ${path} to copy to ${dest}.`);
+        }
+      }
+      continue;
+    }
+    try {
+      copies.push({ type: "write", path: dest, text: await deps.files.read(path) });
+    } catch {
+      copyNotes.push(`Couldn't read ${path} as text to copy to ${dest}.`);
+    }
+  }
+  const lines = [...(copies.length ? await applyActions(project, deps, copies, `${winner.name} won task ${task.n}`, winner.name) : []), ...copyNotes];
   // What later tasks and the Lead's summary read: the WINNER's work, now in the project itself.
   const win = results[winIndex] ?? {};
   // The winner's note for the team goes on with its result (before, it was lost here).
@@ -1639,7 +1685,7 @@ export async function applyActions(project, deps, actions, label, seatName = "An
   if (locked.length) {
     // Hard boundary: locked files are strictly read-only and can never be modified or deleted by an agent.
     actions = actions.filter((a) => {
-      if (!["write", "edit", "delete"].includes(a.type) || !isLockedFile(a.path, locked)) return true;
+      if (!["write", "writeBytes", "edit", "delete"].includes(a.type) || !isLockedFile(a.path, locked)) return true;
       lines.push(`${a.path} wasn't changed: it is locked read-only in Project restrictions. Unlock it in Guardrails if you want the team to edit it.`);
       return false;
     });
@@ -1653,14 +1699,14 @@ export async function applyActions(project, deps, actions, label, seatName = "An
       return false;
     });
   }
-  const touched = [...new Set(actions.filter((a) => a.type === "write" || a.type === "edit" || a.type === "delete").map((a) => a.path))];
+  const touched = [...new Set(actions.filter((a) => a.type === "write" || a.type === "writeBytes" || a.type === "edit" || a.type === "delete").map((a) => a.path))];
   if (touched.length) await deps.files.checkpoint(label, touched);
   for (const a of actions) {
     if (deps.stopped?.()) {
       lines.push("Stopped: the rest of this answer's changes weren't made.");
       break;
     }
-    const gate = gateFor(a.type === "edit" ? { type: "write", path: a.path } : a, seatName, { askWrites: Boolean(project.askWrites) });
+    const gate = gateFor(a.type === "edit" || a.type === "writeBytes" ? { type: "write", path: a.path } : a, seatName, { askWrites: Boolean(project.askWrites) });
     if (gate) {
       const card = say(project, deps, { from: "app", kind: "approval", gate: { ...gate, state: "waiting" }, text: gate.title });
       await deps.save(project);
@@ -1668,7 +1714,7 @@ export async function applyActions(project, deps, actions, label, seatName = "An
       card.gate.state = ok ? "approved" : "rejected";
       deps.emit?.({ type: "gate", message: card });
       if (!ok) {
-        lines.push(a.type === "delete" ? `You said no, so ${a.path} was kept.` : a.type === "write" || a.type === "edit" ? `You said no, so ${a.path} wasn't saved.` : `You said no, so "${a.command}" didn't run.`);
+        lines.push(a.type === "delete" ? `You said no, so ${a.path} was kept.` : a.type === "write" || a.type === "writeBytes" || a.type === "edit" ? `You said no, so ${a.path} wasn't saved.` : `You said no, so "${a.command}" didn't run.`);
         if (a.type === "delete") noteMade(project, a.path, "kept");
         if (a.type === "run") onRejectRun?.(a);
         continue;
@@ -1677,6 +1723,10 @@ export async function applyActions(project, deps, actions, label, seatName = "An
     try {
       if (a.type === "write") {
         await deps.files.write(a.path, a.text);
+        lines.push(`Saved ${a.path}.`);
+        noteMade(project, a.path, "saved");
+      } else if (a.type === "writeBytes") {
+        await deps.files.writeBytes(a.path, a.data);
         lines.push(`Saved ${a.path}.`);
         noteMade(project, a.path, "saved");
       } else if (a.type === "edit") {
@@ -1750,7 +1800,9 @@ async function fixRound(project, deps) {
   const run = project.run;
   const lead = seatFor(project, "lead");
   if (!project.runToEnd || !lead?.modelId || !project.checks?.length || (run.fixRounds ?? 0) >= MAX_FIX_ROUNDS) return false;
-  const { text: files, shown } = await fileContext(deps.files, FILE_BUDGET, project.checks.join(" "), { skipTeamLog: true, current: planNotes(project) });
+  const fixBudget = fileBudgetFor(FILE_BUDGET, lead.modelId, { localCtx: deps.localCtx?.(), isLocal: deps.isLocal?.(lead.modelId) });
+  const fixKnownKeys = deps.isLocal?.(lead.modelId) ? [] : (deps.knownKeys?.() ?? []);
+  const { text: files, shown } = await fileContext(deps.files, fixBudget, project.checks.join(" "), { skipTeamLog: true, current: planNotes(project), knownKeys: fixKnownKeys });
   const pseudo = { n: 0, title: "The whole project", checks: project.checks };
   // Results whose note is shown below are pointed to, not repeated (tokens cost money).
   const workerText = (run.results ?? []).map((r) => `Task ${r.n} (${r.seat}): ${shownNote(r.note, shown) ? `its result is saved in ${r.note} (shown below).` : r.text}`).join("\n");

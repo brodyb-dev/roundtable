@@ -262,7 +262,7 @@ export function hiddenCards(settings = state.settings) {
 function customizeButton() {
   const btn = h("button", { type: "button", class: "btn td-customize", "aria-haspopup": "dialog" }, "Customize");
   btn.addEventListener("click", () => {
-    const list = h("div", { class: "td-pick" });
+    const list = h("div", { class: "td-customize-list" });
     const fill = () => {
       const hidden = hiddenCards();
       list.replaceChildren(

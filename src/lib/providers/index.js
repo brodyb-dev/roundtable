@@ -347,7 +347,10 @@ export async function send({ modelId, messages, system, systemBlocks = null, onT
       // connection or a server error part-way through. Record an estimate so Usage stays honest.
       const est = estimateStoppedCost(modelId, messages, system, partial + partialThinking, overrides);
       await recordUsage({ modelId, servedBy: modelId, inTok: est.inTok, outTok: est.outTok, costUsd: est.costUsd, estimated: true, kind, qid, category, ...runMeta });
-      err.estimatedCostUsd = est.costUsd;
+      if (err && typeof err === "object" && Object.isExtensible(err)) err.estimatedCostUsd = est.costUsd;
+    } else if (err && typeof err === "object" && Object.isExtensible(err) && err.estimatedCostUsd === undefined) {
+      // Failed before streaming anything (e.g. offline, bad key, rate limit): nothing was billed.
+      err.estimatedCostUsd = 0;
     }
     throw err;
   }
