@@ -30,3 +30,12 @@ Thumbs.db
 
 # Newest installer copy kept for handoff (binary, not in git)
 handoff/installer/
+
+# Internal working notes (kept on disk, not in the repo)
+handoff/
+docs/archive/
+docs/next-time/
+docs/ideas/
+docs/research/
+docs/FIX-LIST.md
+ROADMAP.md
