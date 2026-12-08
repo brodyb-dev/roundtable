@@ -1067,7 +1067,7 @@ body.canvas-open .main-col { --canvas-w: min(48vw, 820px); }
 }
 /* Compare's wider box: the row above and the hint below match its width. */
 .composer-wrap:has(.composer.wide-box) :is(.composer-to, .composer-hint-line, .composer-hint) {
-  max-width: 820px;
+  max-width: max(820px, var(--chat-w));
 }
 .composer-hint-line {
   margin-top: 6px;

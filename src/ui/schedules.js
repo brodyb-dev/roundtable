@@ -308,11 +308,11 @@ function openEditor(kind, existing = null) {
   const prompt = h("textarea", { class: "input", rows: "6" }, existing?.prompt ?? "");
   const useBrain = h("input", { type: "checkbox", checked: existing?.useBrain || null });
 
-  // The AI picker: every model in the picker list, plus the saved one if it's gone.
+  // The AI picker: every model in the picker list, plus the saved one if it's hidden or gone.
   const modelSelect = h("select", { class: "input" });
   const fillModels = (picked) => {
     const opts = models.map((m) => h("option", { value: m.id, selected: m.id === picked || null }, `${m.label}${m.disabled ? " (off in Private mode)" : ""}`));
-    if (picked && !models.some((m) => m.id === picked)) opts.unshift(h("option", { value: picked, selected: true }, `${modelLabel(picked)} (not connected)`));
+    if (picked && !models.some((m) => m.id === picked)) opts.unshift(h("option", { value: picked, selected: true }, `${modelLabel(picked)}${modelNote(picked) || " (hidden)"}`));
     if (!opts.length) opts.push(h("option", { value: "", disabled: true, selected: true }, "No AI set up yet"));
     modelSelect.replaceChildren(...opts);
   };

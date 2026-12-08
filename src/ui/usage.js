@@ -228,7 +228,7 @@ function fold(id, title, sum, section) {
 
 /** "Answers by AI": speed, length, cost per answer and how often you accepted its answers. */
 function answersSection(rows) {
-  const where = h("select", { class: "input", "aria-label": "Where the answers came from" }, [["", "Everywhere"], ["chat", "Chat"], ["agent", "Projects and Team"], ["compare", "Second opinions"], ["discussion", "Discussions"]].map(([v, l]) => h("option", { value: v, selected: v === answersKind ? true : null }, l)));
+  const where = h("select", { class: "input", "aria-label": "Where the answers came from" }, [["", "Everywhere"], ["chat", "Chat"], ["agent", "Projects and Team"], ["compare", "Second opinions"], ["discussion", "Discussions"], ["schedule", "Schedules"]].map(([v, l]) => h("option", { value: v, selected: v === answersKind ? true : null }, l)));
   where.addEventListener("change", () => ((answersKind = where.value), renderUsage()));
   const sort = h("select", { class: "input", "aria-label": "Sort the AIs" }, [["answers", "Sort: most answers"], ["cost", "Sort: cheapest per answer"], ["speed", "Sort: fastest"], ["approval", "Sort: most accepted"]].map(([v, l]) => h("option", { value: v, selected: v === answersSort ? true : null }, l)));
   sort.addEventListener("change", () => ((answersSort = sort.value), renderUsage()));
