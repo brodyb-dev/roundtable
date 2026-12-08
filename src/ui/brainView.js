@@ -913,10 +913,11 @@ function noteView() {
     {
       type: "button",
       class: "btn",
+      "data-focus": "note-mode",
       "aria-pressed": String(reading),
       onclick: () => {
         ui.noteMode = ui.noteMode === "read" ? "edit" : "read";
-        draw();
+        redrawKeepingFocus("note-mode");
       },
     },
     reading ? "Edit" : "Read",

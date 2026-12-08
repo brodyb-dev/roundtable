@@ -109,6 +109,15 @@ export async function stopCommands() {
   for (const id of running) await projectIO().stopRun?.(id);
 }
 
+/** Encode binary data (Uint8Array / ArrayBuffer) as base64 for projectIO().writeBytes. */
+function toBase64(data) {
+  if (typeof data === "string") return data;
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
 /** The files API the run loop uses, bound to one project folder. */
 export function filesFor(folder) {
   const io = projectIO();
@@ -117,6 +126,7 @@ export function filesFor(folder) {
     read: (path) => io.readFile(folder, path),
     readBytes: (path) => io.readBytes(folder, path), // raw bytes, for the free fit check of binary STL models
     write: (path, text) => io.writeFile(folder, path, text),
+    writeBytes: (path, data) => io.writeBytes(folder, path, toBase64(data)), // raw bytes (or base64), for restoring locked binary files
     remove: (path) => io.deleteFile(folder, path),
     checkpoint: (label, paths) => io.checkpoint(folder, label, paths),
     run: async (program, args) => {

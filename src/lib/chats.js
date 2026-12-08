@@ -37,20 +37,35 @@ export function createChat({ modelId = null, personaId = null, now = new Date() 
  * Leaves out answers that failed, refusal notes, and anything after `upToIndex` (for Retry).
  */
 export function toApiMessages(messages, upToIndex = messages.length - 1) {
-  return messages
+  const filtered = messages
     .slice(0, upToIndex + 1)
     // Refusal notes are our own text, not the model's answer, so leave them out.
     // A question can be only pictures or files (no text), so it counts if it has any of them.
-    .filter((m) => (m.role === "user" || m.role === "assistant") && !m.error && !m.refused && (m.content || m.images?.length || m.files?.length))
-    .map((m) => {
-      if (!m.images?.length && !m.files?.length) return { role: m.role, content: m.content }; // same shape as always
-      return {
-        role: m.role,
-        content: m.content ?? "",
-        ...(m.images?.length ? { images: m.images } : {}),
-        ...(m.files?.length ? { files: m.files } : {}),
-      };
-    });
+    .filter((m) => (m.role === "user" || m.role === "assistant") && !m.error && !m.refused && (m.content || m.images?.length || m.files?.length));
+  // A compacted summary sits at index 0 with role "assistant". Fold it into the first user message so
+  // trimForSending and user-first providers (Claude, etc.) always keep it without adjacent user turns.
+  let compactedPrefix = "";
+  let body = filtered;
+  if (filtered[0]?.kind === "compacted") {
+    compactedPrefix = `[Earlier conversation summary]\n${String(filtered[0].content ?? "").trim()}`;
+    body = filtered.slice(1);
+    if (!body.some((m) => m.role === "user")) return [{ role: "user", content: compactedPrefix }];
+  }
+  let merged = false;
+  return body.map((m) => {
+    let content = m.content;
+    if (compactedPrefix && !merged && m.role === "user") {
+      merged = true;
+      content = `${compactedPrefix}\n\n---\n\n${content ?? ""}`.trim();
+    }
+    if (!m.images?.length && !m.files?.length) return { role: m.role, content }; // same shape as always
+    return {
+      role: m.role,
+      content: content ?? "",
+      ...(m.images?.length ? { images: m.images } : {}),
+      ...(m.files?.length ? { files: m.files } : {}),
+    };
+  });
 }
 
 /** About 6,000 tokens of earlier conversation per question; older messages are left out. */
@@ -84,6 +99,8 @@ export function trimForSending(messages, { maxChars = HISTORY_CHARS, keepPicture
     const target = Math.floor(maxChars * EVICT_TO);
     while (start < i && used > target) used -= size(messages[start++]); // start++ uses start, then adds 1
   }
+  // If a compacted summary is still at index 0 (direct trimForSending callers), fold it into the first kept user turn.
+  const pinnedSummary = start === 0 && messages[0]?.kind === "compacted" ? String(messages[0].content ?? "").trim() : "";
   while (start < messages.length - 1 && messages[start].role !== "user") start++;
   let questionsSeen = 0;
   const kept = messages.slice(start).reverse().map((m) => {
@@ -103,7 +120,10 @@ export function trimForSending(messages, { maxChars = HISTORY_CHARS, keepPicture
       content: [rest.content ?? "", ...notes].join("\n").trim(),
     };
   }).reverse();
-  return { messages: kept, dropped: start };
+  if (pinnedSummary && kept[0]?.role === "user") {
+    kept[0] = { ...kept[0], content: `[Earlier conversation summary]\n${pinnedSummary}\n\n---\n\n${kept[0].content ?? ""}`.trim() };
+  }
+  return { messages: kept, dropped: pinnedSummary && start > 0 ? start - 1 : start };
 }
 
 // Brain notes picked the same way for every question in a chat (brain/context.js pickNotes `why`):

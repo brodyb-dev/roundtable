@@ -160,8 +160,17 @@
 }
 
 /* ---------- Context budget gauge & quick helper chips (F2, U1, U3) ---------- */
-.ctx-gauge {
+.ctx-tools {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+.ctx-tools:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.ctx-gauge {
   font: 500 11px/1 var(--mono);
   font-variant-numeric: tabular-nums;
   padding: 3px 8px;
@@ -178,4 +187,3 @@
   font-size: 12px;
   white-space: nowrap;
 }
-.ctx-compare-chip { margin-left: auto; }

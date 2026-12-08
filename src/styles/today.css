@@ -30,7 +30,7 @@
   gap: var(--s4, 16px);
   flex-wrap: wrap;
 }
-.td-pick {
+.td-customize-list {
   display: grid;
   gap: var(--s2);
   margin-top: var(--s3);

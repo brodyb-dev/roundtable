@@ -9,7 +9,7 @@
 // In the board in Chat every message is a Team task: the Manager plans first.
 
 import { h, icon, render, announce } from "./dom.js";
-import { state, on, activeChat, currentChatModelId, saveChats, usableModels, saveSettings, setMode } from "../state.js";
+import { state, on, emit, activeChat, currentChatModelId, saveChats, usableModels, saveSettings, setMode } from "../state.js";
 import { mentionTargets, mentionAtCursor, mentionMenu, parseMentions } from "../lib/mentions.js";
 import { sortFiles, pictureSrc, filesBlock, looksBinary, fileKind, documentTextCheck, MAX_IMAGES, ACCEPT_ATTRIBUTE } from "../lib/files.js";
 import { extractDocumentText } from "../lib/documents.js";
@@ -208,7 +208,7 @@ export function initComposer(container, onSend) {
   compareBtn = h("button", { type: "button", title: "Ask 2 or more AIs side by side", onclick: () => pickAnswerMode("compare") }, "Compare");
   teamBtn = h("button", { type: "button", title: "The Manager plans the task and hands it to agents", onclick: () => pickAnswerMode("team") }, "Team");
   modeSwitch = h("div", { class: "segmented team-switch", role: "group", "aria-label": "Answer mode" }, soloBtn, compareBtn, teamBtn);
-  toRow = h("div", { class: "composer-to" }, modeSwitch, toLabel, modelBtn, personaSelect, routeEl, planCheckLabel, contextBadge, compactBtn, compareChip);
+  toRow = h("div", { class: "composer-to" }, modeSwitch, toLabel, modelBtn, personaSelect, routeEl, planCheckLabel, h("span", { class: "ctx-tools" }, contextBadge, compactBtn, compareChip));
   attachRow = h("ul", { class: "attach-row", "aria-label": "Files and pictures to send", hidden: true });
   // The text box first, so Tab reaches it before the tools (CSS puts the tools on its left).
   form = h("form", { class: "composer", "aria-label": "Message box" }, textarea, attachBtn, snapBtn, picBtn, promptsBtn, helpBtn, sendCostEl, sendBtn, fileInput);

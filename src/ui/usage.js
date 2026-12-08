@@ -104,6 +104,7 @@ export async function renderUsage() {
         ),
       ),
       events.length ? summaryStrip(usageSummary(events), summarize(events), events) : h("p", { class: "page-intro muted" }, "Nothing in this period."),
+      plansSection(all),
       details ? h("div", { id: "usage-more", class: "usage-more" }, details) : null,
       h("div", { class: "usage-actions page-center" }, exportButton(), h("button", { type: "button", class: "btn", onclick: reset }, "Reset usage...")),
     ),
@@ -217,12 +218,16 @@ async function moreData(events, reviews) {
  */
 function fold(id, title, sum, section) {
   const saved = state.settings.usageOpen ?? {};
-  const open = saved[id] ?? DEFAULT_OPEN.includes(id);
+  let open = saved[id] ?? DEFAULT_OPEN.includes(id);
   const head = section.querySelector(":scope > h2.section-title");
   head?.remove();
   const details = h("details", { class: "us-fold", open: open ? true : null }, h("summary", {}, h("h2", { class: "section-title", id: head?.id ?? null }, title), sum ? h("span", { class: "us-sum" }, sum) : null), section);
   // A <details> made already open fires "toggle" once when drawn: only save a real change.
-  details.addEventListener("toggle", () => details.open !== open && saveSettings({ usageOpen: { ...(state.settings.usageOpen ?? {}), [id]: details.open } }));
+  details.addEventListener("toggle", () => {
+    if (details.open === open) return;
+    open = details.open;
+    saveSettings((s) => ({ usageOpen: { ...(s.usageOpen ?? {}), [id]: open } }));
+  });
   return details;
 }
 
@@ -758,11 +763,12 @@ async function reset() {
  */
 function plansSection(allEvents) {
   const on = state.settings.subscriptions ?? {};
-  const plans = CLI_MODELS.filter((m) => on[m.tool] && state.cliFound.includes(m.tool));
+  const found = state.cliFound ?? [];
+  const plans = CLI_MODELS.filter((m) => on[m.tool] && found.includes(m.tool));
   if (!plans.length) return null;
   return h(
     "section",
-    { class: "plans page-center", "aria-labelledby": "usage-plans" },
+    { class: "plans", "aria-labelledby": "usage-plans" },
     h("h2", { id: "usage-plans", class: "section-title" }, "Your plans"),
     plans.map((m) => {
       const meter = planMeterText(planUsage[m.tool]);

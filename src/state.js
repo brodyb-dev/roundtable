@@ -182,11 +182,19 @@ export async function loadState() {
   state.insights = await get("insights", []);
 }
 
-/** Change some settings, save them, and tell the UI. */
-export async function saveSettings(patch) {
-  state.settings = { ...state.settings, ...patch };
-  await set("settings", state.settings);
-  emit("settings");
+let settingsQueue = Promise.resolve();
+
+/** Change some settings, save them, and tell the UI (serialized so concurrent saves never drop each other). */
+export function saveSettings(patch) {
+  const job = settingsQueue.then(async () => {
+    const delta = typeof patch === "function" ? patch(state.settings) : patch;
+    const next = { ...state.settings, ...delta };
+    await set("settings", next);
+    state.settings = next;
+    emit("settings");
+  });
+  settingsQueue = job.catch(() => {});
+  return job;
 }
 
 /** Turn one experiment on or off. */

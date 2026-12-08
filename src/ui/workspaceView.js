@@ -20,7 +20,7 @@ import { send, findModel, modelLabel } from "../lib/providers/index.js";
 import { contextSizeFor } from "../lib/providers/ollama.js";
 import { findKeySecrets } from "../lib/brain/secrets.js";
 import { renderMarkdown } from "./markdown.js";
-import { infoDialog, confirmDialog } from "./focus.js";
+import { infoDialog, confirmDialog, trapFocus } from "./focus.js";
 import { showMessage } from "./banner.js";
 import { projectIO } from "../lib/workspace/fs.js";
 import { listProjects, createProject, loadProject, saveProject, filesFor, stopCommands, deleteProject } from "../lib/workspace/projects.js";
@@ -1696,7 +1696,7 @@ function actionBar(p) {
 
 function statusStrip(p) {
   const lines = p.seats.filter((s) => s.modelId).map((s) => {
-    const t = currentTask(p.run, s.role);
+    const t = currentTask(p.run, s.role, seatKey(s));
     return h("span", { class: "ws-status-line", style: `--seat:${s.color}` }, h("b", {}, `${s.name}:`), ` ${t ? t.replace(/^Working on /, "") : ws.busy ? "waiting" : "ready"}`);
   });
   return lines.length ? h("div", { class: "ws-status", "aria-label": "What each seat is doing" }, lines) : null;
@@ -2214,20 +2214,29 @@ async function syncRulesFile(p) {
   }
 }
 
+/** Shared label and active state for the Guardrails Volume chip (based strictly on p.printBed). */
+function volumeChipState(p) {
+  const printProj = isPrintProject(p.kind, p.goal);
+  const bed = printProj && p.printBed ? resolveBed(p.printBed, null) : null;
+  return {
+    printProj,
+    active: Boolean(bed),
+    label: bed ? `Volume: ${bed.custom ? "Custom" : bed.name} (${bed.w}x${bed.d}x${bed.h})` : "Volume: Auto",
+  };
+}
+
 /** Compact always-visible strip of active project guardrails right under the project header. */
 function guardrailsRibbon(p) {
   const counts = restrictionCounts(p);
-  const printProj = isPrintProject(p.kind, p.goal);
-  const bed = printProj && p.printBed ? resolveBed(p.printBed, null) : null;
-  const volLabel = bed ? `Volume: ${bed.custom ? "Custom" : bed.name} (${bed.w}x${bed.d}x${bed.h})` : "Volume: Auto";
+  const vol = volumeChipState(p);
   const rulesLabel = counts.activeRules ? `Rules: ${counts.activeRules}` : "+ Rules";
   const lockLabel = counts.lockedFiles ? `Locked: ${counts.lockedFiles}` : "Lock files";
   const budgetLabel = `Limit: ${dollars(p.limit ?? DEFAULT_LIMIT)} · ${p.cap ?? DEFAULT_CAP}r`;
   const modeBits = [p.autopilot ? "Autopilot" : p.runToEnd ? "Run to end" : null, p.askWrites ? "Ask writes" : null].filter(Boolean);
   const modeLabel = modeBits.length ? modeBits.join(" · ") : "Run controls";
 
-  const chip = (label, active, title, onclick) =>
-    h("button", { type: "button", class: `ws-guard-chip${active ? " is-set" : ""}`, title, onclick }, label);
+  const chip = (label, active, title, onclick, key = null) =>
+    h("button", { type: "button", class: `ws-guard-chip${active ? " is-set" : ""}`, "data-guard": key, title, onclick }, label);
 
   const leadModel = p.seats.find((s) => s.role === "lead")?.modelId ?? p.seats.find((s) => s.modelId)?.modelId;
   const ctxInfo = measureContext({ system: p.goal ?? "", messages: p.messages ?? [], modelId: leadModel });
@@ -2237,18 +2246,23 @@ function guardrailsRibbon(p) {
     "div",
     { class: "ws-guardrails", role: "region", "aria-label": "Project guardrails and restrictions" },
     h("span", { class: "ws-mono faint ws-guard-tag" }, "GUARDRAILS"),
-    printProj ? chip(volLabel, Boolean(bed), "Set the printer or custom build volume boundary (hard-enforced)", () => openVolumeDialog(p)) : null,
-    chip(rulesLabel, counts.activeRules > 0, "Add or toggle Do-Not-Cross project rules (synced to RULES.md)", () => openRulesDialog(p)),
-    chip(lockLabel, counts.lockedFiles > 0, "Lock files read-only so agents cannot edit or delete them", () => openLockedFilesDialog(p)),
-    chip(budgetLabel, false, "Set spending limit and review rounds per task", () => openRunControlsDialog(p)),
-    chip(modeLabel, Boolean(p.autopilot || p.askWrites), "Autopilot, approval gates, and team options", () => openRunControlsDialog(p)),
+    vol.printProj ? chip(vol.label, vol.active, "Set the printer or custom build volume boundary (hard-enforced)", () => openVolumeDialog(p), "vol") : null,
+    chip(rulesLabel, counts.activeRules > 0, "Add or toggle Do-Not-Cross project rules (synced to RULES.md)", () => openRulesDialog(p), "rules"),
+    chip(lockLabel, counts.lockedFiles > 0, "Lock files read-only so agents cannot edit or delete them", () => openLockedFilesDialog(p), "lock"),
+    chip(budgetLabel, false, "Set spending limit and review rounds per task", () => openRunControlsDialog(p, "budget"), "budget"),
+    chip(modeLabel, Boolean(p.autopilot || p.askWrites), "Autopilot, approval gates, and team options", () => openRunControlsDialog(p, "mode"), "mode"),
     h("span", { class: `ws-guard-ctx is-${ctxInfo.level}`, title: `About ${formatCount(ctxInfo.tokens)} of ${formatCount(ctxInfo.window)} tokens in project thread (${ctxInfo.pct}%)` }, `Context ${ctxInfo.label}`),
     canShrink
-      ? chip("Shrink context", ctxInfo.shouldCompact, "Condense older project messages into a pinned summary ($0, keeps goal, rules, locked files, and latest 6 messages)", async () => {
-          const built = buildCompactSummary(p.messages ?? [], { keepRecent: 6 });
+      ? chip("Shrink context", ctxInfo.shouldCompact, "Condense older project messages into a pinned summary ($0, keeps goal, rules, locked files, unread notes, latest summary, and latest 6 messages)", async () => {
+          const all = p.messages ?? [];
+          const built = buildCompactSummary(all, { keepRecent: 6 });
           if (!built) return;
-          const kept = (p.messages ?? []).slice(-6);
-          p.messages = [{ id: `cmp${Date.now().toString(36)}`, from: "app", kind: "note", text: built.summary, at: new Date().toISOString() }, ...kept];
+          const older = all.slice(0, all.length - 6);
+          const kept = all.slice(-6);
+          // Preserve any unread mid-run desk notes and the latest Result summary card if they sit in the older slice.
+          const latestSummary = kept.some((m) => m.kind === "summary") ? null : [...older].reverse().find((m) => m.kind === "summary");
+          const pinned = older.filter((m) => (m.from === "you" && m.kind === "note" && !m.readAt) || m === latestSummary);
+          p.messages = [{ id: `cmp${Date.now().toString(36)}`, from: "app", kind: "note", text: built.summary, at: new Date().toISOString() }, ...pinned, ...kept];
           await saveProject(p);
           draw();
           announce(`Compacted ${built.olderCount} older project messages (saved about ${formatCount(built.savedTokens)} tokens, $0).`);
@@ -2258,12 +2272,19 @@ function guardrailsRibbon(p) {
   );
 }
 
+/** Restore focus to the Guardrails chip that opened a dialog (draw() replaces the original chip behind the sheet). */
+function restoreGuardFocus(key) {
+  if (!key) return;
+  [...document.querySelectorAll("dialog.sheet[open]")].at(-1)?.addEventListener("close", () => setTimeout(() => viewEl?.querySelector(`[data-guard="${key}"]`)?.focus(), 0));
+}
+
 function openVolumeDialog(p) {
   const close = infoDialog({
     title: "Printer & build volume boundary",
     content: h("div", { class: "ws-new" }, printBedControl(p)),
     actions: [h("button", { type: "button", class: "btn btn-primary", onclick: async () => { await syncRulesFile(p); close(); draw(); } }, "Done")],
   });
+  restoreGuardFocus("vol");
 }
 
 function openRulesDialog(p) {
@@ -2311,6 +2332,7 @@ function openRulesDialog(p) {
     ),
     actions: [h("button", { type: "button", class: "btn", onclick: () => close() }, "Close")],
   });
+  restoreGuardFocus("rules");
   setTimeout(() => input.focus(), 0);
 }
 
@@ -2342,9 +2364,10 @@ function openLockedFilesDialog(p) {
     content: h("div", { class: "ws-new" }, h("p", { class: "muted" }, "Agents can read locked files, but Roundtable hard-blocks any edit, overwrite, or delete on them."), listEl),
     actions: [h("button", { type: "button", class: "btn", onclick: () => close() }, "Close")],
   });
+  restoreGuardFocus("lock");
 }
 
-function openRunControlsDialog(p) {
+function openRunControlsDialog(p, focusKey = "mode") {
   const close = infoDialog({
     title: "Budget, rounds & run controls",
     content: h(
@@ -2355,6 +2378,7 @@ function openRunControlsDialog(p) {
     ),
     actions: [h("button", { type: "button", class: "btn btn-primary", onclick: () => close() }, "Done")],
   });
+  restoreGuardFocus(focusKey);
 }
 
 // ---------- Right panel: single unified Files & Preview pane (zero tabs) ----------
@@ -2378,12 +2402,29 @@ function projectBedSpec(p) {
   return found.named ? found.bed.id : null;
 }
 
-/** Save the selected printer or custom build volume on the project record (syncs to Lead, Builder & Reviewer). */
+/** Save the selected printer or custom build volume on the project record (syncs to RULES.md, Lead, Builder & Reviewer). */
 async function setProjectBed(p, spec, { redraw = false } = {}) {
   if (!p) return;
-  p.printBed = spec || null;
+  const next = spec || null;
+  const same = JSON.stringify(p.printBed ?? null) === JSON.stringify(next);
+  p.printBed = next;
   await saveProject(p);
-  if (redraw) draw();
+  const counts = restrictionCounts(p);
+  const hasRulesFile = ws.files.some(([path]) => path === RULES_FILE);
+  if (!same && isPrintProject(p.kind, p.goal) && (Boolean(next) || hasRulesFile || counts.totalRules > 0 || counts.lockedFiles > 0)) {
+    await syncRulesFile(p);
+  }
+  if (redraw) {
+    draw();
+    return;
+  }
+  // Keep the Guardrails Volume chip in sync without remounting an open 3D preview canvas.
+  const chip = viewEl?.querySelector('[data-guard="vol"]');
+  if (chip) {
+    const vol = volumeChipState(p);
+    chip.textContent = vol.label;
+    chip.classList.toggle("is-set", vol.active);
+  }
 }
 
 function printBedControl(p) {
@@ -2422,13 +2463,29 @@ function printBedControl(p) {
     h("label", {}, "Z ", hIn),
     h("span", { class: "faint" }, "mm"),
   );
+  const activeNoteText = (bed) =>
+    bed
+      ? `Hard boundary active: ${bed.w} x ${bed.d} x ${bed.h} mm${bed.blocked?.length ? " (includes blocked plate zone)" : ""}. Given to the Lead, Builder and Reviewer — models crossing it are rejected for $0.`
+      : "Pick your printer (or a custom table) to enforce its build volume as a hard boundary for the Builder and Reviewer.";
+  const noteEl = h("p", { class: "faint" }, activeNoteText(current));
+  const syncBedUi = (spec) => {
+    const nextBed = spec ? resolveBed(spec, null) : null;
+    customRow.hidden = picker.value !== CUSTOM_BED_ID;
+    noteEl.textContent = activeNoteText(nextBed);
+  };
   picker.addEventListener("change", () => {
     const val = picker.value;
-    if (!val) return setProjectBed(p, null, { redraw: true });
+    if (!val) {
+      syncBedUi(null);
+      return setProjectBed(p, null, { redraw: true });
+    }
     if (val === CUSTOM_BED_ID) {
       const b = customBed({ w: wIn.value, d: dIn.value, h: hIn.value });
-      return setProjectBed(p, { id: CUSTOM_BED_ID, w: b.w, d: b.d, h: b.h }, { redraw: true });
+      const spec = { id: CUSTOM_BED_ID, w: b.w, d: b.d, h: b.h };
+      syncBedUi(spec);
+      return setProjectBed(p, spec, { redraw: true });
     }
+    syncBedUi(val);
     return setProjectBed(p, val, { redraw: true });
   });
   for (const inp of [wIn, dIn, hIn]) {
@@ -2437,13 +2494,12 @@ function printBedControl(p) {
       wIn.value = String(b.w);
       dIn.value = String(b.d);
       hIn.value = String(b.h);
-      setProjectBed(p, { id: CUSTOM_BED_ID, w: b.w, d: b.d, h: b.h }, { redraw: true });
+      const spec = { id: CUSTOM_BED_ID, w: b.w, d: b.d, h: b.h };
+      syncBedUi(spec);
+      setProjectBed(p, spec, { redraw: true });
     });
   }
-  const activeNote = current
-    ? `Hard boundary active: ${current.w} x ${current.d} x ${current.h} mm${current.blocked?.length ? " (includes blocked plate zone)" : ""}. Given to the Lead, Builder and Reviewer — models crossing it are rejected for $0.`
-    : "Pick your printer (or a custom table) to enforce its build volume as a hard boundary for the Builder and Reviewer.";
-  return h("div", { class: "ws-bed-box" }, h("label", {}, "Printer / build volume ", picker), customRow, h("p", { class: "faint" }, activeNote));
+  return h("div", { class: "ws-bed-box" }, h("label", {}, "Printer / build volume ", picker), customRow, noteEl);
 }
 
 function runSettings(p) {
@@ -2460,6 +2516,19 @@ function runSettings(p) {
     await saveProject(p);
     draw();
   });
+  const runToEndRow = check("Run to the end", "After the last task, the Lead checks the project's done checks and adds up to 3 fix rounds if any fail. It still stops for your OK and at the spending limit.", Boolean(p.runToEnd), async (on) => {
+    p.runToEnd = on;
+    if (p.run?.plan) p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run.promptChars, fixRound: on });
+    await saveProject(p);
+    draw();
+  });
+  const noYouRow = check("Don't give me tasks", "The Lead gives every task to an AI seat, never to you.", Boolean(p.noYouTasks), async (on) => ((p.noYouTasks = on), await saveProject(p), draw()));
+  const allowAskRow = check("Let teammates ask each other", "A seat may ask one short question to a seat it's connected to on the Team board before it works (an extra call, counted in the estimate).", Boolean(p.allowAsk), async (on) => {
+    p.allowAsk = on;
+    if (p.run?.plan) p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: on, promptChars: p.run.promptChars, fixRound: Boolean(p.runToEnd) }); // the possible extra calls are in the price
+    await saveProject(p);
+    draw();
+  });
   return h(
     "div",
     { class: "ws-pad ws-run-settings" },
@@ -2468,25 +2537,21 @@ function runSettings(p) {
     h("label", {}, "Review rounds per task: ", cap),
     check("Autopilot (recommended)", "The team runs the whole project like a company: the Lead writes the project's done checks, nobody gives you tasks, teammates can ask each other, and the team keeps going until the checks pass. It still stops at your spending limit.", Boolean(p.autopilot), async (on) => {
       p.autopilot = on;
-      if (on) Object.assign(p, { runToEnd: true, noYouTasks: true, allowAsk: true }); // one switch for the hands-off setup; each can still be changed below
+      if (on) {
+        Object.assign(p, { runToEnd: true, noYouTasks: true, allowAsk: true }); // one switch for the hands-off setup; each can still be changed below
+        for (const row of [runToEndRow, noYouRow, allowAskRow]) {
+          const box = row.querySelector('input[type="checkbox"]');
+          if (box) box.checked = true;
+        }
+      }
       if (p.run?.plan) p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run.promptChars, fixRound: Boolean(p.runToEnd) });
       await saveProject(p);
       draw();
     }),
-    check("Run to the end", "After the last task, the Lead checks the project's done checks and adds up to 3 fix rounds if any fail. It still stops for your OK and at the spending limit.", Boolean(p.runToEnd), async (on) => {
-      p.runToEnd = on;
-      if (p.run?.plan) p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: Boolean(p.allowAsk), promptChars: p.run.promptChars, fixRound: on });
-      await saveProject(p);
-      draw();
-    }),
+    runToEndRow,
     check("Coach mode", "The Lead gives you the parts worth learning (a first draft, a decision) and the AIs coach and check instead of doing it all.", Boolean(p.coach), async (on) => ((p.coach = on), await saveProject(p), draw())),
-    check("Don't give me tasks", "The Lead gives every task to an AI seat, never to you.", Boolean(p.noYouTasks), async (on) => ((p.noYouTasks = on), await saveProject(p), draw())),
-    check("Let teammates ask each other", "A seat may ask one short question to a seat it's connected to on the Team board before it works (an extra call, counted in the estimate).", Boolean(p.allowAsk), async (on) => {
-      p.allowAsk = on;
-      if (p.run?.plan) p.run.estimate = estimateRun({ overrides: state.settings.priceOverrides ?? {}, tasks: p.run.plan.tasks, seats: p.seats, cap: p.run.cap, asks: on, promptChars: p.run.promptChars, fixRound: Boolean(p.runToEnd) }); // the possible extra calls are in the price
-      await saveProject(p);
-      draw();
-    }),
+    noYouRow,
+    allowAskRow,
     check("Ask before each file change", "Every file a Builder saves waits for your OK first. Researcher notes, and edits by Claude Code in agent mode, aren't asked. Deletes, commands and installs always ask.", Boolean(p.askWrites), async (on) => ((p.askWrites = on), await saveProject(p), draw())),
     h("p", { class: "faint" }, "The limit applies to the next plan and to each Continue; rounds apply to the next plan. Local AIs and your subscription plans cost nothing here; AIs with no known price aren't counted."),
   );
@@ -2517,7 +2582,7 @@ function filesAndPreviewPane(p) {
   const locked = normalizeRestrictions(p).lockedFiles;
   const previewable = ws.files.map(([path]) => path).filter((x) => /\.html?$/i.test(x) || is3dFile(x));
   const activePreview = ws.previewPage && previewable.includes(ws.previewPage) ? ws.previewPage : previewable.find((x) => /\.stl$/i.test(x)) ?? (previewable.includes("index.html") ? "index.html" : previewable[0] ?? null);
-  const popBtn = activePreview
+  const makePopBtn = () => activePreview
     ? h("button", { type: "button", class: "btn-text", title: "Open a larger view of this preview", onclick: (e) => openPreviewPopout(p, activePreview, previewable, e.currentTarget) }, "Pop out")
     : null;
 
@@ -2578,20 +2643,20 @@ function filesAndPreviewPane(p) {
           holder.append(preview3dPanel({ io: projectIO(), folder: p.folder, path: activePreview, stamp: `${row[1]}:${row[2]}`, canOpen: isTauri(), bedSpec: projectBedSpec(p), onBedChange: (spec) => setProjectBed(p, spec), onMessage: showMessage }));
         })
         .catch((err) => holder.append(h("p", { class: "faint ws-pad" }, `The 3D preview couldn't load (${err?.message ?? err}).`)));
-      detail = h("div", { class: "ws-inline-preview" }, h("div", { class: "ws-inline-preview-head" }, h("span", { class: "ws-mono faint" }, `3D PREVIEW · ${activePreview}`), previewable.length > 1 ? previewPicker(previewable, activePreview) : null, popBtn), holder);
+      detail = h("div", { class: "ws-inline-preview" }, h("div", { class: "ws-inline-preview-head" }, h("span", { class: "ws-mono faint" }, `3D PREVIEW · ${activePreview}`), previewable.length > 1 ? previewPicker(previewable, activePreview) : null, makePopBtn()), holder);
     } else {
       const url = projectIO().previewUrl(p.folder, activePreview);
       const frame = h("iframe", { class: "ws-preview", title: `Preview of ${activePreview}`, sandbox: "allow-scripts allow-forms", ...(url ? { src: `${url}?t=${Date.now()}` } : {}) });
       if (!url) projectIO().readFile(p.folder, activePreview).then((text) => (frame.srcdoc = text)).catch(() => {});
       const reloadBtn = h("button", { type: "button", class: "btn-text", onclick: () => ((ws.previewBump = (ws.previewBump ?? 0) + 1), draw()) }, "Reload");
-      detail = h("div", { class: "ws-inline-preview" }, h("div", { class: "ws-inline-preview-head" }, h("span", { class: "ws-mono faint" }, `PREVIEW · ${activePreview}`), previewable.length > 1 ? previewPicker(previewable, activePreview) : null, h("span", { class: "ws-preview-head-actions" }, popBtn, reloadBtn)), frame);
+      detail = h("div", { class: "ws-inline-preview" }, h("div", { class: "ws-inline-preview-head" }, h("span", { class: "ws-mono faint" }, `PREVIEW · ${activePreview}`), previewable.length > 1 ? previewPicker(previewable, activePreview) : null, h("span", { class: "ws-preview-head-actions" }, makePopBtn(), reloadBtn)), frame);
     }
   }
 
   const undoable = undoableCheckpoints(p);
   const undo = () => undoLast(p);
   return [
-    strip("04", "Files & Preview", h("span", { class: "ws-head-end" }, h("span", { class: "faint" }, `${ws.files.length}`), popBtn)),
+    strip("04", "Files & Preview", h("span", { class: "ws-head-end" }, h("span", { class: "faint" }, `${ws.files.length}`), makePopBtn())),
     h(
       "div",
       { class: "ws-pad ws-file-tools" },
@@ -2849,7 +2914,9 @@ function openPreviewPopout(p, initialPath, pages, returnFocus) {
   });
   reloadBtn.addEventListener("click", () => renderContent());
 
+  let untrap = () => {};
   const close = () => {
+    untrap();
     document.removeEventListener("keydown", onKey);
     backdrop.remove();
     if (closePreviewPop === close) closePreviewPop = null;
@@ -2874,6 +2941,7 @@ function openPreviewPopout(p, initialPath, pages, returnFocus) {
   );
   backdrop.append(dialog);
   document.body.append(backdrop);
+  untrap = trapFocus(dialog);
   renderContent();
   closeBtn.focus({ preventScroll: true });
 }
