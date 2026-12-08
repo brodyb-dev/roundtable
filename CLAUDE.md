@@ -1,9 +1,9 @@
 # Roundtable – project instructions
 
-**Start every session at `handoff/CURRENT.md`** (status and next steps). Open `handoff/REFERENCE.md` only for the section you need. Don't read `handoff/history/` or `docs/archive/` unless asked or CURRENT.md points you to a section there.
+**Start every session at `handoff/CURRENT.md`** (status and next steps; local-only, not in the repo, like `ROADMAP.md` and `docs/archive/`). Open `handoff/REFERENCE.md` only for the section you need. Don't read `handoff/history/` or `docs/archive/` unless asked or CURRENT.md points you to a section there.
 
 ## What this is
-A desktop app to chat with multiple AI models (Claude, DeepSeek, Ollama local models) in one place. Its main parts are **Projects** (an AI team that plans, builds and reviews), the **Brain** (notes the AIs read and learn from) and **comparison** (side-by-side answers, blind voting, "where do they disagree?"). See `README.md` for the pitch and `ROADMAP.md` for the plan.
+A desktop app to chat with multiple AI models (Claude, DeepSeek, Ollama local models) in one place. Its main parts are **Projects** (an AI team that plans, builds and reviews), the **Brain** (notes the AIs read and learn from) and **comparison** (side-by-side answers, "where do they disagree?"). See `README.md` for the pitch and `ROADMAP.md` for the plan.
 
 ## Who it's for
 Friends who are **not** AI-savvy, often on **low-end Windows computers**.
@@ -20,7 +20,7 @@ Friends who are **not** AI-savvy, often on **low-end Windows computers**.
 ## Working with the team
 - `software-engineer` builds features.
 - `reviewer` checks each roadmap item before it's ticked off.
-- Keep `README.md` "Available now" and `ROADMAP.md` checkboxes up to date as features land.
+- Keep `README.md` features and `ROADMAP.md` checkboxes up to date as features land.
 
 ## How we fix things (owner guidelines, 2026-11-13)
 - **Agree on the fix list first.** List the planned fixes and get the owner's OK before touching code. For anything visual, show a mockup or preview first.

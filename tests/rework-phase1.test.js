@@ -2,7 +2,7 @@
 // safely, and starter agents get their roles.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { KEYS, get, set } from "../src/lib/storage.js";
 import { loadKeysWith, saveKeysWith, PLAIN_KEY, LOCKED_KEY, UNLOCK_FAILED } from "../src/lib/secrets.js";
@@ -151,7 +151,7 @@ test("emoji scan: no emoji or pictographs in src/, docs/, README, ROADMAP or CLA
     "README.md",
     "ROADMAP.md",
     "CLAUDE.md",
-  ];
+  ].filter((f) => existsSync(f)); // ROADMAP.md is local-only, not in the repo
   for (const file of files) {
     const lines = readFileSync(file, "utf8").split("\n");
     lines.forEach((line, i) => assert.ok(!EMOJI.test(line), `${file}:${i + 1} has an emoji: ${line.trim().slice(0, 80)}`));
